@@ -25,9 +25,19 @@ class StandInWorker {
   terminate() {
     this.terminated = true;
   }
-  /** A message from the worker to the frame. */
-  send(data: unknown) {
-    this.onmessage?.({ data });
+  /** How many times the frame read a message's contents. */
+  reads = 0;
+  /** A message from the worker to the frame. `onRead` runs when the frame
+   * reads its contents, which is where a browser pays to unpack them. */
+  send(data: unknown, onRead?: () => void) {
+    const worker = this;
+    this.onmessage?.({
+      get data() {
+        worker.reads += 1;
+        onRead?.();
+        return data;
+      },
+    });
   }
   output(...chunks: Chunk[]) {
     this.send({ type: "output", chunks });
@@ -39,8 +49,14 @@ afterEach(() => {
   while (opened.length) opened.pop()!.window.close();
 });
 
-/** `limits: "real"` builds the document with the limits the app ships. */
-function openFrame(options: { code?: string; limits?: PythonRunLimits | "real"; workerThrows?: string } = {}) {
+type Clock = { now: number };
+
+/** `limits: "real"` builds the document with the limits the app ships.
+ * `clock` stands in for the frame's clock; `timersHeld` keeps the frame's
+ * own timers from ever firing, as a flood of messages can. */
+function openFrame(
+  options: { code?: string; limits?: PythonRunLimits | "real"; workerThrows?: string; clock?: Clock; timersHeld?: boolean } = {},
+) {
   const workers: StandInWorker[] = [];
   const blobs: Blob[] = [];
   let drawsAsked = 0;
@@ -69,6 +85,9 @@ function openFrame(options: { code?: string; limits?: PythonRunLimits | "real"; 
           return "blob:null/worker";
         };
         window.URL.revokeObjectURL = () => undefined;
+        const clock = options.clock;
+        if (clock) window.performance.now = () => clock.now;
+        if (options.timersHeld) window.setTimeout = (() => 0) as unknown as typeof window.setTimeout;
         const nextFrame = window.requestAnimationFrame.bind(window);
         window.requestAnimationFrame = (callback) => {
           drawsAsked += 1;
@@ -438,5 +457,69 @@ describe("the limits the frame holds", () => {
     frame.worker.output();
     expect(frame.worker.terminated).toBe(true);
     expect(frame.text()).toHaveLength(990);
+  });
+});
+
+describe("a flood must not hold the page", () => {
+  const FLOOD_SENTENCE = "Stopped: the code was sending output faster than it could be shown.";
+
+  test("messages that are slow to read use up a reading budget, and the run is stopped when it is gone", () => {
+    const clock: Clock = { now: 0 };
+    const frame = running({ clock });
+    const slow = () => {
+      clock.now += 100;
+    };
+    for (let index = 0; index < 10; index += 1) frame.worker.send({ type: "noise", junk: "large" }, slow);
+    expect(frame.status()).toBe("The code is running.");
+    expect(frame.worker.terminated).toBe(false);
+    frame.worker.send({ type: "noise", junk: "large" }, slow);
+    expect(frame.status()).toBe(FLOOD_SENTENCE);
+    expect(frame.tone()).toBe("warning");
+    expect(frame.worker.terminated).toBe(true);
+    expect(frame.stop().hidden).toBe(true);
+  });
+
+  test("slow messages that carry real output draw on the same budget, and what they printed stays", () => {
+    const clock: Clock = { now: 0 };
+    const frame = running({ clock });
+    for (let index = 0; index < 11; index += 1) {
+      frame.worker.send({ type: "output", chunks: [["out", "x"]], junk: "large" }, () => {
+        clock.now += 100;
+      });
+    }
+    expect(frame.status()).toBe(FLOOD_SENTENCE);
+    expect(frame.text()).toBe("x".repeat(11));
+  });
+
+  test("quick messages never touch the budget, however many arrive", () => {
+    const clock: Clock = { now: 0 };
+    const frame = running({ clock, limits: { ...QUICK, outputCharacters: 100_000 } });
+    for (let index = 0; index < 50_000; index += 1) frame.worker.output(["out", "ab"]);
+    expect(frame.status()).toBe("The code is running.");
+    frame.worker.send({ type: "end", outcome: "ok" });
+    expect(frame.text()).toHaveLength(100_000);
+  });
+
+  test("after an ending the frame does not even read a late message", () => {
+    const frame = running();
+    frame.stop().click();
+    const readBefore = frame.worker.reads;
+    frame.worker.send({ type: "noise", junk: "large" });
+    frame.worker.output(["out", "late"]);
+    expect(frame.worker.reads).toBe(readBefore);
+  });
+
+  test("when a flood holds up the frame's timers, the run limit is kept by the clock on the next message", async () => {
+    const clock: Clock = { now: 1_000 };
+    const frame = running({ clock, timersHeld: true });
+    clock.now += 19_999;
+    frame.worker.output(["out", "in time\n"]);
+    expect(frame.status()).toBe("The code is running.");
+    clock.now += 1;
+    frame.worker.output(["out", "too late\n"]);
+    expect(frame.status()).toBe("Stopped: the code was still running after 20 seconds.");
+    expect(frame.tone()).toBe("warning");
+    expect(frame.worker.terminated).toBe(true);
+    expect(frame.text()).toBe("in time\n");
   });
 });

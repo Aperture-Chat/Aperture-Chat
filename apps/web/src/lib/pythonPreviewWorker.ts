@@ -275,6 +275,18 @@ function post(message) {
 
 function start(request) {
   var silent = function () {};
+  function failed(failure) {
+    post({ type: "fail", detail: String(failure && failure.message ? failure.message : failure) });
+  }
+  // Pyodide 314.0.8 only logs a WebAssembly file that will not start (missing,
+  // blocked, or served with the wrong type) and its start-up then never
+  // settles. Watching the call it makes turns that into a failure said at once.
+  var instantiate = WebAssembly.instantiateStreaming;
+  WebAssembly.instantiateStreaming = function () {
+    var starting = instantiate.apply(WebAssembly, arguments);
+    starting.catch(failed);
+    return starting;
+  };
   import(request.interpreterUrl + "pyodide.mjs")
     .then(function (module) {
       return module.loadPyodide({
@@ -285,15 +297,10 @@ function start(request) {
         stderr: silent,
       });
     })
-    .then(
-      function (interpreter) {
-        post({ type: "ready" });
-        runPythonProgram(interpreter, request, post);
-      },
-      function (failure) {
-        post({ type: "fail", detail: String(failure && failure.message ? failure.message : failure) });
-      }
-    );
+    .then(function (interpreter) {
+      post({ type: "ready" });
+      runPythonProgram(interpreter, request, post);
+    }, failed);
 }
 
 self.onmessage = function (event) {

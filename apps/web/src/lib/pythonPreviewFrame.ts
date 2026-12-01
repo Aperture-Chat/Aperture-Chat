@@ -14,6 +14,10 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
   // is drawn as one plain stretch, so a program cannot bury the page in nodes.
   var COLOURED_STRETCHES = 5000;
   var DETAIL_CHARACTERS = 2000;
+  // The most of this frame's own thread one run's messages may take up. A
+  // run that prints all it may, one character at a time, needs about a tenth
+  // of this; messages built to be slow to read use it up in about a second.
+  var READING_BUDGET_MS = 1000;
 
   var run = JSON.parse(document.getElementById("run-data").textContent);
   var limit = run.limits.outputCharacters;
@@ -27,6 +31,7 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
   var startTimer = 0;
   var runTimer = 0;
   var beganAt = 0;
+  var readingMs = 0; // time this frame has spent reading the worker's messages
   var shown = 0; // characters shown: prints and error text together
   var empties = 0; // messages, or pieces of one, that carried nothing
   var waiting = []; // [kind, text] not yet drawn
@@ -130,6 +135,10 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
     );
   }
 
+  function ranTooLong() {
+    finish("warning", "Stopped: the code was still running after " + grouped(run.limits.runSeconds) + " seconds.");
+  }
+
   function conclude(outcome) {
     if (outcome === "ok") {
       var seconds = ((performance.now() - beganAt) / 1000).toFixed(2);
@@ -187,24 +196,40 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
     state = "running";
     clearTimeout(startTimer);
     beganAt = performance.now();
-    runTimer = setTimeout(function () {
-      finish("warning", "Stopped: the code was still running after " + grouped(run.limits.runSeconds) + " seconds.");
-    }, run.limits.runSeconds * 1000);
+    runTimer = setTimeout(ranTooLong, run.limits.runSeconds * 1000);
     say("working", "The code is running.");
   }
 
-  function hear(event) {
-    var message = event.data;
+  function read(message) {
     var type = message && typeof message === "object" ? message.type : "";
     if (state === "starting") {
       if (type === "ready") begin();
       else if (type === "fail") couldNotStart("Its files did not load.", message.detail);
+    } else if (type === "output" && Array.isArray(message.chunks)) {
+      accept(message.chunks);
+    } else if (type === "end") {
+      conclude(message.outcome);
+    } else {
+      nothing();
+    }
+  }
+
+  /** Every message from the worker. A flood of them can hold up this
+   * frame's timers, and in some browsers a message is only unpacked, at this
+   * thread's cost, when its contents are read. So the frame checks the clock
+   * itself on every message, and keeps count of the time it spends reading. */
+  function hear(event) {
+    if (state === "ended") return; // an ending is final: a late message is not even read
+    var arrived = performance.now();
+    if (state === "running" && arrived - beganAt >= run.limits.runSeconds * 1000) {
+      ranTooLong();
       return;
     }
-    if (state !== "running") return; // an ending is final: a late message changes nothing
-    if (type === "output" && Array.isArray(message.chunks)) accept(message.chunks);
-    else if (type === "end") conclude(message.outcome);
-    else nothing();
+    read(event.data);
+    readingMs += performance.now() - arrived;
+    if (readingMs > READING_BUDGET_MS) {
+      finish("warning", "Stopped: the code was sending output faster than it could be shown.");
+    }
   }
 
   function workerFailed(event) {

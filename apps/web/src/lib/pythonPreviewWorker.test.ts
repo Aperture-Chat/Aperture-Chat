@@ -3,6 +3,7 @@
  * the worker ships, evaluated here exactly as the worker evaluates it. */
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
+import { compileFunction, constants } from "node:vm";
 import { loadPyodide, type PyodideInterface } from "pyodide";
 import { beforeAll, describe, expect, test } from "vitest";
 import { PYTHON_RUN_FUNCTION, PYTHON_WORKER_SOURCE } from "./pythonPreviewWorker";
@@ -298,4 +299,77 @@ test("the worker source is valid JavaScript that carries the runner and takes th
     scope.Worker = class {};
   }).toThrow();
   expect(typeof scope.onmessage).toBe("function");
+});
+
+describe("the worker's start-up", () => {
+  type Posted = { type: string; detail?: string; outcome?: string; chunks?: Chunk[] };
+
+  /** Runs the shipped worker source with a stand-in worker scope and a
+   * stand-in interpreter module, and returns what the worker posted.
+   * The module text is served as a data address; the trailing comment
+   * swallows the file name the worker appends. */
+  async function boot(moduleSource: string, instantiateStreaming?: (...given: unknown[]) => Promise<unknown>) {
+    const posted: Posted[] = [];
+    const scope: Record<string, unknown> = { postMessage: (message: Posted) => posted.push(message) };
+    const real = WebAssembly.instantiateStreaming;
+    if (instantiateStreaming) WebAssembly.instantiateStreaming = instantiateStreaming as typeof real;
+    try {
+      // Compiled so that the worker's own import() reaches Node's loader.
+      compileFunction(PYTHON_WORKER_SOURCE, ["self"], { importModuleDynamically: constants.USE_MAIN_CONTEXT_DEFAULT_LOADER })(scope);
+      (scope.onmessage as (event: unknown) => void)({
+        data: { code: "print(1)", filename: "tally.py", outputLimit: 100, interpreterUrl: `data:text/javascript,${encodeURIComponent(moduleSource)}//` },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      WebAssembly.instantiateStreaming = real;
+    }
+    return { posted, scope };
+  }
+
+  test("an interpreter that loads is reported ready, and then the program runs", async () => {
+    const { posted } = await boot(
+      "export async function loadPyodide(options) { globalThis.__loadedWith = options; return { globals: { get() { throw new Error('stand-in interpreter') } } }; }",
+    );
+    expect(posted[0]).toEqual({ type: "ready" });
+    // The stand-in cannot run Python, which the runner reports as a crash: an error ending.
+    expect(posted.slice(1)).toEqual([
+      { type: "output", chunks: [["err", "Python stopped unexpectedly.\nstand-in interpreter\n"]] },
+      { type: "end", outcome: "error" },
+    ]);
+    const options = (globalThis as Record<string, unknown>).__loadedWith as { indexURL: string; packageBaseUrl: string };
+    // Packages are looked for in the interpreter's own folder, never on a CDN.
+    expect(options.packageBaseUrl).toBe(options.indexURL);
+    expect(options.indexURL.startsWith("data:text/javascript,")).toBe(true);
+  });
+
+  test("a loader that cannot be imported is a failed start, said at once", async () => {
+    const { posted } = await boot("this is not a module (");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.type).toBe("fail");
+    expect(posted[0]!.detail).toBeTruthy();
+  });
+
+  test("an interpreter that refuses to start is a failed start", async () => {
+    const { posted } = await boot("export async function loadPyodide() { throw new Error('the archive did not load'); }");
+    expect(posted).toEqual([{ type: "fail", detail: "the archive did not load" }]);
+  });
+
+  test("a WebAssembly file that will not start is a failed start, though the interpreter itself never says so", async () => {
+    // Pyodide 314.0.8 only logs this failure and its start-up then never settles.
+    const failing = () => Promise.reject(new Error("HTTP status code is not ok"));
+    const { posted } = await boot(
+      "export function loadPyodide() { WebAssembly.instantiateStreaming({}, {}).catch(() => undefined); return new Promise(() => undefined); }",
+      failing,
+    );
+    expect(posted).toEqual([{ type: "fail", detail: "HTTP status code is not ok" }]);
+  });
+
+  test("a WebAssembly file that starts is passed through untouched", async () => {
+    const working = (...given: unknown[]) => Promise.resolve({ instance: {}, module: {}, given });
+    const { posted } = await boot(
+      "export async function loadPyodide() { const result = await WebAssembly.instantiateStreaming('response', 'imports'); if (result.given.join() !== 'response,imports') throw new Error('arguments lost'); return { globals: { get() { throw new Error('stand-in interpreter') } } }; }",
+      working,
+    );
+    expect(posted[0]).toEqual({ type: "ready" });
+  });
 });
