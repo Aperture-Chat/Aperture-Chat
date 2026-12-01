@@ -46,7 +46,7 @@ from app.core.script_tools import (
 from app.core.model_discovery import DiscoveredModel, ModelDiscoveryError, discover_provider_models
 from app.core.connector_availability import ATTACHABLE_CONNECTOR_IDS
 from app.core.knowledge_walls import DOCUMENT_WALLS_SETTING, WALL_FIELDS_SETTING, wall_field_names
-from app.core.net_guard import EgressBlocked, validate_public_url
+from app.core.net_guard import EgressBlocked, require_web_address, validate_public_url
 from app.core.policy import (
     agent_profile_authored_by,
     assert_agent_authoring,
@@ -1795,12 +1795,13 @@ def _google_oauth_authorize_url(config_id: str, actor: User, store: SeedStore) -
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Save these before connecting Google Drive: {', '.join(missing)}.",
         )
-    state = sign_oidc_state(
-        {"config_id": config.id, "actor_id": actor.id}, get_settings().secret_key
-    )
     authorization_url = (
         str(config.settings.get("authorization_url") or "").strip()
         or connector_auth.GOOGLE_AUTHORIZATION_URL
+    )
+    require_web_address(authorization_url, "The Google Drive authorization URL")
+    state = sign_oidc_state(
+        {"config_id": config.id, "actor_id": actor.id}, get_settings().secret_key
     )
     # access_type=offline + prompt=consent are required so Google re-issues a
     # refresh_token on every re-authorization, not just the first consent.
