@@ -93,3 +93,26 @@ test("a browser that keeps the opener read-only still starts sign-in", async () 
   expect(await startProviderSignIn(async () => SIGNED)).toEqual({ outcome: "started" });
   expect(opened.location.href).toBe(SIGNED);
 });
+
+test.each(["javascript:alert(1)", "data:text/html,<p>x</p>", "/relative/path", "", "ftp://files.example.test/x"])(
+  "an address that is not a web address (%j) is never opened, whatever the server sent",
+  async (address) => {
+    const opened = blankWindow();
+    vi.spyOn(window, "open").mockReturnValue(opened as unknown as Window);
+
+    expect(await startProviderSignIn(async () => address)).toEqual({
+      outcome: "refused",
+      reason: "The sign-in address is not a web address.",
+    });
+    expect(opened.location.href).toBe("about:blank");
+    expect(opened.close).toHaveBeenCalledOnce();
+  },
+);
+
+test("a plain http address on a private network is still a web address", async () => {
+  const opened = blankWindow();
+  vi.spyOn(window, "open").mockReturnValue(opened as unknown as Window);
+
+  expect(await startProviderSignIn(async () => "http://id.internal.example/authorize")).toEqual({ outcome: "started" });
+  expect(opened.location.href).toBe("http://id.internal.example/authorize");
+});
