@@ -96,6 +96,18 @@ test("switching to Preview while editing saves first, so the preview runs the sa
   expect(within(canvas).getByTitle(/preview$/)).toHaveAttribute("sandbox", "allow-scripts");
 });
 
+test("an edit made in the canvas is what a Python preview runs", () => {
+  const onUpdateCode = vi.fn<Save>().mockReturnValue(true);
+  render(<Chat messages={[message("a1", "assistant", "```python\nprint('first')\n```")]} onUpdateCode={onUpdateCode} />);
+  const canvas = openCodeView();
+  fireEvent.click(within(canvas).getByRole("button", { name: "Edit" }));
+  fireEvent.change(within(canvas).getByRole("textbox", { name: "Editable python code" }), { target: { value: "print('edited')" } });
+  fireEvent.click(within(canvas).getByRole("radio", { name: /Preview/ }));
+  expect(onUpdateCode).toHaveBeenCalledWith("a1", "print('first')", "print('edited')", 0);
+  const page = new DOMParser().parseFromString(within(canvas).getByTitle(/preview$/).getAttribute("srcdoc")!, "text/html");
+  expect(JSON.parse(page.getElementById("run-data")!.textContent!).code).toBe("print('edited')");
+});
+
 test("a reply that is still being written offers no Edit in the canvas", () => {
   render(<Chat messages={[message("a1", "assistant", SNAKE, "pending")]} onUpdateCode={() => true} />);
   const canvas = openCodeView();
@@ -141,7 +153,7 @@ test("selected canvas code can be rewritten with AI in a composer docked inside 
 });
 
 test("stepping to another artifact shows that artifact at once, never the previous one's preview", () => {
-  const script = "```python\nprint('hi')\n```";
+  const script = "```sh\necho hi\n```";
   render(<Chat messages={[message("a1", "assistant", script), message("a2", "assistant", SNAKE)]} onUpdateCode={() => true} />);
   fireEvent.click(screen.getByRole("button", { name: /Open the artifact canvas/ }));
   const canvas = screen.getByRole("dialog", { name: "Artifact canvas" });
@@ -149,7 +161,7 @@ test("stepping to another artifact shows that artifact at once, never the previo
 
   fireEvent.click(within(canvas).getByRole("button", { name: "Previous artifact" }));
   expect(within(canvas).queryByTitle(/preview$/)).not.toBeInTheDocument();
-  expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("print('hi')");
+  expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("echo hi");
   expect(within(canvas).getByRole("button", { name: "Edit" })).toBeInTheDocument();
 });
 
