@@ -465,6 +465,20 @@ import {
   type PicturePlacement,
 } from "../lib/documentPictures";
 import { findLicensedPictures } from "../lib/api/assets";
+import { cleanDraftSubject } from "../lib/draftSubject";
+import {
+  PICTURE_SUBJECT_LIMIT,
+  PICTURE_SUBJECT_QUESTION,
+  notePictureSearchFailure,
+  photoSearchAllowed,
+  pictureNotPlacedMessage,
+  pictureRequestSubject,
+  pictureSearchNote,
+  pictureWords,
+  startPictureSearch,
+  type PictureSearch,
+} from "../lib/pictureSearch";
+import { CLOSED_WEB_IMAGE_FORM, WebImageForm, type WebImageFormState } from "./WebImageForm";
 import { hasUnrenderedDocumentDiagram, hydrateDocumentDiagramFigures } from "../lib/documentDiagrams";
 import {
   approvedWorkspaceModels,
@@ -2456,6 +2470,12 @@ export function DocumentAssistantWorkspace({
   const docAiOpenRef = useRef(false);
   docAiOpenRef.current = docAi !== null;
   const [linkEditState, setLinkEditState] = useState<LinkEditState>(EMPTY_LINK_EDIT_STATE);
+  const [webImageForm, setWebImageForm] = useState<WebImageFormState>(CLOSED_WEB_IMAGE_FORM);
+  /** Where the caret was when the Web image form opened: the picture's place. */
+  const webImagePlaceRef = useRef<Range | null>(null);
+  /** Counts form openings, closings and searches, so a late answer to a
+   * search the person walked away from places nothing. */
+  const webImageTicketRef = useRef(0);
   const [formatState, setFormatState] = useState<EditorFormatState>(DEFAULT_EDITOR_FORMAT_STATE);
   // Each surface maps the raw caret formatting onto its own preset list.
   const documentFontSizeValue =
@@ -8447,24 +8467,31 @@ export function DocumentAssistantWorkspace({
   /** A freely licensed photo for one picture spot, a photo not already used
    * in this paper; failing that, a labelled illustration when an image model
    * is enabled; otherwise nothing (the spot is left out and reported). The
-   * photo search leaves the deployment, so it runs only with web search on. */
+   * photo search leaves the deployment, so it runs only with Web on and
+   * available, and not again once the server has refused one. */
   async function placeDocumentPicture(
     description: string,
     subject: string | null,
     used: Set<string>,
-    search: { web: boolean; unreachable: boolean },
+    search: PictureSearch,
   ): Promise<PicturePlacement> {
-    if (search.web) {
+    if (photoSearchAllowed(search)) {
       try {
-        const found = await findLicensedPictures(completionUserId, { query: description, subject, limit: 3 });
+        const found = await findLicensedPictures(completionUserId, {
+          query: description,
+          subject,
+          limit: 3,
+          webEnabled: true,
+        });
         const fresh = found.find((picture) => !used.has(picture.source_url));
         if (fresh) {
           used.add(fresh.source_url);
           return { kind: "photo", src: fresh.data_url, alt: fresh.alt, credit: fresh.credit, sourceUrl: fresh.source_url };
         }
-      } catch {
-        // Commons could not be searched; an illustration can still fill the spot.
-        search.unreachable = true;
+      } catch (error) {
+        // Refused, or not completed: either way an illustration can still
+        // fill the spot, and a refusal ends this request's photo searches.
+        notePictureSearchFailure(search, error);
       }
     }
     if (!imageGenerationAgent) return null;
@@ -8615,12 +8642,12 @@ export function DocumentAssistantWorkspace({
       if (hasPictureMarkers(draftBodyHtml)) {
         setStatus(liveWebSearch ? "Finding freely licensed photos for the draft." : "Adding pictures to the draft.");
         const usedPictures = new Set<string>();
-        const search = { web: liveWebSearch, unreachable: false };
+        const search = startPictureSearch(liveWebSearch, webSearchAvailable);
         const filled = await fillPictureSpots(draftBodyHtml, (description) =>
           placeDocumentPicture(description, requestSubject, usedPictures, search),
         );
         draftBodyHtml = filled.html;
-        pictureNote = ` ${pictureReportMessage(filled.report)}${pictureSearchNote(search)}`;
+        pictureNote = [" ", pictureReportMessage(filled.report), pictureSearchNote(search)].join(" ").trimEnd().replace(/^ +/, " ");
         if (contentRef.current !== sourceHtmlBeforeDraft) {
           throw new Error(
             "The document changed while the assistant was working, so the new draft was not substituted. Submit the request again from the current version.",
@@ -8658,7 +8685,7 @@ export function DocumentAssistantWorkspace({
         liveWebSearch ? "provider-web-draft" : "provider-draft",
         `${liveWebSearch ? "Provider web search" : "Provider drafting"} completed through ${answeredBy(selectedAgent.name, reply.activity)}; ${reply.citations.length} citation${
           reply.citations.length === 1 ? "" : "s"
-        } returned.`,
+        } returned.${pictureNote}`,
         { createdAt: completedAt, executedAt: requestStartedAt, durationMs },
       );
       liveDraftRunIds.delete(historyItemId);
@@ -10581,6 +10608,7 @@ export function DocumentAssistantWorkspace({
 
   function openLinkEditor() {
     closeInlineAiEdit();
+    closeWebImageForm();
     const editor = editorRef.current;
     const liveSelection = getEditorSelection(editor);
     const caret = getCollapsedEditorRange(editor);
@@ -11573,6 +11601,7 @@ export function DocumentAssistantWorkspace({
     const editor = editorRef.current;
     if (!editor) return;
     closeLinkEditor();
+    closeWebImageForm();
     const liveSelection = getEditorSelection(editor);
     const savedRange = inlineEditRangeRef.current;
     const offered =
@@ -11939,39 +11968,102 @@ export function DocumentAssistantWorkspace({
     );
   }
 
-  async function insertWebImageForRequest(request: string, requestStartedAt = draftNowIso()) {
-    const subject = extractVisualSubject(request, documentTitle);
+  /** Puts a picture of `subject` in the document: a freely licensed photo
+   * when Web is on, else an illustration. `subject` holds only words the
+   * person typed or confirmed, and is the only text sent. Returns why nothing
+   * was placed, or null when a picture was (or the person walked away). */
+  async function insertPictureOf(
+    subject: string,
+    options: { requestStartedAt?: string; place?: Range | null; stillWanted?: () => boolean } = {},
+  ): Promise<string | null> {
+    const requestStartedAt = options.requestStartedAt ?? draftNowIso();
     // Stored inside the document: a web link or a drawn stand-in was dropped
     // when the draft saved, so the picture silently disappeared.
     const used = new Set(pictureSourceUrls(contentRef.current));
-    const search = { web: webSearchEnabled, unreachable: false };
-    // Only the words of the request leave the deployment, never the title.
+    const search = startPictureSearch(webSearchEnabled, webSearchAvailable);
     const placement = await placeDocumentPicture(subject, null, used, search);
+    if (options.stillWanted && !options.stillWanted()) return null;
+    const pictureEvent = (text: string) => {
+      const completedAt = draftNowIso();
+      setEvents((current) => [
+        ...current,
+        draftEvent("assistant", "image", text, {
+          createdAt: completedAt,
+          executedAt: requestStartedAt,
+          durationMs: timestampDifferenceMs(requestStartedAt, completedAt),
+        }),
+      ]);
+    };
     if (!placement) {
-      setStatus(
-        `${imageGenerationAgent
-          ? `No freely licensed photo or illustration could be made for ${subject}.`
-          : `No freely licensed photo was found for ${subject}, and no image-generation model is enabled to make an illustration.`}${pictureSearchNote(search)}`,
-      );
-      return;
+      const reason = pictureNotPlacedMessage(subject, search, Boolean(imageGenerationAgent));
+      setStatus(reason);
+      pictureEvent(reason);
+      return reason;
     }
+    selectEditorPlace(editorRef.current, options.place ?? null);
     const what = placement.kind === "photo" ? "freely licensed photo" : "AI-generated illustration";
     runEditorCommand("insertHTML", `Inserted a ${what} of ${subject}.`, pictureFigureHtml(subject, placement));
-    const completedAt = draftNowIso();
-    setEvents((current) => [
-      ...current,
-      draftEvent("assistant", "image", `Found and inserted a ${what} of ${subject}.`, {
-        createdAt: completedAt,
-        executedAt: requestStartedAt,
-        durationMs: timestampDifferenceMs(requestStartedAt, completedAt),
-      }),
-    ]);
+    pictureEvent(`Found and inserted a ${what} of ${subject}.`);
+    return null;
+  }
+
+  /** A typed request for a picture. Its subject comes from its own words; a
+   * request that names nothing is answered with a question, not a search. */
+  async function insertWebImageForRequest(request: string, requestStartedAt = draftNowIso()) {
+    const subject = pictureRequestSubject(request);
+    if (!subject) {
+      setStatus(PICTURE_SUBJECT_QUESTION);
+      setEvents((current) => [
+        ...current,
+        draftEvent("assistant", "image", PICTURE_SUBJECT_QUESTION, { createdAt: draftNowIso() }),
+      ]);
+      return;
+    }
+    await insertPictureOf(subject, { requestStartedAt });
+  }
+
+  /** Insert › Web image and /image: asks what the picture should show.
+   * Nothing is sent until the person submits the form. */
+  function openWebImageForm() {
+    closeLinkEditor();
+    closeInlineAiEdit();
+    const editor = editorRef.current;
+    const highlighted = getEditorSelection(editor);
+    const place = highlighted ? highlighted.range : getCollapsedEditorRange(editor);
+    // A picture goes after highlighted text, never in place of it.
+    place?.collapse(false);
+    webImagePlaceRef.current = place;
+    webImageTicketRef.current += 1;
+    setWebImageForm({
+      open: true,
+      // Only what the person highlighted; never the title or other text.
+      words: (highlighted?.text ?? "").slice(0, PICTURE_SUBJECT_LIMIT),
+      working: false,
+      error: null,
+    });
+  }
+
+  function closeWebImageForm() {
+    webImageTicketRef.current += 1;
+    webImagePlaceRef.current = null;
+    setWebImageForm(CLOSED_WEB_IMAGE_FORM);
+  }
+
+  async function submitWebImageForm() {
+    const subject = pictureWords(webImageForm.words, PICTURE_SUBJECT_LIMIT);
+    const ticket = ++webImageTicketRef.current;
+    const stillWanted = () => webImageTicketRef.current === ticket;
+    setWebImageForm((current) => ({ ...current, working: true, error: null }));
+    const reason = await insertPictureOf(subject, { place: webImagePlaceRef.current, stillWanted });
+    if (!stillWanted()) return;
+    if (reason) setWebImageForm((current) => ({ ...current, working: false, error: reason }));
+    else closeWebImageForm();
   }
 
   async function insertVisual(kind: "web-image" | "chart" | "table" | "divider" | "page-break") {
     setInsertMenuOpen(false);
     if (kind === "web-image") {
-      await insertWebImageForRequest(`Add a picture about ${documentTitle}`);
+      openWebImageForm();
       return;
     }
     if (kind === "chart") {
@@ -14200,6 +14292,16 @@ export function DocumentAssistantWorkspace({
                     </button>
                   </div>
                 </div>
+              )}
+              {webImageForm.open && (
+                <WebImageForm
+                  form={webImageForm}
+                  web={startPictureSearch(webSearchEnabled, webSearchAvailable).web}
+                  canIllustrate={Boolean(imageGenerationAgent)}
+                  onWordsChange={(words) => setWebImageForm((current) => ({ ...current, words, error: null }))}
+                  onSubmit={() => void submitWebImageForm()}
+                  onClose={closeWebImageForm}
+                />
               )}
               {linkEditState.open && (
                 <form
@@ -18969,9 +19071,13 @@ function documentHtmlFromMarkdown(markdown: string) {
   return applyDocumentSignatureLines(markdownToDocumentHtml(markdown));
 }
 
-function pictureSearchNote(search: { web: boolean; unreachable: boolean }): string {
-  if (!search.web) return " Web search is off, so no photos were searched for; turn on Web to search Wikimedia Commons.";
-  return search.unreachable ? " Wikimedia Commons could not be reached for every picture." : "";
+/** Puts the caret back at a remembered place, when that place is still in
+ * the document; otherwise the editor's own position stands. */
+function selectEditorPlace(editor: HTMLElement | null, place: Range | null) {
+  const selection = window.getSelection?.();
+  if (!editor || !place || !selection || !place.startContainer.isConnected || !isRangeInsideEditor(editor, place)) return;
+  selection.removeAllRanges();
+  selection.addRange(place);
 }
 
 function documentImageSources(contentHtml: string) {
@@ -19956,15 +20062,6 @@ function deckWantsImagery(instruction: string) {
   );
 }
 
-function extractVisualSubject(request: string, fallbackTitle: string) {
-  const cleaned = request.replace(/\s+/g, " ").trim().replace(/[.?!]+$/, "");
-  const match =
-    cleaned.match(/\b(?:of|about|for|showing)\s+(?:an?\s+|the\s+)?(.+)$/i) ??
-    cleaned.match(/\b(?:image|picture|photo|graphic|visual|chart)\s+(?:of|about|for)?\s*(.+)$/i);
-  const subject = cleanDraftSubject(match?.[1] ?? fallbackTitle);
-  return subject || "the current document";
-}
-
 type WebImageResult = {
   url: string;
   caption: string;
@@ -20344,16 +20441,6 @@ function titleForTemplate(template: DraftTemplate, subject: string) {
     return `${title || "Agreement"} Agreement Draft`;
   }
   return template.defaultTitle;
-}
-
-function cleanDraftSubject(value: string) {
-  return value
-    .replace(/\.\s+(?=(list|include|add|show|explain|cite|use|find|make\s+sure|be\s+sure|ensure)\b).+$/i, "")
-    .replace(/\s+and\s+i\s+want\s+you\s+to\b.+$/i, "")
-    .replace(/\s+and\s+(?:add|include|list|show|explain|cite|use|find|make\s+sure|be\s+sure|ensure)\b.+$/i, "")
-    .replace(/\s+(please|thanks)$/i, "")
-    .replace(/^(a|an|the)\s+/i, "")
-    .trim();
 }
 
 function exportDocumentBody(documentTitle: string, content: string) {
