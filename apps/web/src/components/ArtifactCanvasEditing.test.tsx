@@ -141,7 +141,7 @@ test("selected canvas code can be rewritten with AI in a composer docked inside 
 });
 
 test("stepping to another artifact shows that artifact at once, never the previous one's preview", () => {
-  const script = "```python\nprint('hi')\n```";
+  const script = "```sh\necho hi\n```";
   render(<Chat messages={[message("a1", "assistant", script), message("a2", "assistant", SNAKE)]} onUpdateCode={() => true} />);
   fireEvent.click(screen.getByRole("button", { name: /Open the artifact canvas/ }));
   const canvas = screen.getByRole("dialog", { name: "Artifact canvas" });
@@ -149,7 +149,7 @@ test("stepping to another artifact shows that artifact at once, never the previo
 
   fireEvent.click(within(canvas).getByRole("button", { name: "Previous artifact" }));
   expect(within(canvas).queryByTitle(/preview$/)).not.toBeInTheDocument();
-  expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("print('hi')");
+  expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("echo hi");
   expect(within(canvas).getByRole("button", { name: "Edit" })).toBeInTheDocument();
 });
 
