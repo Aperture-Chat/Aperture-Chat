@@ -41,9 +41,8 @@ function renderLesson(block) {
   for (const route of lesson.paths) parts.push(`<h4>Path: ${escapeHtml(route.label)}</h4>${steps(route.steps)}`);
   if (lesson.verify.length) parts.push(`<h4>Check that it worked</h4>${list(lesson.verify, "checks")}`);
   if (lesson.troubleshooting.length) {
-    parts.push(`<h4>Troubleshooting</h4><table class="ref wrap-first"><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>${lesson.troubleshooting
-      .map((item) => `<tr><td>${richText(item.symptom)}</td><td>${richText(item.fix)}</td></tr>`)
-      .join("")}</tbody></table>`);
+    const rows = lesson.troubleshooting.map((item) => [item.symptom, item.fix]);
+    parts.push(`<h4>Troubleshooting</h4>${renderReferenceTable(["What you see", "What to do"], rows, true)}`);
   }
   return `<div class="lesson-box">${parts.join("")}</div>`;
 }
@@ -96,6 +95,7 @@ const CSS = `
   }
   code { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 0.86em;
     background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  code.cron { white-space: nowrap; }
   a { color: var(--teal-strong); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   .sec-marker { position: absolute; font-size: 2px; color: #fff; }
 
@@ -154,7 +154,8 @@ const CSS = `
   .ui-figure { margin: 12px 0 16px; break-inside: avoid; page-break-inside: avoid; }
   .lesson-box { margin: 12px 0 14px; padding: 12px 16px 6px; border: 1px solid var(--teal-border); border-radius: 12px;
     background: linear-gradient(180deg, var(--teal-soft), var(--surface) 64px); }
-  .lesson-head { display: grid; gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--teal-border); margin-bottom: 4px; break-inside: avoid; }
+  .lesson-head { display: grid; gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--teal-border); margin-bottom: 4px;
+    break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
   .lesson-kicker { font-size: 7.8pt; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--teal-strong); }
   .lesson-head strong { font-size: 11.6pt; color: var(--text-strong); }
   .lesson-head span:last-child { font-size: 9.4pt; color: var(--muted); }
@@ -185,8 +186,10 @@ const CSS = `
   .note-info .note-label { color: var(--blue); }
   .note-warning { background: var(--orange-soft); border-color: var(--orange-border); }
   .note-warning .note-label { color: var(--orange); }
-  table.ref { width: 100%; border-collapse: separate; border-spacing: 0; margin: 10px 0; font-size: 9.8pt;
-    break-inside: avoid; page-break-inside: avoid; }
+  table.ref { width: 100%; border-collapse: separate; border-spacing: 0; margin: 10px 0; font-size: 9.8pt; }
+  table.ref.keep-together { break-inside: avoid; page-break-inside: avoid; }
+  table.ref tr { break-inside: avoid; page-break-inside: avoid; }
+  table.ref thead { display: table-header-group; break-inside: avoid; page-break-inside: avoid; }
   table.ref th { text-align: left; background: var(--surface-sunken); color: var(--text-strong); font-size: 8.6pt;
     font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; padding: 7px 10px;
     border-bottom: 1.5px solid var(--border-strong); }
@@ -298,7 +301,18 @@ const LABEL_PATTERN = new RegExp(
   `(?<![\\w>])(${[...UI_LABELS].sort((a, b) => b.length - a.length).map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w<])`,
   "g",
 );
-const CODE_PATTERN = /\{\{variables\}\}|\{issuer\}\/\.well-known\/openid-configuration|\{tenant-id\}|0 9 \* \* 1|you@company\.com/g;
+const CODE_PATTERN = /\{\{variables\}\}|\{issuer\}\/\.well-known\/openid-configuration|\{tenant-id\}|you@company\.com/g;
+/* A whole five-field cron expression. A field is a star, a number, or a range,
+ * each with an optional step, or a comma list of those. */
+const CRON_FIELD = String.raw`(?:\*|\d+(?:-\d+)?)(?:/\d+)?(?:,(?:\*|\d+(?:-\d+)?)(?:/\d+)?)*`;
+const CRON_PATTERN = new RegExp(String.raw`(?<![\w*/,-])${CRON_FIELD}(?: ${CRON_FIELD}){4}(?![\w*/])`, "g");
+
+/* Shown as code in one piece, so a line never ends in the middle of it. Five
+ * plain numbers in a row ("Seats 3 4 5 6 7") are ordinary text: a cron
+ * expression in the guides always has a star in it. */
+function cronAsCode(expression) {
+  return expression.includes("*") ? `<code class="cron">${expression}</code>` : expression;
+}
 
 function richText(text) {
   /* The product name contains the "Chat" nav label, and "Social Security"
@@ -308,11 +322,36 @@ function richText(text) {
   return escapeHtml(text)
     .replaceAll("Aperture Chat", BRAND)
     .replaceAll("Social Security", SSA)
+    .replace(CRON_PATTERN, cronAsCode)
     .replace(CODE_PATTERN, (match) => `<code>${match}</code>`)
     .replace(LABEL_PATTERN, "<strong>$1</strong>")
     .replaceAll(BRAND, "Aperture Chat")
     .replaceAll(SSA, "Social Security")
     .replaceAll("https://aperturechat.com/guide.html", '<a href="https://aperturechat.com/guide.html">https://aperturechat.com/guide.html</a>');
+}
+
+/* A table this short is kept on one page. A longer one may break between
+ * rows: forcing it whole onto the next page left most of a page blank. */
+const KEEP_TOGETHER_MAX_ROWS = 3;
+
+function renderReferenceTable(headers, rows, wrapFirst) {
+  const classes = ["ref", wrapFirst && "wrap-first", rows.length <= KEEP_TOGETHER_MAX_ROWS && "keep-together"].filter(Boolean);
+  return `<table class="${classes.join(" ")}"><thead><tr>${headers
+    .map((header) => `<th>${escapeHtml(header)}</th>`)
+    .join("")}</tr></thead><tbody>${rows
+    .map((row) => `<tr>${row.map((cell) => `<td>${richText(cell)}</td>`).join("")}</tr>`)
+    .join("")}</tbody></table>`;
+}
+
+/* A first column with long entries wraps; short labels stay on one line. */
+function hasLongFirstCells(rows) {
+  return rows.some((row) => row[0].length > 28);
+}
+
+const NOTE_LABELS = { warning: "Careful", tip: "Tip" };
+
+function noteLabel(tone) {
+  return NOTE_LABELS[tone] ?? "Good to know";
 }
 
 function renderBlock(block) {
@@ -325,18 +364,10 @@ function renderBlock(block) {
       return `<ol class="steps">${block.items.map((item) => `<li>${richText(item)}</li>`).join("")}</ol>`;
     case "list":
       return `<ul class="plain">${block.items.map((item) => `<li>${richText(item)}</li>`).join("")}</ul>`;
-    case "note": {
-      const label = block.tone === "warning" ? "Careful" : block.tone === "tip" ? "Tip" : "Good to know";
-      return `<div class="note note-${block.tone}"><span class="note-label">${label}</span>${richText(block.text)}</div>`;
-    }
-    case "table": {
-      const wide = block.rows.some((row) => row[0].length > 28);
-      return `<table class="ref${wide ? " wrap-first" : ""}"><thead><tr>${block.headers
-        .map((header) => `<th>${escapeHtml(header)}</th>`)
-        .join("")}</tr></thead><tbody>${block.rows
-        .map((row) => `<tr>${row.map((cell) => `<td>${richText(cell)}</td>`).join("")}</tr>`)
-        .join("")}</tbody></table>`;
-    }
+    case "note":
+      return `<div class="note note-${block.tone}"><span class="note-label">${noteLabel(block.tone)}</span>${richText(block.text)}</div>`;
+    case "table":
+      return renderReferenceTable(block.headers, block.rows, hasLongFirstCells(block.rows));
     case "lesson":
       return renderLesson(block);
     default:
@@ -405,4 +436,4 @@ ${body}
 </body></html>`;
 }
 
-module.exports = { renderGuideHtml, GUIDES };
+module.exports = { renderGuideHtml, renderBlock, richText, GUIDES };
