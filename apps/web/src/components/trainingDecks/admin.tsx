@@ -2112,7 +2112,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       { symptom: "\"The script exited with an error (code 1).\"", fix: "Read the error output under the result and fix the script." },
       { symptom: "\"Script cannot be empty. It reads input from stdin and prints its result.\"", fix: "Enter a script before saving." },
       { symptom: "A member does not see the button", fix: "Check that the action is Enabled and that one of their groups is ticked under Who can run this action." },
-      { symptom: "A sign-in page reads \"Sign-in link expired\"", fix: "Start sign-in again from the connection's Sign-in tab with Connect with provider. The Authorize shortcut on Connections does not complete sign-in today." },
+      { symptom: "A sign-in page reads \"Sign-in link expired\"", fix: "Start sign-in again. Choose Authorize on Connections, or open the connection's Sign-in tab and choose Connect with provider." },
     ],
     scenes: [
       {

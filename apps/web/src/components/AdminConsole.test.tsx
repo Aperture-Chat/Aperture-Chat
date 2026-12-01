@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
 import type { AdminModelAccessRequestView, BootstrapData, Connector, Group, ModelConfig, SecurityAlert, User, UserPromptRecord } from "../lib/types";
 import { AdminConsole, type AdminConsoleApi } from "./AdminConsole";
@@ -755,13 +755,14 @@ test("a tenant admin cannot join someone else's group or add another administrat
   selectTab("Groups");
   fireEvent.click(await screen.findByText("Corporate"));
 
-  expect(screen.getByText(/Only the platform owner can add administrators to a group\./)).toBeInTheDocument();
+  expect(screen.getByText(/Only your service team can add administrators to a group\./)).toBeInTheDocument();
   const mySwitch = screen.getByRole("switch", { name: "Add Alex Morgan to Corporate" });
   expect(mySwitch).toBeDisabled();
   expect(mySwitch).toHaveAttribute("data-tooltip", "You can add yourself only to groups you created");
   const peerSwitch = screen.getByRole("switch", { name: "Add Drew Parker to Corporate" });
   expect(peerSwitch).toBeDisabled();
-  expect(peerSwitch).toHaveAttribute("data-tooltip", "Only the platform owner can add or remove administrators");
+  expect(peerSwitch).toHaveAttribute("data-tooltip", "Only your service team can add or remove administrators");
+  expect(document.body).not.toHaveTextContent(/platform owner/i);
 });
 
 test("other administrators stay locked even in a group the tenant admin created", async () => {
@@ -807,22 +808,140 @@ test("admin group import adds platform users to the selected group", async () =>
   expect(await screen.findByText("Added 1 user to Litigation.")).toBeInTheDocument();
 });
 
-test("admin connections panel exposes OAuth authorize links for MCP tools", async () => {
-  renderAdmin({});
+const SIGNED_SIGN_IN_URL = "https://hermes.example.local/oauth/authorize?state=signed-by-the-server";
+const HERMES_ACTION_ID = "tool-hermes-agent-mcp";
+
+function blankSignInWindow() {
+  const opened = {
+    opener: window as unknown,
+    closed: false,
+    location: { href: "about:blank" },
+    close: vi.fn(() => {
+      opened.closed = true;
+    }),
+  };
+  return opened;
+}
+
+/** Replaces window.open for one test and puts the real one back afterwards. */
+function stubWindowOpen(opened: ReturnType<typeof blankSignInWindow> | null) {
+  const open = vi.spyOn(window, "open").mockReturnValue(opened as unknown as Window | null);
+  onTestFinished(() => open.mockRestore());
+  return open;
+}
+
+async function authorizeButton() {
+  selectTab("Connections");
+  return (await screen.findByRole("button", { name: "Authorize Hermes Agent MCP" })) as HTMLButtonElement;
+}
+
+test("Authorize on a chat output action opens the server-signed sign-in address in a new window", async () => {
+  const opened = blankSignInWindow();
+  const open = stubWindowOpen(opened);
+  const getToolSignInUrl = vi.fn(async () => SIGNED_SIGN_IN_URL);
+  renderAdmin({ getToolSignInUrl });
+
+  const button = await authorizeButton();
+  // Nothing in the page is a provider address the browser put together.
+  expect(screen.queryByRole("link", { name: /Authorize/ })).not.toBeInTheDocument();
+  expect(document.body.innerHTML).not.toContain(`state=${HERMES_ACTION_ID}`);
+  expect(document.body.innerHTML).not.toContain("hermes.example.local");
+  fireEvent.click(button);
+
+  expect(open).toHaveBeenCalledWith("about:blank", "_blank");
+  expect(
+    await screen.findByText("Finish signing in to Hermes Agent MCP in the window that just opened."),
+  ).toBeInTheDocument();
+  expect(getToolSignInUrl).toHaveBeenCalledWith("user-admin", HERMES_ACTION_ID);
+  expect(opened.opener).toBeNull();
+  expect(opened.location.href).toBe(SIGNED_SIGN_IN_URL);
+  expect(opened.close).not.toHaveBeenCalled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("Authorize is disabled while the sign-in address is being fetched", async () => {
+  stubWindowOpen(blankSignInWindow());
+  const request = deferred<string>();
+  renderAdmin({ getToolSignInUrl: vi.fn(() => request.promise) });
+
+  const button = await authorizeButton();
+  fireEvent.click(button);
+  await waitFor(() => expect(button).toBeDisabled());
+  request.resolve(SIGNED_SIGN_IN_URL);
+  await waitFor(() => expect(button).toBeEnabled());
+});
+
+test("a refused sign-in closes the blank window and gives the server's reason", async () => {
+  const opened = blankSignInWindow();
+  stubWindowOpen(opened);
+  renderAdmin({
+    getToolSignInUrl: vi.fn(async () => {
+      throw new Error("This action has no provider sign-in address.");
+    }),
+  });
+
+  fireEvent.click(await authorizeButton());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't start sign-in for Hermes Agent MCP: This action has no provider sign-in address.",
+  );
+  expect(opened.close).toHaveBeenCalledOnce();
+  expect(opened.location.href).toBe("about:blank");
+});
+
+test("a sign-in window the browser blocked is explained, and never reported as started", async () => {
+  stubWindowOpen(null);
+  renderAdmin({ getToolSignInUrl: vi.fn(async () => SIGNED_SIGN_IN_URL) });
+
+  fireEvent.click(await authorizeButton());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Your browser stopped the sign-in window from opening. Allow pop-ups for this site, then choose Authorize again.",
+  );
+  expect(screen.queryByText(/window that just opened/)).not.toBeInTheDocument();
+});
+
+test("a refused sign-in is reported even when the window was blocked too", async () => {
+  stubWindowOpen(null);
+  renderAdmin({
+    getToolSignInUrl: vi.fn(async () => {
+      throw new Error("Only administrators can start sign-in.");
+    }),
+  });
+
+  fireEvent.click(await authorizeButton());
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Couldn't start sign-in for Hermes Agent MCP: Only administrators can start sign-in.",
+  );
+});
+
+test.each([
+  ["a blank client ID", { client_id: "   " }],
+  ["no client ID", { client_id: undefined }],
+  ["a blank provider sign-in address", { oauth_authorization_url: " " }],
+])("an action with %s shows no Authorize button", async (_label, patch) => {
+  const data = cloneData();
+  data.tools = data.tools.map((tool) => (tool.id === HERMES_ACTION_ID ? { ...tool, ...patch } : tool));
+  renderAdmin({ getToolSignInUrl: vi.fn() }, data);
   selectTab("Connections");
 
-  const authorize = await screen.findByRole("link", { name: /Authorize/ });
-  expect(authorize).toHaveAttribute(
-    "href",
-    expect.stringContaining("https://hermes.example.local/oauth/authorize"),
-  );
-  expect(authorize).toHaveAttribute("href", expect.stringContaining("client_id=hermes-agent-mcp-client"));
-  expect(authorize).toHaveAttribute(
-    "href",
-    expect.stringContaining(
-      "redirect_uri=http%3A%2F%2Flocalhost%3A8000%2Fapi%2Ftools%2Ftool-hermes-agent-mcp%2Foauth%2Fcallback",
-    ),
-  );
+  expect(await screen.findByRole("switch", { name: "Enable Hermes Agent MCP" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Authorize/ })).not.toBeInTheDocument();
+});
+
+test.each([
+  ["no admin API", undefined],
+  ["an admin API without provider sign-in", {}],
+])("with %s, Authorize is disabled, says why, and opens no window", async (_label, adminApi) => {
+  const open = stubWindowOpen(null);
+  render(<AdminConsole data={cloneData()} onDataChange={vi.fn()} adminApi={adminApi} />);
+
+  const button = await authorizeButton();
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("data-tooltip", "Provider sign-in is not connected to the admin API");
+  fireEvent.click(button);
+  expect(open).not.toHaveBeenCalled();
 });
 
 test("admin audit tab renders tenant audit events from the admin API", async () => {

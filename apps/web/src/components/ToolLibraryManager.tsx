@@ -753,7 +753,7 @@ function LibraryAudienceField({
   disabled: boolean;
   onDraftChange: (patch: Partial<LibraryDraft>) => void;
 }) {
-  const adminNote = ADMIN_NOTE[draft.audience];
+  const note = adminNote(draft.audience, data.me);
   return (
     <fieldset className="lib-field lib-fieldset">
       <legend>Who can use it</legend>
@@ -768,7 +768,7 @@ function LibraryAudienceField({
         onAudience={(audience) => onDraftChange({ audience })}
         onGroups={(groupIds) => onDraftChange({ groupIds })}
       />
-      {adminNote && <small className="lib-field-hint">{adminNote}</small>}
+      {note && <small className="lib-field-hint">{note}</small>}
     </fieldset>
   );
 }
@@ -842,7 +842,7 @@ function otherOwner(item: LibraryItem, data: BootstrapData): string | null {
 
 /** Who gets the item, in words: "Only you", a person, group names, or everyone. */
 function audienceSummary(item: LibraryItem, data: BootstrapData): string {
-  if (item.only_me) return item.owner_user_id ? `Only ${otherOwner(item, data) ?? "you"}` : "Only platform owners";
+  if (item.only_me) return `Only ${item.owner_user_id ? otherOwner(item, data) ?? "you" : privateItemOverseers(data.me)}`;
   if (!item.group_ids.length) return "Everyone in the workspace";
   const names = item.group_ids.map((id) => data.groups.find((group) => group.id === id)?.name ?? "Unknown group");
   return names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2} more`;
@@ -860,12 +860,19 @@ const SAVE_DESTINATION: Record<Audience, string> = {
   groups: "Saved to the library for the groups you tick.",
 };
 
+/** Who still sees an Only me item besides its creator, named the way the
+ * viewer knows them: a tenant administrator deals with a service team. */
+function privateItemOverseers(me: BootstrapData["me"]): string {
+  return me.role === "TENANT_ADMIN" ? "your service team" : "platform owners";
+}
+
 /** What the choice means for administrators, who manage the Library. */
-const ADMIN_NOTE: Record<Audience, string | null> = {
-  only: "Other administrators can't see it. Platform owners can.",
-  everyone: null,
-  groups: "Administrators can also open and edit it.",
-};
+function adminNote(audience: Audience, me: BootstrapData["me"]): string | null {
+  if (audience === "everyone") return null;
+  if (audience === "groups") return "Administrators can also open and edit it.";
+  const overseers = privateItemOverseers(me);
+  return `Other administrators can't see it. ${overseers[0].toUpperCase()}${overseers.slice(1)} can.`;
+}
 
 /** Length as the chat runtime counts it (whitespace runs collapse to one space). */
 function agentVisibleLength(content: string): number {

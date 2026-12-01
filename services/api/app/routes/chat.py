@@ -35,7 +35,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.repositories.application_state import RetentionDeletedError
+from app.repositories.application_state import RatingHeldByAnotherChatError, RetentionDeletedError
 from app.core import clock, hermes
 from app.core.stream_activity import (
     WEB_SEARCH_FAILURE,
@@ -153,6 +153,8 @@ from app.core.picture_spots import PictureSpots
 from app.core.dlp import scan_prompt
 from app.core.personal_data import StreamingConcealer, conceal
 from app.core.privacy import conceal_message_dicts, conceal_title, detection_summary, privacy_policy_for
+from app.core.reply_rating import find_rated_reply
+from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.generated_images import (
     GeneratedImageError,
     generated_image_file,
@@ -326,8 +328,6 @@ logger = logging.getLogger("aperture.chat")
 router = APIRouter(tags=["chat"])
 
 MAX_CHAT_ATTACHMENT_BYTES = 25 * 1024 * 1024
-# Sent with a refusal that an immediate retry cannot fix.
-NOT_RETRYABLE_HEADER = "X-Aperture-Retryable"
 MAX_CHAT_FETCH_BYTES = 2 * 1024 * 1024
 MAX_CHAT_FETCH_CHARS = 12_000
 # How much of a web page the model reads, whether the user linked it or a
@@ -1393,18 +1393,69 @@ def _feedback_preview(text: str, limit: int = 280) -> str:
     return f"{normalized[: limit - 3].rstrip()}..."
 
 
+def _rated_reply_context(
+    store: SeedStore,
+    actor: User,
+    thread: ChatThread | None,
+    payload: ChatFeedbackSubmitRequest,
+    tenant_id: str,
+) -> tuple[str, str, str]:
+    """The reply text, chat title, and model a rating is recorded with."""
+    if thread is None:
+        # Nothing stored to check against: the client's context stands in, and
+        # its model is kept only when the person may use it.
+        model_id = _usable_rating_model(store, actor, tenant_id, payload.model_id) or ""
+        return payload.message_preview, payload.thread_title, model_id
+    rated = find_rated_reply(thread.messages, payload.message_id)
+    if rated is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This chat does not hold that reply on the server yet. Wait a moment, then rate it again.",
+        )
+    # The version's own stored text and model; the message itself mirrors
+    # whichever version is on screen, and the request's model is ignored.
+    model_id = _usable_rating_model(store, actor, tenant_id, rated.claimed_model) or thread.model_id
+    return rated.text, thread.title, model_id
+
+
+def _usable_rating_model(store: SeedStore, actor: User, tenant_id: str, claimed: object) -> str | None:
+    """A claimed model id, kept only when it is a catalog model the person may use.
+
+    The model must be platform-wide or belong to the rating's organization, so
+    a platform owner rating a chat never records another organization's
+    private model. What is kept is always a catalog id, never the claimed text.
+    """
+    if not isinstance(claimed, str):
+        return None
+    model = store.models.get(claimed.strip())
+    if model is None or model.tenant_id not in (None, tenant_id) or not model_access_allowed(actor, model):
+        return None
+    return model.id
+
+
+def _save_rating(store: SeedStore, record: ChatFeedbackRecord, *, update_comment: bool) -> ChatFeedbackRecord:
+    try:
+        return store.upsert_chat_feedback(record, update_comment=update_comment)
+    except RatingHeldByAnotherChatError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A rating for that reply already exists under a different chat.",
+        ) from exc
+
+
 @router.post("/api/chat/feedback")
 def submit_chat_feedback(
     payload: ChatFeedbackSubmitRequest,
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> ChatFeedbackRecord:
-    """Record a thumbs rating and optional note on an assistant response.
+    """Record a thumbs rating and optional note on one version of a reply.
 
-    Lenient about persistence timing: the client saves threads after the
-    completion returns, so the thread (or the rated message) may not exist
-    server-side yet. When it does, the server's own copy of the response text
-    becomes the preview; client-supplied context is only a fallback.
+    ``message_id`` carries the rating key (see ``app.core.reply_rating``). A
+    chat the server holds must hold the reply version the key names; its own
+    stored text and model are recorded. A chat not saved yet is still
+    accepted, because the client saves after the completion returns; then the
+    client's preview and title stand in.
     """
     thread = store.chat_threads.get(payload.thread_id)
     if (
@@ -1427,21 +1478,13 @@ def submit_chat_feedback(
             detail="No organization exists to record feedback in.",
         )
     privacy = privacy_policy_for(store, tenant_id)
+    rated_text, thread_title, model_id = _rated_reply_context(store, actor, thread, payload, tenant_id)
     # Conceal before truncating: a value cut at the preview boundary would no
     # longer match, and most of its digits would survive.
-    preview = _feedback_preview(conceal_title(payload.message_preview, privacy))
-    thread_title = payload.thread_title
-    model_id = payload.model_id
-    if thread is not None:
-        thread_title = thread.title
-        model_id = thread.model_id
-        message = next(
-            (item for item in thread.messages if item.id == payload.message_id), None
-        )
-        if message is not None:
-            preview = _feedback_preview(conceal_title(message.content, privacy))
+    preview = _feedback_preview(conceal_title(rated_text, privacy))
     now = clock.now()
-    record = store.upsert_chat_feedback(
+    record = _save_rating(
+        store,
         ChatFeedbackRecord(
             id=f"feedback-{uuid4()}",
             tenant_id=tenant_id,
@@ -2511,17 +2554,24 @@ def _cloud_connector_config(
     tenant_id: str,
     label: str,
 ) -> ConnectorConfig:
-    configs = [
+    records = [
         config
         for config in store.connector_configs.values()
-        if config.connector_id == backend_id and config.tenant_id == tenant_id and config.enabled
+        if config.connector_id == backend_id and config.tenant_id == tenant_id
     ]
-    if not configs:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"{label} connector credentials are not configured for this workspace.",
-        )
-    return configs[0]
+    enabled = [config for config in records if config.enabled]
+    if enabled:
+        return enabled[0]
+    # A record that exists but is off was switched off by the workspace; only a
+    # workspace with no record at all has nothing configured.
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"This workspace has switched {label} off."
+            if records
+            else f"{label} connector credentials are not configured for this workspace."
+        ),
+    )
 
 
 def _source_root_id(connector_config: ConnectorConfig, *keys: str) -> str | None:

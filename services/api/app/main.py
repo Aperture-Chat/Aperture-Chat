@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.rate_limit import RateLimitMiddleware
+from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.scheduler import scheduler_loop
 from app.version import API_VERSION
 from app.repositories.deps import get_store
@@ -223,7 +224,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     # Lets a page on another origin read the chat API's do-not-retry signal.
-    expose_headers=["X-Aperture-Retryable"],
+    expose_headers=[NOT_RETRYABLE_HEADER],
 )
 
 app.include_router(health.router)

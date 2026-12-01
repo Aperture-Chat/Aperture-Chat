@@ -55,6 +55,11 @@ import { formatTimeLabel, platformTimestamp, type PlatformTimestamp } from "./se
 const STORAGE_PREFIX = "aperture-chats-v2";
 const DEFAULT_MODEL_PREFIX = "aperture-default-model";
 
+/** The metadata entry, on a reply or on one of its versions, naming the model
+ * that reply was sent to. The server reads the same entry when a version is
+ * rated, so the name must match app/core/reply_rating.py. */
+export const SENT_TO_MODEL_KEY = "sentToModelId";
+
 export type ChatResponseVersion = {
   id: string;
   label: string;
@@ -200,8 +205,10 @@ function withResponseVersions(message: ChatMessage, versions: ChatResponseVersio
     // field; those keep the message's own attachments rather than clearing.
     attachments: active.attachments ?? message.attachments,
     usage: active.usage ?? null,
-    memoryUsed: active.memoryUsed ?? message.memoryUsed,
-    memorySaved: active.memorySaved ?? message.memorySaved,
+    // Memory notes belong to the version whose run produced them: a version
+    // with none shows none, never the message's or an earlier version's.
+    memoryUsed: active.memoryUsed,
+    memorySaved: active.memorySaved,
     createdAt: active.createdAt ?? message.createdAt,
     createdAtIso: active.createdAtIso ?? message.createdAtIso,
     executedAt: active.executedAt ?? message.executedAt,
@@ -918,6 +925,8 @@ export type ChatStore = {
   /** Threads whose newest messages exist only in this browser (last save failed). */
   unsyncedThreadCount: number;
   retryUnsyncedThreads: () => Promise<void>;
+  /** Saves one chat to the server now. True when the server accepted it. */
+  saveThreadNow: (threadId: string) => Promise<boolean>;
   /** True once the first server thread list has resolved or failed, so deep
    * links can wait instead of misreporting a thread as missing. */
   hydrated: boolean;
@@ -1203,6 +1212,14 @@ export function useChatStore(
     const pending = threadsRef.current.filter((thread) => thread.syncPending && !isBlankNewChat(thread));
     await Promise.all(pending.map((thread) => persistThread(thread)));
   }, [persistThread]);
+
+  const saveThreadNow = useCallback(
+    async (threadId: string) => {
+      const thread = threadsRef.current.find((item) => item.id === threadId);
+      return thread ? (await persistThread(thread)) !== null : false;
+    },
+    [persistThread],
+  );
 
   const continuePendingAssistant = useCallback(
     (thread: ChatThread, pendingMessage: ChatMessage, startsRun = false) => {
@@ -1726,6 +1743,7 @@ export function useChatStore(
             regeneratedFromMessageId: sourceMessage.id,
             regeneratedFromUserMessageId: priorUser.id,
             runId,
+            [SENT_TO_MODEL_KEY]: targetModel,
             ...(storedRuntime ? { chatRuntime: storedRuntime } : {}),
           },
         };
@@ -2002,7 +2020,12 @@ export function useChatStore(
           citations: [],
           activityTrace: startTrace(traceStart(data, targetModel, files, runtime)),
           startedAtMs: Date.now(),
-          metadata: { clockSource: started.source, runId, ...(storedRuntime ? { chatRuntime: storedRuntime } : {}) },
+          metadata: {
+            clockSource: started.source,
+            runId,
+            [SENT_TO_MODEL_KEY]: targetModel,
+            ...(storedRuntime ? { chatRuntime: storedRuntime } : {}),
+          },
         };
 
         const nextMessages = [...thread.messages, userMessage, pendingMessage];
@@ -2418,6 +2441,7 @@ export function useChatStore(
     hydrated,
     unsyncedThreadCount,
     retryUnsyncedThreads,
+    saveThreadNow,
     model,
     enabledModels,
     isSending,

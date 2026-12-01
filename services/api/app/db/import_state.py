@@ -36,6 +36,7 @@ from app.db.orm import (
     ChatFolderRow,
     ChatStateImportRow,
     ChatThreadRow,
+    NESTED_CHAT_MODELS,
     RuntimeStateImportRow,
     UsageRecordRow,
     UserApiKeyRow,
@@ -45,9 +46,7 @@ from app.models.schemas import (
     AlertNotification,
     AlertRule,
     AuditEvent,
-    ChatActivityTraceStep,
     ChatAttachment,
-    ChatCitation,
     ChatFolder,
     ChatMessage,
     ChatSession,
@@ -396,23 +395,24 @@ def _validate_chat_threads(payload: dict[str, Any]) -> list[ChatThread]:
             if not isinstance(raw_message, dict):
                 raise StateImportError(f"Invalid {label}: expected an object.")
             _reject_unknown_nested_fields(raw_message, ChatMessage, label)
-            for nested_key, nested_type in (
-                ("attachments", ChatAttachment),
-                ("citations", ChatCitation),
-                ("activityTrace", ChatActivityTraceStep),
-            ):
-                nested_values = raw_message.get(nested_key)
-                if nested_values is None:
-                    continue
-                if not isinstance(nested_values, list):
-                    raise StateImportError(f"Invalid {label}.{nested_key}: expected an array.")
-                for nested_index, nested_value in enumerate(nested_values):
-                    _reject_unknown_nested_fields(
-                        nested_value,
-                        nested_type,
-                        f"{label}.{nested_key}[{nested_index}]",
-                    )
+            _reject_unknown_in_nested_records(raw_message, label)
     return list(_validate_exact_model_list(payload, "chat_threads", ChatThread))
+
+
+def _reject_unknown_in_nested_records(raw_message: dict[str, Any], label: str) -> None:
+    """Check every list of records a message holds, naming the offending entry."""
+    for nested_key, nested_type in NESTED_CHAT_MODELS:
+        nested_values = raw_message.get(nested_key)
+        if nested_values is None:
+            continue
+        if not isinstance(nested_values, list):
+            raise StateImportError(f"Invalid {label}.{nested_key}: expected an array.")
+        for nested_index, nested_value in enumerate(nested_values):
+            _reject_unknown_nested_fields(
+                nested_value,
+                nested_type,
+                f"{label}.{nested_key}[{nested_index}]",
+            )
 
 
 def _validate_chat_sessions_projection(
