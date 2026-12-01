@@ -4401,6 +4401,32 @@ test("sources hidden by workspace admins never appear in the draft attach menu",
   expect(screen.getByRole("menuitem", { name: /iManage/ })).toBeInTheDocument();
 });
 
+test("a source that is switched off never appears in the draft attach menu, and one never set up stays", () => {
+  const data = {
+    ...sampleData,
+    connectors: sampleData.connectors.map((connector) => {
+      // Closed for every workspace by the platform owner.
+      if (connector.id === "google-drive") return { ...connector, deployment_enabled: false };
+      // Set up in this workspace, then switched off by its administrators.
+      if (connector.id === "box") {
+        return { ...connector, deployment_enabled: true, tenant_config_id: "cfg-box", tenant_enabled: false };
+      }
+      // Never set up here: choosing it explains that an administrator connects it first.
+      if (connector.id === "imanage") {
+        return { ...connector, deployment_enabled: true, tenant_config_id: undefined, tenant_enabled: false };
+      }
+      return connector;
+    }),
+  };
+  render(<DocumentAssistantWorkspace data={data} brandName="Aperture Chat" />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Attach file" }));
+
+  expect(screen.queryByRole("menuitem", { name: /Google Drive/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: /Box/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: /iManage/ })).toBeInTheDocument();
+});
+
 test("the draft attach menu drops its source heading when every source is hidden", () => {
   const data = { ...sampleData, connectors: sampleData.connectors.map((connector) => ({ ...connector, hidden: true })) };
   render(<DocumentAssistantWorkspace data={data} brandName="Aperture Chat" />);

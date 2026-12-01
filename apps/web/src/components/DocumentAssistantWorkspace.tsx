@@ -1,4 +1,4 @@
-import { connectorHidden } from "../lib/connectors";
+import { cloudSourceOffered } from "../lib/connectors";
 import { draftHtmlForAccount, reflowSavedVersions, removeDraftPageLabels } from "../lib/draftPageLayout";
 import { applyCommandText, knowledgeCommandItems, type KnowledgeCommandItem } from "../lib/composerCommands";
 import { plainDraftCitations } from "../lib/draftCitations";
@@ -2369,11 +2369,12 @@ export function DocumentAssistantWorkspace({
   const redlineChangeRefs = useRef(new Map<number, HTMLElement>());
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
-  // Sources this workspace's admins hid never appear; the API refuses them too.
+  // The same rule as chat's attach menu: a source that is hidden or switched
+  // off never appears, and the API refuses it too.
   const draftAttachSources = useMemo(
     () =>
-      DRAFT_ATTACHMENT_CONNECTORS.filter(
-        (option) => !option.connectorIds.some((connectorId) => connectorHidden(data.connectors, connectorId)),
+      DRAFT_ATTACHMENT_CONNECTORS.filter((option) =>
+        option.connectorIds.every((connectorId) => cloudSourceOffered(data.connectors, connectorId)),
       ),
     [data.connectors],
   );
