@@ -129,12 +129,12 @@ test("my own switch on someone else's group explains the rule", () => {
   });
 });
 
-test("a tenant admin sees that only the platform owner can add another administrator", () => {
+test("a tenant admin sees that only their service team can add another administrator", () => {
   const admin = user("user-admin");
   const drew = user("user-drew");
   expect(groupMemberToggleCopy(admin, drew, group("user-admin"), true)).toEqual({
     label: "Remove Drew Parker from Corporate",
-    tooltip: "Only the platform owner can add or remove administrators",
+    tooltip: "Only your service team can add or remove administrators",
   });
 });
 

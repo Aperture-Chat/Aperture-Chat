@@ -1685,6 +1685,7 @@ export function App() {
       {modelAccessExplainerOpen && sessionHydrated && (
         <ModelAccessExplainer
           userId={effectiveData.me.id}
+          viewerRole={effectiveData.me.role}
           onClose={() => setModelAccessExplainerOpen(false)}
         />
       )}

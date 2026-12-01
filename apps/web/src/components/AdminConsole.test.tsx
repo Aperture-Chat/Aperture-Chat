@@ -755,13 +755,14 @@ test("a tenant admin cannot join someone else's group or add another administrat
   selectTab("Groups");
   fireEvent.click(await screen.findByText("Corporate"));
 
-  expect(screen.getByText(/Only the platform owner can add administrators to a group\./)).toBeInTheDocument();
+  expect(screen.getByText(/Only your service team can add administrators to a group\./)).toBeInTheDocument();
   const mySwitch = screen.getByRole("switch", { name: "Add Alex Morgan to Corporate" });
   expect(mySwitch).toBeDisabled();
   expect(mySwitch).toHaveAttribute("data-tooltip", "You can add yourself only to groups you created");
   const peerSwitch = screen.getByRole("switch", { name: "Add Drew Parker to Corporate" });
   expect(peerSwitch).toBeDisabled();
-  expect(peerSwitch).toHaveAttribute("data-tooltip", "Only the platform owner can add or remove administrators");
+  expect(peerSwitch).toHaveAttribute("data-tooltip", "Only your service team can add or remove administrators");
+  expect(document.body).not.toHaveTextContent(/platform owner/i);
 });
 
 test("other administrators stay locked even in a group the tenant admin created", async () => {

@@ -6,7 +6,7 @@ import {
   loadModelCatalog,
   withdrawModelAccessRequest,
 } from "../lib/api";
-import type { ModelCatalogEntry } from "../lib/types";
+import type { ModelCatalogEntry, Role } from "../lib/types";
 import { useModalFocus } from "../lib/useModalFocus";
 
 const panelStyle: CSSProperties = {
@@ -53,9 +53,12 @@ const rowStyle: CSSProperties = {
  */
 export function ModelAccessExplainer({
   userId,
+  viewerRole,
   onClose,
 }: {
   userId: string;
+  /** The signed-in person's role, so the wording names someone they know. */
+  viewerRole?: Role;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -248,7 +251,7 @@ export function ModelAccessExplainer({
                             disabled
                             data-tooltip={
                               entry.decision.allowed
-                                ? "You already have access; the provider needs to be reconnected by the platform owner."
+                                ? `You already have access; the provider needs to be reconnected by ${providerReconnector(viewerRole)}.`
                                 : "This restriction cannot be lifted by a request."
                             }
                           >
@@ -266,4 +269,10 @@ export function ModelAccessExplainer({
       </div>
     </>
   );
+}
+
+/** Who reconnects a provider, named the way the viewer knows them: a tenant
+ * administrator of a hosted workspace deals with a service team. */
+function providerReconnector(viewerRole: Role | undefined): string {
+  return viewerRole === "TENANT_ADMIN" ? "your service team" : "the platform owner";
 }

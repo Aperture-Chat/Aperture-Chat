@@ -5004,7 +5004,7 @@ function GroupPermissionsSection({
 function groupUsersHint(actor: User, canJoin: boolean) {
   if (actor.role !== "TENANT_ADMIN") return "Toggle membership for users visible in this tenant.";
   const self = canJoin ? "You created this group, so you can add yourself." : "You can add yourself only to groups you created.";
-  return `Toggle membership for users visible in this tenant. Only the platform owner can add administrators to a group. ${self}`;
+  return `Toggle membership for users visible in this tenant. Only your service team can add administrators to a group. ${self}`;
 }
 
 function canModifyUser(actor: User, target: User) {

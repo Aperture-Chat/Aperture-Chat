@@ -1515,6 +1515,42 @@ test("chat keeps provider setup errors out of the empty chat surface", async () 
   expect(screen.queryByText(providerStatus)).not.toBeInTheDocument();
 });
 
+test("a tenant administrator whose provider is offline is told their service team reconnects it", async () => {
+  window.localStorage.clear();
+  window.localStorage.setItem(SESSION_STORAGE_KEY, "user-admin");
+  const admin = sampleData.users.find((user) => user.id === "user-admin")!;
+  const offline = {
+    model: { id: "m-offline", name: "Offline", provider_id: "p1", provider_name: "Example Provider", upstream_model_id: null, platform_enabled: true, is_custom: false, visibility: "organization", context_window: null },
+    decision: { allowed: true, usable: false, reason_code: "provider_connected", reason: "The provider for this model is not connected.", gates: [], requestable: false },
+    open_request: null,
+  };
+  const reply = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/bootstrap")) {
+      return reply({
+        ...sampleData,
+        me: admin,
+        providers: sampleData.providers.map((provider) => ({ ...provider, connected: false })),
+        visibleUsers: sampleData.users.filter((user) => user.role !== "PLATFORM_OWNER"),
+      });
+    }
+    if (url.endsWith("/api/me/model-catalog")) return reply({ browsing_enabled: true, entries: [offline] });
+    return new Response("unavailable", { status: 503 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /No connected models/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Models in your organization" });
+  expect(await within(dialog).findByRole("button", { name: "Request access" })).toHaveAttribute(
+    "data-tooltip",
+    "You already have access; the provider needs to be reconnected by your service team.",
+  );
+});
+
 test("knowledge bases load documents and sync through the knowledge API", async () => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {
