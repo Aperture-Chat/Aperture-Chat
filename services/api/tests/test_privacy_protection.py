@@ -223,6 +223,30 @@ def test_streamed_reply_is_concealed_with_a_privacy_event(monkeypatch: pytest.Mo
     assert "4111" not in response.text
 
 
+@pytest.mark.parametrize("conceal_from_model", [True, False])
+def test_streamed_privacy_fact_says_whether_the_model_saw_only_concealed_text(
+    monkeypatch: pytest.MonkeyPatch, conceal_from_model: bool
+) -> None:
+    activate_provider("provider-azure")
+    enable_privacy(conceal_from_model=conceal_from_model)
+
+    class FakeStreamingGateway:
+        def stream(self, **_kwargs: object):
+            return iter(["Done."])
+
+    monkeypatch.setattr("app.routes.chat.get_model_gateway_client", lambda: FakeStreamingGateway())
+    response = client.post(
+        "/api/chat/complete",
+        headers=headers("user-jane"),
+        json={"model": "gpt-4o", "stream": True, "messages": [{"role": "user", "content": f"SSN {SSN}"}]},
+    )
+    assert response.status_code == 200
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: {")]
+    facts = [event["activity"] for event in events if event.get("activity", {}).get("kind") == "privacy"]
+    assert facts == [{"kind": "privacy", "concealed": True, "hidden_from_model": conceal_from_model}]
+    assert SSN not in response.text
+
+
 def test_drafts_are_not_rewritten(monkeypatch: pytest.MonkeyPatch) -> None:
     activate_provider("provider-azure")
     enable_privacy()

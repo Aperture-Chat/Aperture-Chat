@@ -2,9 +2,22 @@ import { describe, expect, test } from "vitest";
 import { answeredBy, parseStreamActivity } from "./streamActivity";
 
 describe("parseStreamActivity", () => {
+  test("a privacy fact that does not say what the model saw leaves it unsaid", () => {
+    for (const unsaid of [undefined, null, "true", 1, 0, {}]) {
+      const parsed = parseStreamActivity({ kind: "privacy", concealed: true, hidden_from_model: unsaid });
+      expect(parsed).toStrictEqual({ kind: "privacy" });
+    }
+    expect(parseStreamActivity({ kind: "privacy", hidden_from_model: false })).toStrictEqual({
+      kind: "privacy",
+      hiddenFromModel: false,
+    });
+  });
+
   test.each([
     [{ kind: "agent", name: "Research desk" }, { kind: "agent", name: "Research desk" }],
     [{ kind: "privacy", concealed: true }, { kind: "privacy" }],
+    [{ kind: "privacy", concealed: true, hidden_from_model: true }, { kind: "privacy", hiddenFromModel: true }],
+    [{ kind: "privacy", concealed: true, hidden_from_model: false }, { kind: "privacy", hiddenFromModel: false }],
     [{ kind: "knowledge", passages: 6, sources: 2 }, { kind: "knowledge", passages: 6, sources: 2 }],
     [{ kind: "web", results: 5, engine: "searxng" }, { kind: "web", results: 5, engine: "searxng" }],
     [{ kind: "web", provider: true }, { kind: "web-provider" }],

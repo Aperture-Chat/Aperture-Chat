@@ -18,7 +18,10 @@ export type FallbackWhy = "filter" | (typeof NAMED_FALLBACK_REASONS)[number];
 
 export type ChatStreamActivity =
   | { kind: "agent"; name: string }
-  | { kind: "privacy" }
+  /** Personal data was concealed in the saved chat. `hiddenFromModel`: the
+   * model, too, was given only the concealed text (true) or read the real
+   * values (false); absent when the reply did not say. */
+  | { kind: "privacy"; hiddenFromModel?: boolean }
   | { kind: "knowledge"; passages: number; sources: number }
   | { kind: "web"; results: number; engine: string }
   | { kind: "web-provider" }
@@ -127,7 +130,10 @@ const PARSERS: Record<string, Parser> = {
     const name = text(raw.name);
     return name ? { kind: "agent", name } : null;
   },
-  privacy: () => ({ kind: "privacy" }),
+  privacy: (raw) =>
+    typeof raw.hidden_from_model === "boolean"
+      ? { kind: "privacy", hiddenFromModel: raw.hidden_from_model }
+      : { kind: "privacy" },
   knowledge: (raw) => {
     const values = counts(raw, ["passages", "sources"]);
     return values && { kind: "knowledge", ...values };

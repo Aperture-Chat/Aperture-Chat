@@ -3043,7 +3043,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
           "Your sent message still shows locked chips.",
           "The model read the values for that turn, so it can use them, for example in a signature block.",
           "Any value it writes is replaced with a locked chip before you see the reply and before the chat is saved.",
-          "The work trace may still say the model saw placeholders. In this mode that line is wrong.",
+          "The work trace says so: The model was given the real values for this reply. Only the saved chat hides them.",
         ],
       },
       {

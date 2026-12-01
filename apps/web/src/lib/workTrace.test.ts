@@ -243,6 +243,41 @@ describe("recordActivity", () => {
   });
 });
 
+describe("the privacy step", () => {
+  const LABEL = "Concealed personal data in your message";
+  const HIDDEN = "The model was given placeholders, never the real values.";
+  const SHOWN = "The model was given the real values for this reply. Only the saved chat hides them.";
+  const UNSAID = "The saved chat hides the personal data.";
+  const OLD = "The model saw placeholders, not the original values.";
+
+  test.each([
+    ["the model saw only placeholders", { kind: "privacy", hiddenFromModel: true } as const, HIDDEN],
+    ["the model read the real values", { kind: "privacy", hiddenFromModel: false } as const, SHOWN],
+    ["the reply did not say", { kind: "privacy" } as const, UNSAID],
+  ])("claims only what is known when %s", (_case, activity, detail) => {
+    expect(recordActivity([], activity)).toEqual([{ id: "privacy:prompt", label: LABEL, detail }]);
+  });
+
+  test("a step saved with the old claim reads without a claim about the model", () => {
+    expect(readTrace([{ id: "privacy:prompt", label: LABEL, detail: OLD }])).toEqual([
+      { id: "privacy:prompt", kind: "privacy", label: LABEL, detail: UNSAID },
+    ]);
+  });
+
+  test("a step recorded with today's wording reads as saved", () => {
+    for (const detail of [HIDDEN, SHOWN, UNSAID]) {
+      const saved = { id: "privacy:prompt", label: LABEL, detail };
+      expect(readTrace([saved])).toEqual([{ ...saved, kind: "privacy" }]);
+    }
+  });
+
+  test("the old sentence on any other step is left alone", () => {
+    expect(readTrace([{ id: "context:note", label: "Note", detail: OLD }])).toEqual([
+      { id: "context:note", kind: "context", label: "Note", detail: OLD },
+    ]);
+  });
+});
+
 describe("advanceTrace", () => {
   const route = startTrace({ modelLabel: "M", knowledge: 0, tools: 0, web: false, attachments: 0 });
 

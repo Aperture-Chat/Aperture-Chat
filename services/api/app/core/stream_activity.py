@@ -51,8 +51,12 @@ def _agent(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
 
 
 def _privacy(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
-    concealed = isinstance(runtime_context.get("privacy_concealed_prompt"), str)
-    return {"kind": "privacy", "concealed": True} if concealed else None
+    """Personal data was concealed in the saved chat; ``hidden_from_model``
+    says whether the model, too, was given only the concealed text."""
+    if not isinstance(runtime_context.get("privacy_concealed_prompt"), str):
+        return None
+    hidden_from_model = runtime_context.get("privacy_conceal_from_model") is True
+    return {"kind": "privacy", "concealed": True, "hidden_from_model": hidden_from_model}
 
 
 def _knowledge(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:

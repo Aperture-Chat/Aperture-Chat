@@ -136,6 +136,30 @@ function waitAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
 }
 
 /* ------------------------------------------------------------------ */
+/* What the privacy step claims                                        */
+/* ------------------------------------------------------------------ */
+
+const PRIVACY_ID = "privacy:prompt";
+const PRIVACY_HIDDEN = "The model was given placeholders, never the real values.";
+const PRIVACY_SHOWN = "The model was given the real values for this reply. Only the saved chat hides them.";
+const PRIVACY_UNSAID = "The saved chat hides the personal data.";
+
+/** Whether the model also saw only placeholders is a workspace switch, so the
+ * step says it only when the reply reported it. */
+function privacyStep(hiddenFromModel?: boolean): ChatActivityTraceStep {
+  const detail = hiddenFromModel === undefined ? PRIVACY_UNSAID : hiddenFromModel ? PRIVACY_HIDDEN : PRIVACY_SHOWN;
+  return stepOf(PRIVACY_ID, "Concealed personal data in your message", detail);
+}
+
+/** The detail every privacy step was saved with before the reply reported the
+ * switch: it was written whether or not the model saw placeholders. */
+const OLD_PRIVACY_DETAIL = "The model saw placeholders, not the original values.";
+
+function privacyAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
+  return step.id === PRIVACY_ID && step.detail === OLD_PRIVACY_DETAIL ? { ...step, detail: PRIVACY_UNSAID } : step;
+}
+
+/* ------------------------------------------------------------------ */
 /* Reading and merging stored steps                                    */
 /* ------------------------------------------------------------------ */
 
@@ -147,7 +171,7 @@ export function readTrace(steps: ChatActivityTraceStep[] = []): TraceStep[] {
   for (const saved of steps) {
     const kind = kindOf(saved.id);
     if (kind === null) continue;
-    const step = waitAsRead(saved);
+    const step = privacyAsRead(waitAsRead(saved));
     read.push(step.detail ? { id: step.id, kind, label: step.label, detail: step.detail } : { id: step.id, kind, label: step.label });
   }
   return read;
@@ -322,9 +346,7 @@ const FALLBACK_CAUSE: Record<FallbackWhy, (from: string, servedBy: string, conti
 
 const ACTIVITY_STEPS: StepBuilders = {
   agent: ({ name }) => [stepOf("agent:profile", `Working as ${name}`, "Its instructions, knowledge, and tools apply.")],
-  privacy: () => [
-    stepOf("privacy:prompt", "Concealed personal data in your message", "The model saw placeholders, not the original values."),
-  ],
+  privacy: ({ hiddenFromModel }) => [privacyStep(hiddenFromModel)],
   knowledge: ({ passages, sources }) => knowledgeSteps(passages, sources),
   web: ({ results, engine }) => webSteps(results, engine),
   "web-provider": () => [
