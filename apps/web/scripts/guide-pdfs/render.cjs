@@ -154,7 +154,8 @@ const CSS = `
   .ui-figure { margin: 12px 0 16px; break-inside: avoid; page-break-inside: avoid; }
   .lesson-box { margin: 12px 0 14px; padding: 12px 16px 6px; border: 1px solid var(--teal-border); border-radius: 12px;
     background: linear-gradient(180deg, var(--teal-soft), var(--surface) 64px); }
-  .lesson-head { display: grid; gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--teal-border); margin-bottom: 4px; break-inside: avoid; }
+  .lesson-head { display: grid; gap: 3px; padding-bottom: 6px; border-bottom: 1px solid var(--teal-border); margin-bottom: 4px;
+    break-inside: avoid; page-break-inside: avoid; break-after: avoid; page-break-after: avoid; }
   .lesson-kicker { font-size: 7.8pt; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--teal-strong); }
   .lesson-head strong { font-size: 11.6pt; color: var(--text-strong); }
   .lesson-head span:last-child { font-size: 9.4pt; color: var(--muted); }
