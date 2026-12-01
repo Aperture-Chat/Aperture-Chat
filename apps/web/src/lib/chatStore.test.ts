@@ -1459,3 +1459,59 @@ test("a server-finished regeneration brings the notes on the version its run wro
   expect(stored[0].memoryUsed).toBe(2);
   expect(stored[0].memorySaved).toEqual([memoryNote]);
 });
+
+// --- saving one chat now, and the model a reply was sent to --------------
+
+test("saving a chat now reports whether the server accepted it", async () => {
+  const data = firstUseData();
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([readThread({ id: "thread-a", title: "First" })]);
+  const save = vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, saved) => saved);
+  const view = renderHook(() => useChatStore(data.me.id, data));
+  await act(async () => {});
+
+  let accepted: boolean | undefined;
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-a");
+  });
+  expect(accepted).toBe(true);
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0][1].id).toBe("thread-a");
+
+  save.mockRejectedValue(new Error("offline"));
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-a");
+  });
+  expect(accepted).toBe(false);
+
+  // A chat this browser does not hold cannot be saved.
+  save.mockClear();
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-unknown");
+  });
+  expect(accepted).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a new reply records the model it was sent to", async () => {
+  const data = firstUseData();
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
+  vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, saved) => saved);
+  const stream = vi
+    .spyOn(api, "sendChatStream")
+    .mockResolvedValue({ content: "Done.", citations: [], memoryUsed: 0, memorySaved: [] });
+  const view = renderHook(() => useChatStore(data.me.id, data));
+  await act(async () => {});
+
+  await act(async () => {
+    view.result.current.sendMessage("Hello", []);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+  const reply = view.result.current.activeThread?.messages.at(-1);
+  expect(reply?.role).toBe("assistant");
+  const sentTo = stream.mock.calls[0][1].model;
+  expect(sentTo).toBeTruthy();
+  expect(reply?.metadata?.sentToModelId).toBe(sentTo);
+});

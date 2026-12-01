@@ -1,3 +1,4 @@
+import { ChatRequestError } from "./api/http";
 import type { ChatFeedbackRating } from "./types";
 
 export const CHAT_FEEDBACK_STORAGE_KEY = "aperture-chat-feedback-v1";
@@ -31,8 +32,25 @@ export function loadChatFeedback(): ChatFeedbackEvent[] {
   }
 }
 
-export function feedbackRatingForMessage(messageId: string): ChatFeedbackRating | null {
-  return loadChatFeedback().find((item) => item.message_id === messageId)?.rating ?? null;
+/** The rating this browser holds under a rating key (see lib/replyRating.ts):
+ * a message id for a first version, a message and version id for a later one. */
+export function feedbackRatingForMessage(ratingKey: string): ChatFeedbackRating | null {
+  return loadChatFeedback().find((item) => item.message_id === ratingKey)?.rating ?? null;
+}
+
+/**
+ * Sends a rating to the server without ever interrupting the chat. The server
+ * answers 409 when it does not hold the rated reply yet, usually because the
+ * chat's last save has not reached it; then the chat is saved and the same
+ * rating is sent once more. Any other failure is left alone.
+ */
+export async function sendRating(send: () => Promise<unknown>, saveChat: () => Promise<boolean>): Promise<void> {
+  try {
+    await send();
+  } catch (error) {
+    if (!(error instanceof ChatRequestError) || error.status !== 409) return;
+    if (await saveChat()) await send().catch(() => undefined);
+  }
 }
 
 export function recordChatFeedback(draft: ChatFeedbackDraft): ChatFeedbackEvent {
