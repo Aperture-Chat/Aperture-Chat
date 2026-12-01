@@ -130,6 +130,10 @@ test("empty query explains conversation retrieval and never duplicates navigatio
 
   expect(screen.getByText("Find something from a previous conversation")).toBeInTheDocument();
   expect(screen.getByText(/Archived chats are included/)).toBeInTheDocument();
+  // The intro promises only kinds of result that can be opened from here.
+  const promise = screen.getByText(/^Results can also include/);
+  expect(promise).toHaveTextContent("Results can also include agents, automations, drafts, and indexed documents.");
+  expect(promise).not.toHaveTextContent(/matter|review/i);
   expect(screen.queryAllByRole("option")).toHaveLength(0);
   expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
   expect(mockedSearch).not.toHaveBeenCalled();
@@ -170,9 +174,11 @@ test("remote search is debounced and coalesces rapid keystrokes into one request
     vi.advanceTimersByTime(1);
   });
   expect(mockedSearch).toHaveBeenCalledTimes(1);
+  // Only kinds this screen can open are asked for, so no result is a dead end.
   expect(mockedSearch).toHaveBeenCalledWith("user-admin", "policy", 8, {
     signal: expect.any(AbortSignal),
     tenantSlug: "new-organization",
+    kinds: ["chat", "knowledge", "agent", "automation", "draft"],
   });
 
   await act(async () => {
@@ -219,7 +225,14 @@ test("a result the build cannot route stays open with an honest notice", async (
 
   expect(onNavigate).toHaveBeenCalledWith({ view: "drafts", draft_id: "draft-9" });
   expect(onClose).not.toHaveBeenCalled();
-  expect(screen.getByText(/has no screen in this build yet/)).toBeInTheDocument();
+  const notice = screen.getByText('"Policy rollout memo" has no screen in this build yet.');
+  expect(notice).toHaveAttribute("role", "status");
+  // Above the results and outside the list, so it is seen without scrolling
+  // and is not read out as one of the options.
+  const results = screen.getByRole("listbox", { name: "Search results" });
+  expect(results).not.toContainElement(notice);
+  expect(notice.compareDocumentPosition(results) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("option", { name: /Policy rollout memo/ })).toBeInTheDocument();
 });
 
 test("chat results carry pin, archive, and folder actions backed by the live thread", async () => {
