@@ -3766,13 +3766,16 @@ class SeedStore:
             return advanced
 
     def _return_only_me_tools_to_admins_locked(self, owner: User, updated_by: str | None) -> None:
-        """Record each Only me connection ``owner`` just lost the standing to keep.
+        """Open each Only me connection ``owner`` just lost the standing to keep.
 
-        The trail names whoever changed the account; the account itself stands
-        in when that person is not known.
+        The workspace's administrators can reach such a connection again, so
+        the sign-in its owner saved while it was theirs alone is removed: it
+        must not pass to them. The trail names whoever changed the account;
+        the account itself stands in when that person is not known.
         """
         actor = self.users.get(updated_by or "") or owner
         for config in _open_only_me_tools_owner_cannot_keep(self.tool_configs.values(), owner):
+            self.forget_tool_credentials(config)
             self.record_audit(
                 actor,
                 "admin.tool_config_updated",
@@ -3781,6 +3784,7 @@ class SeedStore:
                     "only_me": False,
                     "owner_user_id": owner.id,
                     "reason": ONLY_ME_OWNER_LEFT_ADMIN_REASON,
+                    TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY: True,
                 },
             )
 
@@ -6099,6 +6103,9 @@ def _release_tools_of_deleted_user(
 
 
 ONLY_ME_OWNER_LEFT_ADMIN_REASON = "owner_no_longer_workspace_admin"
+# Audit metadata entry: the saved secret and OAuth sign-in were removed from a
+# connection because it came within other people's reach.
+TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY = "credentials_removed"
 
 
 def _open_only_me_tools_owner_cannot_keep(
@@ -6106,8 +6113,9 @@ def _open_only_me_tools_owner_cannot_keep(
 ) -> list[ToolConfig]:
     """Only me is for a platform owner, or an administrator of the connection's
     own workspace. Once ``owner`` is neither, their Only me connections become
-    ordinary private ones: still theirs, with nothing else changed, and back in
-    reach of that workspace's administrators. Returns the ones that changed."""
+    ordinary private ones: still theirs, and back in reach of that workspace's
+    administrators. Returns the ones that changed, for the caller to remove
+    the sign-in saved on each."""
     opened: list[ToolConfig] = []
     for config in tool_configs:
         if not config.only_me or config.owner_user_id != owner.id:

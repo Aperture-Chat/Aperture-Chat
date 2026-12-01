@@ -210,6 +210,72 @@ def test_opening_a_connection_stranded_with_a_former_admin_removes_their_sign_in
     assert _newest_event(tool_id).metadata["credentials_removed"] is True
 
 
+# --- The owner stops being an administrator ----------------------------------------
+
+
+def test_a_demotion_that_opens_the_connection_removes_the_owners_sign_in() -> None:
+    from app.core.policy import tool_access_allowed
+    from tests.test_only_me_owner_standing import _demote_admin_a
+
+    tool_id = _signed_in_only_me_tool()
+
+    _demote_admin_a()
+
+    store = get_store()
+    tool = store.tool_configs[tool_id]
+    assert (tool.only_me, tool.owner_user_id, tool.enabled) == (False, ADMIN_A, True)
+    # Another administrator can reach the connection now, so nothing is left on
+    # it that would let them act as the person who signed it in.
+    assert tool_access_allowed(store.users[ADMIN_B], tool) is True
+    _assert_no_sign_in(tool)
+    assert _vault(tool_id) == (None, None)
+    assert {name: tool.settings[name] for name in SIGN_IN_SETUP} == SIGN_IN_SETUP
+    event = _newest_event(tool_id)
+    assert event.metadata["reason"] == "owner_no_longer_workspace_admin"
+    assert event.metadata["credentials_removed"] is True
+
+
+def test_a_demotion_keeps_the_sign_in_on_the_persons_shared_connection() -> None:
+    from tests.test_only_me_owner_standing import _demote_admin_a
+
+    shared_id = _create(ADMIN_A, only_me=False).json()["id"]
+    _sign_in(shared_id)
+
+    _demote_admin_a()
+
+    assert _vault(shared_id) == (PASTED_SECRET, OAUTH_SIGN_IN)
+    assert get_store().tool_configs[shared_id].secret_set is True
+
+
+def test_a_sign_in_removed_by_a_demotion_stays_removed_after_a_restart(tmp_path) -> None:
+    from app.models.schemas import Role
+
+    store = _file_backed_store(tmp_path / "runtime_state.json")
+    tool = _stored_signed_in_tool(store)
+    owner = store.users[tool.owner_user_id]
+    store.transition_user_access_scope(
+        owner,
+        expected_role=owner.role,
+        expected_tenant_id=owner.tenant_id,
+        expected_group_ids=tuple(owner.group_ids),
+        expected_active=owner.active,
+        role=Role.USER,
+        tenant_id=owner.tenant_id,
+        group_ids=list(owner.group_ids),
+        active=owner.active,
+        reason="test-scope-change",
+        updated_by=OWNER,
+    )
+    store.save_runtime_state(urgent=True)
+
+    restarted = _file_backed_store(tmp_path / "runtime_state.json")
+
+    reloaded = restarted.tool_configs[tool.id]
+    assert reloaded.only_me is False
+    _assert_no_sign_in(reloaded)
+    assert _vault(tool.id, restarted) == (None, None)
+
+
 # --- The owner's account is deleted ------------------------------------------------
 
 
