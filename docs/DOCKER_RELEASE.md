@@ -236,6 +236,184 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.30
+
+This release runs Python from a code block's **Preview**, offers Drafts for
+more of the requests that ask for a document, keeps a draft's title and a
+slide's text out of picture searches, and fixes a number of places where
+chat, Drafts, and the audit log said something that was not true. It also
+carries the pale sage light theme that was merged after v0.5.30. There is no
+database migration.
+
+- **Python runs in Preview.** **Preview** on a Python code block runs the
+  code in the reader's own browser and shows what it prints. Nothing is sent
+  to the server and no outside site is contacted: the interpreter is Pyodide
+  314.0.8 (CPython 3.14 on WebAssembly, MPL-2.0), installed from npm and
+  shipped as five files inside the web image. The code is written by a
+  model, so it runs in a frame with no origin and a content policy that
+  allows only loading the interpreter. It cannot read the page, cookies,
+  saved sign-ins, or the API, and it cannot reach the network. It has
+  Python's built-in library only; a missing module and `input()` each get a
+  plain sentence. Starting is given 60 seconds, a run 20 seconds, and output
+  200,000 characters, and **Stop** ends a run. A Python block gets
+  **Preview** once its reply has finished.
+- **Preview only where there is something to show.** Code in a language
+  that cannot be shown (Java, shell, and so on) no longer has a **Preview**
+  button. Its source still opens in the artifact canvas from the pull tab at
+  the right edge of the chat. HTML, SVG, and CSS preview as before.
+- **Drafts is offered for more requests.** A request that states a page
+  count, or 500 words or more, now gets the **Write in Drafts** card
+  whatever the document is called, unless it asks for a message (an email, a
+  text, a post, a comment) or a web page. Many more document names are
+  known, such as an affidavit, a declaration, a stipulation, a petition,
+  a subpoena, a term sheet, a client alert, board minutes, a closing
+  checklist, a brochure, a glossary, and a chronology. A wish phrased as
+  "what I'd love is for you to draft..." counts as a request. The card is
+  still skipped in Agent mode, with a connector tool picked, or with a link
+  attached. The **Transfer to Drafts** chooser reads the same rule for its
+  default format.
+- **A failed web search no longer fails the reply.** With **Web** on, a
+  search that fails used to end the request with an error. Now the reply is
+  written without web results. The work trace shows **Could not search the
+  web** as a flag, with the engine and a short reason, the model is told it
+  has no web results, and the failure is an audit event,
+  `chat.web_search_failed`. Drafts does the same, and a new draft's reply,
+  status line, and Version 1 summary say it was written without web results.
+  The `/v1` routes still answer 503, and a search refused by policy still
+  answers 400. Error text names the engine and never an internal address.
+- **Picture searches use only the words you give.** **Insert**, then **Web
+  image**, now asks what the picture should show. It may start from selected
+  text and never from the draft's title, and nothing is sent until **Find
+  picture** is chosen. A typed picture request with no subject asks instead
+  of searching. The slide picture panel no longer starts from the slide's or
+  the draft's title.
+- **Slide pictures come through the server.** Slide picture searches used to
+  go from the browser straight to Wikipedia. They now use the same server
+  route as pictures in papers: **Web** must be on for the request and
+  allowed for the workspace, only freely licensed photos from Wikimedia
+  Commons are returned, and each search is audited before it leaves. A
+  photo's credit goes into the slide's notes, once for each picture. A photo
+  whose credit would not fit in the notes is not placed, and the panel says
+  so.
+- **Web backgrounds are no longer searched for.** When a deck request asked
+  for imagery and no image model was usable, the browser searched Wikipedia
+  with each slide's first line or the deck's title and used the result as a
+  background. That search is removed, because those words can name a client
+  or a matter. The reply now says why no backgrounds were added. Backgrounds
+  from an image model and from uploads are unchanged.
+- **Picture notices say what happened.** A search the server refused reads
+  that nothing was searched, with the reason. A search that was sent and
+  failed reads that it could not be completed. A deck request that asked for
+  pictures always ends with a line saying how many were filled, or why none
+  were.
+- **A shared draft you lost access to.** After access to a shared draft is
+  removed, or its owner deletes it, no save, **Save version**, or **Share**
+  click sends anything, and **Share** reads **No longer shared**. That
+  notice, archive and delete results, and a picture that could not be placed
+  are now shown on screen as well as announced to a screen reader.
+- **Ratings belong to one version of a reply.** **Regenerate** no longer
+  shows the rating given to the earlier version, and a branched chat cannot
+  overwrite the rating in the chat it came from. The server accepts a rating
+  only for a reply held in that chat, and the model recorded with it must be
+  one the person may use. The training export records the model of the
+  version that was rated. A rating given before this release on a later
+  version now reads as the first version's.
+- **Memory notes stay on the reply.** The "used 2 memories" and "saved a
+  memory" notes under a reply were kept only in the browser. They are now
+  stored with the reply, so they are still there after a reload, on another
+  device, and on a reply the server finished while the browser was closed.
+- **The audit row for a handed-over reply says what happened.** It names the
+  model that failed, why, the provider's HTTP status when there was one (for
+  example 404 for a deployment that no longer exists, 429 for a rate limit),
+  the model that answered, and who served it. The status is the metadata
+  entry `provider_http_status` on `chat.completion_fallback`; it is absent
+  for a dropped connection, a timeout, an empty reply, and a withheld reply.
+- **Only me connections.** When an administrator is demoted or moved, their
+  **Only me** connections return to the administrators' view, so someone
+  can still see, switch off, or delete a tool that keeps running. When
+  someone other than its owner takes a connection out of **Only me**, or its
+  owner's account is deleted, the secret and the OAuth sign-in saved on it
+  are removed and the audit event says so. Another administrator's audit
+  page is no longer cut short by the events they may not see. **Duplicate**
+  on a shared agent keeps only the connections, prompts, and skills the
+  person copying it can see, so the copy can be saved.
+- **Sign-in addresses must be web addresses.** An OAuth authorization
+  address that does not start with `https://` or `http://` is refused when
+  it is used, for a connection, the Google Drive connector, a person's own
+  cloud connection, and an API knowledge source. A `javascript:` or `data:`
+  address would otherwise have run in the browser of whoever chose to sign
+  in. **Authorize** on a connection's row now opens the server-signed
+  sign-in address in a new window, and says so when the browser blocks the
+  window.
+- **Smaller fixes in chat.** A spent token budget is refused at once and is
+  not retried. The finished work-trace step reads **Started writing after**
+  the wait it measures, and a reply the server finished no longer reports
+  its whole run as that wait. The privacy step says the model saw
+  placeholders only when the workspace hides the values from the model. A
+  cloud source the workspace switched off is gone from the attach menus in
+  chat and in Drafts and is refused for that reason. A picture-only model
+  gets the latest request with up to two earlier ones as context, 4,000
+  characters at most. An attached prompt or skill keeps its lines.
+- **Smaller fixes in the consoles.** Group member counts shown to
+  administrators and users come from current membership. Tenant
+  administrators are told "your service team" where only the people who run
+  the service can act. The **Generate AI picture** notice names the **Model
+  Access** tab and no longer guesses whether a model is off or not shared.
+  A person adding a connection is told only what their role can do.
+  Retention messages say "1 year" and "1 chat". Search no longer lists
+  results it cannot open. The buttons under an SSO card's IdP group mapping
+  no longer touch.
+- **Diagrams and spreadsheets.** Arrow labels in a structure chart no longer
+  overlap each other or a card. Two arrows between the same two cards are
+  drawn apart. A gap with three or more labelled arrows is drawn taller, a
+  label moved below the last row makes the chart taller instead of being cut
+  off, and a long label between neighbouring cards wraps. A spreadsheet cell
+  with a dropdown rule shows its whole value, with the list button beside
+  the cell.
+- **Light theme.** Light mode is a pale sage green instead of warm
+  porcelain, at the same lightness and with the same or better text
+  contrast. Dark mode is unchanged.
+- **What an operator has to do.** There is no database migration, no new
+  environment variable, and no Compose change. `.env.example` changes only
+  the image tag. The web image gains one dependency, Pyodide, which adds
+  about 13.5 MB to the image; a browser downloads about 6.4 MB the first
+  time someone opens a Python preview and caches it. The web image's own
+  nginx configuration serves those five files with the right content types
+  and `Access-Control-Allow-Origin: *`, because a frame with no origin reads
+  them as cross-origin; no other path gains that header. A reverse proxy in
+  front of the web container that requires a signed-in cookie for `/assets/`
+  will stop the Python preview from starting.
+- **Alerts.** `chat.web_search_failed` and `chat.completion_fallback` are
+  now rated as warnings. An alert rule for warnings and above will start
+  sending mail for them, and hand-overs recorded before the upgrade read as
+  warnings too.
+- **People with the page open during the upgrade.** A browser tab still
+  running the old page gets a refusal from picture search and a silent
+  refusal when rating a reply the server has not saved yet. A reload fixes
+  both.
+- **Rolling back to v0.5.30.** Going back is an image swap. Replies saved by
+  this release carry two new fields for memory notes; v0.5.30 loads those
+  replies and leaves the fields out. A rating given on a regenerated version
+  is stored under a key v0.5.30 does not look for, so it does not show
+  there. Back up the application-data volume before upgrading all the same.
+- **Known limits.** A sign-in address that is not a web address can still be
+  saved; it is refused when used. The signed **Authorize** address is not
+  bound to the administrator's browser and can be used for ten minutes. The
+  server trusts the browser that **Web** was on for a picture search. Export
+  still fetches outside picture addresses already in a draft, and older
+  decks keep their remote picture links. Connections stranded with a former
+  administrator before this release are not repaired by the upgrade; a
+  platform owner can still open them. One very large message from a Python
+  program can stall the page for about half a second, and memory is not
+  capped beyond the browser's own limit.
+- **Not shown or tried yet.** The training lessons, recorded narration, and
+  guide PDFs do not cover this release; the lesson text that quoted changed
+  wording was corrected, and the frames and audio were not. The guide PDF
+  generator fixes (a lesson's header stays with its lesson, long tables
+  break between rows, cron examples print whole) take effect the next time
+  the guides are rebuilt. The Python preview was run in Chromium and WebKit
+  and not in Firefox.
+
 ## New Since v0.5.29
 
 This release has another model take over when the chosen one fails, in chat
