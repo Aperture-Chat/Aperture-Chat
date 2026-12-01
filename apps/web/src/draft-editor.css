@@ -3711,6 +3711,113 @@ figure.document-media-align-right {
   max-width: 100%;
 }
 
+/* ---------- Header in a narrow editor pane ---------- */
+/* Desktop only; phones keep their own header (workspace-refresh.css). The
+   header answers to the editor pane's own width, not the window's: with the
+   assistant rail open the pane is far narrower than the window. As the pane
+   narrows, things give way in this order:
+     1. the version label shortens (its full text is its tooltip);
+     2. the title moves to a line of its own under the format switch;
+     3. Share, the people here, and the version take a line below the title.
+   The format switch never shrinks, and the title keeps room for about
+   fourteen characters, so nothing slides under anything else. */
+@media (min-width: 641px) {
+  .document-assistant-page .document-editor-topbar {
+    container: draft-topbar / inline-size;
+    /* About fourteen characters of the title's type, plus the rename key. */
+    --draft-title-room: calc(7.4 * clamp(20px, 2vw, 26px) + 37px);
+    /* The clock icon and a few characters: "Version…". */
+    --draft-version-room: 76px;
+    /* The title takes what is left; Share and the people here keep their
+       size; the version label is the column that shrinks. */
+    grid-template-columns: minmax(min-content, 1fr) max-content minmax(var(--draft-version-room), auto);
+  }
+
+  .document-assistant-page .document-title-cluster > .deck-mode-switch {
+    flex: 0 0 auto;
+  }
+
+  /* The title's own words never set the header's width (contain), so a long
+     title cannot widen it; the field takes what the line has, and no less
+     than a readable minimum. */
+  .document-assistant-page .document-title-cluster > .draft-title-edit {
+    contain: inline-size;
+    flex: 1 1 var(--draft-title-room);
+    min-width: var(--draft-title-room);
+  }
+
+  /* The steps below are widths of the header inside its padding. They come
+     from the widths of the parts: the format switch (320px without its
+     icons, 395px with them), a readable title (up to 229px), the widest
+     Share key (166px), up to five people (136px with their gap), and the
+     shortest version label (76px). */
+
+  /* On a pane this narrow the labels carry the meaning; the icons give
+     their room back, as they already do on a narrow window. */
+  @container draft-topbar (max-width: 1040px) {
+    .document-assistant-page .deck-mode-switch button {
+      padding-inline: 10px;
+    }
+
+    .document-assistant-page .deck-mode-switch button svg {
+      display: none;
+    }
+  }
+
+  /* 2. No room for the switch, a readable title, Share and the version on
+     one line: the title drops under the switch instead of shrinking. */
+  @container draft-topbar (max-width: 830px) {
+    .document-assistant-page .document-editor-topbar > .document-title-cluster {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+  }
+
+  @container draft-topbar (max-width: 960px) {
+    .document-assistant-page .document-editor-topbar:has(.draft-presence) > .document-title-cluster {
+      flex-wrap: wrap;
+      row-gap: 6px;
+    }
+  }
+
+  /* 3. No room for the switch, Share and the version on one line: Share and
+     the version take the next line, Share at its start, the version at its
+     end. With people's chips showing, that comes at a wider pane. */
+  @container draft-topbar (max-width: 590px) {
+    .document-assistant-page .document-editor-topbar > .document-title-cluster {
+      grid-column: 1 / -1;
+    }
+
+    .document-assistant-page .document-editor-topbar > .document-share-cluster {
+      grid-column: 1 / 3;
+      grid-row: 2;
+      justify-self: start;
+    }
+
+    .document-assistant-page .document-editor-topbar > .document-version-label {
+      grid-column: 3;
+      grid-row: 2;
+    }
+  }
+
+  @container draft-topbar (max-width: 730px) {
+    .document-assistant-page .document-editor-topbar:has(.draft-presence) > .document-title-cluster {
+      grid-column: 1 / -1;
+    }
+
+    .document-assistant-page .document-editor-topbar:has(.draft-presence) > .document-share-cluster {
+      grid-column: 1 / 3;
+      grid-row: 2;
+      justify-self: start;
+    }
+
+    .document-assistant-page .document-editor-topbar:has(.draft-presence) > .document-version-label {
+      grid-column: 3;
+      grid-row: 2;
+    }
+  }
+}
+
 .document-version-label > svg {
   flex: 0 0 auto;
 }

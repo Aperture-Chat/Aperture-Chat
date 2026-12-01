@@ -3112,6 +3112,9 @@ export function DocumentAssistantWorkspace({
     versions.length > 1 &&
     Boolean(latestSavedVersion) &&
     dismissedChangeSummaryVersionId !== latestSavedVersion.id;
+  const versionLabelText = `${versions.find((version) => version.id === selectedVersionId)?.label ?? "Version"}${
+    hasUnsavedEdits ? (collab.live ? " + newer edits" : " + unsaved edits") : ""
+  }`;
   const saveStatus = draftSaveStatus(
     hasUnsavedEdits,
     serverSaveState,
@@ -13658,12 +13661,10 @@ export function DocumentAssistantWorkspace({
                 />
               )}
             </div>
-            <span className="document-version-label">
+            {/* The first thing to shorten in a narrow pane, so its full text is its tooltip. */}
+            <span className="document-version-label" data-tooltip={versionLabelText}>
               <History size={17} />
-              <span className="document-version-text">
-                {versions.find((version) => version.id === selectedVersionId)?.label ?? "Version"}
-                {hasUnsavedEdits ? (collab.live ? " + newer edits" : " + unsaved edits") : ""}
-              </span>
+              <span className="document-version-text">{versionLabelText}</span>
             </span>
             <div className="document-top-actions">
               <DraftModelMenu

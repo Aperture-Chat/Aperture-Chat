@@ -24,13 +24,9 @@
   --presence-7: #94a3b8;
 }
 
-/* --- Top bar: chips and the Share key, between the title and the version --- */
-
-@media (min-width: 641px) {
-  .document-editor-topbar:has(> .document-share-cluster) {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-}
+/* --- Top bar: chips and the Share key, between the title and the version.
+   Where they sit as the editor pane narrows is decided in draft-editor.css
+   ("Header in a narrow editor pane"). --- */
 
 .document-editor-topbar > .document-share-cluster {
   display: inline-flex;
