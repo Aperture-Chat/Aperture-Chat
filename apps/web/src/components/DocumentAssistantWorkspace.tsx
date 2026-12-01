@@ -2465,8 +2465,22 @@ export function DocumentAssistantWorkspace({
   const [showArchivedDrafts, setShowArchivedDrafts] = useState(false);
   const [historyBusyId, setHistoryBusyId] = useState<string | null>(null);
   const [historyDeleteTarget, setHistoryDeleteTarget] = useState<DraftDocumentHistoryItem | null>(null);
+  /** Why the last archive, return or delete did not go through. Shown where
+   * the person acted: in the delete dialog when it is open, else above the
+   * history list. */
+  const [historyChangeError, setHistoryChangeError] = useState<string | null>(null);
   const historyDeleteRef = useRef<HTMLElement | null>(null);
-  useModalFocus(historyDeleteRef, historyDeleteTarget !== null, () => setHistoryDeleteTarget(null));
+  /** The delete dialog stays open while a deletion is still running. */
+  const closeHistoryDelete = () => {
+    if (historyBusyId) return;
+    setHistoryDeleteTarget(null);
+    setHistoryChangeError(null);
+  };
+  const openHistoryDelete = (item: DraftDocumentHistoryItem) => {
+    setHistoryChangeError(null);
+    setHistoryDeleteTarget(item);
+  };
+  useModalFocus(historyDeleteRef, historyDeleteTarget !== null, closeHistoryDelete);
   // Quarantined read-only view of the pre-scoping browser history. These
   // entries may belong to someone else who used this browser; they are shown
   // separately and NEVER uploaded without an explicit per-entry confirmation.
@@ -7859,6 +7873,11 @@ export function DocumentAssistantWorkspace({
   async function changeHistoryItem(item: DraftDocumentHistoryItem, remove: boolean) {
     if (historyBusyId || item.status === "running" || (item.serverSavePending && (remove || item.serverId)) || assistantWorking) return;
     setHistoryBusyId(item.id);
+    setHistoryChangeError(null);
+    const fail = (reason: string) => {
+      setStatus(reason);
+      setHistoryChangeError(reason);
+    };
     try {
       if (item.serverId) {
         const revision = item.serverRevision ?? item.serverListedRevision;
@@ -7870,12 +7889,12 @@ export function DocumentAssistantWorkspace({
         ? documentHistoryRef.current.filter(entry => entry.id !== item.id && (!item.serverId || entry.serverId !== item.serverId))
         : documentHistoryRef.current.map(entry => entry.id === item.id || (item.serverId && entry.serverId === item.serverId) ? { ...entry, archived: !item.archived } : entry);
       if (!item.serverId && !saveScopedDraftCache(draftScope, next)) {
-        setStatus("Browser storage could not save the history change. Please retry.");
+        fail("Browser storage could not save the history change. Please retry.");
         return;
       }
       historyMutationGenerationRef.current += 1;
       if (!saveDraftDocumentHistory(draftScope, next)) {
-        setStatus(item.serverId ? "Account updated, but browser history could not be updated. Reload to refresh it." : "Browser storage could not save the history change. Please retry.");
+        fail(item.serverId ? "Account updated, but browser history could not be updated. Reload to refresh it." : "Browser storage could not save the history change. Please retry.");
         return;
       }
       documentHistoryRef.current = next;
@@ -7892,9 +7911,9 @@ export function DocumentAssistantWorkspace({
         setSavedDocumentTitle("");
       }
       setHistoryDeleteTarget(null);
-      setStatus(remove ? "Draft deleted from history. The open editor remains available as a working copy." : item.archived ? "Draft returned to history." : "Draft archived. Open Archived to restore it.");
+      notifyRail(remove ? "Draft deleted from history. The open editor remains available as a working copy." : item.archived ? "Draft returned to history." : "Draft archived. Open Archived to restore it.");
     } catch (error) {
-      setStatus(isDraftConflictError(error) ? "This draft changed elsewhere. Reopen it before changing its history." : "Could not update draft history. Your draft was kept; please retry.");
+      fail(isDraftConflictError(error) ? "This draft changed elsewhere. Reopen it before changing its history." : "Could not update draft history. Your draft was kept; please retry.");
     } finally { setHistoryBusyId(null); }
   }
 
@@ -8381,7 +8400,17 @@ export function DocumentAssistantWorkspace({
     clearDraftTimers();
     const sourceHtml = currentDocumentFlowHtml();
     if (sourceHtml.includes("document-mla-text")) {
-      setStatus("This paper is set in MLA layout (12-point Times New Roman, double spaced); its layout is not changed here.");
+      // Declined, and said where the person can see it: the request and the
+      // answer both go in the rail.
+      const answer =
+        "This paper is set in MLA layout (12-point Times New Roman, double spaced); its layout is not changed here.";
+      const askedAt = draftNowIso();
+      setStatus(answer);
+      setEvents((current) => [
+        ...current,
+        draftEvent("user", "user", request, { createdAt: askedAt }),
+        draftEvent("assistant", "layout-format", answer, { createdAt: askedAt }),
+      ]);
       return;
     }
     const { setup: currentSetup, bodyHtml } = splitPageSetup(sourceHtml);
@@ -12136,15 +12165,39 @@ export function DocumentAssistantWorkspace({
       } ${draftKind === "deck" ? "is-deck-mode" : ""} ${draftKind === "spreadsheet" ? "is-sheet-mode" : ""}`}
     >
       {documentViewerLayer}
-      {historyDeleteTarget && (
-        <div className="modal-backdrop">
-          <section className="modal confirm-dialog" tabIndex={-1} ref={historyDeleteRef} role="dialog" aria-modal="true" aria-label="Delete draft">
+      {historyDeleteTarget && createPortal(
+        <div className="modal-backdrop" role="presentation" onClick={closeHistoryDelete}>
+          <section
+            ref={historyDeleteRef}
+            tabIndex={-1}
+            className="modal confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Delete draft"
+            aria-busy={Boolean(historyBusyId)}
+            onClick={(event) => event.stopPropagation()}
+          >
             <h2>Delete {historyDeleteTarget.title}?</h2>
             <p>This removes this draft and its saved revisions from {historyDeleteTarget.serverId ? "your account and this browser" : "this browser"}. This cannot be undone. Archive it to keep it for later.</p>
-            <button type="button" disabled={Boolean(historyBusyId)} onClick={() => setHistoryDeleteTarget(null)}>Cancel</button>
-            <button type="button" disabled={Boolean(historyBusyId)} onClick={() => void changeHistoryItem(historyDeleteTarget, true)}>Delete draft</button>
+            {historyChangeError && (
+              <p className="composer-error" role="alert">{historyChangeError}</p>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="secondary-button" disabled={Boolean(historyBusyId)} onClick={closeHistoryDelete}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="danger-button"
+                disabled={Boolean(historyBusyId)}
+                onClick={() => void changeHistoryItem(historyDeleteTarget, true)}
+              >
+                {historyBusyId === historyDeleteTarget.id ? "Deleting…" : "Delete draft"}
+              </button>
+            </div>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
       {serverVersionToRestore && createPortal(
         <div className="modal-backdrop" role="presentation" onClick={() => setServerVersionToRestore(null)}>
@@ -12988,6 +13041,9 @@ export function DocumentAssistantWorkspace({
                   <div className="draft-history-section">
                     {historyOpeningId && <p className="draft-history-empty" role="status">Opening saved draft…</p>}
                     {historyOpenNotice && <p className="draft-history-empty" role="alert">{historyOpenNotice}</p>}
+                    {historyChangeError && !historyDeleteTarget && (
+                      <p className="draft-history-empty draft-history-error" role="alert">{historyChangeError}</p>
+                    )}
                     <div className="draft-history-filter" role="group" aria-label="History filter">
                       <button type="button" aria-pressed={!showArchivedDrafts} onClick={() => setShowArchivedDrafts(false)}>Active</button>
                       <button type="button" aria-pressed={showArchivedDrafts} onClick={() => setShowArchivedDrafts(true)}>Archived</button>
@@ -13014,7 +13070,7 @@ export function DocumentAssistantWorkspace({
                             disabled={Boolean(historyBusyId) || item.status === "running" || Boolean(item.serverSavePending) || assistantWorking}
                             onRestore={() => void restoreDocumentHistoryItem(item)}
                             onArchive={() => void changeHistoryItem(item, false)}
-                            onDelete={() => setHistoryDeleteTarget(item)}
+                            onDelete={() => openHistoryDelete(item)}
                             loadPreview={() => previewHistoryItem(item)} />
                         ))}
                       </div>

@@ -3570,6 +3570,13 @@ a.nav-item {
   padding: 10px 12px;
 }
 
+/* An archive, return or delete that did not go through. */
+.draft-history-empty.draft-history-error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  color: var(--danger);
+}
+
 .draft-document-history-list {
   display: grid;
   gap: 9px;
