@@ -8460,10 +8460,11 @@ export function DocumentAssistantWorkspace({
    * in this paper; failing that, a labelled illustration when an image model
    * is enabled; otherwise nothing (the spot is left out and reported). The
    * photo search leaves the deployment, so it runs only with Web on and
-   * available, and not again once the server has refused one. */
+   * available, and not again once the server has refused one. Only the
+   * picture's own description is searched for: what the draft is about also
+   * names the draft, and may name a client or a matter. */
   async function placeDocumentPicture(
     description: string,
-    subject: string | null,
     used: Set<string>,
     search: PictureSearch,
   ): Promise<PicturePlacement> {
@@ -8471,7 +8472,6 @@ export function DocumentAssistantWorkspace({
       try {
         const found = await findLicensedPictures(completionUserId, {
           query: description,
-          subject,
           limit: 3,
           webEnabled: true,
         });
@@ -8636,7 +8636,7 @@ export function DocumentAssistantWorkspace({
         const usedPictures = new Set<string>();
         const search = startPictureSearch(liveWebSearch, webSearchAvailable);
         const filled = await fillPictureSpots(draftBodyHtml, (description) =>
-          placeDocumentPicture(description, requestSubject, usedPictures, search),
+          placeDocumentPicture(description, usedPictures, search),
         );
         draftBodyHtml = filled.html;
         pictureNote = [" ", pictureReportMessage(filled.report), pictureSearchNote(search)].join(" ").trimEnd().replace(/^ +/, " ");
@@ -11966,7 +11966,7 @@ export function DocumentAssistantWorkspace({
     // when the draft saved, so the picture silently disappeared.
     const used = new Set(pictureSourceUrls(contentRef.current));
     const search = startPictureSearch(webSearchEnabled, webSearchAvailable);
-    const placement = await placeDocumentPicture(subject, null, used, search);
+    const placement = await placeDocumentPicture(subject, used, search);
     if (options.stillWanted && !options.stillWanted()) return null;
     const pictureEvent = (text: string) => {
       const completedAt = draftNowIso();

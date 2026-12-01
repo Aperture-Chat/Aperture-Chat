@@ -533,8 +533,15 @@ describe("the pictures of a newly written draft", () => {
     expect(reply).toHaveTextContent("Wikimedia Commons could not be reached for every picture.");
     expect(reply.textContent).not.toMatch(/refused/i);
     expect(api.pictureSearches()).toHaveLength(3);
-    // Each search carried the model's description and the Web switch, nothing else.
-    expect(api.pictureSearches()[0]).toMatchObject({ query: "A lighthouse on a rocky shore", web_enabled: true });
+    // Each search carried the model's description and the Web switch, nothing else:
+    // not the words the request was about, which also name the draft.
+    expect(api.pictureSearches()[0]).toEqual({
+      query: "A lighthouse on a rocky shore",
+      subject: null,
+      limit: 3,
+      web_enabled: true,
+    });
+    expect(api.pictureSearches().map((search) => (search as { subject: unknown }).subject)).toEqual([null, null, null]);
   });
 });
 
