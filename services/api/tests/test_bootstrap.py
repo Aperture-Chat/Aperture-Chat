@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.models.schemas import ChatThread, ModelConfig
+from app.models.schemas import ChatThread, Group, ModelConfig, Tenant
 from app.repositories.deps import get_store
 
 client = TestClient(app)
@@ -146,3 +146,41 @@ def test_platform_disabled_connector_also_strips_user_payload() -> None:
     store.connectors["mcp"].platform_enabled = False
     payload = client.get("/api/bootstrap", headers=headers("user-jane")).json()
     assert all(tool["tool_type"] != "mcp" for tool in payload["toolConfigs"])
+
+
+def test_bootstrap_group_member_counts_come_from_live_membership_inside_the_tenant() -> None:
+    """An administrator choosing who to share with must see how many people a group holds."""
+    store = get_store()
+    store.tenants["tenant-other"] = Tenant(id="tenant-other", name="Other Org", slug="other-org")
+    store.groups["group-other-org"] = Group(
+        id="group-other-org",
+        tenant_id="tenant-other",
+        name="Other Org Staff",
+        distinguished_name="Platform-managed group",
+        entra_object_id="platform-group-other-org",
+    )
+    created = client.post(
+        "/api/admin/groups",
+        json={"id": "group-deal-team", "name": "Deal Team"},
+        headers=headers("user-admin"),
+    )
+    assert created.status_code == 201, created.text
+    stored_before = store.groups["group-deal-team"].model_copy()
+    joined = client.put(
+        "/api/admin/groups/group-deal-team/membership/me",
+        json={"member": True},
+        headers=headers("user-admin"),
+    )
+    assert joined.status_code == 200, joined.text
+
+    for user_id in ("user-admin", "user-jane"):
+        response = client.get("/api/bootstrap", headers=headers(user_id))
+        assert response.status_code == 200
+        groups = {group["id"]: group for group in response.json()["groups"]}
+
+        assert groups["group-deal-team"]["user_count"] == 1
+        assert "group-other-org" not in groups
+        assert {group["tenant_id"] for group in groups.values()} == {"tenant-example"}
+
+    # The count is worked out for the response; the stored record is left as it was.
+    assert store.groups["group-deal-team"].user_count == stored_before.user_count == 0

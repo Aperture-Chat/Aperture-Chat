@@ -108,6 +108,10 @@ class RetentionDeletedError(ValueError):
     """A stale save attempted to restore a disposed chat."""
 
 
+class RatingHeldByAnotherChatError(RuntimeError):
+    """The person already rated this reply key in a different chat."""
+
+
 class SessionRevocationConflictError(RuntimeError):
     """A session id was already bound to different signed claims."""
 
@@ -2169,11 +2173,13 @@ class ApplicationStateRepository:
         *,
         update_comment: bool,
     ) -> ChatFeedbackRecord:
-        """One row per (user, message); a repeat click updates it in place.
+        """One row per (user, reply key); a repeat click updates it in place.
 
         ``update_comment=False`` preserves an existing note when only the
         rating changed, so re-clicking a thumb never erases what the person
-        wrote.
+        wrote. A key the person already rated in a different chat is refused
+        inside the same transaction as the lookup, so one chat can never
+        rewrite another chat's rating.
         """
 
         copied = record.model_copy(deep=True)
@@ -2186,6 +2192,8 @@ class ApplicationStateRepository:
                 )
             )
             if existing is not None:
+                if existing.thread_id != copied.thread_id:
+                    raise RatingHeldByAnotherChatError(copied.message_id)
                 existing.rating = copied.rating
                 existing.updated_at = copied.updated_at
                 if update_comment:
@@ -2194,6 +2202,8 @@ class ApplicationStateRepository:
                     existing.message_preview = copied.message_preview
                 if copied.thread_title:
                     existing.thread_title = copied.thread_title
+                if copied.model_id:
+                    existing.model_id = copied.model_id
                 session.flush()
                 return existing.to_model()
             row = ChatFeedbackRow.from_model(copied)

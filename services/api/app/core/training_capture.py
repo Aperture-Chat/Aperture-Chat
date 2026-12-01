@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from app.core import clock
 from app.core.personal_data import ALL_CATEGORIES, TOKEN_PATTERN, conceal, conceal_names
+from app.core.reply_rating import shown_reply
 from app.core.retention import SUBJECT_TAG_NAMESPACE, SUBJECT_TAXONOMY
 from app.models.schemas import (
     ChatFeedbackRecord,
@@ -312,6 +313,11 @@ def _version_texts(message: ChatMessage) -> tuple[str, str] | None:
     return str(rejected.get("content") or ""), str(chosen.get("content") or "")
 
 
+def _rated_model(rating: ChatFeedbackRecord, thread: ChatThread) -> str:
+    """The model the rated version was sent to, or the chat's when the rating recorded none."""
+    return rating.model_id or thread.model_id
+
+
 def build_thread_examples(
     store: "SeedStore",
     thread: ChatThread,
@@ -373,7 +379,9 @@ def build_thread_examples(
             "captured_at": now,
             "updated_at": now,
         }
-        rating = ratings.get(message.id)
+        # A rating belongs to one version of a reply. Only the rating on the
+        # version shown speaks for the text captured here.
+        rating = ratings.get(shown_reply(message).key)
         if rating is not None and (
             (rating.rating == "positive" and policy.capture_positive)
             or (rating.rating == "negative" and policy.capture_negative)
@@ -384,7 +392,7 @@ def build_thread_examples(
                     signal=rating.rating,
                     completion=scrub(message.content),
                     comment=scrub(rating.comment),
-                    **base,
+                    **{**base, "model_id": _rated_model(rating, thread)},
                 )
             )
         if not policy.capture_corrections:
@@ -396,7 +404,7 @@ def build_thread_examples(
             revision = messages[revision_index] if revision_index is not None else None
             accepted = False
             if revision is not None:
-                revision_rating = ratings.get(revision.id)
+                revision_rating = ratings.get(shown_reply(revision).key)
                 after = _next_user_index(messages, revision_index)
                 accepted = (revision_rating is None or revision_rating.rating == "positive") and not (
                     after is not None and is_correction(messages[after].content)
@@ -417,7 +425,6 @@ def build_thread_examples(
         regenerated = _version_texts(message)
         if regenerated is not None:
             rejected, chosen = regenerated
-            current = ratings.get(message.id)
             examples.append(
                 TrainingExample(
                     id=new_example_id(),
@@ -425,7 +432,7 @@ def build_thread_examples(
                     correction_kind="regenerate",
                     completion=scrub(rejected),
                     revision=scrub(chosen),
-                    revision_accepted=current is None or current.rating == "positive",
+                    revision_accepted=rating is None or rating.rating == "positive",
                     **base,
                 )
             )

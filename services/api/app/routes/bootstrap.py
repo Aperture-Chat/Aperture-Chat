@@ -86,7 +86,9 @@ def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
         tenant = store.tenants.get(actor.tenant_id or "")
         snapshot["tenants"] = [tenant] if tenant is not None else []
         snapshot["currentTenant"] = tenant
-        snapshot["groups"] = [group for group in store.groups.values() if group.tenant_id == actor.tenant_id]
+        # The snapshot's groups already carry live member counts; only the
+        # tenant filter is applied here, so a sharing choice shows real numbers.
+        snapshot["groups"] = [group for group in snapshot["groups"] if group.tenant_id == actor.tenant_id]
         snapshot["models"] = [model for model in store.models.values() if model_access_allowed(actor, model)]
     if actor.role != "PLATFORM_OWNER":
         snapshot["agentRuns"] = [

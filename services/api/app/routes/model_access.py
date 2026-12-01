@@ -380,6 +380,14 @@ def list_model_access_requests(
     return [view for view in views if view is not None]
 
 
+# A platform owner can switch the model back on; a tenant administrator has to ask.
+_SERVICE_WIDE_OFF_FOR_OWNER = "The model is disabled by the platform owner; enable it before approving."
+_SERVICE_WIDE_OFF_FOR_ADMIN = (
+    "This model is switched off across the whole service. "
+    "Your service team has to make it available before this request can be approved."
+)
+
+
 @router.post("/api/admin/model-access-requests/{request_id}/approve")
 def approve_model_access_request(
     request_id: str,
@@ -404,7 +412,7 @@ def approve_model_access_request(
     if not model.platform_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="The model is disabled by the platform owner; enable it before approving.",
+            detail=_SERVICE_WIDE_OFF_FOR_OWNER if is_platform_owner(actor) else _SERVICE_WIDE_OFF_FOR_ADMIN,
         )
     group_id = payload.group_id.strip()
     _assert_group_scope(actor, [group_id], store, tenant_id=request.tenant_id)

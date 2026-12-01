@@ -606,6 +606,23 @@ describe("sendChatStream reading and retrying", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  test("a spent budget ends the reply at once with the server's sentence instead of retrying", async () => {
+    const detail = "Your daily token budget has been reached. Requests are blocked until the next UTC day.";
+    const refusal = new Response(JSON.stringify({ detail }), {
+      status: 429,
+      headers: { "content-type": "application/json", "retry-after": "3600", "x-aperture-retryable": "false" },
+    });
+    const fetchMock = vi.fn().mockResolvedValue(refusal);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const error = await sendChatStream("user-1", { ...request, resumeDelaysMs: [0, 0] }).catch((caught) => caught);
+
+    expect(error.message).toBe(detail);
+    expect(error.status).toBe(429);
+    expect(error.resumable).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   test.each([400, 404, 499])("a %i refusal ends the reply at once", async (status) => {
     const fetchMock = vi.fn().mockResolvedValue(json(status, { detail: "Not allowed" }));
     vi.stubGlobal("fetch", fetchMock);

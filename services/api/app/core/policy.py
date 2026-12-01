@@ -274,7 +274,10 @@ def explain_model_access(
     if not record(
         GATE_PLATFORM_ENABLED,
         model.platform_enabled,
-        "Enabled by the platform owner." if model.platform_enabled else "Disabled by the platform owner.",
+        # Read by tenant administrators, who do not know the owner role by name.
+        "Available across the whole service."
+        if model.platform_enabled
+        else "Switched off across the whole service.",
     ):
         return finish(False, GATE_PLATFORM_ENABLED)
 
