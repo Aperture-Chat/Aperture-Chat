@@ -270,9 +270,9 @@ test("saving a service-managed stdio tool as a tenant admin never sends command 
   renderTools();
   fireEvent.click(within(card("Hermes Agent MCP")).getByRole("button", { name: "Edit Hermes Agent MCP" }));
   expect(screen.getByLabelText("Command")).toHaveAttribute("readonly");
-  // Named by a role this product has: the platform owner changes what runs on the server.
+  // A workspace administrator is pointed to the people who run the service.
   expect(
-    screen.getByText("This connection runs a program on Aperture's server. Only the platform owner can change how it starts."),
+    screen.getByText("This connection runs a program on Aperture's server. Only your service team can change how it starts."),
   ).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/service owner/i);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Hermes" } });
