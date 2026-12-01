@@ -16,11 +16,24 @@ export async function startProviderSignIn(requestSignedUrl: () => Promise<string
   try {
     const signedUrl = await requestSignedUrl();
     if (!signInWindow || signInWindow.closed) return { outcome: "blocked" };
+    // The server refuses such an address too. Checking here as well means a
+    // script or data address can never run from this site, whatever arrives.
+    if (!isWebAddress(signedUrl)) throw new Error("The sign-in address is not a web address.");
     signInWindow.location.href = signedUrl;
     return { outcome: "started" };
   } catch (error) {
     signInWindow?.close();
     return { outcome: "refused", reason: error instanceof Error && error.message ? error.message : "Unknown error." };
+  }
+}
+
+/** An absolute https or http address with a host. */
+function isWebAddress(address: string): boolean {
+  try {
+    const parsed = new URL(address);
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname !== "";
+  } catch {
+    return false;
   }
 }
 
