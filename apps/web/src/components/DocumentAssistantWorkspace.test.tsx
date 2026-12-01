@@ -6344,10 +6344,12 @@ test("the picture button offers a picture layout for a slide without one and kee
   fireEvent.click(within(blade).getByRole("menuitem", { name: "Image + caption" }));
 
   expect(screen.getByRole("textbox", { name: "Image + caption slide title" })).toHaveTextContent("Why this team");
-  // The blade now serves the new layout's picture, described by the slide's words.
+  // The blade now serves the new layout's picture.
   const pictures = screen.getByRole("dialog", { name: "Slide picture" });
   expect(within(pictures).getByRole("button", { name: "Upload from this device" })).toBeInTheDocument();
-  expect(within(pictures).getByRole("textbox", { name: "Picture description" })).toHaveValue("Why this team");
+  // The description is searched outside the deployment, so it never starts
+  // from the slide's own words.
+  expect(within(pictures).getByRole("textbox", { name: "Picture description" })).toHaveValue("");
   // Moving to a slide without a picture puts the blade away; one press of the
   // picture button opens it again there.
   fireEvent.click(screen.getByRole("button", { name: "Slide 1: Title" }));
