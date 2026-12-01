@@ -104,6 +104,7 @@ from app.core.connector_auth import (
     build_user_authorize_url,
     user_oauth_provider,
 )
+from app.core.fallback_audit import FALLBACK_ACTION, fallback_audit_fields
 from app.core.model_fallback import (
     FALLBACK_FOR_EMPTY,
     FALLBACK_FOR_FAILURE,
@@ -6089,10 +6090,14 @@ def _filter_fallback(
             actor,
             model,
             route,
-            "chat.completion_fallback",
+            FALLBACK_ACTION,
             stream,
             runtime_context,
-            extra={"fallback_from": current.id, "reason": reason},
+            extra={
+                "fallback_from": current.id,
+                "reason": reason,
+                **fallback_audit_fields(current.name, model.name, reason),
+            },
         )
         return FilterSwitch(model, route)
     return None

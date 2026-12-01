@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from app.core.fallback_audit import FALLBACK_ACTION, fallback_severity_reason
+
 SEVERITY_INFO = "info"
 SEVERITY_WARNING = "warning"
 SEVERITY_CRITICAL = "critical"
@@ -94,20 +96,28 @@ _WARNING_SUFFIXES: tuple[tuple[str, str], ...] = (
 )
 
 
-def classify_audit_event(action: str, metadata: Metadata | None = None) -> tuple[str, str]:
-    """Return ``(severity, reason)`` for an audit action.
-
-    Ordered rules, first match wins; unknown actions are routine ``info``.
-    """
-
-    metadata = metadata or {}
-
+def _metadata_rule(action: str, metadata: Metadata) -> tuple[str, str] | None:
+    """The rules that read an event's metadata, not only its action."""
     if action == "admin.user_updated" and _role_changed(metadata):
         return SEVERITY_CRITICAL, "A user's role was changed (possible privilege escalation)."
     if action == "security.prompt_flagged":
         if _prompt_flag_high(metadata):
             return SEVERITY_CRITICAL, "A prompt was flagged by a high-severity security rule."
         return SEVERITY_WARNING, "A prompt was flagged by a security rule."
+    if action == FALLBACK_ACTION:
+        return SEVERITY_WARNING, fallback_severity_reason(metadata)
+    return None
+
+
+def classify_audit_event(action: str, metadata: Metadata | None = None) -> tuple[str, str]:
+    """Return ``(severity, reason)`` for an audit action.
+
+    Ordered rules, first match wins; unknown actions are routine ``info``.
+    """
+
+    by_metadata = _metadata_rule(action, metadata or {})
+    if by_metadata:
+        return by_metadata
 
     reason = _CRITICAL_ACTIONS.get(action)
     if reason:

@@ -31,6 +31,7 @@ from uuid import uuid4
 from app.core import clock
 from app.core.alerting import evaluate_audit_event
 from app.core.config import get_settings
+from app.core.fallback_audit import FALLBACK_ACTION, fallback_summary
 from app.core.mfa import (
     MFA_CHALLENGE_TTL_SECONDS,
     MFA_ENROLLMENT_TTL_SECONDS,
@@ -2706,7 +2707,7 @@ class SeedStore:
                 target=target,
                 target_type=_audit_target_type(action),
                 target_name=self._audit_target_name(target, redacted_metadata),
-                detail=_audit_detail(redacted_metadata),
+                detail=_audit_summary(action, redacted_metadata),
                 metadata=redacted_metadata,
             )
             self.application_state_repository.append_audit_with_outbox(event)
@@ -6099,7 +6100,18 @@ def _audit_target_type(action: str) -> str:
     return "resource"
 
 
-def _audit_detail(metadata: dict[str, object], *, max_length: int = 200) -> str:
+def _clipped(detail: str, max_length: int = 200) -> str:
+    return detail if len(detail) <= max_length else f"{detail[: max_length - 3]}..."
+
+
+def _audit_summary(action: str, metadata: dict[str, object]) -> str:
+    """The row's one line: a sentence for a reply another model answered,
+    else the first few metadata fields."""
+    sentence = fallback_summary(metadata) if action == FALLBACK_ACTION else None
+    return _clipped(sentence) if sentence else _audit_detail(metadata)
+
+
+def _audit_detail(metadata: dict[str, object]) -> str:
     parts: list[str] = []
     for key, value in metadata.items():
         rendered = _render_audit_value(value)
@@ -6108,10 +6120,7 @@ def _audit_detail(metadata: dict[str, object], *, max_length: int = 200) -> str:
         parts.append(f"{key}={rendered}")
         if len(parts) >= 5:
             break
-    detail = "; ".join(parts)
-    if len(detail) > max_length:
-        detail = f"{detail[: max_length - 3]}..."
-    return detail
+    return _clipped("; ".join(parts))
 
 
 def _prompt_record_sort_key(record: UserPromptRecord) -> datetime:

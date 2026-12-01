@@ -131,3 +131,39 @@ def test_a_failed_web_search_is_a_warning_that_says_the_answer_had_no_web_result
 
     assert severity == "warning"
     assert reason == "A web search did not succeed, so the answer was written with no web results behind it."
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected"),
+    [
+        ("provider_unavailable", "A different model replied because the selected model was not available."),
+        ("model_failed", "A different model replied because the selected model ran into an error."),
+        ("empty_reply", "A different model replied because the selected model returned an empty reply."),
+        (
+            "provider_content_filter",
+            "A different model replied because the selected model was withheld by a safety filter.",
+        ),
+        (None, "A different model replied in place of the selected one."),
+        ("something_new", "A different model replied in place of the selected one."),
+        (["model_failed"], "A different model replied in place of the selected one."),
+    ],
+)
+def test_a_handed_over_reply_is_a_warning_that_says_why(reason: object, expected: str) -> None:
+    metadata = {"fallback_from": "gpt-4o-mini", **({} if reason is None else {"reason": reason})}
+
+    assert classify_audit_event("chat.completion_fallback", metadata) == ("warning", expected)
+
+
+def test_the_reason_codes_the_severity_words_are_the_ones_a_hand_over_records() -> None:
+    from app.core import model_fallback
+
+    recorded = {
+        model_fallback.FALLBACK_FOR_FILTER,
+        model_fallback.FALLBACK_FOR_UNAVAILABLE,
+        model_fallback.FALLBACK_FOR_FAILURE,
+        model_fallback.FALLBACK_FOR_EMPTY,
+    }
+    reasons = {classify_audit_event("chat.completion_fallback", {"reason": code})[1] for code in recorded}
+
+    assert len(reasons) == 4
+    assert all("because the selected model" in reason for reason in reasons)
