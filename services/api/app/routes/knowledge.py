@@ -79,7 +79,7 @@ from app.core.media_transcription import (
     is_media_upload,
     transcribe_media_file,
 )
-from app.core.net_guard import EgressBlocked, validate_public_url
+from app.core.net_guard import EgressBlocked, require_web_address, validate_public_url
 from app.core.sessions import sign_oidc_state, verify_oidc_state
 from app.core.uploads import validate_upload_within_limit
 from app.core.usage_budget import UsageBudgetError, new_accounting_id
@@ -165,6 +165,7 @@ def api_source_oauth_authorize_url(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This API source is missing its OAuth authorization URL or client ID.",
         )
+    require_web_address(authorization_url, "This API source's OAuth authorization URL")
     state = sign_oidc_state(
         {"config_id": config.id, "actor_id": actor.id}, get_settings().secret_key
     )

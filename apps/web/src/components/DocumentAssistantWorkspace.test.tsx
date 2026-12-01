@@ -6278,12 +6278,12 @@ test("deck templates drawer offers starters, brand upload, and honest AI image g
   expect(dialog).toHaveClass("deck-blade");
   expect(within(dialog).getByRole("button", { name: "Upload from this device" })).toBeInTheDocument();
   expect(within(dialog).getByRole("button", { name: "Generate AI picture" })).toBeDisabled();
-  const needsModel = "The image model is turned off. Ask the platform owner to turn one on.";
+  const needsModel = "Your groups have no image model they can use. In the Admin console, open Models & workspace and share one with your group. If none is listed there, ask the platform owner to turn one on.";
   expect(within(dialog).getByRole("button", { name: "Generate AI picture" })).toHaveAttribute("data-tooltip", needsModel);
   // The reason is also written out under the button, where it cannot be missed.
   const notice = within(dialog).getByRole("status");
   expect(notice).toHaveTextContent(needsModel);
-  expect(within(notice).getByText("The image model is turned off.").tagName).toBe("STRONG");
+  expect(within(notice).getByText("Your groups have no image model they can use.").tagName).toBe("STRONG");
   expect(within(dialog).getByRole("button", { name: "Find web images" })).toBeInTheDocument();
 });
 
@@ -6523,7 +6523,7 @@ test("deck AI tools: without a highlight the AI edits the whole slide, images ne
   expect(toolbarImage).toBeDisabled();
   expect(toolbarImage).toHaveAttribute(
     "data-tooltip",
-    "The image model is turned off. Ask the platform owner to turn one on.",
+    "Your groups have no image model they can use. In the Admin console, open Models & workspace and share one with your group. If none is listed there, ask the platform owner to turn one on.",
   );
   const composerToggle = screen.getByRole("button", { name: "Toggle AI slide images" });
   expect(composerToggle).toBeDisabled();

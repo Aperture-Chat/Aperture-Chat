@@ -32,7 +32,7 @@ def summary(metadata: dict[str, object], action: str = ACTION) -> str:
 
 
 def test_the_status_entry_is_read_under_its_one_name() -> None:
-    assert FALLBACK_PROVIDER_STATUS == "provider_status"
+    assert FALLBACK_PROVIDER_STATUS == "provider_http_status"
 
 
 @pytest.mark.parametrize(

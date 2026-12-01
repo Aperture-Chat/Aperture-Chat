@@ -6234,7 +6234,7 @@ function SsoConfigCard({
           </div>
         ))}
         {canManage && (
-          <div className="row-actions">
+          <div className="connector-config-actions">
             <button
               className="secondary-button compact"
               type="button"

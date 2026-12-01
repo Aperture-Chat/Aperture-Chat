@@ -25,8 +25,40 @@ import socket
 from urllib.parse import urlsplit
 
 import httpx
+from fastapi import HTTPException, status
 
 from app.core.config import get_settings
+
+
+def is_web_address(address: str) -> bool:
+    """Whether a saved address is an ordinary web address a browser may be sent to.
+
+    It must be ``https`` or ``http`` and name a host. Anything else (a
+    ``javascript:`` or ``data:`` address, another scheme, a relative path, an
+    address with no host) is not: a browser handed one from a window on this
+    site could run it as the person who pressed the button. This is not the
+    egress guard. A local or private host is fine here, because the browser,
+    not this server, opens the address.
+    """
+    try:
+        parts = urlsplit(address.strip())
+        host = parts.hostname
+    except ValueError:
+        return False
+    return parts.scheme in {"https", "http"} and bool(host)
+
+
+def require_web_address(address: str, named: str) -> None:
+    """Refuse (400) to hand a browser a saved sign-in address that is not a web
+    address. ``named`` says which address it is; the address is not repeated."""
+    if not is_web_address(address):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"{named} is not an ordinary web address. "
+                "Only an address that starts with https:// or http:// is accepted."
+            ),
+        )
 
 
 class EgressBlocked(Exception):

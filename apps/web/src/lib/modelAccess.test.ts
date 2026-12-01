@@ -287,28 +287,40 @@ test("the picture notice says why no picture can be generated and what the reade
   const elsewhere = { ...off, id: "elsewhere", name: "Other Image", provider_id: "provider-missing", provider_name: "Missing" };
   expect(pictureModelNotice(world(owner, elsewhere, off))?.fix).toContain("turn on MAI-Image 2.5 Pro");
 
-  // A tenant administrator shares a model that is on, and asks the owner for one that is not.
+  // A tenant administrator shares a model that is on.
   const admin = { ...regularUser, role: "TENANT_ADMIN" as const };
   expect(pictureModelNotice(world(admin, unshared))).toEqual({
     headline: "An image model is on, but your group cannot use it.",
     fix: "In the Admin console, open Models & workspace and share MAI-Image 2.5 Pro with your group.",
   });
-  expect(pictureModelNotice(world(admin, off))).toEqual({
-    headline: "The image model is turned off.",
-    fix: "Ask the platform owner to turn one on.",
-  });
-  expect(pictureModelNotice(world(admin))?.fix).toBe("Ask the platform owner to turn one on.");
   expect(pictureModelNotice(world(admin, shared))).toBeNull();
+  // With none in view, the browser cannot tell a model that is off from one
+  // that is on and not shared: non-owners only receive models their groups
+  // may use. So the notice names both remedies and claims neither cause.
+  const adminHasNone = {
+    headline: "Your groups have no image model they can use.",
+    fix: "In the Admin console, open Models & workspace and share one with your group. If none is listed there, ask the platform owner to turn one on.",
+  };
+  expect(pictureModelNotice(world(admin))).toEqual(adminHasNone);
+  expect(pictureModelNotice(world(admin, off))).toEqual(adminHasNone);
 
-  // Everyone else is told whom to ask, and whether it is off or just not shared with them.
-  const askToTurnOn = { headline: "The image model is turned off.", fix: "Ask your administrator to turn one on." };
-  expect(pictureModelNotice(world(regularUser))).toEqual(askToTurnOn);
-  expect(pictureModelNotice(world(regularUser, { ...shared, platform_enabled: false }))).toEqual(askToTurnOn);
-  expect(pictureModelNotice(disconnected(world(regularUser, shared)))).toEqual(askToTurnOn);
+  // Everyone else is told whom to ask, for either remedy.
+  const userHasNone = {
+    headline: "You have no image model you can use.",
+    fix: "Ask your administrator to turn one on, or to share one with your group.",
+  };
+  expect(pictureModelNotice(world(regularUser))).toEqual(userHasNone);
+  expect(pictureModelNotice(world(regularUser, { ...shared, platform_enabled: false }))).toEqual(userHasNone);
+  expect(pictureModelNotice(disconnected(world(regularUser, shared)))).toEqual(userHasNone);
   expect(pictureModelNotice(world(regularUser, unshared))).toEqual({
     headline: "An image model is on, but your group cannot use it.",
     fix: "Ask your administrator to share it with your group.",
   });
+  for (const notice of [adminHasNone, userHasNone]) {
+    expect(pictureModelNoticeText(notice)).not.toMatch(/is (turned )?off|is not shared/);
+  }
 
-  expect(pictureModelNoticeText(askToTurnOn)).toBe("The image model is turned off. Ask your administrator to turn one on.");
+  expect(pictureModelNoticeText(userHasNone)).toBe(
+    "You have no image model you can use. Ask your administrator to turn one on, or to share one with your group.",
+  );
 });

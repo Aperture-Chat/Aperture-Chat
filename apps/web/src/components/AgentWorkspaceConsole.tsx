@@ -394,6 +394,7 @@ export function AgentWorkspaceConsole({
     setSelectedAgentId(null);
     setDraft({
       ...copy,
+      ...attachmentsVisibleTo(copy, data),
       id: null,
       name: `${agent.name} (copy)`,
       // A copy starts unlocked and, for granted authors, private to them.
@@ -1782,6 +1783,25 @@ function draftFromAgent(
     prompt_template_ids: agent?.prompt_template_ids ?? [],
     skill_file_ids: agent?.skill_file_ids ?? [],
     admin_delete_locked: Boolean(agent?.admin_delete_locked),
+  };
+}
+
+/** The connections, prompts, and skills on a draft that its author can see.
+ * Each person receives only the items they may see, so an attached id outside
+ * those lists is one the author could neither find in the editor nor save. A
+ * copy leaves those behind, and says nothing about them. */
+function attachmentsVisibleTo(
+  draft: AgentDraft,
+  data: BootstrapData,
+): Pick<AgentDraft, "tool_config_ids" | "prompt_template_ids" | "skill_file_ids"> {
+  const seen = (ids: string[], visible: Array<{ id: string }>) => {
+    const visibleIds = new Set(visible.map((item) => item.id));
+    return ids.filter((id) => visibleIds.has(id));
+  };
+  return {
+    tool_config_ids: seen(draft.tool_config_ids, data.tools),
+    prompt_template_ids: seen(draft.prompt_template_ids, data.promptTemplates),
+    skill_file_ids: seen(draft.skill_file_ids, data.skillFiles),
   };
 }
 
