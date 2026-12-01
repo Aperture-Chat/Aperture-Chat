@@ -404,6 +404,32 @@ test("connector form keeps field labels aligned with the shared selector layout"
   }
 });
 
+test("the web search form keeps each field's words, and its required mark, in the field label", () => {
+  renderPanel();
+
+  fireEvent.click(within(connectorBlock("Web Search")).getByRole("button", { name: /Configure/ }));
+  const form = screen.getByTestId("connector-config-web");
+  fireEvent.change(within(form).getByLabelText(/Search engine/), { target: { value: "searxng" } });
+
+  // The label lays each child out on its own row, so a required mark beside
+  // the words must sit inside the same label element as the words.
+  const marks = [...form.querySelectorAll(".required-mark")];
+  expect(marks).toHaveLength(1);
+  for (const mark of marks) {
+    expect(mark.parentElement).toHaveClass("connector-field-label");
+    expect(mark.parentElement).toHaveTextContent("SearXNG instance URL *");
+  }
+  expect([...form.querySelectorAll(".connector-field-label")].map((label) => label.textContent)).toEqual([
+    "Search engine",
+    "SearXNG instance URL *",
+    "Results per search",
+  ]);
+  // Fields are still reached by their label text.
+  expect(within(form).getByLabelText(/Results per search/)).toHaveAttribute("type", "number");
+  expect(within(form).getByLabelText(/SearXNG instance URL/)).toHaveAttribute("placeholder", "http://localhost:8888");
+  expect(within(form).getByLabelText(/Search engine/)).toHaveValue("searxng");
+});
+
 test("web search saves an engine choice and reports the configured engine", async () => {
   const saveConnectorConfig = vi.fn(async (connector: Connector, payload: { settings?: Record<string, unknown> | null }) => ({
     connector: { tenant_config_id: "conncfg-web", auth_status: "configured" as const, tenant_enabled: true },

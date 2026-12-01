@@ -246,12 +246,14 @@ export function strongerMark(known: MarkLevel | null, next: MarkLevel): MarkLeve
 }
 
 /** A quiet line for the callout, saying exactly how far the highlight goes. A
- * sentence is only ever strong when the reply singled it out and it was found. */
+ * sentence is only ever strong when the reply singled it out and it was found.
+ * The line names no page: a citation can run over several, and the line stays
+ * up while the reader turns them. */
 export function passageNote(level: MarkLevel | null, hasSentence: boolean): string | null {
   if (level === null || level === "solid") return null;
-  if (level === "none") return "These words could not be marked on this page, so they are shown here.";
+  if (level === "none") return "These words could not be marked where they were cited, so they are shown here.";
   return hasSentence
-    ? "The cited sentence could not be picked out on this page, so the whole passage is shaded."
+    ? "The cited sentence could not be picked out on its own, so the whole passage is shaded."
     : "The reply did not single out one sentence, so the whole passage is shaded.";
 }
 

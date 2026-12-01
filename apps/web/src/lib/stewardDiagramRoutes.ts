@@ -184,6 +184,17 @@ export function drawEdgeRoute(
   return lineRoute(skeleton.points, skeleton.label ?? midLabel(skeleton.points));
 }
 
+/** Offset of one arrow among `count` that would otherwise share a line:
+ * the group is centred on that line, `spacing` apart, in slot order. */
+export function spreadOffset(slot: number, count: number, spacing: number): number {
+  return (slot - (count - 1) / 2) * spacing;
+}
+
+/** The lowest y a drawn arrow reaches: an end, or its middle run. */
+export function routeBottom(route: EdgeRoute): number {
+  return Math.max(route.ends.from[1], route.ends.to[1], route.handle?.y ?? -Infinity);
+}
+
 /** The bend that puts an arrow's handle under the pointer. */
 export function stewardBendFromPointer(handle: StewardEdgeHandle, point: { x: number; y: number }): number {
   const coordinate = handle.axis === "y" ? point.y : point.x;
