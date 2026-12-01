@@ -144,6 +144,7 @@ from app.core.picture_spots import PictureSpots
 from app.core.dlp import scan_prompt
 from app.core.personal_data import StreamingConcealer, conceal
 from app.core.privacy import conceal_message_dicts, conceal_title, detection_summary, privacy_policy_for
+from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.generated_images import (
     GeneratedImageError,
     generated_image_file,
@@ -317,8 +318,6 @@ logger = logging.getLogger("aperture.chat")
 router = APIRouter(tags=["chat"])
 
 MAX_CHAT_ATTACHMENT_BYTES = 25 * 1024 * 1024
-# Sent with a refusal that an immediate retry cannot fix.
-NOT_RETRYABLE_HEADER = "X-Aperture-Retryable"
 MAX_CHAT_FETCH_BYTES = 2 * 1024 * 1024
 MAX_CHAT_FETCH_CHARS = 12_000
 # How much of a web page the model reads, whether the user linked it or a
