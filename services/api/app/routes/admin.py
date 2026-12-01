@@ -149,6 +149,7 @@ from app.repositories.deps import get_store, get_usage_budget_repository
 from app.repositories.application_state import MfaStateConflictError
 from app.repositories.seed import (
     THREAD_TITLE_LOOKUP_LIMIT,
+    TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY,
     LastActiveAdministrativeAccountError,
     SeedStore,
     SessionUserStateError,
@@ -2339,7 +2340,7 @@ def _only_me_change_audit(config: ToolConfig, audience: tuple[bool, str | None, 
 
 # Audit metadata entry: true when an update removed the connection's saved
 # secret and OAuth sign-in. Absent on every other update.
-CREDENTIALS_REMOVED_AUDIT_ENTRY = "credentials_removed"
+CREDENTIALS_REMOVED_AUDIT_ENTRY = TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY
 
 
 def _only_me_opened_by_someone_else(
