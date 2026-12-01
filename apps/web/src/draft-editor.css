@@ -3277,6 +3277,27 @@ figure.document-media-align-right {
   font-weight: 720;
 }
 
+/* Why a picture was not found or not placed: an error row, not a hint. */
+.deck-blade-error {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  padding: 9px 11px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.deck-blade-error > svg {
+  margin-top: 2px;
+  color: var(--danger);
+}
+
 .deck-blade-hint,
 .deck-blade-note {
   margin: 0;

@@ -6150,9 +6150,7 @@ test("invalid deck JSON retries then falls back to a real outline deck", async (
   expect(screen.getByText(/Slide 1 of/)).toBeInTheDocument();
 });
 
-test("a deck request asking for images gets real web pictures and backgrounds", async () => {
-  const TINY_PNG =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+test("a deck request asking for images plans picture slides and fills them with freely licensed photos", async () => {
   const deckReply = [
     "```json",
     JSON.stringify({
@@ -6186,19 +6184,22 @@ test("a deck request asking for images gets real web pictures and backgrounds", 
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     }
-    if (url.includes("en.wikipedia.org")) {
+    if (url.endsWith("/api/assets/licensed-pictures")) {
       return new Response(
         JSON.stringify({
-          query: {
-            pages: { "1": { title: "Boston", thumbnail: { source: "https://upload.wikimedia.org/boston.jpg" } } },
-          },
+          pictures: [
+            {
+              data_url: "data:image/jpeg;base64,SEFSQk9S",
+              alt: "Boston Harbor",
+              credit: "Sam Roe · Public domain · Wikimedia Commons",
+              license: "Public domain",
+              artist: "Sam Roe",
+              source_url: "https://commons.wikimedia.org/wiki/File:Boston_Harbor.jpg",
+            },
+          ],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
-    }
-    if (url.includes("/api/assets/image-proxy")) {
-      const bytes = Uint8Array.from(atob(TINY_PNG), (char) => char.charCodeAt(0));
-      return new Response(bytes, { status: 200, headers: { "Content-Type": "image/png" } });
     }
     return new Response("unavailable", { status: 503 });
   });
@@ -6215,18 +6216,11 @@ test("a deck request asking for images gets real web pictures and backgrounds", 
   const sent = chatRequests[0] as { messages: Array<{ content: string }> };
   expect(sent.messages[0].content).toContain("describe the ideal photo");
 
-  // The empty image-caption slide received the matched public web picture.
+  // The empty image-caption slide received a freely licensed photo, stored
+  // inside the deck. (DocumentAssistantWorkspace.pictures.test.tsx covers
+  // what is searched, the credit, and that backgrounds are never searched.)
   await waitFor(() => {
-    expect(document.querySelector('img[src="https://upload.wikimedia.org/boston.jpg"]')).toBeTruthy();
-  });
-  // With no image-generation model enabled, slide backgrounds come from the
-  // proxied web image, stored as bounded data URLs in the background library.
-  await waitFor(() => {
-    expect(
-      Array.from(document.querySelectorAll<HTMLElement>("[style]")).some((element) =>
-        element.style.backgroundImage.includes("data:image/png"),
-      ),
-    ).toBe(true);
+    expect(document.querySelector('img[src="data:image/jpeg;base64,SEFSQk9S"]')).toBeTruthy();
   });
 });
 
@@ -6379,34 +6373,34 @@ test("a web search offers a choice of pictures and the chosen one lands with its
   // The blade cannot be put away while the search is out.
   expect(within(blade).getByRole("button", { name: "Close slide picture dialog" })).toBeDisabled();
 
+  const freePhoto = (name: string, data: string) => ({
+    data_url: `data:image/jpeg;base64,${data}`,
+    alt: name,
+    credit: "Sam Roe · Public domain · Wikimedia Commons",
+    license: "Public domain",
+    artist: "Sam Roe",
+    source_url: `https://commons.wikimedia.org/wiki/File:${name.replace(/ /g, "_")}.jpg`,
+  });
   await act(async () => {
     answer(
       new Response(
-        JSON.stringify({
-          query: {
-            pages: {
-              "2": { index: 2, title: "Boston Harbor", thumbnail: { source: "https://upload.wikimedia.org/harbor.jpg" } },
-              "1": { index: 1, title: "Harbor seal", thumbnail: { source: "https://upload.wikimedia.org/seal.jpg" } },
-              "3": { index: 3, title: "Flag", thumbnail: { source: "https://upload.wikimedia.org/flag.svg.png" } },
-            },
-          },
-        }),
+        JSON.stringify({ pictures: [freePhoto("Harbor seal", "U0VBTA=="), freePhoto("Boston Harbor", "SEFSQk9S")] }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     );
   });
   const results = await within(blade).findByRole("group", { name: "Web image results" });
-  // Search order, and no flags or logos.
+  // The server's order.
   expect(within(results).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual([
     "Use Harbor seal",
     "Use Boston Harbor",
   ]);
   fireEvent.click(within(results).getByRole("button", { name: "Use Boston Harbor" }));
-  // Placed on the slide, the empty caption takes the source, and the alt
-  // text is the author's description.
-  expect(screen.getAllByAltText("harbor at dawn").some((image) => image.getAttribute("src") === "https://upload.wikimedia.org/harbor.jpg")).toBe(true);
+  // Placed on the slide, the empty caption takes the photo's short title, and
+  // the alt text is the author's description.
+  expect(screen.getAllByAltText("harbor at dawn").some((image) => image.getAttribute("src") === "data:image/jpeg;base64,SEFSQk9S")).toBe(true);
   expect(within(blade).getByRole("textbox", { name: "Picture alt text" })).toHaveValue("harbor at dawn");
-  expect(screen.getByRole("textbox", { name: "Image + caption slide caption" })).toHaveTextContent("Boston Harbor (Wikipedia)");
+  expect(screen.getByRole("textbox", { name: "Image + caption slide caption" })).toHaveTextContent("Boston Harbor");
   fireEvent.change(within(blade).getByRole("textbox", { name: "Picture alt text" }), { target: { value: "Boston Harbor at dawn" } });
   expect(screen.getAllByAltText("Boston Harbor at dawn").length).toBeGreaterThan(0);
   fireEvent.click(within(blade).getByRole("button", { name: "Done" }));
@@ -7091,7 +7085,18 @@ test("an added picture takes a web picture of its own and leaves the layout's pi
   await act(async () => {
     answer(
       new Response(
-        JSON.stringify({ query: { pages: { "1": { index: 1, title: "Boston Harbor", thumbnail: { source: "https://upload.wikimedia.org/harbor.jpg" } } } } }),
+        JSON.stringify({
+          pictures: [
+            {
+              data_url: "data:image/jpeg;base64,SEFSQk9S",
+              alt: "Boston Harbor",
+              credit: "Sam Roe · Public domain · Wikimedia Commons",
+              license: "Public domain",
+              artist: "Sam Roe",
+              source_url: "https://commons.wikimedia.org/wiki/File:Boston_Harbor.jpg",
+            },
+          ],
+        }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     );
@@ -7102,7 +7107,7 @@ test("an added picture takes a web picture of its own and leaves the layout's pi
   // its caption is not filled from a picture that is not the layout's.
   const stage = document.querySelector<HTMLElement>(".deck-stage")!;
   expect(stage.querySelectorAll(".deck-media-image")).toHaveLength(1);
-  expect(stage.querySelector(".deck-media-image")).toHaveAttribute("src", "https://upload.wikimedia.org/harbor.jpg");
+  expect(stage.querySelector(".deck-media-image")).toHaveAttribute("src", "data:image/jpeg;base64,SEFSQk9S");
   expect(stage.querySelectorAll(".deck-media-slot.has-image")).toHaveLength(1);
   expect(stage.querySelectorAll(".deck-media-slot.is-empty")).toHaveLength(1);
   expect(within(stage).getAllByText("No image yet")).toHaveLength(1);

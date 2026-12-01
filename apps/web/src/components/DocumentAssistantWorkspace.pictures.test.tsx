@@ -537,3 +537,362 @@ describe("the pictures of a newly written draft", () => {
     expect(api.pictureSearches()[0]).toMatchObject({ query: "A lighthouse on a rocky shore", web_enabled: true });
   });
 });
+
+/* ---------------------------------- decks ---------------------------------- */
+
+const HARBOR_PHOTO = {
+  ...PHOTO,
+  data_url: "data:image/jpeg;base64,SEFSQk9S",
+  alt: "Boston Harbor",
+  credit: "Sam Roe · Public domain · Wikimedia Commons",
+  source_url: "https://commons.wikimedia.org/wiki/File:Boston_Harbor.jpg",
+};
+
+function deckReply(slides: unknown[]) {
+  return ["```json", JSON.stringify({ schema: "aperture-deck-v1", title: "Initech Damages Review", slides }), "```"].join("\n");
+}
+
+/** Three slides: a cover, a picture slide that describes the photo it wants,
+ * and a closing slide. The slide's own words name a client. */
+const DESCRIBED_DECK = deckReply([
+  { id: "v1", notes: "", layout: "title", title: "Initech Damages Review", subtitle: "Privileged and confidential" },
+  {
+    id: "v2",
+    notes: "",
+    layout: "image-caption",
+    title: "Initech exposure",
+    image: { src: "", alt: "Boston skyline at dusk" },
+    caption: "Acme's downtown offices",
+  },
+  { id: "v3", notes: "", layout: "closing", title: "Next steps", body: "Approve the Initech budget" },
+]);
+
+function switchToDeckMode() {
+  fireEvent.click(screen.getByRole("button", { name: "Deck" }));
+}
+
+function renderDeck(data = sampleData) {
+  render(<DocumentAssistantWorkspace data={data} brandName="Aperture Chat" />);
+  fireEvent.change(screen.getByLabelText("Document title"), { target: { value: TITLE } });
+  switchToDeckMode();
+}
+
+function askDeck(request: string) {
+  fireEvent.change(screen.getByPlaceholderText("Ask the deck assistant what to build"), { target: { value: request } });
+  fireEvent.submit(screen.getByRole("textbox", { name: "Ask the deck assistant" }).closest("form")!);
+}
+
+/** A deck with an Image + caption slide whose words name a client, and its
+ * picture blade open. */
+function openPictureBlade() {
+  fireEvent.click(screen.getByRole("button", { name: "Add slide" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Image + caption" }));
+  const slideTitle = screen.getByRole("textbox", { name: "Image + caption slide title" });
+  slideTitle.textContent = "Initech exposure";
+  fireEvent.input(slideTitle);
+  fireEvent.blur(slideTitle);
+  fireEvent.click(screen.getByRole("button", { name: "Add image" }));
+  return screen.getByRole("dialog", { name: "Slide picture" });
+}
+
+function descriptionField(blade: HTMLElement) {
+  return within(blade).getByRole("textbox", { name: "Picture description" }) as HTMLInputElement;
+}
+
+function findWebImages(blade: HTMLElement) {
+  return within(blade).getByRole("button", { name: "Find web images" });
+}
+
+function speakerNotes() {
+  const toggle = screen.getByRole("button", { name: /Speaker notes/ });
+  if (!screen.queryByRole("textbox", { name: "Speaker notes" })) fireEvent.click(toggle);
+  return screen.getByRole("textbox", { name: "Speaker notes" }) as HTMLTextAreaElement;
+}
+
+async function searchFor(blade: HTMLElement, words: string) {
+  fireEvent.change(descriptionField(blade), { target: { value: words } });
+  fireEvent.click(findWebImages(blade));
+  return within(blade).findByRole("group", { name: "Web image results" });
+}
+
+describe("the deck picture panel", () => {
+  test("the description never starts from the slide's words or the draft's title", () => {
+    const api = install();
+    renderDeck();
+
+    const blade = openPictureBlade();
+
+    expect(descriptionField(blade)).toHaveValue("");
+    expect(findWebImages(blade)).toBeDisabled();
+    expect(findWebImages(blade)).toHaveAttribute(
+      "data-tooltip",
+      "Search Wikimedia Commons for freely licensed photos. Needs Web on.",
+    );
+    expect(api.pictureSearches()).toEqual([]);
+  });
+
+  test("one letter cannot be searched, two can", () => {
+    install();
+    renderDeck();
+    const blade = openPictureBlade();
+
+    fireEvent.change(descriptionField(blade), { target: { value: " h " } });
+    expect(findWebImages(blade)).toBeDisabled();
+    fireEvent.keyDown(descriptionField(blade), { key: "Enter" });
+    fireEvent.change(descriptionField(blade), { target: { value: "Oz" } });
+    expect(findWebImages(blade)).toBeEnabled();
+  });
+
+  test("a search goes through the picture route with only the description, and the browser contacts no outside host", async () => {
+    const api = install(() => json({ pictures: [PHOTO, HARBOR_PHOTO] }));
+    renderDeck();
+    const blade = openPictureBlade();
+
+    const results = await searchFor(blade, "  harbor   at dawn ");
+
+    expect(api.pictureSearches()).toEqual([{ query: "harbor at dawn", subject: null, limit: 4, web_enabled: true }]);
+    expect(api.outsideHosts()).toEqual([]);
+    expect(api.everythingSent()).not.toMatch(/Acme|Initech/);
+    // The server's photos, inline, each named by its short title with its credit as the tooltip.
+    const choices = within(results).getAllByRole("button");
+    expect(choices.map((choice) => choice.getAttribute("aria-label"))).toEqual([
+      "Use Lighthouse on a rocky shore",
+      "Use Boston Harbor",
+    ]);
+    expect(choices[1]).toHaveAttribute("data-tooltip", "Sam Roe · Public domain · Wikimedia Commons");
+    expect(within(choices[1]).getByRole("presentation", { hidden: true })).toHaveAttribute("src", HARBOR_PHOTO.data_url);
+  });
+
+  test("the chosen photo is stored inline with the description as alt text and its credit in the notes", async () => {
+    install(() => json({ pictures: [PHOTO, HARBOR_PHOTO] }));
+    renderDeck();
+    const blade = openPictureBlade();
+    const results = await searchFor(blade, "harbor at dawn");
+
+    fireEvent.click(within(results).getByRole("button", { name: "Use Boston Harbor" }));
+
+    expect(screen.getAllByAltText("harbor at dawn").some((image) => image.getAttribute("src") === HARBOR_PHOTO.data_url)).toBe(true);
+    expect(within(blade).getByRole("textbox", { name: "Picture alt text" })).toHaveValue("harbor at dawn");
+    expect(screen.getAllByText("Photo placed. Its credit is in the slide's notes.").length).toBeGreaterThan(0);
+    expect(speakerNotes().value).toBe(
+      "Photo credit (Slide picture): Sam Roe · Public domain · Wikimedia Commons · https://commons.wikimedia.org/wiki/File:Boston_Harbor.jpg",
+    );
+    // The suggested caption is the photo's short title only, and is not the credit.
+    expect(screen.getByRole("textbox", { name: "Image + caption slide caption" })).toHaveTextContent(/^Boston Harbor$/);
+
+    // Another photo for the same block replaces the line.
+    fireEvent.click(within(results).getByRole("button", { name: "Use Lighthouse on a rocky shore" }));
+    expect(speakerNotes().value).toBe(`Photo credit (Slide picture): ${PHOTO.credit} · ${PHOTO.source_url}`);
+
+    // Removing the picture takes its credit away.
+    fireEvent.click(within(blade).getByRole("button", { name: "Remove picture" }));
+    expect(speakerNotes().value).toBe("");
+  });
+
+  test("a photo whose credit would not fit the notes is not placed, and the panel says why", async () => {
+    install(() => json({ pictures: [HARBOR_PHOTO] }));
+    renderDeck();
+    const blade = openPictureBlade();
+    fireEvent.change(speakerNotes(), { target: { value: "n".repeat(3990) } });
+    const results = await searchFor(blade, "harbor at dawn");
+
+    fireEvent.click(within(results).getByRole("button", { name: "Use Boston Harbor" }));
+
+    const reason = "The photo was not placed because its credit would not fit in the slide's notes. Shorten the notes, then try again.";
+    expect(within(blade).getByRole("alert")).toHaveTextContent(reason);
+    expect(within(blade).getByRole("alert")).toHaveClass("deck-blade-error");
+    expect(screen.queryByAltText("harbor at dawn")).not.toBeInTheDocument();
+    expect(speakerNotes().value).toBe("n".repeat(3990));
+  });
+
+  test("with Web off nothing is sent and the panel says why", () => {
+    const api = install();
+    renderDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Disable web search" }));
+    const blade = openPictureBlade();
+    fireEvent.change(descriptionField(blade), { target: { value: "harbor at dawn" } });
+
+    fireEvent.click(findWebImages(blade));
+
+    expect(within(blade).getByRole("alert")).toHaveTextContent(
+      "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons.",
+    );
+    expect(api.pictureSearches()).toEqual([]);
+  });
+
+  test("with web search off for the workspace the panel does not say to turn on Web", () => {
+    const api = install();
+    renderDeck(dataWithWebSearchOffForWorkspace());
+    const blade = openPictureBlade();
+    fireEvent.change(descriptionField(blade), { target: { value: "harbor at dawn" } });
+
+    fireEvent.click(findWebImages(blade));
+
+    expect(within(blade).getByRole("alert")).toHaveTextContent(
+      "Web search is turned off for this model by your workspace, so no photos were searched for.",
+    );
+    expect(within(blade).getByRole("alert").textContent).not.toMatch(/turn on web/i);
+    expect(api.pictureSearches()).toEqual([]);
+  });
+
+  test("a refusal says nothing was searched and gives the server's reason", async () => {
+    install(() => json({ detail: "Web search is turned off for this workspace." }, 400));
+    renderDeck();
+    const blade = openPictureBlade();
+    fireEvent.change(descriptionField(blade), { target: { value: "harbor at dawn" } });
+    fireEvent.click(findWebImages(blade));
+
+    const alert = await within(blade).findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The picture search was refused, so nothing was searched. Web search is turned off for this workspace.",
+    );
+    expect(alert.textContent).not.toMatch(/could not be (completed|reached)/i);
+  });
+
+  test.each([
+    ["the server answers 502", () => json({ detail: "Wikimedia Commons could not be reached." }, 502), "Wikimedia Commons could not be reached."],
+    ["the request never reaches the API", () => { throw new TypeError("Failed to fetch"); }, "Could not reach the API."],
+  ])("when %s the search could not be completed, and that is not worded as a refusal", async (_name, respond, cause) => {
+    install(respond as () => Response);
+    renderDeck();
+    const blade = openPictureBlade();
+    fireEvent.change(descriptionField(blade), { target: { value: "harbor at dawn" } });
+    fireEvent.click(findWebImages(blade));
+
+    const alert = await within(blade).findByRole("alert");
+    expect(alert).toHaveTextContent(`The picture search could not be completed. ${cause}`);
+    expect(alert.textContent).not.toMatch(/refused/i);
+  });
+
+  test("no photos found says so and suggests other words", async () => {
+    install(() => json({ pictures: [] }));
+    renderDeck();
+    const blade = openPictureBlade();
+    fireEvent.change(descriptionField(blade), { target: { value: "harbor at dawn" } });
+    fireEvent.click(findWebImages(blade));
+
+    expect(await within(blade).findByRole("alert")).toHaveTextContent(
+      "No freely licensed photos were found for “harbor at dawn”. Try other words.",
+    );
+  });
+});
+
+describe("what the picture panel starts from", () => {
+  async function draftDescribedDeck() {
+    askDeck("Create a three slide deck about the Initech exposure with photos");
+    await screen.findByText("Slide 1 of 3");
+    fireEvent.click(screen.getByRole("button", { name: /^Slide 2/ }));
+  }
+
+  test("an empty picture block that describes the photo it wants offers that description", async () => {
+    install(undefined, DESCRIBED_DECK);
+    renderDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Disable web search" }));
+    await draftDescribedDeck();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add image" }));
+
+    expect(descriptionField(screen.getByRole("dialog", { name: "Slide picture" }))).toHaveValue("Boston skyline at dusk");
+  });
+
+  test("a block that already holds a picture starts empty, not from that picture's alt text", async () => {
+    install(() => json({ pictures: [HARBOR_PHOTO] }), DESCRIBED_DECK);
+    renderDeck();
+    await draftDescribedDeck();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Replace image" }));
+
+    expect(descriptionField(screen.getByRole("dialog", { name: "Slide picture" }))).toHaveValue("");
+  });
+});
+
+describe("a deck request that asks for pictures", () => {
+  test("fills each described picture through the picture route, credits it in the notes, and says how many", async () => {
+    const api = install(() => json({ pictures: [HARBOR_PHOTO] }), DESCRIBED_DECK);
+    renderDeck();
+
+    askDeck("Create a three slide deck about the Initech exposure with photos");
+
+    await waitFor(() => expect(document.querySelector(`img[src="${HARBOR_PHOTO.data_url}"]`)).toBeTruthy());
+    expect(api.pictureSearches()).toEqual([{ query: "Boston skyline at dusk", subject: null, limit: 3, web_enabled: true }]);
+    expect(api.outsideHosts()).toEqual([]);
+    // No slide text and no title is ever a picture-search word.
+    expect(JSON.stringify(api.pictureSearches())).not.toMatch(/Acme|Initech|Privileged|budget/);
+    const rail = screen.getByRole("region", { name: "Draft assistant activity" });
+    expect(
+      await within(rail).findByText(
+        "Filled 1 of 1 described slide picture with freely licensed photos from Wikimedia Commons. Each photo's credit is in its slide's notes.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Slide 2/ }));
+    await waitFor(() =>
+      expect(speakerNotes().value).toBe(`Photo credit (Slide picture): ${HARBOR_PHOTO.credit} · ${HARBOR_PHOTO.source_url}`),
+    );
+  });
+
+  test("with Web off nothing is searched, and the reply says the placeholders stay empty and why", async () => {
+    const api = install(undefined, DESCRIBED_DECK);
+    renderDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Disable web search" }));
+
+    askDeck("Create a three slide deck about the Initech exposure with photos");
+
+    const rail = screen.getByRole("region", { name: "Draft assistant activity" });
+    expect(
+      await within(rail).findByText(
+        "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons. The 1 described slide picture keeps its empty placeholder.",
+      ),
+    ).toBeInTheDocument();
+    expect(api.pictureSearches()).toEqual([]);
+    expect(api.outsideHosts()).toEqual([]);
+  });
+
+  test("backgrounds are never searched for on the web: with no image model the reply says why none were added", async () => {
+    const api = install(() => json({ pictures: [HARBOR_PHOTO] }), DESCRIBED_DECK);
+    renderDeck();
+
+    askDeck("Create a three slide deck about the Initech exposure with backgrounds");
+
+    const rail = screen.getByRole("region", { name: "Draft assistant activity" });
+    expect(
+      await within(rail).findByText(
+        "No AI pictures or slide backgrounds were added. The image model is turned off. Ask the platform owner to turn one on. You can still upload a picture or a background yourself.",
+      ),
+    ).toBeInTheDocument();
+    expect(api.outsideHosts()).toEqual([]);
+    expect(api.sent.some((request) => request.url.includes("/api/assets/image-proxy"))).toBe(false);
+    expect(JSON.stringify(api.pictureSearches())).not.toMatch(/Acme|Initech|Privileged|budget|Next steps/);
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>("[style]")).some((element) => element.style.backgroundImage.includes("data:image")),
+    ).toBe(false);
+  });
+
+  test("with nothing able to make pictures, no artwork step is claimed and the deck is simply ready", async () => {
+    install(undefined, DESCRIBED_DECK);
+    renderDeck();
+    fireEvent.click(screen.getByRole("button", { name: "Disable web search" }));
+
+    askDeck("Create a three slide deck about the Initech exposure with photos");
+
+    expect(await screen.findByText("3 slides drafted and ready to edit.")).toBeInTheDocument();
+    expect(screen.queryByText(/adding slide artwork/i)).not.toBeInTheDocument();
+  });
+
+  test("with Web on, the deck says artwork is being added while the photos are searched", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    install(() => new Promise<Response>((resolve) => { answer = resolve; }), DESCRIBED_DECK);
+    renderDeck();
+
+    askDeck("Create a three slide deck about the Initech exposure with photos");
+
+    expect(await screen.findByText('Finding a freely licensed photo for "Boston skyline at dusk"…')).toBeInTheDocument();
+    expect(screen.queryByText("3 slides drafted and ready to edit.")).not.toBeInTheDocument();
+    await act(async () => answer(json({ pictures: [] })));
+    const rail = screen.getByRole("region", { name: "Draft assistant activity" });
+    expect(
+      await within(rail).findByText(
+        "No freely licensed photos on Wikimedia Commons matched the 1 described slide picture. Its placeholder stays empty.",
+      ),
+    ).toBeInTheDocument();
+  });
+});

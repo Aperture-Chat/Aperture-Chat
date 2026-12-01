@@ -4038,9 +4038,9 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         label: "Find a picture on the web",
         steps: [
-          "In the Picture panel, type a few words in Or describe the picture, then choose Find web images.",
-          "Choose a result to use it on the slide.",
-          "If nothing comes back, the panel says No web images were found. Try other words, or upload your own picture.",
+          "Turn Web on. In the Picture panel, type a few words in Or describe the picture, then choose Find web images.",
+          "Choose a result to use it on the slide. The photo's credit is added to the slide's speaker notes.",
+          "If nothing comes back, the panel says No freely licensed photos were found. Try other words, or upload your own picture.",
         ],
       },
       {
@@ -4090,7 +4090,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     troubleshooting: [
       { symptom: "\"Pictures can be PNG, JPEG, WebP, or GIF.\"", fix: "Save the picture in one of those formats and upload it again." },
       { symptom: "\"… has no picture. Switch this slide to a layout that holds one; its words come along.\"", fix: "Choose Picture + bullets or Image + caption under Layouts with a picture, then add the picture." },
-      { symptom: "\"No web images were found for … Try other words.\"", fix: "Try other words, or upload your own picture. The search reaches public web pictures, so it needs internet access from your browser." },
+      { symptom: "\"No freely licensed photos were found for … Try other words.\"", fix: "Try other words, or upload your own picture. The search looks on Wikimedia Commons for photos that are free to use, and it needs Web turned on." },
       { symptom: "Generate AI picture is off: \"The image model is turned off.\"", fix: "Upload your own picture, or ask your administrator to turn on an image model." },
       { symptom: "\"Text overflows this box · shorten it, size it down, or drag a corner\"", fix: "Shorten the text, choose a smaller size, drag a corner of the box, or use Edit slide with AI and Cut the text in half." },
       { symptom: "Bullets after the eighth disappear when you leave the slide", fix: "A bullet box keeps up to eight bullets; extra lines are not saved. Shorten the list, or use Edit slide with AI and Split into two slides." },
@@ -4136,7 +4136,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         title: "Find web images",
         caption: "Describe the picture and choose Find web images. If nothing comes back, try other words.",
-        narration: "To search the web instead, describe the picture and choose Find web images, then choose a result. If nothing comes back, as here, the panel says No web images were found. Try other words, or upload your own.",
+        narration: "To search the web instead, turn Web on, describe the picture and choose Find web images, then choose a result. If nothing comes back, as here, the panel says No freely licensed photos were found. Try other words, or upload your own.",
         durationSeconds: 15,
         focus: "deckWebImages",
       },

@@ -467,17 +467,29 @@ import {
 import { findLicensedPictures } from "../lib/api/assets";
 import { cleanDraftSubject } from "../lib/draftSubject";
 import {
+  PICTURE_DESCRIPTION_LIMIT,
   PICTURE_SUBJECT_LIMIT,
   PICTURE_SUBJECT_QUESTION,
+  hasPictureWords,
   notePictureSearchFailure,
   photoSearchAllowed,
   pictureNotPlacedMessage,
   pictureRequestSubject,
+  pictureSearchFailure,
+  pictureSearchFailureMessage,
   pictureSearchNote,
+  pictureWebReason,
   pictureWords,
   startPictureSearch,
   type PictureSearch,
 } from "../lib/pictureSearch";
+import {
+  withCommonsPhoto,
+  withUncreditedPicture,
+  withoutStalePictureCredits,
+  type PhotoCredit,
+} from "../lib/deck/deckPictureCredits";
+import { deckArtworkPlan, deckPictureFillReply, fillDescribedPictures } from "../lib/deck/deckPictureFill";
 import { CLOSED_WEB_IMAGE_FORM, WebImageForm, type WebImageFormState } from "./WebImageForm";
 import { hasUnrenderedDocumentDiagram, hydrateDocumentDiagramFigures } from "../lib/documentDiagrams";
 import {
@@ -4336,7 +4348,8 @@ export function DocumentAssistantWorkspace({
     commitDeck(
       {
         ...deck,
-        slides: deck.slides.map((item) => (item.id === current.id ? remapped : item)),
+        // A layout with no picture drops the photo, and its credit with it.
+        slides: deck.slides.map((item) => (item.id === current.id ? withoutStalePictureCredits(remapped) : item)),
       },
       hiddenCount > 0
         ? `${DECK_LAYOUT_LABELS[layout]} layout applied. ${hiddenCount} item${
@@ -4668,12 +4681,11 @@ export function DocumentAssistantWorkspace({
     setDeckLayoutMenuOpen(null);
     if (deckAi) closeDeckAiEdit();
     const slide = deckState?.slides.find((item) => item.id === slideId);
-    // A real description only: the picture's own, the words around it, or the
-    // deck's name — never a placeholder word that would search for nothing.
-    const suggestion =
-      (slide ? deckSlidePicture(slide, region ?? "image")?.alt.trim() : "") ||
-      (slide ? deckPictureContextAlt(slide) : "") ||
-      (documentTitle.trim() !== EMPTY_DOCUMENT_TITLE ? documentTitle.trim() : "");
+    // These words can be searched outside the deployment, so they start only
+    // from the description of a picture the block still wants: never from the
+    // slide's words, the deck's title, or a picture already placed.
+    const wanted = slide ? deckSlidePicture(slide, region ?? "image") : null;
+    const suggestion = wanted && !wanted.src ? wanted.alt.trim() : "";
     setDeckImageDialog((current) => {
       // Reopening on the same slide keeps the description and the web
       // results the author is choosing from.
@@ -4776,7 +4788,24 @@ export function DocumentAssistantWorkspace({
     }
   }
 
-  function applyDeckSlideImage(slideId: string, src: string, alt: string, caption?: string, region = "image"): boolean {
+  /** Says why a picture was not placed where the person is looking (the
+   * picture panel's error line) as well as in the status. */
+  function reportDeckPictureNotPlaced(message: string) {
+    setStatus(message);
+    setDeckImageDialog((current) => (current.open ? { ...current, error: message } : current));
+  }
+
+  /** Puts a picture in one of a slide's picture blocks. A Commons photo comes
+   * with its `credit`, which goes in the slide's notes; any other picture
+   * takes the block's old credit away. */
+  function applyDeckSlideImage(
+    slideId: string,
+    src: string,
+    alt: string,
+    caption?: string,
+    region = "image",
+    credit?: PhotoCredit,
+  ): boolean {
     const deck = flushDeckTextEdits();
     if (!deck) return false;
     const target = deck.slides.find((slide) => slide.id === slideId);
@@ -4784,16 +4813,22 @@ export function DocumentAssistantWorkspace({
       setStatus("That slide no longer holds a picture.");
       return false;
     }
-    const slides = deck.slides.map((slide) => {
-      if (slide.id !== slideId) return slide;
-      const placed = withDeckSlidePicture(slide, { src, alt }, region);
-      // A suggested caption fills an empty caption; it never overwrites one.
-      if (region !== "image" || placed.layout !== "image-caption" || deckRunsText(placed.caption).trim() || !caption) return placed;
-      return { ...placed, caption: deckRichText(caption) };
-    });
-    const next = { ...deck, slides };
+    const pictured = credit
+      ? withCommonsPhoto(target, region, { src, alt }, credit)
+      : withUncreditedPicture(target, region, { src, alt });
+    if (!pictured) {
+      reportDeckPictureNotPlaced(
+        "The photo was not placed because its credit would not fit in the slide's notes. Shorten the notes, then try again.",
+      );
+      return false;
+    }
+    // A suggested caption fills an empty caption; it never overwrites one.
+    const suggestCaption =
+      region === "image" && pictured.layout === "image-caption" && !deckRunsText(pictured.caption).trim() && caption;
+    const placed = suggestCaption ? ({ ...pictured, caption: deckRichText(caption) } as DeckSlide) : pictured;
+    const next = { ...deck, slides: deck.slides.map((slide) => (slide.id === slideId ? placed : slide)) };
     if (utf8ByteLength(serializeSlideDeck(next)) > MAX_DECK_CONTENT_BYTES) {
-      setStatus(
+      reportDeckPictureNotPlaced(
         `That picture would push the deck past its ${Math.round(
           MAX_DECK_CONTENT_BYTES / 1_000_000,
         )} MB limit. Try a smaller picture, or remove other pictures first.`,
@@ -4808,7 +4843,7 @@ export function DocumentAssistantWorkspace({
     const deck = flushDeckTextEdits();
     if (!deck) return;
     const slides = deck.slides.map((slide) =>
-      slide.id === slideId ? withDeckSlidePicture(slide, { src: "", alt: "" }, region) : slide,
+      slide.id === slideId ? withUncreditedPicture(slide, region, { src: "", alt: "" }) : slide,
     );
     commitDeck({ ...deck, slides }, "Slide image removed.", serializeSlideDeck(deck));
   }
@@ -5107,32 +5142,45 @@ export function DocumentAssistantWorkspace({
     }
   }
 
-  /** Web picture candidates for the description (the same real source as
-   * the document editor's web images); the author picks one. */
+  /** Freely licensed photos for the description the person typed, from
+   * Wikimedia Commons through the API; the author picks one. Only the typed
+   * description is sent, and only with Web on. */
   async function findDeckWebImages() {
     const { slideId, region, prompt } = deckImageDialog;
-    const request = prompt.trim();
-    if (!slideId || !region || !request) return;
+    const request = pictureWords(prompt, PICTURE_DESCRIPTION_LIMIT);
+    if (!slideId || !region || !hasPictureWords(request)) return;
+    const search = startPictureSearch(webSearchEnabled, webSearchAvailable);
+    if (!photoSearchAllowed(search)) {
+      setDeckImageDialog((current) => ({ ...current, error: pictureWebReason(search.web), results: null }));
+      return;
+    }
     const ticket = ++deckPictureRequestRef.current;
     setDeckImageDialog((current) => ({ ...current, working: "web", error: null, results: null }));
-    const results = await searchWebImages(request);
+    let results: DeckWebImageChoice[] | null = null;
+    let error: string | null = null;
+    try {
+      const found = await findLicensedPictures(completionUserId, { query: request, limit: 4, webEnabled: true });
+      results = found.map((photo) => ({
+        url: photo.data_url,
+        caption: photo.alt,
+        credit: photo.credit,
+        sourceUrl: photo.source_url,
+      }));
+      if (!results.length) error = `No freely licensed photos were found for “${request}”. Try other words.`;
+    } catch (failure) {
+      error = pictureSearchFailureMessage(pictureSearchFailure(failure));
+    }
     setDeckImageDialog((current) =>
-      deckPictureRequestRef.current === ticket && current.open
-        ? {
-            ...current,
-            working: false,
-            results,
-            error: results.length ? null : `No web images were found for "${request}". Try other words.`,
-          }
-        : current,
+      deckPictureRequestRef.current === ticket && current.open ? { ...current, working: false, results, error } : current,
     );
   }
 
   function pickDeckWebImage(choice: DeckWebImageChoice) {
     const { slideId, region, prompt } = deckImageDialog;
     if (!slideId || !region) return;
-    if (applyDeckSlideImage(slideId, choice.url, prompt.trim() || choice.caption, `${choice.caption} (${choice.source})`, region)) {
-      setStatus(`Web image placed: ${choice.caption} (${choice.source}).`);
+    const credit = { credit: choice.credit, sourceUrl: choice.sourceUrl };
+    if (applyDeckSlideImage(slideId, choice.url, prompt.trim() || choice.caption, choice.caption, region, credit)) {
+      setStatus("Photo placed. Its credit is in the slide's notes.");
     }
   }
 
@@ -5776,153 +5824,35 @@ export function DocumentAssistantWorkspace({
     setDeckImagesWorking(false);
   }
 
-  /** Fills empty picture slides with a real public web image matched from
-   * the slide's own picture description. Slides with no usable match keep
-   * their empty frame — never a placeholder pretending to be art. */
+  /** Fills the empty picture blocks that describe the photo they want with
+   * freely licensed photos from Wikimedia Commons, through the API and only
+   * with Web on. Only those descriptions are searched: never a slide's words
+   * or the deck's title. The reply always says what happened. */
   async function fillDeckCaptionImages(deck: SlideDeck): Promise<SlideDeck> {
-    const targets = deck.slides
-      .flatMap((slide) => {
-        const picture = deckSlidePicture(slide);
-        return picture && !picture.src && picture.alt.trim() ? [{ slide, picture }] : [];
-      })
-      .slice(0, 6);
-    if (!targets.length) return deck;
-    let working: SlideDeck = deck;
-    let filled = 0;
-    for (const { slide, picture } of targets) {
-      setStatus(`Finding a web image for "${picture.alt.slice(0, 60)}"…`);
-      const result = await resolveWebImageResult(picture.alt.trim());
-      if (result.source === "Aperture local fallback") continue;
-      working = {
-        ...working,
-        slides: working.slides.map((item) =>
-          item.id === slide.id ? withDeckSlidePicture(item, { ...picture, src: result.url }) : item,
-        ),
-      };
-      filled += 1;
-      setDeckState(working);
-    }
+    const { deck: working, report } = await fillDescribedPictures(deck, {
+      search: startPictureSearch(webSearchEnabled, webSearchAvailable),
+      find: (description) =>
+        findLicensedPictures(completionUserId, { query: description, limit: 3, webEnabled: true }),
+      fits: (candidate) => utf8ByteLength(serializeSlideDeck(candidate)) <= MAX_DECK_CONTENT_BYTES,
+      onSearching: (description) => setStatus(`Finding a freely licensed photo for "${description.slice(0, 60)}"…`),
+      onPlaced: setDeckState,
+    });
+    const { filled } = report;
     if (filled) {
       commitDeck(
         working,
-        `${filled} slide picture${filled === 1 ? "" : "s"} added from web image search.`,
+        `${filled} slide picture${filled === 1 ? "" : "s"} added from Wikimedia Commons.`,
         serializeSlideDeck(deck),
       );
       rememberDeckSnapshot(
         documentTitle.trim() || working.title,
         serializeSlideDeck(working),
-        `Web pictures for ${filled} slide${filled === 1 ? "" : "s"}`,
+        `Commons photos for ${filled} slide${filled === 1 ? "" : "s"}`,
       );
-      setEvents((current) => [
-        ...current,
-        draftEvent(
-          "assistant",
-          "deck-web-images",
-          `Attached ${filled} of ${targets.length} requested slide picture${
-            targets.length === 1 ? "" : "s"
-          } from public web image search.`,
-        ),
-      ]);
     }
+    const reply = deckPictureFillReply(report);
+    if (reply) setEvents((current) => [...current, draftEvent("assistant", "deck-web-images", reply)]);
     return working;
-  }
-
-  /** Background artwork without an image-generation model: a real public web
-   * image per slide, proxied server-side and bounded to the background size
-   * budget. Slides with no usable result keep their theme colors. */
-  async function applyWebBackgroundsForDeck(deck: SlideDeck) {
-    const targets = deck.slides
-      .filter((slide) => !slide.backgroundId && !deckSlidePicture(slide))
-      .slice(0, 8);
-    if (!targets.length) return;
-    setDeckImagesWorking(true);
-    let working: SlideDeck = deck;
-    let applied = 0;
-    const failures: string[] = [];
-    for (const [index, slide] of targets.entries()) {
-      const subject =
-        deckSlideOutline(slide).split("\n")[0]?.trim().slice(0, 80) || working.title;
-      setStatus(`Finding background artwork ${index + 1} of ${targets.length}…`);
-      try {
-        const result = await resolveWebImageResult(subject);
-        if (result.source === "Aperture local fallback") {
-          failures.push(`slide ${index + 1}: no public web image matched "${subject}"`);
-          continue;
-        }
-        const proxied = await fetchExportImageDataUrl(completionUserId, result.url);
-        if (!proxied) {
-          failures.push(`slide ${index + 1}: the image could not be fetched`);
-          continue;
-        }
-        // The measured re-encode needs real image decoding; test runtimes
-        // accept already-bounded png/jpeg bytes as-is.
-        const bounded = isAutomatedTestMode()
-          ? /^data:image\/(png|jpe?g);/i.test(proxied) && proxied.length <= MAX_SLIDE_BACKGROUND_CHARS
-            ? proxied
-            : null
-          : await boundedSlideBackgroundDataUrl(proxied);
-        if (!bounded) {
-          failures.push(`slide ${index + 1}: the image was too large to store`);
-          continue;
-        }
-        const washed = await washSlideBackground(bounded, backgroundWashStrength(slide.layout));
-        const background = washed?.dataUrl ?? bounded;
-        const textColor = washed ? washed.textColor : null;
-        const { library, key } = withDeckBackground(working.theme, background);
-        const candidate: SlideDeck = {
-          ...working,
-          theme: { ...working.theme, backgroundLibrary: library },
-          slides: working.slides.map((item) => {
-            if (item.id !== slide.id) return item;
-            const updated = { ...item, backgroundId: key } as DeckSlide & { textColor?: string };
-            if (textColor) updated.textColor = textColor;
-            return updated as DeckSlide;
-          }),
-        };
-        if (utf8ByteLength(serializeSlideDeck(candidate)) > MAX_DECK_CONTENT_BYTES) {
-          failures.push(
-            `slide ${index + 1}: the deck reached its size limit, so remaining slides were skipped`,
-          );
-          break;
-        }
-        working = candidate;
-        applied += 1;
-        setDeckState(working);
-      } catch (error) {
-        failures.push(
-          `slide ${index + 1}: ${error instanceof Error ? error.message : "image lookup failed"}`,
-        );
-      }
-    }
-    if (applied) {
-      commitDeck(
-        working,
-        `${applied} web background image${applied === 1 ? "" : "s"} applied.`,
-        serializeSlideDeck(deck),
-      );
-      rememberDeckSnapshot(
-        documentTitle.trim() || working.title,
-        serializeSlideDeck(working),
-        `Web backgrounds for ${applied} slide${applied === 1 ? "" : "s"}`,
-      );
-    }
-    const notes = [
-      `Applied public web background images to ${applied} of ${targets.length} slides.`,
-      applied === 0 && failures.length
-        ? "No AI image model is enabled, so backgrounds come from public web image search; nothing matched this time."
-        : "",
-      ...failures.map((failure) => `Background skipped — ${failure}`),
-    ].filter(Boolean);
-    setEvents((current) => [
-      ...current,
-      ...notes.map((note) => draftEvent("assistant", "deck-web-images", note)),
-    ]);
-    setStatus(
-      applied
-        ? `${applied} slide background${applied === 1 ? "" : "s"} added from web image search.`
-        : "No usable web background images were found for this deck.",
-    );
-    setDeckImagesWorking(false);
   }
 
   /** Structural guidance for the deck assistant when templates are enabled. */
@@ -6365,8 +6295,15 @@ export function DocumentAssistantWorkspace({
       draftEvent("user", "deck-request", request, { createdAt: requestStartedAt }),
     ]);
     const wantsImagery = deckWantsImagery(ownWords);
-    const artPassPlanned =
-      wantsImagery || (!revising && deckImagesEnabled && Boolean(imageGenerationAgent));
+    // An artwork step is shown only when something will try to make
+    // pictures: the AI image pass, or the Commons fill (which needs Web on).
+    const { aiPass: aiArtPass, artworkStep: artPassPlanned } = deckArtworkPlan({
+      wantsImagery,
+      imageModel: Boolean(imageGenerationAgent),
+      imagesForNewDecks: deckImagesEnabled,
+      revising,
+      web: startPictureSearch(webSearchEnabled, webSearchAvailable).web,
+    });
     const traceSteps = deckAgentTraceSteps({
       agentName: selectedAgent.name,
       request,
@@ -6550,16 +6487,23 @@ export function DocumentAssistantWorkspace({
       // Image passes run after the text lands so a slow image source never
       // blocks the slides themselves. Asking for imagery in the request works
       // on both new decks and revisions; the toolbar toggle keeps forcing the
-      // AI pass for every new deck. Without an image-generation model, real
-      // public web images stand in for backgrounds instead of doing nothing.
+      // AI pass for every new deck. Backgrounds come only from the AI pass or
+      // an upload: nothing on a slide is ever searched for on the web.
       let artDeck = nextDeck;
       if (wantsImagery) {
         artDeck = await fillDeckCaptionImages(artDeck);
       }
-      if (imageGenerationAgent && (wantsImagery || (!revising && deckImagesEnabled))) {
+      if (aiArtPass) {
         await generateImagesForDeck(artDeck);
       } else if (wantsImagery) {
-        await applyWebBackgroundsForDeck(artDeck);
+        setEvents((current) => [
+          ...current,
+          draftEvent(
+            "assistant",
+            "deck-ai-images",
+            `No AI pictures or slide backgrounds were added. ${imageUnavailableText} You can still upload a picture or a background yourself.`,
+          ),
+        ]);
       }
       if (artPassPlanned) {
         finishDraftTrace();
@@ -7278,7 +7222,7 @@ export function DocumentAssistantWorkspace({
       {
         ...deck,
         slides: deck.slides.map((slide) =>
-          slide.id === active.slideId ? withoutDeckBlock(slide, active.region) : slide,
+          slide.id === active.slideId ? withoutStalePictureCredits(withoutDeckBlock(slide, active.region)) : slide,
         ),
       },
       `Deleted the ${deckBlockName(active.region)} from this slide. Undo brings it back.`,
@@ -20062,12 +20006,6 @@ function deckWantsImagery(instruction: string) {
   );
 }
 
-type WebImageResult = {
-  url: string;
-  caption: string;
-  source: string;
-};
-
 /** A picture's default alt text from the words around it: the caption, else
  * the slide's title. */
 function deckPictureContextAlt(slide: DeckSlide): string {
@@ -20076,88 +20014,6 @@ function deckPictureContextAlt(slide: DeckSlide): string {
     if (text) return text.slice(0, 200);
   }
   return "";
-}
-
-/** Several web picture candidates for a description: Wikipedia page images,
- * the same real source the document editor uses. Empty when nothing matches
- * or the search cannot be reached — never a stand-in picture. */
-async function searchWebImages(subject: string, limit = 8): Promise<WebImageResult[]> {
-  if (typeof fetch !== "function") return [];
-  try {
-    const endpoint = new URL("https://en.wikipedia.org/w/api.php");
-    endpoint.searchParams.set("action", "query");
-    endpoint.searchParams.set("generator", "search");
-    endpoint.searchParams.set("gsrsearch", subject);
-    endpoint.searchParams.set("gsrlimit", "20");
-    endpoint.searchParams.set("prop", "pageimages");
-    endpoint.searchParams.set("piprop", "thumbnail");
-    endpoint.searchParams.set("pithumbsize", "1200");
-    endpoint.searchParams.set("pilimit", "20");
-    endpoint.searchParams.set("origin", "*");
-    endpoint.searchParams.set("format", "json");
-    const response = await fetch(endpoint.toString());
-    if (!response.ok) return [];
-    const payload = (await response.json()) as {
-      query?: { pages?: Record<string, { index?: number; title?: string; thumbnail?: { source?: string } }> };
-    };
-    const seen = new Set<string>();
-    return Object.values(payload.query?.pages ?? {})
-      .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
-      .flatMap((page) => {
-        const url = page.thumbnail?.source;
-        // SVG renders are flags, seals, logos, and maps; slides want photos.
-        if (!url || seen.has(url) || /\.svg\.png$/i.test(url)) return [];
-        seen.add(url);
-        return [{ url, caption: page.title || subject, source: "Wikipedia" }];
-      })
-      .slice(0, limit);
-  } catch {
-    return [];
-  }
-}
-
-async function resolveWebImageResult(subject: string): Promise<WebImageResult> {
-  if (typeof fetch === "function") {
-    try {
-      const endpoint = new URL("https://en.wikipedia.org/w/api.php");
-      endpoint.searchParams.set("action", "query");
-      endpoint.searchParams.set("generator", "search");
-      endpoint.searchParams.set("gsrsearch", subject);
-      endpoint.searchParams.set("gsrlimit", "5");
-      endpoint.searchParams.set("prop", "pageimages");
-      endpoint.searchParams.set("pithumbsize", "1200");
-      endpoint.searchParams.set("origin", "*");
-      endpoint.searchParams.set("format", "json");
-      const response = await fetch(endpoint.toString());
-      const payload = (await response.json()) as {
-        query?: { pages?: Record<string, { title?: string; thumbnail?: { source?: string } }> };
-      };
-      const page = Object.values(payload.query?.pages ?? {}).find(
-        (item) => item.thumbnail?.source,
-      );
-      if (page?.thumbnail?.source) {
-        return {
-          url: page.thumbnail.source,
-          caption: page.title ? `${page.title} image result` : `Web image result for ${subject}`,
-          source: "Wikipedia",
-        };
-      }
-    } catch {
-      // Use the offline-safe generated placeholder below when the image search endpoint is unreachable.
-    }
-  }
-
-  return {
-    url: inlineImageDataUrl(subject),
-    caption: `Visual result for ${subject}`,
-    source: "Aperture local fallback",
-  };
-}
-
-function inlineImageDataUrl(subject: string) {
-  const label = escapeHtml(paperTitle(subject)).slice(0, 80);
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="700" viewBox="0 0 1200 700"><defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#092238"/><stop offset="1" stop-color="#0b8c95"/></linearGradient></defs><rect width="1200" height="700" fill="url(#sky)"/><circle cx="960" cy="142" r="88" fill="#f5fbff" opacity=".9"/><circle cx="980" cy="120" r="18" fill="#c8d9e5" opacity=".8"/><circle cx="920" cy="164" r="12" fill="#c8d9e5" opacity=".7"/><path d="M110 565 344 354 492 470 624 342 1090 565Z" fill="#dbeef3" opacity=".42"/><path d="M650 480c92-76 180-166 264-270" fill="none" stroke="#8ee6ef" stroke-width="8" stroke-linecap="round" stroke-dasharray="18 18"/><path d="M452 330l94-36 48 132-72 26z" fill="#ffffff"/><path d="M534 294l172-66-92 142z" fill="#c8edf0"/><path d="M536 390l104 34-94 48z" fill="#74c8d0"/><circle cx="468" cy="392" r="28" fill="#173247"/><text x="86" y="102" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#ffffff">Aperture Drafts visual</text><text x="86" y="148" font-family="Arial, sans-serif" font-size="42" font-weight="800" fill="#ffffff">${label}</text></svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 function sampleChartHtml() {
