@@ -3754,7 +3754,27 @@ class SeedStore:
             current.tenant_id = tenant_id
             current.group_ids = list(group_ids)
             current.active = active
+            self._return_only_me_tools_to_admins_locked(current, updated_by)
             return advanced
+
+    def _return_only_me_tools_to_admins_locked(self, owner: User, updated_by: str | None) -> None:
+        """Record each Only me connection ``owner`` just lost the standing to keep.
+
+        The trail names whoever changed the account; the account itself stands
+        in when that person is not known.
+        """
+        actor = self.users.get(updated_by or "") or owner
+        for config in _open_only_me_tools_owner_cannot_keep(self.tool_configs.values(), owner):
+            self.record_audit(
+                actor,
+                "admin.tool_config_updated",
+                config.id,
+                {
+                    "only_me": False,
+                    "owner_user_id": owner.id,
+                    "reason": ONLY_ME_OWNER_LEFT_ADMIN_REASON,
+                },
+            )
 
     def _assert_active_administrative_peer_locked(self, current: User) -> None:
         if current.role == Role.PLATFORM_OWNER and not any(
@@ -6033,6 +6053,29 @@ def _release_tools_of_deleted_user(tool_configs: Iterable[ToolConfig], user_id: 
         if config.only_me and config.owner_user_id == user_id:
             config.owner_user_id = None
             config.enabled = False
+
+
+ONLY_ME_OWNER_LEFT_ADMIN_REASON = "owner_no_longer_workspace_admin"
+
+
+def _open_only_me_tools_owner_cannot_keep(
+    tool_configs: Iterable[ToolConfig], owner: User
+) -> list[ToolConfig]:
+    """Only me is for a platform owner, or an administrator of the connection's
+    own workspace. Once ``owner`` is neither, their Only me connections become
+    ordinary private ones: still theirs, with nothing else changed, and back in
+    reach of that workspace's administrators. Returns the ones that changed."""
+    opened: list[ToolConfig] = []
+    for config in tool_configs:
+        if not config.only_me or config.owner_user_id != owner.id:
+            continue
+        if owner.role == Role.PLATFORM_OWNER or (
+            owner.role == Role.TENANT_ADMIN and owner.tenant_id == config.tenant_id
+        ):
+            continue
+        config.only_me = False
+        opened.append(config)
+    return opened
 
 
 def _release_library_items_of_deleted_user(
