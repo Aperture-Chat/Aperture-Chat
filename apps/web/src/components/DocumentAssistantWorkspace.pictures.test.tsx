@@ -856,7 +856,7 @@ describe("a deck request that asks for pictures", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     expect(
       await within(rail).findByText(
-        "No AI pictures or slide backgrounds were added. The image model is turned off. Ask the platform owner to turn one on. You can still upload a picture or a background yourself.",
+        "No AI pictures or slide backgrounds were added. Your groups have no image model they can use. In the Admin console, open Model Access and share one with your group. If none is listed there, ask the platform owner to turn one on. You can still upload a picture or a background yourself.",
       ),
     ).toBeInTheDocument();
     expect(api.outsideHosts()).toEqual([]);
