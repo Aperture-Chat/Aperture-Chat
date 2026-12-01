@@ -19,7 +19,8 @@
  *    courteous framing and leaves out reports ("Sarah will make the slides").
  * 4. What it names: the object's head noun must be a deliverable. Words with a
  *    second life ("deck", "slides", "sheet", "presentation") need evidence that
- *    they mean this one.
+ *    they mean this one. A stated length ("an 8-page overview") makes a
+ *    document of any noun but a message or a web page.
  *
  * A short message can also skip the verb ("Spreadsheet to track my meds"), if
  * the fragment opens with a deliverable and goes on to say what it is for.
@@ -88,7 +89,21 @@ const DOC_PHRASES = [
   /\bletters? of (?:recommendation|intent|support|reference|resignation)\b/g,
   /\b(?:cover|recommendation|reference|resignation|demand|engagement|offer|appeal|complaint|fundraising|motivation) letters?\b/g,
   /\bstandard operating procedures?\b/g,
-  /\brequests? for (?:proposals?|information|quotes?)\b/g,
+  /\brequests? for (?:proposals?|information|quotes?|production|admissions?)\b/g,
+  /\bdiscovery requests?\b/g,
+  /\bcease[\s-]and[\s-]desist(?: (?:letter|notice|order)s?)?\b/g,
+  /\blast will and testament\b/g,
+  /\bliving wills?\b/g,
+  /\bpowers? of attorney\b/g,
+  // A will, a deed, minutes, a checklist, and a sheet have other lives, so
+  // each is a document only when its kind is named.
+  /\b(?:quitclaim|warranty|grant|gift) deeds?\b/g,
+  /\bdeeds? of (?:trust|gift|conveyance)\b/g,
+  /\b(?:board|committee|council) minutes\b/g,
+  /\b(?:closing|diligence|compliance|audit|onboarding|offboarding) checklists?\b/g,
+  /\b(?:cheat|reference|tip|info) sheets?\b/g,
+  /\bterm sheets?\b/g,
+  /\bclient alerts?\b/g,
   /\bcase stud(?:y|ies)\b/g,
   /\bpress releases?\b/g,
   /\bblog posts?\b/g,
@@ -267,10 +282,16 @@ const PHRASAL_VERBS = new Map([
   ["knock", ["together", "out"]], ["bang", ["together", "out"]], ["work", ["up"]], ["spin", ["up"]], ["cook", ["up"]],
   ["draw", ["up"]], ["type", ["up"]], ["set", ["up"]], ["crank", ["out"]], ["churn", ["out"]], ["rough", ["out"]],
 ]);
+/** "What I want is", "what our director really needs is": someone and a verb
+ * at the least, and four words at the most, between "what" and "is". */
+const WISH_MIN_WORDS = 2;
+const WISH_MAX_WORDS = 4;
 const WISH_VERBS = new Set(["want", "need", "like", "love", "appreciate", "require", "request", "seek", "prefer", "welcome", "mind"]);
 /** "Can I get a deck", "I'd like to see a report". */
 const RECEIVE_VERBS = new Set(["get", "have", "see", "receive", "view", "read"]);
 const RECEIVE_CUES = new Set(["can i", "could i", "may i", "can we", "could we", "possible to", "want to", "like to", "love to"]);
+/** Verbs that ask to be given something, not to have it made. */
+const TOLD_VERBS = new Set(["give", "gimme", "show", "send", "ask", "trouble", "bother", "use", ...RECEIVE_VERBS, ...WISH_VERBS]);
 const LOOKUP_PHRASES = ["looking for", "seeking", "requesting", "hoping for", "in need of"].map((phrase) => phrase.split(" "));
 const RECASTABLE = new Set(["it", "this", "that"]);
 /** Verbs that only reshape existing content: "turn this into a deck". */
@@ -310,8 +331,8 @@ const WH_WORDS = new Set(["what", "which", "how", "who", "why", "where", "whats"
 
 /** Words that name a spreadsheet as the deliverable. */
 const SHEET_HEADS = new Set([SHEET_TOKEN, "excel", "xlsx", "timesheet", "timesheets"]);
-/** A paper sheet or a classroom workbook unless something says otherwise. */
-const CUED_SHEET_HEADS = new Set(["sheet", "sheets", "workbook", "workbooks"]);
+/** A paper sheet, a classroom workbook, or a worksheet to hand out, unless something says otherwise. */
+const CUED_SHEET_HEADS = new Set(["sheet", "sheets", "workbook", "workbooks", "worksheet", "worksheets"]);
 const SHEET_CUES = new Set([
   "track", "tracks", "tracking", "tracker", "calculate", "calculates", "calculating", "compare", "compares", "comparing",
   "score", "scores", "tally", "tallies", "rank", "ranks", "log", "logs", "tab", "tabs", "formula", "formulas", "totals",
@@ -324,7 +345,7 @@ const SHEET_CUES = new Set([
 const SHEET_QUALIFIED_HEADS = new Set([
   "tracker", "trackers", "template", "templates", "model", "models", "budget", "budgets", "dashboard", "dashboards",
   "calculator", "calculators", "planner", "planners", "table", "tables", "log", "logs", "schedule", "schedules", "sheet",
-  "sheets", "database", "list", "lists", "ledger", "roster", "inventory",
+  "sheets", "database", "list", "lists", "ledger", "roster", "inventory", "worksheet", "worksheets",
 ]);
 /** Tabular deliverables: "a state-by-state matrix", "a table comparing the
  * vendors", "a habit tracker". They are offered as a spreadsheet only when
@@ -392,6 +413,8 @@ const DECK_QUALIFIED_HEADS = new Set([
   "training", "trainings", "pitch", "intro", "introduction", "overview", "summary", "walkthrough", "explainer", "tutorial",
   "lesson", "lecture", "recap", "primer",
 ]);
+/** Documents by name that chat is also asked to tell: "give me a primer on…". */
+const EXPLAINER_HEADS = new Set(["primer", "primers", "explainer", "explainers", "backgrounder", "backgrounders"]);
 const DOC_HEADS = new Set([
   DOC_TOKEN, "essay", "essays", "report", "reports", "memo", "memos", "memorandum", "letter", "letters", "proposal",
   "proposals", "whitepaper", "whitepapers", "article", "articles", "paper", "papers", "policy", "policies", "contract",
@@ -400,6 +423,14 @@ const DOC_HEADS = new Set([
   "playbook", "sow", "rfp", "rfi", "rfq", "thesis", "dissertation", "biography", "syllabus", "eulogy", "speech", "editorial",
   "book", "ebook", "e-book", "novel", "screenplay", "motion", "pleading", "complaint", "lease", "addendum", "charter",
   "constitution", "bylaws",
+  // Court and litigation papers, estate instruments, firm papers.
+  "affidavit", "affidavits", "declaration", "declarations", "stipulation", "stipulations", "petition", "petitions",
+  "subpoena", "subpoenas", "interrogatory", "interrogatories", "codicil", "codicils", "sop", "sops",
+  // Reference pieces, hand-outs, and occasional writing.
+  "treatise", "treatises", ...EXPLAINER_HEADS, "advisory", "advisories", "bulletin", "bulletins", "glossary", "glossaries",
+  "chronology", "chronologies", "dossier", "dossiers", "curriculum", "curricula", "curriculums", "worksheet", "worksheets",
+  "questionnaire", "questionnaires", "rubric", "rubrics", "handout", "handouts", "flyer", "flyers", "brochure", "brochures",
+  "pamphlet", "pamphlets", "obituary", "obituaries", "sermon", "sermons",
 ]);
 /** Short-form writing that a "draft …" request keeps in chat. */
 const SHORT_HEADS = new Set([
@@ -414,11 +445,18 @@ const SHORT_HEADS = new Set([
 ]);
 /** Code is not a Drafts deliverable, whatever it is called. Spreadsheets are
  * (the spreadsheet editor), but VBA macros and scripts that touch them are code. */
-const CODE_WORDS = new Set([
+const CODE_LANGUAGES = [
   "python", "javascript", "js", "typescript", "java", "kotlin", "swift", "golang", "rust", "ruby", "php", "perl", "bash",
-  "shell", "powershell", "sql", "html", "css", "json", "yaml", "xml", "csv", "latex", "regex", "api", "react", "vue",
-  "angular", "node", "nodejs", "vba", "macro", "jupyter", "code", "script", "scripts", "function", "functions", "program",
+  "shell", "powershell", "sql", "html", "css", "json", "yaml", "xml", "latex", "vba",
+];
+const CODE_WORDS = new Set([
+  ...CODE_LANGUAGES, "csv", "regex", "api", "react", "vue",
+  "angular", "node", "nodejs", "macro", "jupyter", "code", "script", "scripts", "function", "functions", "program",
   "app", "website", "webpage", "component", "cli", "sdk", "generator", "parser", "bot", "chatbot",
+]);
+/** "A type declaration" is a line of code, not a sworn statement. */
+const DECLARED_IN_CODE = new Set([
+  "type", "variable", "class", "interface", "forward", "import", "enum", "struct", "const", "module", "namespace", "method",
 ]);
 /** Head nouns that name a form of something else: "memo template", "a first draft of my essay". */
 const INHERIT_HEADS = new Set([
@@ -437,6 +475,26 @@ const NUMBER_WORDS = new Set([
   "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "fifteen", "twenty",
   "thirty", "forty", "fifty", "hundred", "thousand", "couple", "few", "several",
 ]);
+/** A message stays a message however long it is, and a page count in front of
+ * a web page counts its pages. Neither becomes a document by its length. */
+const LENGTH_PROOF_HEADS = new Set([
+  "email", "emails", "e-mail", "e-mails", "mail", "message", "messages", "text", "texts", "sms", "tweet", "tweets", "post",
+  "posts", "dm", "dms", "caption", "captions", "comment", "comments", "page", "pages", "homepage", "site", "sites",
+  "microsite", "microsites",
+]);
+/** A noun with fewer words than this in front of it is short writing. The
+ * floor is higher than the 300 of "write 300 words on…" on purpose: there the
+ * words themselves are asked for, and here they only describe a note or a bio. */
+const DOCUMENT_MIN_WORDS = 500;
+/** "about six pages", "no more than 2,000 words". */
+const LENGTH_HEDGES = [
+  "about", "around", "roughly", "approximately", "nearly", "almost", "under", "over", "exactly", "only", "minimum", "maximum",
+  "at least", "at most", "up to", "no more than",
+].map((hedge) => hedge.split(" "));
+/** What ties a length to the thing asked for: "…of 2,500 words", "…, six pages", "…in 800 words". */
+const LENGTH_LINKS = new Set(["of", ",", "in"]);
+/** "…that's nine pages long", "…, it's ten pages long". */
+const LONG_LINKS = new Set(["that's", "it's"]);
 const EXISTING_OBJECTS = new Set([
   "the", "this", "that", "these", "those", "it", "its", "my", "our", "your", "his", "her", "their",
 ]);
@@ -480,7 +538,9 @@ const RESEARCH_WORDS = new Set([
 /** Documents someone is handed as work, not ones they shop for. */
 const WORK_PRODUCT_HEADS = new Set([DOC_TOKEN, "report", "reports", "memo", "memos", "proposal", "proposals"]);
 /** Things a fragment looks up rather than asks to have written. */
-const LOOKED_UP_HEADS = new Set(["book", "books", "novel", "novels", "manual", "manuals", "complaint", "complaints"]);
+const LOOKED_UP_HEADS = new Set([
+  "book", "books", "novel", "novels", "manual", "manuals", "complaint", "complaints", "treatise", "treatises",
+]);
 const SOFTWARE_LOOKUPS = new Set(["download", "install", "login"]);
 /** A verb after the phrase makes it a statement: "Memo to staff went out". */
 const BARE_PREDICATES = new Set([
@@ -1029,7 +1089,20 @@ function blockedBefore(tokens: string[], index: number, clauseStartIndex: number
 function askedEarlier(tokens: string[], index: number, clauseStartIndex: number, isQuestion: boolean) {
   const segment = Math.max(clauseStartIndex, tokens.lastIndexOf(",", index) + 1);
   if (segment > clauseStartIndex && asksAbout(tokens, segment, isQuestion)) return true;
-  return tokens.slice(segment, index).some((token) => token === "how" || token === "what");
+  return tokens
+    .slice(segment, index)
+    .some((token, offset) => token === "how" || (token === "what" && !opensWish(tokens, segment + offset, index)));
+}
+
+/** "What I'd love is for you to draft…" states a wish and asks nothing, so its
+ * "what" does not block a request after the "is". The wish is short and ends
+ * on its verb: "what I want to know is whether you can…" is still a question,
+ * and in "what I need is a memo" the wish itself stays blocked. */
+function opensWish(tokens: string[], what: number, verb: number) {
+  const words = tokens.slice(what + 1, verb).indexOf("is");
+  if (words < WISH_MIN_WORDS || words > WISH_MAX_WORDS) return false;
+  const wish = tokens[what + words];
+  return WISH_VERBS.has(wish) || WISH_VERBS.has(wish.replace(/s$/, ""));
 }
 
 /** A comma ends the refusal: "No, write a memo instead" is a request. */
@@ -1060,10 +1133,17 @@ function reshapedKind(tokens: string[], request: Request) {
   return TRANSFORM_VERBS.has(request.word) ? transformKind(tokens, request.object) : null;
 }
 
-function withinReach(kind: DraftHandoffKind, { reach }: Request, phrase: Phrase) {
-  if (reach === "slides") return kind === "deck";
-  if (reach === "work") return kind === "deck" || WORK_PRODUCT_HEADS.has(phrase.words[phrase.words.length - 1]);
-  return true;
+function withinReach(kind: DraftHandoffKind, request: Request, phrase: Phrase) {
+  if (request.reach === "slides") return kind === "deck";
+  if (request.reach === "work") return kind === "deck" || WORK_PRODUCT_HEADS.has(phrase.words[phrase.words.length - 1]);
+  return !(kind === "document" && asksToBeTold(request, phrase));
+}
+
+/** "Give me a primer on trade secrets" asks to be told, and chat tells it. A
+ * verb that makes something, or a stated length, asks for the document. */
+function asksToBeTold({ word }: Request, phrase: Phrase) {
+  const head = phrase.words[phrase.words.length - 1];
+  return EXPLAINER_HEADS.has(head) && TOLD_VERBS.has(word) && !statesLength(phrase.words.slice(0, -1), phrase);
 }
 
 /** "Explain the rule in a PowerPoint", but not "rank the slides in the deck". */
@@ -1252,11 +1332,19 @@ function headClass(words: string[], context: Phrase, request: Request | null): H
   if (headIndex < 0) return "inherit";
   const head = trimmed[headIndex];
   const modifiers = trimmed.slice(0, headIndex);
+  if (declaresCode(head, modifiers[modifiers.length - 1], context.tokens)) return "code";
   return (
     tabularClass(head, modifiers, context) ??
     deckClass(head, modifiers, context, request) ??
-    writtenClass(head, modifiers[modifiers.length - 1] ?? "")
+    writtenClass(head, modifiers, context)
   );
+}
+
+/** "Write a type declaration", "a declaration of the interface in TypeScript".
+ * The language has to follow "in": Ruby and Swift are also people's names. */
+function declaresCode(head: string, modifier: string, tokens: string[]) {
+  if (head !== "declaration" && head !== "declarations") return false;
+  return DECLARED_IN_CODE.has(modifier) || tokens.some((word, index) => word === "in" && CODE_LANGUAGES.includes(tokens[index + 1]));
 }
 
 function isTrailingFiller(word: string) {
@@ -1420,9 +1508,71 @@ function namesPlace(tokens: string[], start: number): boolean {
   return DECK_ELSEWHERE.has(words.at(-1) ?? "") || (stop === "of" && namesPlace(tokens, stopIndex + 1));
 }
 
-function writtenClass(head: string, modifier: string): HeadClass {
-  if (DOC_HEADS.has(head) || namesLength(head, modifier)) return "document";
+function writtenClass(head: string, modifiers: string[], context: Phrase): HeadClass {
+  if (DOC_HEADS.has(head) || namesLength(head, modifiers[modifiers.length - 1])) return "document";
+  // Whatever it is called, a thing asked for at a stated length is a document.
+  if (!LENGTH_PROOF_HEADS.has(head) && statesLength(modifiers, context)) return "document";
   return SHORT_HEADS.has(head) ? "short" : "unknown";
+}
+
+/** A length given for the thing itself: in front of it ("an 8-page overview")
+ * or tied to it afterwards ("an overview of the plan, around six pages"). */
+function statesLength(modifiers: string[], context: Phrase) {
+  return lengthInFront(modifiers) || lengthFollows(context);
+}
+
+/** "an 8-page overview", "a twelve page guide", "a four-thousand-word story":
+ * hyphenated or spaced, with the unit in the singular. */
+function lengthInFront(modifiers: string[]) {
+  const parts = modifiers.flatMap((word) => word.split("-"));
+  return parts.some((unit, index) => (unit === "page" || unit === "word") && measures(parts[index - 1], unit));
+}
+
+/** A page count, or a word count long enough to be a document. */
+function measures(count = "", unit: string) {
+  if (unit.startsWith("page")) return isCount(count);
+  return count === "thousand" || (/^\d+$/.test(count) && Number(count) >= DOCUMENT_MIN_WORDS);
+}
+
+/** "…of about 2,500 words", "…, around six pages", "…in 800 words", "…that is
+ * at least six pages long". */
+function lengthFollows({ stop, stopIndex, tokens }: Phrase) {
+  if (stop === null) return false;
+  return tokens.some((_, unit) => unit > stopIndex && isTiedLength(tokens, stopIndex, unit));
+}
+
+/** Whether the unit at this index closes a length that belongs to the thing
+ * asked for. "80 pages of testimony" measures the testimony, and a deliverable
+ * or a verb in between takes the length for itself. That is cautious on
+ * purpose: it misses "a critique of the proposal, around six pages". */
+function isTiedLength(tokens: string[], stopIndex: number, unit: number) {
+  if (!["pages", "page", "words"].includes(tokens[unit]) || !measures(tokens[unit - 1], tokens[unit])) return false;
+  if (tokens[unit + 1] === "of") return false;
+  const link = lengthLink(tokens, lengthStart(tokens, unit), tokens[unit + 1] === "long");
+  return link !== null && !tokens.slice(stopIndex, link).some(takesTheLength);
+}
+
+/** Where the length opens: back from its unit over "four thousand" and "no more than". */
+function lengthStart(tokens: string[], unit: number) {
+  let start = unit;
+  while (isCount(tokens[start - 1])) start -= 1;
+  for (;;) {
+    const hedge = LENGTH_HEDGES.find((words) => words.every((word, offset) => tokens[start - words.length + offset] === word));
+    if (!hedge) return start;
+    start -= hedge.length;
+  }
+}
+
+/** Where the word that ties the length in sits, or null when nothing ties it:
+ * "the first 15 pages", "which is 400 pages", "that is 4 pages" without "long". */
+function lengthLink(tokens: string[], start: number, long: boolean) {
+  const before = tokens[start - 1];
+  if (LENGTH_LINKS.has(before) || (long && LONG_LINKS.has(before))) return start - 1;
+  return long && before === "is" && tokens[start - 2] === "that" ? start - 2 : null;
+}
+
+function takesTheLength(word: string) {
+  return namesDeliverable(word) || BARE_PREDICATES.has(word);
 }
 
 /** "10-page", "three pages", "2,000 words". */
@@ -1473,7 +1623,20 @@ function isLookup(phrase: Phrase, kind: DraftHandoffKind | null) {
   const fragment = [...words, ...tokens.slice(stopIndex)];
   if (fragment.some((word) => SOFTWARE_LOOKUPS.has(word))) return true;
   if (kind !== "document") return false;
-  return (words.length === 1 && LOOKED_UP_HEADS.has(words[0])) || asksAboutDocument(fragment);
+  return isLookedUp(words) || asksAboutDocument(fragment) || namedByLength(phrase);
+}
+
+/** A lone "Treatise on water rights" is shopped for, and "Quick primer on
+ * escrow" asks to be told. */
+function isLookedUp(words: string[]) {
+  return (words.length === 1 && LOOKED_UP_HEADS.has(words[0])) || EXPLAINER_HEADS.has(words[words.length - 1]);
+}
+
+/** "30-page audit on the vendors": with no verb, a length points at something
+ * that exists. A document by name ("12-page memo on parking") still asks. */
+function namedByLength(phrase: Phrase) {
+  const head = phrase.words[phrase.words.length - 1];
+  return !DOC_HEADS.has(head) && statesLength(phrase.words.slice(0, -1), phrase);
 }
 
 /** "Motion to compel standard in Missouri": the fragment ends on what it asks

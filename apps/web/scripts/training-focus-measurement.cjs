@@ -870,6 +870,75 @@ function assertFocusCoverage(role) {
   return regions;
 }
 
+/* The measuring step runs in the page. Playwright sends a function to the
+ * browser as source text, so the four functions below use only each other and
+ * the page's own globals, and measureInPage joins them into one. */
+
+function isShown(element) {
+  const style = getComputedStyle(element);
+  const rect = element.getBoundingClientRect();
+  return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
+}
+
+/* Whether a box with this computed style is the containing block for the
+ * position: fixed boxes inside it (CSS Transforms, Filter Effects, CSS
+ * Containment, CSS Will Change). Such a box lays its fixed descendants out
+ * and clips them like any other box. */
+function holdsFixedBoxes(style) {
+  const applies = (value) => Boolean(value) && value !== "none";
+  if ([style.transform, style.perspective, style.filter, style.backdropFilter].some(applies)) return true;
+  return /\b(paint|layout|strict|content)\b/.test(style.contain) || /\b(transform|perspective|filter)\b/.test(style.willChange);
+}
+
+/* A table cell can have a viewport-space box while being hidden inside a
+ * horizontal scroller. Intersect every clipping ancestor so the highlight
+ * follows pixels the learner can actually see.
+ *
+ * A fixed box is laid out against the viewport: the ancestors above it do not
+ * clip it, until one that holds fixed boxes. From there up, clipping applies
+ * again, and the same holds for a fixed box met higher up. */
+function clipToAncestors(element) {
+  const clips = (overflow) => /^(hidden|clip|auto|scroll)$/.test(overflow);
+  const rect = element.getBoundingClientRect();
+  let left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom;
+  let floats = getComputedStyle(element).position === "fixed";
+  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+    const style = getComputedStyle(ancestor);
+    if (floats && !holdsFixedBoxes(style)) continue;
+    floats = style.position === "fixed";
+    const clip = ancestor.getBoundingClientRect();
+    if (clips(style.overflowX)) {
+      left = Math.max(left, clip.left);
+      right = Math.min(right, clip.right);
+    }
+    if (clips(style.overflowY)) {
+      top = Math.max(top, clip.top);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+  }
+  return { left, top, right, bottom };
+}
+
+/* The box of the chosen elements that the learner can see, or null. */
+function visibleFocusBounds(elements, options) {
+  const shown = elements.filter(isShown);
+  const chosen = options.union ? shown : shown.slice(options.nth || 0, (options.nth || 0) + 1);
+  const rects = chosen.map(clipToAncestors).filter((rect) => rect.right > rect.left && rect.bottom > rect.top);
+  if (!rects.length) return null;
+  return {
+    left: Math.min(...rects.map((rect) => rect.left)),
+    top: Math.min(...rects.map((rect) => rect.top)),
+    right: Math.max(...rects.map((rect) => rect.right)),
+    bottom: Math.max(...rects.map((rect) => rect.bottom)),
+  };
+}
+
+const measureInPage = new Function(
+  "elements",
+  "options",
+  `${[isShown, holdsFixedBoxes, clipToAncestors, visibleFocusBounds].join("\n")}\nreturn visibleFocusBounds(elements, options);`,
+);
+
 async function measureFrameFocus(page, role, frameName, { onlyKeys } = {}) {
   const regions = assertFocusCoverage(role);
   const frame = `training/${role}/${frameName}.png`;
@@ -879,42 +948,7 @@ async function measureFrameFocus(page, role, frameName, { onlyKeys } = {}) {
   for (const [key, region] of Object.entries(regions)) {
     if (region.frame !== frame || (onlyKeys && !onlyKeys.includes(key))) continue;
     const target = FOCUS_TARGETS[role][key];
-    const bounds = await page.locator(target.selector).evaluateAll((elements, options) => {
-      const visible = elements.filter((element) => {
-        const style = getComputedStyle(element);
-        const rect = element.getBoundingClientRect();
-        return style.display !== "none" && style.visibility !== "hidden" && Number(style.opacity) !== 0 && rect.width > 0 && rect.height > 0;
-      });
-      const chosen = options.union ? visible : visible.slice(options.nth || 0, (options.nth || 0) + 1);
-      if (!chosen.length) return null;
-      // A table cell can have a viewport-space box while being hidden inside
-      // a horizontal scroller. Intersect every clipping ancestor so the
-      // highlight follows pixels the learner can actually see.
-      const rects = chosen.map((element) => {
-        const rect = element.getBoundingClientRect();
-        let left = rect.left, top = rect.top, right = rect.right, bottom = rect.bottom;
-        for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
-          const style = getComputedStyle(ancestor);
-          const clip = ancestor.getBoundingClientRect();
-          if (/^(hidden|clip|auto|scroll)$/.test(style.overflowX)) {
-            left = Math.max(left, clip.left);
-            right = Math.min(right, clip.right);
-          }
-          if (/^(hidden|clip|auto|scroll)$/.test(style.overflowY)) {
-            top = Math.max(top, clip.top);
-            bottom = Math.min(bottom, clip.bottom);
-          }
-        }
-        return { left, top, right, bottom };
-      }).filter((rect) => rect.right > rect.left && rect.bottom > rect.top);
-      if (!rects.length) return null;
-      return {
-        left: Math.min(...rects.map((rect) => rect.left)),
-        top: Math.min(...rects.map((rect) => rect.top)),
-        right: Math.max(...rects.map((rect) => rect.right)),
-        bottom: Math.max(...rects.map((rect) => rect.bottom)),
-      };
-    }, target);
+    const bounds = await page.locator(target.selector).evaluateAll(measureInPage, target);
     if (!bounds) throw new Error(`Missing visible training focus ${role}.${key} in ${frameName}: ${target.selector}`);
     const left = Math.max(0, Math.floor(bounds.left - 3));
     const top = Math.max(0, Math.floor(bounds.top - 3));

@@ -1192,7 +1192,7 @@ test("a failed turn's error text is never resent as assistant history", async ()
   ).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Message"), {
-    target: { value: "write me a 1000 word story on the odyssey" },
+    target: { value: "write me a 100 word story on the odyssey" },
   });
   fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter" });
   expect(await screen.findByText(CANNED)).toBeInTheDocument();
@@ -3400,6 +3400,60 @@ test("ordinary chat messages never show the Drafts offer", async () => {
 
   expect(await screen.findByText(CANNED)).toBeInTheDocument();
   expect(chatRequests).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+});
+
+test("a request that states its length gets the Drafts offer, and a short email is answered in chat", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await screen.findByLabelText("Message");
+  sendFromComposer("Write a two-sentence email thanking the board");
+
+  expect(await screen.findByText(CANNED)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+
+  sendFromComposer("Please write a ten-page analysis of the zoning change");
+
+  const offer = await screen.findByRole("region", { name: "Write this in Drafts?" });
+  expect(within(offer).getByRole("button", { name: "Write in Drafts" })).toBeEnabled();
+  expect(within(offer).getByRole("button", { name: "Continue in chat" })).toBeEnabled();
+  // Held, not sent: only the email reached a model.
+  expect(chatRequests).toHaveLength(1);
+});
+
+test("a stated length gets no Drafts offer when a link is attached to be read", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+
+  const composer = document.querySelector(".composer") as HTMLElement;
+  fireEvent.click(within(composer).getByRole("button", { name: "Add attachment" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Web page by link/ }));
+  fireEvent.change(within(composer).getByRole("textbox", { name: "Web page address" }), {
+    target: { value: "https://example.com/page" },
+  });
+  fireEvent.click(within(composer).getByRole("button", { name: "Add link" }));
+  sendFromComposer("Please write an 8-page overview of our parental leave options");
+
+  expect(await screen.findByText(CANNED)).toBeInTheDocument();
+  expect(chatRequests).toHaveLength(1);
+  expect(chatRequests[0].fetch_urls).toEqual(["https://example.com/page"]);
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+});
+
+test("a stated length gets no Drafts offer in Agent mode", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+
+  const composer = document.querySelector(".composer") as HTMLElement;
+  fireEvent.click(within(composer).getByRole("button", { name: "Send options" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Agent Let a specialized assistant answer." }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByLabelText("Message");
+  sendFromComposer("Please write an 8-page overview of our parental leave options");
+
+  // Agent mode goes on to its own step (the tool approval), never to the offer.
+  expect(await screen.findByText("Approve MCP tool run?")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Write this in Drafts?" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
 });
 
