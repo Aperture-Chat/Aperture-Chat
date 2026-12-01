@@ -171,7 +171,7 @@ import {
   type DraftHandoffOffer,
   type DraftHandoffRequest,
 } from "../lib/draftHandoff";
-import { connectorEnabled, connectorHidden, isMcpRuntimeTool } from "../lib/connectors";
+import { cloudSourceOffered, connectorEnabled, isMcpRuntimeTool } from "../lib/connectors";
 import type { DocumentRequest } from "../lib/citationTargets";
 import { formatTimeLabel, formatTimestamp } from "../lib/serverClock";
 import { feedbackRatingForMessage, recordChatFeedback } from "../lib/chatFeedback";
@@ -1123,7 +1123,7 @@ export function ChatWorkspace({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   // Sources this workspace's admins hid never appear; the API refuses them too.
   const attachSources = useMemo(
-    () => CONNECTORS.filter((source) => !connectorHidden(data.connectors, source.connectorId)),
+    () => CONNECTORS.filter((source) => cloudSourceOffered(data.connectors, source.connectorId)),
     [data.connectors],
   );
   const [sendMenuOpen, setSendMenuOpen] = useState(false);

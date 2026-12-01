@@ -2498,17 +2498,24 @@ def _cloud_connector_config(
     tenant_id: str,
     label: str,
 ) -> ConnectorConfig:
-    configs = [
+    records = [
         config
         for config in store.connector_configs.values()
-        if config.connector_id == backend_id and config.tenant_id == tenant_id and config.enabled
+        if config.connector_id == backend_id and config.tenant_id == tenant_id
     ]
-    if not configs:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"{label} connector credentials are not configured for this workspace.",
-        )
-    return configs[0]
+    enabled = [config for config in records if config.enabled]
+    if enabled:
+        return enabled[0]
+    # A record that exists but is off was switched off by the workspace; only a
+    # workspace with no record at all has nothing configured.
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"This workspace has switched {label} off."
+            if records
+            else f"{label} connector credentials are not configured for this workspace."
+        ),
+    )
 
 
 def _source_root_id(connector_config: ConnectorConfig, *keys: str) -> str | None:
