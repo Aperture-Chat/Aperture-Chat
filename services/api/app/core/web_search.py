@@ -86,8 +86,41 @@ _DDG_RESULT_SNIPPET = re.compile(
 _TAG = re.compile(r"<[^>]+>")
 
 
+# Why a search failed, in a few plain words that read after the engine's name
+# ("DuckDuckGo took too long to answer"). These are what a chat user, the
+# model, and the audit trail are told. They never carry the underlying error's
+# own text, which can hold an internal address.
+REASON_INCOMPLETE = "did not complete the search"
+REASON_TIMED_OUT = "took too long to answer"
+REASON_UNREACHABLE = "could not be reached"
+REASON_NOT_SET_UP = "has not been set up for this workspace"
+REASON_FOUND_NOTHING = "found nothing for this search"
+REASON_NOTHING_USABLE = "sent back nothing usable; it limits automated searches"
+
+
+def _http_status_reason(error: httpx.HTTPStatusError) -> str:
+    return f"answered with HTTP {error.response.status_code}"
+
+
+def _request_failure_reason(error: Exception) -> str:
+    """Why a request that got no usable answer failed."""
+    if isinstance(error, httpx.TimeoutException):
+        return REASON_TIMED_OUT
+    if isinstance(error, httpx.ConnectError):
+        return REASON_UNREACHABLE
+    return REASON_INCOMPLETE
+
+
 class WebSearchError(Exception):
-    """Raised when a live web search cannot be completed honestly."""
+    """Raised when a live web search cannot be completed honestly.
+
+    The message is for administrators and may name configuration. ``reason``
+    is the short plain-words cause shown everywhere else.
+    """
+
+    def __init__(self, message: str, *, reason: str = REASON_INCOMPLETE) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -134,7 +167,8 @@ class WebSearchClient:
             return self._search_openrouter(cleaned)
         raise WebSearchError(
             f"Unknown web search engine '{self.engine}'. Supported engines: "
-            "searxng, duckduckgo, openai, anthropic, openrouter."
+            "searxng, duckduckgo, openai, anthropic, openrouter.",
+            reason=REASON_NOT_SET_UP,
         )
 
     def _require_api_key(self) -> str:
@@ -142,14 +176,16 @@ class WebSearchClient:
             label = KEYED_SEARCH_ENGINE_LABELS.get(self.engine, self.engine)
             raise WebSearchError(
                 f"{label} web search needs an active {label} provider key. Add one under "
-                "Providers, or switch the Web Search connector to a keyless engine."
+                "Providers, or switch the Web Search connector to a keyless engine.",
+                reason=REASON_NOT_SET_UP,
             )
         return self.api_key
 
     def _search_searxng(self, query: str) -> list[WebSearchResult]:
         if not self._searxng_base_url:
             raise WebSearchError(
-                "SearXNG is selected as the web search engine but APERTURE_SEARXNG_BASE_URL is not set."
+                "SearXNG is selected as the web search engine but APERTURE_SEARXNG_BASE_URL is not set.",
+                reason=REASON_NOT_SET_UP,
             )
         try:
             validate_public_url(self._searxng_base_url)
@@ -167,10 +203,13 @@ class WebSearchClient:
         except httpx.HTTPStatusError as exc:
             raise WebSearchError(
                 f"SearXNG returned HTTP {exc.response.status_code}. Confirm the instance allows "
-                "JSON output (search.formats must include json)."
+                "JSON output (search.formats must include json).",
+                reason=_http_status_reason(exc),
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            raise WebSearchError(f"SearXNG request failed: {type(exc).__name__}") from exc
+            raise WebSearchError(
+                f"SearXNG request failed: {type(exc).__name__}", reason=_request_failure_reason(exc)
+            ) from exc
 
         raw_results = payload.get("results")
         if not isinstance(raw_results, list):
@@ -190,7 +229,8 @@ class WebSearchClient:
         if not results:
             raise WebSearchError(
                 "SearXNG returned no results for this query. Retry, or switch the Web "
-                "Search connector to another engine."
+                "Search connector to another engine.",
+                reason=REASON_FOUND_NOTHING,
             )
         return results
 
@@ -209,9 +249,13 @@ class WebSearchClient:
                 response.raise_for_status()
                 page = response.text
         except httpx.HTTPStatusError as exc:
-            raise WebSearchError(f"DuckDuckGo returned HTTP {exc.response.status_code}.") from exc
+            raise WebSearchError(
+                f"DuckDuckGo returned HTTP {exc.response.status_code}.", reason=_http_status_reason(exc)
+            ) from exc
         except httpx.HTTPError as exc:
-            raise WebSearchError(f"DuckDuckGo request failed: {type(exc).__name__}") from exc
+            raise WebSearchError(
+                f"DuckDuckGo request failed: {type(exc).__name__}", reason=_request_failure_reason(exc)
+            ) from exc
 
         links = _DDG_RESULT_LINK.finditer(page)
         snippets = [_clean_html_fragment(match.group("snippet")) for match in _DDG_RESULT_SNIPPET.finditer(page)]
@@ -233,7 +277,8 @@ class WebSearchClient:
             raise WebSearchError(
                 "DuckDuckGo returned a page with no parseable results (it rate-limits "
                 "automated queries). Retry, or switch the Web Search connector to "
-                "another engine."
+                "another engine.",
+                reason=REASON_NOTHING_USABLE,
             )
         return results
 
@@ -263,10 +308,13 @@ class WebSearchClient:
         except httpx.HTTPStatusError as exc:
             hint = " Confirm the OpenAI provider key is valid." if exc.response.status_code in (401, 403) else ""
             raise WebSearchError(
-                f"OpenAI web search returned HTTP {exc.response.status_code}.{hint}"
+                f"OpenAI web search returned HTTP {exc.response.status_code}.{hint}",
+                reason=_http_status_reason(exc),
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            raise WebSearchError(f"OpenAI web search request failed: {type(exc).__name__}") from exc
+            raise WebSearchError(
+                f"OpenAI web search request failed: {type(exc).__name__}", reason=_request_failure_reason(exc)
+            ) from exc
 
         results: list[WebSearchResult] = []
         seen: set[str] = set()
@@ -332,10 +380,13 @@ class WebSearchClient:
         except httpx.HTTPStatusError as exc:
             hint = " Confirm the Anthropic provider key is valid." if exc.response.status_code in (401, 403) else ""
             raise WebSearchError(
-                f"Anthropic web search returned HTTP {exc.response.status_code}.{hint}"
+                f"Anthropic web search returned HTTP {exc.response.status_code}.{hint}",
+                reason=_http_status_reason(exc),
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
-            raise WebSearchError(f"Anthropic web search request failed: {type(exc).__name__}") from exc
+            raise WebSearchError(
+                f"Anthropic web search request failed: {type(exc).__name__}", reason=_request_failure_reason(exc)
+            ) from exc
 
         # Text blocks cite sources with plaintext quotes; the tool-result
         # blocks carry the result list itself (their content is encrypted).
@@ -425,11 +476,12 @@ class WebSearchClient:
                 else ""
             )
             raise WebSearchError(
-                f"OpenRouter web search returned HTTP {exc.response.status_code}.{hint}"
+                f"OpenRouter web search returned HTTP {exc.response.status_code}.{hint}",
+                reason=_http_status_reason(exc),
             ) from exc
         except (httpx.HTTPError, ValueError) as exc:
             raise WebSearchError(
-                f"OpenRouter web search request failed: {type(exc).__name__}"
+                f"OpenRouter web search request failed: {type(exc).__name__}", reason=_request_failure_reason(exc)
             ) from exc
 
         choices = payload.get("choices") if isinstance(payload, dict) else None

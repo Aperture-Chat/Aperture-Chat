@@ -24,8 +24,8 @@ export type PictureModelNotice = { headline: string; fix: string };
 
 /** Says why nobody here can generate a picture right now; null when someone
  * can. Each reader is told the step that is theirs to take: the platform
- * owner turns a model on, a tenant administrator shares it with a group, and
- * everyone else is told whom to ask. */
+ * owner turns a model on, a tenant administrator shares one with a group or
+ * asks the owner, and everyone else is told whom to ask. */
 export function pictureModelNotice(data: BootstrapData): PictureModelNotice | null {
   if (usablePictureModel(data)) return null;
   const pictureModels = data.models.filter(isImageGenerationModel);
@@ -37,14 +37,22 @@ export function pictureModelNotice(data: BootstrapData): PictureModelNotice | nu
     return {
       headline: "An image model is on, but your group cannot use it.",
       fix: admin
-        ? `In the Admin console, open Models & workspace and share ${on.name} with your group.`
+        ? `In the Admin console, open Model Access and share ${on.name} with your group.`
         : "Ask your administrator to share it with your group.",
     };
   }
-  return {
-    headline: "The image model is turned off.",
-    fix: admin ? "Ask the platform owner to turn one on." : "Ask your administrator to turn one on.",
-  };
+  // Anyone but the platform owner receives only the models their groups may
+  // use. With none in view, a model may be off, or on and not shared with
+  // them: the notice names both remedies and claims neither cause.
+  return admin
+    ? {
+        headline: "Your groups have no image model they can use.",
+        fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
+      }
+    : {
+        headline: "You have no image model you can use.",
+        fix: "Ask your administrator to turn one on, or to share one with your group.",
+      };
 }
 
 /** The platform owner's notice: nothing set up, a provider down, or a model

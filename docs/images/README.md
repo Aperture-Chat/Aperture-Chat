@@ -86,6 +86,18 @@ same fixed answer. The switch to the other model, the joined reply, and the
 work trace are the application's own. No real model or provider failed for
 this picture.
 
+One picture was added on December 1, 2026 from the v0.5.31 interface:
+`chat-python-light.png`. It was taken from a clean install of the release
+files on an empty data volume (the release's own web and API images, behind
+an SSH tunnel), signed in as that install's first owner in the light theme at
+1440×900 and 2× scale, and compressed with `oxipng -o 4 --strip safe`. The
+chat list was folded so the checks' own chats do not show. The Python code was
+written by a scripted stand-in model (listed as "Scripted stand-in"), which
+sends one fixed reply. The code then ran in the browser, in the preview's
+sandboxed frame, and the lines it printed and the time it took are the
+application's own. At this width the canvas covers the chat, so the reply and
+the model's name are behind it.
+
 ## Capture content
 
 - `product-tour-light.gif`, `product-tour-light.png`: the README hero, a
@@ -141,6 +153,9 @@ this picture.
 - `chat-handover-light.png`: a reply's work trace after its model ran into an
   error part-way through and another model finished the reply, with the whole
   answer below it.
+- `chat-python-light.png`: the artifact canvas after Preview ran a Python code
+  block: the file name, "Python output", how long the run took, and the table
+  of monthly figures the code printed with its total and average.
 - `chat-steps-light.png`: a reply's work trace after it took research steps
   (two more searches of workspace knowledge and one worked-out figure), with
   the cited answer below it.

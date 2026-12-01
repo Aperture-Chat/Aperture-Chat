@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.connector_availability import connector_enabled_for_tenant
 from app.core.generated_artifacts import generated_artifact_file
 from app.core.mcp_runtime import call_mcp_tool, check_mcp_server, mcp_env_from_auth
-from app.core.net_guard import EgressBlocked, validate_public_url
+from app.core.net_guard import EgressBlocked, require_web_address, validate_public_url
 from app.core.policy import (
     TOOL_ACCESS_DENIED,
     assert_group_permission,
@@ -43,7 +43,7 @@ from app.models.schemas import (
     User,
 )
 from app.repositories.deps import get_store
-from app.repositories.seed import SeedStore
+from app.repositories.seed import TOOL_OAUTH_SIGNED_IN_SETTINGS, SeedStore
 from app.routes.dependencies import current_user
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -98,6 +98,7 @@ def mcp_oauth_authorize_url(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This tool is missing its OAuth authorization URL or client ID.",
         )
+    require_web_address(authorization_url, "This tool's OAuth authorization URL")
     redirect_uri = _configured_callback_url(tool)
     state = sign_oidc_state({"config_id": tool.id, "actor_id": actor.id}, get_settings().secret_key)
     params = {
@@ -215,13 +216,7 @@ def clear_mcp_oauth_token(
     tool = _get_configurable_tool(config_id, actor, store)
     store.delete_configuration_secret("tool-oauth-token", tool.id)
     settings = dict(tool.settings)
-    for key in (
-        "oauth_token_status",
-        "oauth_token_type",
-        "oauth_scope",
-        "oauth_connected_at",
-        "oauth_last_callback_state",
-    ):
+    for key in TOOL_OAUTH_SIGNED_IN_SETTINGS:
         settings.pop(key, None)
     tool.settings = settings
     store.record_audit(actor, "tool.oauth_disconnected", tool.id, {"name": tool.name})

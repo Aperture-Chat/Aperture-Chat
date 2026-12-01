@@ -415,3 +415,59 @@ def test_legacy_platform_settings_and_provider_payloads_stay_loadable() -> None:
     provider_payload["surprise"] = True
     with pytest.raises(IdentityConfigCorruptionError):
         _model_from_payload(Provider, provider_payload, "providers")
+
+
+def test_access_trace_states_service_wide_availability_without_naming_a_role() -> None:
+    """A tenant administrator reads this trace and does not know the owner role by name."""
+    store = get_store()
+    body = client.get("/api/admin/users/user-jane/model-access", headers=headers("user-admin")).json()
+    entries = {entry["model"]["id"]: entry for entry in body["entries"]}
+    enabled_gate = next(
+        gate for gate in entries["gpt-4o"]["decision"]["gates"] if gate["key"] == "platform_enabled"
+    )
+    assert enabled_gate["passed"] is True
+    assert enabled_gate["detail"] == "Available across the whole service."
+
+    # A model switched off service-wide is left out of a member's trace, so the
+    # failing gate is read from the evaluator that builds every trace.
+    assert "o3-mini" not in entries
+    decision = explain_model_access(store.users["user-jane"], store.models["o3-mini"])
+    disabled_gate = next(gate for gate in decision.gates if gate.key == "platform_enabled")
+    assert disabled_gate.passed is False
+    assert disabled_gate.detail == "Switched off across the whole service."
+    # What the person who cannot use the model is told stays as it was.
+    assert decision.reason_code == "platform_enabled"
+    assert decision.reason == "Disabled by the platform owner for the whole organization."
+
+
+@pytest.mark.parametrize(
+    ("approver", "sentence"),
+    [
+        (
+            "user-admin",
+            "This model is switched off across the whole service. "
+            "Your service team has to make it available before this request can be approved.",
+        ),
+        ("user-owner", "The model is disabled by the platform owner; enable it before approving."),
+    ],
+)
+def test_approving_a_request_for_a_model_switched_off_service_wide_names_who_can_fix_it(
+    approver: str, sentence: str
+) -> None:
+    store = get_store()
+    model_id = "openrouter-openai-gpt-5-5"
+    created = client.post(
+        "/api/me/model-access-requests", json={"model_id": model_id}, headers=headers("user-jane")
+    )
+    assert created.status_code == 202, created.text
+    request_id = created.json()["open_request"]["id"]
+    store.models[model_id] = store.models[model_id].model_copy(update={"platform_enabled": False})
+
+    refused = client.post(
+        f"/api/admin/model-access-requests/{request_id}/approve",
+        json={"group_id": "group-litigation"},
+        headers=headers(approver),
+    )
+
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == sentence

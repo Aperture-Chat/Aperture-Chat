@@ -29,7 +29,16 @@ import type {
 import { laterReadMarker, readableMessageId } from "./chatReadState";
 import { useThreadMatterSync } from "./useThreadMatterSync";
 import { parseStreamActivity, type ChatStreamActivity } from "./streamActivity";
-import { advanceTrace, finishTrace, forReplay, pausedTrace, recordActivity, startTrace, type TraceStart } from "./workTrace";
+import {
+  advanceTrace,
+  finishTrace,
+  forReplay,
+  pausedTrace,
+  recordActivity,
+  startTrace,
+  type ReplyWait,
+  type TraceStart,
+} from "./workTrace";
 import {
   answeredActivity,
   clarifyTurns,
@@ -45,6 +54,11 @@ import { formatTimeLabel, platformTimestamp, type PlatformTimestamp } from "./se
 
 const STORAGE_PREFIX = "aperture-chats-v2";
 const DEFAULT_MODEL_PREFIX = "aperture-default-model";
+
+/** The metadata entry, on a reply or on one of its versions, naming the model
+ * that reply was sent to. The server reads the same entry when a version is
+ * rated, so the name must match app/core/reply_rating.py. */
+export const SENT_TO_MODEL_KEY = "sentToModelId";
 
 export type ChatResponseVersion = {
   id: string;
@@ -191,8 +205,10 @@ function withResponseVersions(message: ChatMessage, versions: ChatResponseVersio
     // field; those keep the message's own attachments rather than clearing.
     attachments: active.attachments ?? message.attachments,
     usage: active.usage ?? null,
-    memoryUsed: active.memoryUsed ?? message.memoryUsed,
-    memorySaved: active.memorySaved ?? message.memorySaved,
+    // Memory notes belong to the version whose run produced them: a version
+    // with none shows none, never the message's or an earlier version's.
+    memoryUsed: active.memoryUsed,
+    memorySaved: active.memorySaved,
     createdAt: active.createdAt ?? message.createdAt,
     createdAtIso: active.createdAtIso ?? message.createdAtIso,
     executedAt: active.executedAt ?? message.executedAt,
@@ -285,31 +301,38 @@ function withReplayTrace(message: ChatMessage): ChatMessage {
   return patchPendingReply(message, (reply) => ({ activityTrace: forReplay(reply.activityTrace) }));
 }
 
+/** The wait for the first words as the run measured it, in milliseconds;
+ * null when the record holds no such measurement. */
+function measuredWait(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /** What the server recorded when it finished a reply no page was watching:
- * the run's reported activity, and the reply's metadata without that record. */
+ * the run's reported activity, how long the run waited for its first words
+ * when it measured that, and the reply's metadata without that record. */
 function serverSettlement(
   reply: PendingReply,
-): { activities: ChatStreamActivity[]; metadata: Record<string, unknown> } | null {
+): { activities: ChatStreamActivity[]; waitedMs: number | null; metadata: Record<string, unknown> } | null {
   const { serverSettled, ...metadata } = { ...reply.metadata };
   if (!isRecord(serverSettled) || reply.status === "pending") return null;
   const raw: unknown[] = Array.isArray(serverSettled.activities) ? serverSettled.activities : [];
   const activities = raw
     .map(parseStreamActivity)
     .filter((activity): activity is ChatStreamActivity => activity !== null);
-  return { activities, metadata };
+  return { activities, waitedMs: measuredWait(serverSettled.firstWordsMs), metadata };
 }
 
-/** Settles a reply the server finished as the page would have. Elapsed time
- * is all the trace reads, so the run's own duration settles it the same way
- * on every load. */
+/** Settles a reply the server finished as the page would have. The page saw
+ * no first words, so the trace shows a wait only when the run measured one;
+ * the run's whole duration is never that wait. */
 function withSettledServerTrace<T extends PendingReply>(reply: T): T {
   const settlement = serverSettlement(reply);
   if (!settlement) return reply;
-  const { activities, metadata } = settlement;
+  const { activities, waitedMs, metadata } = settlement;
   const failureNotice = typeof metadata.failureNotice === "string" ? metadata.failureNotice : null;
   const replayed = activities.reduce(recordActivity, forReplay(reply.activityTrace));
   const activityTrace = settledTrace(
-    { ...reply, activityTrace: replayed, startedAtMs: 0 },
+    { ...reply, activityTrace: replayed },
     {
       content: reply.content,
       status: reply.status === "ok" ? "ok" : "error",
@@ -317,7 +340,7 @@ function withSettledServerTrace<T extends PendingReply>(reply: T): T {
       failureNotice,
       paused: readClarification(metadata)?.state === "waiting",
     },
-    reply.durationMs || 0,
+    { waitedMs },
   );
   return { ...reply, metadata, activityTrace };
 }
@@ -779,7 +802,7 @@ function finalizeAssistantMessage(message: ChatMessage, patch: ReplyOutcome): Ch
       activityTrace: settledTrace(
         reply,
         { ...patch, citations, failureNotice: status.failureNotice, paused: Boolean(patch.questions) },
-        nowMs,
+        { startedAtMs: reply.startedAtMs ?? nowMs, nowMs },
       ),
       metadata: { ...(reply.metadata ?? {}), ...status, ...paused },
     };
@@ -792,16 +815,15 @@ function finalizeAssistantMessage(message: ChatMessage, patch: ReplyOutcome): Ch
 function settledTrace(
   reply: PendingReply,
   outcome: Pick<ReplyOutcome, "content" | "status" | "citations" | "failureNotice"> & { paused?: boolean },
-  nowMs: number,
+  wait: ReplyWait,
 ): ChatActivityTraceStep[] {
   const trace = reply.activityTrace ?? [];
-  const startedAtMs = reply.startedAtMs ?? nowMs;
   if (outcome.paused) return pausedTrace(trace);
   if (outcome.status === "ok") {
-    return finishTrace(trace, { content: outcome.content, citations: outcome.citations ?? [], startedAtMs, nowMs });
+    return finishTrace(trace, { content: outcome.content, citations: outcome.citations ?? [], ...wait });
   }
   if (!outcome.failureNotice) return trace;
-  return advanceTrace(trace, { content: outcome.content, startedAtMs, nowMs, final: true });
+  return advanceTrace(trace, { content: outcome.content, ...wait, final: true });
 }
 
 function wireMessagesFrom(messages: ChatMessage[]): ChatWireMessage[] {
@@ -903,6 +925,8 @@ export type ChatStore = {
   /** Threads whose newest messages exist only in this browser (last save failed). */
   unsyncedThreadCount: number;
   retryUnsyncedThreads: () => Promise<void>;
+  /** Saves one chat to the server now. True when the server accepted it. */
+  saveThreadNow: (threadId: string) => Promise<boolean>;
   /** True once the first server thread list has resolved or failed, so deep
    * links can wait instead of misreporting a thread as missing. */
   hydrated: boolean;
@@ -1188,6 +1212,14 @@ export function useChatStore(
     const pending = threadsRef.current.filter((thread) => thread.syncPending && !isBlankNewChat(thread));
     await Promise.all(pending.map((thread) => persistThread(thread)));
   }, [persistThread]);
+
+  const saveThreadNow = useCallback(
+    async (threadId: string) => {
+      const thread = threadsRef.current.find((item) => item.id === threadId);
+      return thread ? (await persistThread(thread)) !== null : false;
+    },
+    [persistThread],
+  );
 
   const continuePendingAssistant = useCallback(
     (thread: ChatThread, pendingMessage: ChatMessage, startsRun = false) => {
@@ -1711,6 +1743,7 @@ export function useChatStore(
             regeneratedFromMessageId: sourceMessage.id,
             regeneratedFromUserMessageId: priorUser.id,
             runId,
+            [SENT_TO_MODEL_KEY]: targetModel,
             ...(storedRuntime ? { chatRuntime: storedRuntime } : {}),
           },
         };
@@ -1987,7 +2020,12 @@ export function useChatStore(
           citations: [],
           activityTrace: startTrace(traceStart(data, targetModel, files, runtime)),
           startedAtMs: Date.now(),
-          metadata: { clockSource: started.source, runId, ...(storedRuntime ? { chatRuntime: storedRuntime } : {}) },
+          metadata: {
+            clockSource: started.source,
+            runId,
+            [SENT_TO_MODEL_KEY]: targetModel,
+            ...(storedRuntime ? { chatRuntime: storedRuntime } : {}),
+          },
         };
 
         const nextMessages = [...thread.messages, userMessage, pendingMessage];
@@ -2403,6 +2441,7 @@ export function useChatStore(
     hydrated,
     unsyncedThreadCount,
     retryUnsyncedThreads,
+    saveThreadNow,
     model,
     enabledModels,
     isSending,

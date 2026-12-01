@@ -271,6 +271,20 @@ def test_v3_to_v4_imports_every_a5_collection_and_retires_json_authority(
             ),
             "unknown fields unknown_attachment_field",
         ),
+        (
+            lambda payload: payload["chat_threads"][0]["messages"][0].__setitem__(
+                "memorySaved",
+                [
+                    {"id": "memory-1", "kind": "fact", "content": "Well formed."},
+                    {"id": "memory-2", "kind": "fact", "content": "Not.", "unknown_note_field": True},
+                ],
+            ),
+            r"chat_threads\[0\]\.messages\[0\]\.memorySaved\[1\]: unknown fields unknown_note_field",
+        ),
+        (
+            lambda payload: payload["chat_threads"][0]["messages"][0].__setitem__("memorySaved", {"bad": True}),
+            r"chat_threads\[0\]\.messages\[0\]\.memorySaved: expected an array",
+        ),
     ],
 )
 def test_v3_chat_messages_are_strictly_validated(
@@ -291,6 +305,28 @@ def test_v3_chat_messages_are_strictly_validated(
         with session_scope(factory) as session:
             assert _row_count(session, ChatStateImportRow) == 0
             assert _row_count(session, ChatThreadRow) == 0
+    finally:
+        engine.dispose()
+
+
+def test_v3_import_keeps_the_memory_notes_on_a_reply(tmp_path: Path) -> None:
+    state_path = tmp_path / "runtime_state.json"
+    engine = create_application_engine(_sqlite_url(tmp_path / "application.sqlite3"))
+    payload = _seed_verified_v3(engine, state_path)
+    note = {"id": "memory-1", "kind": "preference", "content": "Prefers short summaries."}
+    payload["chat_threads"][0]["messages"][0].update({"memoryUsed": 2, "memorySaved": [note]})
+    state_path.write_text(json.dumps(payload), encoding="utf-8")
+
+    try:
+        prepared = prepare_runtime_state(engine, state_path)
+
+        assert prepared.chat_import_result is not None
+        assert prepared.chat_import_result.thread_imported == 1
+        factory = create_session_factory(engine)
+        with session_scope(factory) as session:
+            reply = session.scalar(select(ChatThreadRow)).to_model().messages[0]
+        assert reply.memoryUsed == 2
+        assert [saved.model_dump() for saved in reply.memorySaved] == [note]
     finally:
         engine.dispose()
 

@@ -14,7 +14,7 @@ from functools import partial
 from html import unescape
 from itertools import chain, groupby
 from io import BytesIO
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Protocol, cast
 from urllib.parse import urlparse, urlsplit, urlunsplit
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -35,9 +35,16 @@ from fastapi import (
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.repositories.application_state import RetentionDeletedError
+from app.repositories.application_state import RatingHeldByAnotherChatError, RetentionDeletedError
 from app.core import clock, hermes
-from app.core.stream_activity import ask_activity, context_activity, hermes_activity, requirement_checks
+from app.core.stream_activity import (
+    WEB_SEARCH_FAILURE,
+    ask_activity,
+    context_activity,
+    failed_web_activity,
+    hermes_activity,
+    requirement_checks,
+)
 from app.core.retention import (
     SUBJECT_TAG_NAMESPACE,
     apply_attachment_runtime_tags,
@@ -86,6 +93,7 @@ from app.core.cloud_sources import (
     get_microsoft_graph_client,
 )
 from app.core.connector_availability import (
+    WEB_SEARCH_OFF_FOR_WORKSPACE,
     connector_allowed_for_deployment,
     connector_enabled_for_tenant,
     connector_hidden_for_tenant,
@@ -97,6 +105,7 @@ from app.core.connector_auth import (
     build_user_authorize_url,
     user_oauth_provider,
 )
+from app.core.fallback_audit import FALLBACK_ACTION, FALLBACK_PROVIDER_STATUS, fallback_audit_fields
 from app.core.model_fallback import (
     FALLBACK_FOR_EMPTY,
     FALLBACK_FOR_FAILURE,
@@ -144,6 +153,8 @@ from app.core.picture_spots import PictureSpots
 from app.core.dlp import scan_prompt
 from app.core.personal_data import StreamingConcealer, conceal
 from app.core.privacy import conceal_message_dicts, conceal_title, detection_summary, privacy_policy_for
+from app.core.reply_rating import find_rated_reply
+from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.generated_images import (
     GeneratedImageError,
     generated_image_file,
@@ -317,8 +328,6 @@ logger = logging.getLogger("aperture.chat")
 router = APIRouter(tags=["chat"])
 
 MAX_CHAT_ATTACHMENT_BYTES = 25 * 1024 * 1024
-# Sent with a refusal that an immediate retry cannot fix.
-NOT_RETRYABLE_HEADER = "X-Aperture-Retryable"
 MAX_CHAT_FETCH_BYTES = 2 * 1024 * 1024
 MAX_CHAT_FETCH_CHARS = 12_000
 # How much of a web page the model reads, whether the user linked it or a
@@ -1384,18 +1393,69 @@ def _feedback_preview(text: str, limit: int = 280) -> str:
     return f"{normalized[: limit - 3].rstrip()}..."
 
 
+def _rated_reply_context(
+    store: SeedStore,
+    actor: User,
+    thread: ChatThread | None,
+    payload: ChatFeedbackSubmitRequest,
+    tenant_id: str,
+) -> tuple[str, str, str]:
+    """The reply text, chat title, and model a rating is recorded with."""
+    if thread is None:
+        # Nothing stored to check against: the client's context stands in, and
+        # its model is kept only when the person may use it.
+        model_id = _usable_rating_model(store, actor, tenant_id, payload.model_id) or ""
+        return payload.message_preview, payload.thread_title, model_id
+    rated = find_rated_reply(thread.messages, payload.message_id)
+    if rated is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This chat does not hold that reply on the server yet. Wait a moment, then rate it again.",
+        )
+    # The version's own stored text and model; the message itself mirrors
+    # whichever version is on screen, and the request's model is ignored.
+    model_id = _usable_rating_model(store, actor, tenant_id, rated.claimed_model) or thread.model_id
+    return rated.text, thread.title, model_id
+
+
+def _usable_rating_model(store: SeedStore, actor: User, tenant_id: str, claimed: object) -> str | None:
+    """A claimed model id, kept only when it is a catalog model the person may use.
+
+    The model must be platform-wide or belong to the rating's organization, so
+    a platform owner rating a chat never records another organization's
+    private model. What is kept is always a catalog id, never the claimed text.
+    """
+    if not isinstance(claimed, str):
+        return None
+    model = store.models.get(claimed.strip())
+    if model is None or model.tenant_id not in (None, tenant_id) or not model_access_allowed(actor, model):
+        return None
+    return model.id
+
+
+def _save_rating(store: SeedStore, record: ChatFeedbackRecord, *, update_comment: bool) -> ChatFeedbackRecord:
+    try:
+        return store.upsert_chat_feedback(record, update_comment=update_comment)
+    except RatingHeldByAnotherChatError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A rating for that reply already exists under a different chat.",
+        ) from exc
+
+
 @router.post("/api/chat/feedback")
 def submit_chat_feedback(
     payload: ChatFeedbackSubmitRequest,
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> ChatFeedbackRecord:
-    """Record a thumbs rating and optional note on an assistant response.
+    """Record a thumbs rating and optional note on one version of a reply.
 
-    Lenient about persistence timing: the client saves threads after the
-    completion returns, so the thread (or the rated message) may not exist
-    server-side yet. When it does, the server's own copy of the response text
-    becomes the preview; client-supplied context is only a fallback.
+    ``message_id`` carries the rating key (see ``app.core.reply_rating``). A
+    chat the server holds must hold the reply version the key names; its own
+    stored text and model are recorded. A chat not saved yet is still
+    accepted, because the client saves after the completion returns; then the
+    client's preview and title stand in.
     """
     thread = store.chat_threads.get(payload.thread_id)
     if (
@@ -1418,21 +1478,13 @@ def submit_chat_feedback(
             detail="No organization exists to record feedback in.",
         )
     privacy = privacy_policy_for(store, tenant_id)
+    rated_text, thread_title, model_id = _rated_reply_context(store, actor, thread, payload, tenant_id)
     # Conceal before truncating: a value cut at the preview boundary would no
     # longer match, and most of its digits would survive.
-    preview = _feedback_preview(conceal_title(payload.message_preview, privacy))
-    thread_title = payload.thread_title
-    model_id = payload.model_id
-    if thread is not None:
-        thread_title = thread.title
-        model_id = thread.model_id
-        message = next(
-            (item for item in thread.messages if item.id == payload.message_id), None
-        )
-        if message is not None:
-            preview = _feedback_preview(conceal_title(message.content, privacy))
+    preview = _feedback_preview(conceal_title(rated_text, privacy))
     now = clock.now()
-    record = store.upsert_chat_feedback(
+    record = _save_rating(
+        store,
         ChatFeedbackRecord(
             id=f"feedback-{uuid4()}",
             tenant_id=tenant_id,
@@ -1523,7 +1575,7 @@ def complete(
             usage_context=usage_context,
         )
     web_tenant_id = _gateway_tenant_id(store, actor, tenant_slug)
-    _attach_platform_web_search(request, route, runtime_context, store, web_tenant_id)
+    _attach_chat_web_search(store, actor, request, model, route, runtime_context, web_tenant_id)
     step_runners = _work_step_runners(store, actor, request, route, runtime_context, web_tenant_id)
     if step_runners:
         # Recorded with the completion, so the audit trail says what the
@@ -1577,7 +1629,7 @@ def complete(
             fallback=fallback,
             pictures=pictures,
         )
-    return _generate_completion(
+    answer = _generate_completion(
         request,
         model,
         route,
@@ -1588,6 +1640,9 @@ def complete(
         step_runners=step_runners,
         fallback=fallback,
     )
+    # A web search that failed is the first thing the reply reports.
+    answer.activity = [*filter(None, [failed_web_activity(runtime_context)]), *answer.activity]
+    return answer
 
 
 # A run id in a route's address has the shape the request body requires, so
@@ -2499,17 +2554,24 @@ def _cloud_connector_config(
     tenant_id: str,
     label: str,
 ) -> ConnectorConfig:
-    configs = [
+    records = [
         config
         for config in store.connector_configs.values()
-        if config.connector_id == backend_id and config.tenant_id == tenant_id and config.enabled
+        if config.connector_id == backend_id and config.tenant_id == tenant_id
     ]
-    if not configs:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"{label} connector credentials are not configured for this workspace.",
-        )
-    return configs[0]
+    enabled = [config for config in records if config.enabled]
+    if enabled:
+        return enabled[0]
+    # A record that exists but is off was switched off by the workspace; only a
+    # workspace with no record at all has nothing configured.
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"This workspace has switched {label} off."
+            if records
+            else f"{label} connector credentials are not configured for this workspace."
+        ),
+    )
 
 
 def _source_root_id(connector_config: ConnectorConfig, *keys: str) -> str | None:
@@ -3100,7 +3162,7 @@ def _elsewhere(
     """The hand-off to the model that answers for one that failed; None when
     no other model may, or the failure is not another model's to answer for."""
     cause = reason_to_switch(failure)
-    switch = fallback(cause) if fallback is not None and cause is not None else None
+    switch = fallback(cause, failure) if fallback is not None and cause is not None else None
     if switch is None:
         return None
     logger.warning("%s failed; %s answers instead. (%s)", current.name, switch.model.name, failure)
@@ -3628,6 +3690,30 @@ def _draws_only(model: ModelConfig) -> bool:
     return "image" in outputs and "text" not in outputs
 
 
+def _image_call_messages(
+    messages: list[dict[str, Any]], call_index: int, requested: int, image_only: bool
+) -> list[dict[str, Any]]:
+    """The conversation for one of the ``requested`` picture calls.
+
+    A model that also writes is told which picture of how many this call is,
+    so the pictures differ. A picture-only model draws from a prompt, where
+    that line would be drawn into the picture: every call sends the same
+    request and the model draws a fresh picture each time.
+    """
+    if requested == 1 or image_only:
+        return list(messages)
+    return [
+        *messages,
+        {
+            "role": "user",
+            "content": (
+                f"Generate image {call_index + 1} of the {requested} requested. "
+                "Render exactly one image in this response, distinct from the others."
+            ),
+        },
+    ]
+
+
 def _requested_image_count(prompt: str) -> int:
     """Read how many images the user asked for, clamped to the per-request cap."""
     best = 1
@@ -3682,21 +3768,13 @@ def _generate_image_completion(
         saved_names: list[str] = []
         commentary: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        image_only = _draws_only(model_config)
         for call_index in range(requested):
-            call_messages = list(messages)
-            if requested > 1:
-                call_messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Generate image {call_index + 1} of the {requested} requested. "
-                            "Render exactly one image in this response, distinct from the others."
-                        ),
-                    }
-                )
             completion_id = new_accounting_id()
             payload = client.generate_images(
-                route=route, messages=call_messages, image_only=_draws_only(model_config)
+                route=route,
+                messages=_image_call_messages(messages, call_index, requested, image_only),
+                image_only=image_only,
             )
             settlement = usage_context.settle_provider_child(
                 completion_id=completion_id,
@@ -3954,13 +4032,18 @@ def _dictation_failure_detail(
     return f"{failure.route.provider_name} could not transcribe the dictation: {failure.error}"
 
 
-def _attach_platform_web_search(
+# Replies that have a work trace to flag a failed search in. Everywhere else
+# a failed search stays an error: the client has nowhere to be told.
+_ANSWERS_WITHOUT_WEB = frozenset({"chat", "draft"})
+
+
+def _platform_web_search(
     request: ChatCompletionRequest,
     route: ModelGatewayRoute,
     runtime_context: dict[str, object],
     store: SeedStore,
     tenant_id: str | None,
-) -> None:
+) -> dict[str, str] | None:
     """Run the platform-hosted web search for providers without native search.
 
     The Web Search connector (Admin → Tools) is the governance switch: when
@@ -3970,23 +4053,26 @@ def _attach_platform_web_search(
     providers get live results from the admin-configured engine (SearXNG,
     DuckDuckGo, or provider-hosted OpenAI/Anthropic search riding the
     workspace's stored provider key) injected as prompt context with real
-    citations. A failed search raises an honest 503 instead of silently
-    answering without the web.
+    citations.
+
+    A search that fails attaches nothing and is returned as its engine and a
+    short plain-words reason, never the engine's own error text, which can
+    carry an internal address. The caller decides what a failure means.
     """
     if not runtime_context.get("web_enabled"):
-        return
+        return None
     # The admin toggle writes the workspace's "web" connector-config record;
     # the catalog entry carries the platform-level ceiling. No record at all
     # means the keyless platform default applies (web search on).
     if not connector_enabled_for_tenant(store, "web", tenant_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Web search is turned off for this workspace. An admin can enable the Web Search connector under Admin → Connections.",
+            detail=WEB_SEARCH_OFF_FOR_WORKSPACE,
         )
     if _route_provider_kind(route) == "openrouter":
         # OpenRouter's server tool searches on OpenRouter's side for every
         # upstream family, so the platform engine never runs for these routes.
-        return
+        return None
 
     client = _platform_web_search_client(store, route, tenant_id)
     query = str(runtime_context.get("retrieval_query") or "") or _latest_user_message(
@@ -3995,19 +4081,68 @@ def _attach_platform_web_search(
     try:
         results = client.search(query)
     except WebSearchError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Web search ({client.engine}) is unavailable: {exc} Turn off Web for this reply to continue without it.",
-            # The same request would fail the same way, and the message says
-            # what to do instead, so the page shows it without retrying.
-            headers={NOT_RETRYABLE_HEADER: "false"},
-        ) from exc
+        return {"engine": client.engine, "reason": exc.reason}
 
     # One page, one number: a second number for a URL would have no row to cite.
     results = list({result.url: result for result in reversed(results)}.values())[::-1]
     runtime_context["web_search_engine"] = client.engine
     runtime_context["web_results"] = []
     _add_web_results(runtime_context, results)
+    return None
+
+
+def _web_search_unavailable(failure: Mapping[str, str]) -> HTTPException:
+    """A failed search as an honest 503 instead of an answer without the web."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            f"Web search ({failure['engine']}) is unavailable: it {failure['reason']}. "
+            "Turn off Web for this reply to continue without it."
+        ),
+        # The same request would fail the same way, and the message says
+        # what to do instead, so the page shows it without retrying.
+        headers={NOT_RETRYABLE_HEADER: "false"},
+    )
+
+
+def _attach_platform_web_search(
+    request: ChatCompletionRequest,
+    route: ModelGatewayRoute,
+    runtime_context: dict[str, object],
+    store: SeedStore,
+    tenant_id: str | None,
+) -> None:
+    """The platform web search for a client that cannot be shown a flag: a
+    failed search fails the request."""
+    failure = _platform_web_search(request, route, runtime_context, store, tenant_id)
+    if failure is not None:
+        raise _web_search_unavailable(failure)
+
+
+def _attach_chat_web_search(
+    store: SeedStore,
+    actor: User,
+    request: ChatCompletionRequest,
+    model: ModelConfig,
+    route: ModelGatewayRoute,
+    runtime_context: dict[str, object],
+    tenant_id: str | None,
+) -> None:
+    """The platform web search for the chat route. A chat or Drafts reply is
+    still written when its search fails: the run records the failure, the
+    model is told it has no web results, and the reply's trace flags it."""
+    failure = _platform_web_search(request, route, runtime_context, store, tenant_id)
+    if failure is None:
+        return
+    if request.surface not in _ANSWERS_WITHOUT_WEB:
+        raise _web_search_unavailable(failure)
+    runtime_context[WEB_SEARCH_FAILURE] = failure
+    store.record_audit(
+        actor,
+        "chat.web_search_failed",
+        model.id,
+        {**failure, "surface": request.surface, "thread_id": request.thread_id},
+    )
 
 
 def _platform_web_search_client(
@@ -4756,7 +4891,7 @@ def _stream_events(
                     cause = _unanswered_cause(verdict == "fail", _silent_turn(said, finish_reason, usage_sink))
             if cause is not None:
                 served_by = _served_by(failed) or usage_sink.get("served_by")
-                switch = None if switched or fallback is None else fallback(cause)
+                switch = None if switched or fallback is None else fallback(cause, failed)
                 if switch is not None:
                     # Another model takes the turn, after the same
                     # conversation; text already shown stays as it is, and
@@ -5960,8 +6095,25 @@ class FilterSwitch:
     route: ModelGatewayRoute
 
 
-# Called with why the reply needs another model; None when none may answer.
-FilterFallback = Callable[[str], "FilterSwitch | None"]
+class FilterFallback(Protocol):
+    """Called with why the reply needs another model, and the failure behind
+    that when there was one; None when none may answer."""
+
+    def __call__(
+        self, reason: str, failure: ModelGatewayError | None = None
+    ) -> FilterSwitch | None: ...
+
+
+# Audit metadata entry on a hand-over: the HTTP status the failing model's
+# provider answered with. Absent, not null, when the cause carried none (a
+# dropped connection, a timeout, an empty reply, a reply a filter withheld).
+# The audit row reads it under the same name, so the name lives with the row.
+PROVIDER_STATUS_AUDIT_ENTRY = FALLBACK_PROVIDER_STATUS
+
+
+def _provider_status_entry(failure: ModelGatewayError | None) -> dict[str, int]:
+    status_code = getattr(failure, "status_code", None)
+    return {} if status_code is None else {PROVIDER_STATUS_AUDIT_ENTRY: status_code}
 
 
 def _may_answer_instead(actor: User, current: ModelConfig, model: ModelConfig) -> bool:
@@ -5985,6 +6137,7 @@ def _filter_fallback(
     runtime_context: dict[str, object],
     tenant_id: str | None,
     reason: str = FALLBACK_FOR_FILTER,
+    failure: ModelGatewayError | None = None,
     *,
     stream: bool = True,
 ) -> FilterSwitch | None:
@@ -5992,6 +6145,8 @@ def _filter_fallback(
 
     ``reason`` is why the first model could not: its provider's filter kept
     withholding the reply, or its upstream would not serve it at all.
+    ``failure`` is the error behind that, when there was one; the status its
+    provider answered with goes into the audit trail.
 
     Only a model the person may use themselves, under the same content rules,
     from the same tenant (or the platform), and not a workspace agent; it is
@@ -6022,10 +6177,15 @@ def _filter_fallback(
             actor,
             model,
             route,
-            "chat.completion_fallback",
+            FALLBACK_ACTION,
             stream,
             runtime_context,
-            extra={"fallback_from": current.id, "reason": reason},
+            extra={
+                "fallback_from": current.id,
+                "reason": reason,
+                **fallback_audit_fields(current.name, model.name, reason),
+                **_provider_status_entry(failure),
+            },
         )
         return FilterSwitch(model, route)
     return None
@@ -8967,6 +9127,35 @@ def _messages_with_attachment_images(
     return messages
 
 
+def _web_search_prompt_line(runtime_context: dict[str, object], today: str) -> str:
+    """What a web-enabled turn tells the model about its web search."""
+    if runtime_context.get(WEB_SEARCH_FAILURE):
+        # The model must never be left believing it has web results.
+        return (
+            "- Web search: the live web search for this turn failed. No web results are "
+            "included. Do not say or imply that you looked anything up online, and do not "
+            f"cite online sources that are not included in this context. Today is {today}. "
+            "Answer from your own knowledge. If the question depends on current "
+            "information, tell the person that no live web results were available this time."
+        )
+    if runtime_context.get("web_results"):
+        return (
+            f"- Web search: live results from platform-hosted web search are included below, "
+            f"retrieved today, {today}. They are more current than your training data - "
+            + (
+                "trust them for anything recent. Cite each claim that relies on a result "
+                "inline with its exact [W#] label (for example, [W1]), and cite only "
+                "results you actually used."
+                if _prompt_cites_strictly(runtime_context)
+                else "trust them for anything recent and cite the [W#] sources by URL."
+            )
+        )
+    return (
+        f"- Web search: enabled through provider-hosted public web search. Today is {today}; "
+        "use it for current or public facts and cite returned sources."
+    )
+
+
 def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object]) -> str:
     parts: list[str] = []
     if model_config.system_prompt:
@@ -9106,23 +9295,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
         # without web stay byte-identical.
         now = clock.now()
         today = f"{now.strftime('%B')} {now.day}, {now.year}"
-        if runtime_context.get("web_results"):
-            context_lines.append(
-                f"- Web search: live results from platform-hosted web search are included below, "
-                f"retrieved today, {today}. They are more current than your training data - "
-                + (
-                    "trust them for anything recent. Cite each claim that relies on a result "
-                    "inline with its exact [W#] label (for example, [W1]), and cite only "
-                    "results you actually used."
-                    if _prompt_cites_strictly(runtime_context)
-                    else "trust them for anything recent and cite the [W#] sources by URL."
-                )
-            )
-        else:
-            context_lines.append(
-                f"- Web search: enabled through provider-hosted public web search. Today is {today}; "
-                "use it for current or public facts and cite returned sources."
-            )
+        context_lines.append(_web_search_prompt_line(runtime_context, today))
     if runtime_context.get("agentic_companion") == hermes.HERMES_COMPANION:
         context_lines.append(
             "- Hermes companion: active. You can create durable artifacts that outlive this "
@@ -9156,7 +9329,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             content = str(template.get("content") or "").strip()
             if content:
                 context_lines.append(
-                    f"- {name}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {name}: {_library_item_text(content)}"
                 )
     hermes_memories = runtime_context.get("hermes_memories")
     if isinstance(hermes_memories, list) and hermes_memories:
@@ -9182,7 +9355,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             if content:
                 label = f"{name} v{version}" if version else name
                 context_lines.append(
-                    f"- {label}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {label}: {_library_item_text(content)}"
                 )
     mcp_servers = runtime_context.get("mcp_servers")
     if isinstance(mcp_servers, list) and mcp_servers:
@@ -9448,6 +9621,23 @@ def _prompt_cites_strictly(runtime_context: dict[str, object]) -> bool:
 # get a larger budget than retrieved snippets. The Library editor shows this
 # limit to authors; keep the two in sync (ToolLibraryManager.tsx).
 PROMPT_LIBRARY_EXCERPT_CHARS = 65_000
+
+
+_BLANK_LINE_RUN = re.compile(r"\n{3,}")
+
+
+def _library_item_text(text: str) -> str:
+    """An attached prompt template's or skill file's text, laid out as written.
+
+    Numbered steps, lists, indents, and code blocks only mean something on
+    their own lines, so the lines are kept. Tidying stops at what cannot
+    matter: space around the whole text, space at the end of a line, runs of
+    blank lines, and line endings other than a line feed.
+    """
+    tidy = _BLANK_LINE_RUN.sub("\n\n", "\n".join(line.rstrip() for line in text.splitlines())).strip()
+    if len(tidy) <= PROMPT_LIBRARY_EXCERPT_CHARS:
+        return tidy
+    return f"{tidy[: PROMPT_LIBRARY_EXCERPT_CHARS - 3].rstrip()}..."
 
 
 def _prompt_excerpt(text: str, *, limit: int = 1000) -> str:

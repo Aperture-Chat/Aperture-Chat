@@ -46,6 +46,138 @@ after sign-in only as a parsed route (never a raw redirect string). SSO
 fragments and the development `?persona=` selector are consumed before routing
 and are never written back into history.
 
+### Code preview in chat
+
+A code block in a reply can be opened in the artifact canvas. What the canvas
+does with it depends on the kind of code:
+
+| Code | Preview |
+| --- | --- |
+| HTML (an `html`, `htm`, or `xhtml` block, or code that starts as an HTML document) | Drawn as a web page |
+| SVG (an `svg` block, or code that starts with an `<svg` tag) | Drawn |
+| CSS (a `css` block) | Applied to a sample page |
+| Python (`python`, `py`, `python3`, `py3`) | Run, and what it prints is shown |
+| Anything else | No Preview button. The numbered source still opens from the canvas pull tab |
+
+A web page, an SVG, or CSS previews while its reply is still being written.
+Python waits until the reply that holds it has finished, because half a program
+cannot run. One rule decides all of this, `codePreviewKind` in
+`apps/web/src/lib/codeArtifacts.ts`. The Preview button on a code block and
+the canvas both ask it, so the two cannot disagree.
+
+#### Running Python
+
+The code was written by a model, so it is treated as hostile. It runs only in
+the reader's own browser. Nothing is sent to the API to run it, and no API
+route, database table, or server behaviour is involved. Three layers keep the
+code away from the workspace, and each one is required:
+
+1. **The frame has no origin.** The canvas frame is `sandbox="allow-scripts"`
+   and nothing else. It cannot read the workspace's cookies, local or session
+   storage, IndexedDB, or page, and it cannot navigate the tab, open a window,
+   or submit a form. `allow-same-origin` must never be added: it would hand
+   model-written code the reader's session.
+2. **The frame carries its own content policy.** The frame document
+   (`pythonPreview.ts`) sets a Content-Security-Policy that denies everything
+   by default. Script may come from the document itself, from a `blob:` (the
+   worker), and from the interpreter's folder. Connections may go to the
+   interpreter's folder and nowhere else, so the code cannot reach the Aperture
+   API, the internet, or a host on the reader's network, whether through
+   Python's own networking or through JavaScript called from Python. The
+   policy needs `'unsafe-inline'`, `'unsafe-eval'`, and `'wasm-unsafe-eval'`
+   for WebAssembly Python. They are acceptable only because the frame has no
+   origin and can connect nowhere. They must never be copied into a policy for
+   the application's own page.
+3. **The code runs in a worker, and the frame holds every limit.** The
+   interpreter runs in a Web Worker that the frame starts and owns
+   (`pythonPreviewWorker.ts`). The code never runs in the frame itself, so a
+   busy program cannot block the page, and the only thing it can do to the
+   frame is send it messages, which the frame treats as data
+   (`pythonPreviewFrame.ts`). Output is added to the page as text and is never
+   parsed as markup. The worker's own constructors are removed before the code
+   runs, so the code gets one thread.
+
+The frame keeps these limits itself, with its own clock and its own count.
+Every way a run ends terminates the worker, and an ending is final.
+
+| Limit | Value | What the reader sees |
+| --- | --- | --- |
+| Start | 60 seconds to load the interpreter | Python could not start, with the reason |
+| Run | 20 seconds | Stopped: the code was still running |
+| Output | 200,000 characters, prints and error text together | Stopped: the code printed too much. Exactly the first 200,000 characters stay |
+| Messages | Every message from the worker uses at least one character of the output allowance, even an empty one | Stopped: the code printed too much |
+| Reading | One second of the frame's own time spent reading the worker's messages | Stopped: the code was sending output faster than it could be shown |
+
+The last two rows exist because a program can talk to the frame without
+printing. A flood of messages, or messages built to be slow to unpack, would
+otherwise keep the frame's thread busy and hold up its timers, and in browsers
+that run the frame on the page's own thread the page would stall with it. So
+the frame also checks the clock itself on every message, and does not rely on
+a timer alone to keep the run limit.
+
+The interpreter also stops a program that prints too much, so an ordinary
+overrun ends promptly and cleanly. That is a courtesy and not a boundary: the
+code shares the worker with the interpreter and can remove anything in it,
+which is why the frame counts for itself. For the same reason a program can
+misreport how it ended, exactly as it could print the word "passed".
+
+Two things are not bounded. Memory is not capped: a program can allocate until
+the tab struggles, for at most the 20 seconds it is allowed to run. And a
+single very large message still costs the frame whatever the browser takes to
+unpack it: about half a second in Chromium for a message that carries twenty
+million numbers. The reading budget can only count that time after it has
+been spent.
+
+The sandbox has been exercised in Chromium and WebKit. It has not been
+exercised in Firefox.
+
+Reload in the canvas discards the frame and starts a fresh interpreter. Edits
+made in the canvas are what runs.
+
+#### The interpreter
+
+The interpreter is [Pyodide](https://pyodide.org), which is CPython compiled
+to WebAssembly, licensed MPL-2.0 (source at
+<https://github.com/pyodide/pyodide>). It is the `pyodide` npm package, pinned
+to an exact version in `apps/web/package.json`. The build copies five files
+from the installed package, unmodified, into `assets/pyodide-<version>/`
+(`apps/web/pythonInterpreterAssets.ts`), and the browser loads them from
+Aperture's own web server. No CDN is used, and the first Python preview
+downloads about 6 MB once per interpreter version. The version in the folder
+name is what makes caching the files for a year safe. The pin is exact because
+the way the interpreter starts inside a worker depends on the Pyodide version
+and has to be rechecked in real browsers before the version changes.
+
+Only the Python standard library that ships with the interpreter is available.
+Nothing can be installed, the code cannot open the reader's files, and it
+cannot use the network. The output says so in plain words when the code
+imports a module that is not there, and when it calls `input()`, since nobody
+can type into the preview. A file that does not exist and a network call that
+is refused show Python's own error.
+
+#### What the web server must send
+
+`apps/web/nginx.conf` has one rule for exactly those five files. A frame with
+no origin is cross-origin to every site, including the one that created it, so
+the browser lets it read the files only if they are served with
+`Access-Control-Allow-Origin: *`. A browser also refuses a module that is not
+served as JavaScript, and Pyodide starts its WebAssembly only when the file is
+served as `application/wasm`, so the rule states the content types itself. The
+files are public build output. The header exposes nothing else and must not be
+widened to other paths. Any other server that hands out the built site needs
+the same header and types for those files, and must serve them without a
+redirect and without requiring a sign-in cookie, because the frame sends none.
+The Vite dev and preview servers do the same from the installed package.
+
+Aperture sends no Content-Security-Policy for the application's own page
+today. If one is ever added, the preview frame inherits it and is bound by
+both policies, so the application's policy would have to allow what the frame
+needs. That change needs its own security review.
+
+The HTML, SVG, and CSS previews use the same no-origin frame but carry no
+content policy, so a previewed web page can still make network requests. Only
+the Python preview is locked down as described here.
+
 ## API and access boundaries
 
 Application routes handle identity, administration, chat, drafting, knowledge,

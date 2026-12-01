@@ -171,10 +171,11 @@ import {
   type DraftHandoffOffer,
   type DraftHandoffRequest,
 } from "../lib/draftHandoff";
-import { connectorEnabled, connectorHidden, isMcpRuntimeTool } from "../lib/connectors";
+import { cloudSourceOffered, connectorEnabled, isMcpRuntimeTool } from "../lib/connectors";
 import type { DocumentRequest } from "../lib/citationTargets";
 import { formatTimeLabel, formatTimestamp } from "../lib/serverClock";
-import { feedbackRatingForMessage, recordChatFeedback } from "../lib/chatFeedback";
+import { feedbackRatingForMessage, recordChatFeedback, sendRating } from "../lib/chatFeedback";
+import { ratingTargetFor } from "../lib/replyRating";
 import { markdownToPlainText } from "../lib/markdown";
 import { splitAssistantThinking } from "../lib/assistantThinking";
 import {
@@ -1123,7 +1124,7 @@ export function ChatWorkspace({
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   // Sources this workspace's admins hid never appear; the API refuses them too.
   const attachSources = useMemo(
-    () => CONNECTORS.filter((source) => !connectorHidden(data.connectors, source.connectorId)),
+    () => CONNECTORS.filter((source) => cloudSourceOffered(data.connectors, source.connectorId)),
     [data.connectors],
   );
   const [sendMenuOpen, setSendMenuOpen] = useState(false);
@@ -3088,26 +3089,33 @@ export function ChatWorkspace({
     const thread = activeThread;
     if (!thread) return null;
     const preview = truncatePreview(messagePlainText(message));
-    // The server record is what admins read; the local copy only keeps the
-    // pressed state instant on this device. Never block the chat on it.
-    void submitChatFeedback(data.me.id, {
+    // The rating belongs to the version on screen: its key, its text, and the
+    // model it was sent to (the chat's model for replies from before that
+    // was recorded).
+    const target = ratingTargetFor(message);
+    const modelId = target.modelId ?? thread.model_id;
+    const request = {
       thread_id: thread.id,
-      message_id: message.id,
-      rating: rating === "positive" ? "positive" : "negative",
+      message_id: target.key,
+      rating,
       ...(comment !== undefined ? { comment } : {}),
       message_preview: preview,
       thread_title: thread.title,
-      model_id: thread.model_id,
-    }).catch(() => {
-      // Feedback capture must never interrupt chat usage.
-    });
+      model_id: modelId,
+    };
+    // The server record is what admins read; the local copy only keeps the
+    // pressed state instant on this device. Never block the chat on it.
+    void sendRating(
+      () => submitChatFeedback(data.me.id, request),
+      () => chat.saveThreadNow(thread.id),
+    );
     return recordChatFeedback({
       thread_id: thread.id,
       thread_title: thread.title,
-      message_id: message.id,
+      message_id: target.key,
       rating,
       message_preview: preview,
-      model_id: thread.model_id,
+      model_id: modelId,
       user_id: data.me.id,
       user_name: data.me.display_name,
     });
@@ -4197,6 +4205,33 @@ function AttachmentChip({
   );
 }
 
+/** The thumbs and the note box of a reply. They belong to the version on
+ * screen: when another version is shown, its own rating is read and an open
+ * note box closes, dropping a note that was never sent. */
+function useShownVersionRating(message: ChatMessage) {
+  const ratingKey = ratingTargetFor(message).key;
+  const [ratedKey, setRatedKey] = useState(ratingKey);
+  const [feedbackRating, setFeedbackRating] = useState<ChatFeedbackRating | null>(() =>
+    feedbackRatingForMessage(ratingKey),
+  );
+  const [feedbackNoteOpen, setFeedbackNoteOpen] = useState(false);
+  const [feedbackNoteDraft, setFeedbackNoteDraft] = useState("");
+  if (ratedKey !== ratingKey) {
+    setRatedKey(ratingKey);
+    setFeedbackRating(feedbackRatingForMessage(ratingKey));
+    setFeedbackNoteOpen(false);
+    setFeedbackNoteDraft("");
+  }
+  return {
+    feedbackRating,
+    setFeedbackRating,
+    feedbackNoteOpen,
+    setFeedbackNoteOpen,
+    feedbackNoteDraft,
+    setFeedbackNoteDraft,
+  };
+}
+
 function MessageBubble({
   message,
   userId,
@@ -4296,11 +4331,14 @@ function MessageBubble({
   const activeVersionIndex = activeResponseVersionIndex(message);
   const hasResponseVersions = !isUser && responseVersions.length > 1;
   const [actionStatus, setActionStatus] = useState<string | null>(null);
-  const [feedbackRating, setFeedbackRating] = useState<ChatFeedbackRating | null>(() =>
-    feedbackRatingForMessage(message.id),
-  );
-  const [feedbackNoteOpen, setFeedbackNoteOpen] = useState(false);
-  const [feedbackNoteDraft, setFeedbackNoteDraft] = useState("");
+  const {
+    feedbackRating,
+    setFeedbackRating,
+    feedbackNoteOpen,
+    setFeedbackNoteOpen,
+    feedbackNoteDraft,
+    setFeedbackNoteDraft,
+  } = useShownVersionRating(message);
   const [editDraft, setEditDraft] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
   const responseContentRef = useRef<HTMLDivElement | null>(null);

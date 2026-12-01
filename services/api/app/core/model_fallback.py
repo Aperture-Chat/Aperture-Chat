@@ -20,6 +20,14 @@ import math
 import re
 from collections.abc import Iterable
 
+# The reason codes are defined beside their audit wording, in a module the
+# audit store can import, and are still this module's to hand out.
+from app.core.fallback_audit import (
+    FALLBACK_FOR_EMPTY as FALLBACK_FOR_EMPTY,
+    FALLBACK_FOR_FAILURE as FALLBACK_FOR_FAILURE,
+    FALLBACK_FOR_FILTER as FALLBACK_FOR_FILTER,
+    FALLBACK_FOR_UNAVAILABLE as FALLBACK_FOR_UNAVAILABLE,
+)
 from app.core.model_gateway import (
     ModelGatewayAuthError,
     ModelGatewayConfigurationError,
@@ -28,11 +36,6 @@ from app.core.model_gateway import (
 )
 from app.models.schemas import ModelConfig
 
-# Why another model answers, as the audit trail records it.
-FALLBACK_FOR_FILTER = "provider_content_filter"
-FALLBACK_FOR_UNAVAILABLE = "provider_unavailable"
-FALLBACK_FOR_FAILURE = "model_failed"
-FALLBACK_FOR_EMPTY = "empty_reply"
 
 # A stand-in is comfortable down to a quarter of the first model's price.
 COMFORT_FACTOR = 4.0

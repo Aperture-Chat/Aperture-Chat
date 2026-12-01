@@ -3,6 +3,7 @@
  * artifact canvas. Pure functions only; the components own the side effects. */
 
 import { parseMarkdownBlocks, resolveDiagramBlock, type MarkdownBlock } from "./markdown";
+import { pythonPreviewDocument } from "./pythonPreview";
 
 export type FenceInfo = { language: string; filename: string | null };
 
@@ -16,6 +17,22 @@ export type CodeArtifact = {
 };
 
 export type CodePreview = { label: string; srcDoc: string | null };
+
+/** How a code block previews: drawn as a web page, an SVG, or a CSS sample,
+ * or run as Python. */
+export type CodePreviewKind = "page" | "svg" | "css" | "python";
+
+/** What a preview is built from, besides the code and its language. */
+export type CodePreviewSetting = {
+  /** The reply that holds the code is still being written. */
+  writing: boolean;
+  /** The artifact's file name: the name a Python traceback uses. */
+  filename: string;
+  /** Where this site serves the Python interpreter (pythonInterpreterUrl). */
+  interpreterUrl: string;
+  /** The workspace is in its dark theme. */
+  dark: boolean;
+};
 
 type NameCase = "snake" | "kebab" | "pascal";
 
@@ -346,19 +363,34 @@ function isFullHtmlDocument(trimmed: string): boolean {
   return /^<!doctype html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
 }
 
-export function buildCodePreview(code: string, language: string): CodePreview {
+/** The one rule for how a code block previews. The Preview button on a code
+ * block and the artifact canvas both ask here, so they cannot disagree. A
+ * web page, an SVG, or CSS previews while its reply is still being written;
+ * Python waits for the reply to finish, because half a program cannot run.
+ * Any other language has nothing to show. */
+export function codePreviewKind(code: string, language: string, writing: boolean): CodePreviewKind | null {
   const normalizedLanguage = language.trim().toLowerCase();
   const trimmed = code.trim();
-  if (PREVIEWABLE_HTML_LANGUAGES.has(normalizedLanguage) || isFullHtmlDocument(trimmed)) {
-    return { label: "HTML", srcDoc: htmlPreviewDocument(code) };
+  if (PREVIEWABLE_HTML_LANGUAGES.has(normalizedLanguage) || isFullHtmlDocument(trimmed)) return "page";
+  if (normalizedLanguage === "svg" || /^<svg[\s>]/i.test(trimmed)) return "svg";
+  if (normalizedLanguage === "css") return "css";
+  if (languageKey(language) === "py" && !writing) return "python";
+  return null;
+}
+
+export function buildCodePreview(code: string, language: string, setting: CodePreviewSetting): CodePreview {
+  switch (codePreviewKind(code, language, setting.writing)) {
+    case "page":
+      return { label: "HTML", srcDoc: htmlPreviewDocument(code) };
+    case "svg":
+      return { label: "SVG", srcDoc: svgPreviewDocument(code) };
+    case "css":
+      return { label: "CSS sample", srcDoc: cssPreviewDocument(code) };
+    case "python":
+      return { label: "Python output", srcDoc: pythonPreviewDocument({ code, filename: setting.filename, interpreterUrl: setting.interpreterUrl, dark: setting.dark }) };
+    default:
+      return { label: "Source", srcDoc: null };
   }
-  if (normalizedLanguage === "svg" || /^<svg[\s>]/i.test(trimmed)) {
-    return { label: "SVG", srcDoc: svgPreviewDocument(code) };
-  }
-  if (normalizedLanguage === "css") {
-    return { label: "CSS sample", srcDoc: cssPreviewDocument(code) };
-  }
-  return { label: "Source", srcDoc: null };
 }
 
 function htmlPreviewDocument(code: string) {

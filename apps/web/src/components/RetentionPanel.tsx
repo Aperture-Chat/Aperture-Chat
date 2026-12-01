@@ -18,7 +18,7 @@ import type {
   TenantRetentionPolicyUpdateRequest,
   UserPromptRecord,
 } from "../lib/types";
-import { RetentionGovernance, RetentionTagActions } from "./RetentionGovernance";
+import { countNoun, RetentionGovernance, RetentionTagActions } from "./RetentionGovernance";
 import { Markdown } from "./Markdown";
 import { Panel, Toggle } from "./Primitives";
 import { SelectControl } from "./SelectControl";
@@ -329,8 +329,8 @@ export function RetentionTagsView({
         </SelectControl>
         <span className="retention-tags-count">
           {rows.length === allRows.length
-            ? `${allRows.length} chat${allRows.length === 1 ? "" : "s"}`
-            : `${rows.length} of ${allRows.length} chats`}
+            ? `${allRows.length} ${countNoun(allRows.length, "chat")}`
+            : `${rows.length} of ${allRows.length} ${countNoun(allRows.length, "chat")}`}
         </span>
         <button type="button" className="secondary-button compact" onClick={onRefresh}>
           Refresh

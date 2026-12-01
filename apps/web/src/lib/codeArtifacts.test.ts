@@ -5,6 +5,7 @@ import {
   codeArtifactLanguage,
   codeArtifactMimeType,
   codeArtifactsFromMarkdown,
+  codePreviewKind,
   hasOpenCodeFence,
   parseFenceInfo,
 } from "./codeArtifacts";
@@ -170,13 +171,79 @@ test("download MIME types follow the file extension", () => {
   expect(codeArtifactMimeType("Dockerfile")).toBe("text/plain;charset=utf-8");
 });
 
+/** A finished reply's block, previewed from this site in the light theme. */
+const FINISHED = { writing: false, filename: "tally.py", interpreterUrl: "https://chat.example/assets/pyodide-1/", dark: false };
+
+describe("codePreviewKind: the one rule for how a code block previews", () => {
+  const finished = (code: string, language: string) => codePreviewKind(code, language, false);
+
+  test("a web page is an html fence in any case, or code that starts as an HTML document", () => {
+    for (const language of ["html", "htm", "xhtml", "HTML "]) expect(finished("<h1>Hi</h1>", language)).toBe("page");
+    expect(finished("<!doctype html><p>x</p>", "text")).toBe("page");
+    expect(finished("<html lang=\"en\"></html>", "")).toBe("page");
+  });
+
+  test("SVG is an svg fence or code that starts with an svg tag; CSS is a css fence", () => {
+    expect(finished("<circle r='4'/>", "svg")).toBe("svg");
+    expect(finished("<svg viewBox='0 0 1 1'></svg>", "xml")).toBe("svg");
+    expect(finished("p { color: red }", "css")).toBe("css");
+  });
+
+  test("Python is any of Aperture's Python fence names, once its reply has finished", () => {
+    for (const language of ["python", "py", "python3", "py3", "Python", " PY "]) expect(finished("print(1)", language)).toBe("python");
+  });
+
+  test("a language the canvas can neither draw nor run has no preview", () => {
+    const samples: Array<[string, string]> = [
+      ["sh", "ls -la"],
+      ["sql", "select 1"],
+      ["json", "{}"],
+      ["yaml", "a: 1"],
+      ["c", "int main(void) { return 0; }"],
+      ["java", "class A {}"],
+      ["javascript", "console.log(1)"],
+      ["typescript", "const a: number = 1"],
+      ["go", "package main"],
+      ["rust", "fn main() {}"],
+      ["xml", "<note><to>A</to></note>"],
+      ["", "print(1)"],
+      ["pycon", ">>> print(1)"],
+      ["cython", "cdef int a = 1"],
+      ["ipython", "%timeit 1"],
+    ];
+    for (const [language, code] of samples) expect([language, finished(code, language)]).toEqual([language, null]);
+  });
+
+  test("Python waits for its reply to finish; a web page, SVG, or CSS previews as it is written", () => {
+    expect(codePreviewKind("print(1)", "python", true)).toBeNull();
+    expect(codePreviewKind("<h1>Hi</h1>", "html", true)).toBe("page");
+    expect(codePreviewKind("<svg></svg>", "svg", true)).toBe("svg");
+    expect(codePreviewKind("p { color: red }", "css", true)).toBe("css");
+  });
+
+  test("a web page wins over SVG, CSS, and Python when the code is an HTML document", () => {
+    expect(finished("<!doctype html><svg></svg>", "svg")).toBe("page");
+    expect(finished("<!DOCTYPE html><p>x</p>", "python")).toBe("page");
+    expect(finished("<svg></svg>", "css")).toBe("svg");
+    expect(finished("<svg></svg>", "python")).toBe("svg");
+  });
+});
+
 test("previewable code builds a sandbox document; other code is source only", () => {
-  expect(buildCodePreview("<h1>Hi</h1>", "html")).toMatchObject({ label: "HTML" });
-  expect(buildCodePreview("<h1>Hi</h1>", "html").srcDoc).toContain("<body>\n<h1>Hi</h1>");
-  expect(buildCodePreview("<!doctype html><p>x</p>", "text").srcDoc).toBe("<!doctype html><p>x</p>");
-  expect(buildCodePreview("<svg></svg>", "xml")).toMatchObject({ label: "SVG" });
-  expect(buildCodePreview("p { color: red }", "css").srcDoc).toContain("<style>p { color: red }</style>");
-  expect(buildCodePreview("print(1)", "python")).toEqual({ label: "Source", srcDoc: null });
+  expect(buildCodePreview("<h1>Hi</h1>", "html", FINISHED)).toMatchObject({ label: "HTML" });
+  expect(buildCodePreview("<h1>Hi</h1>", "html", FINISHED).srcDoc).toContain("<body>\n<h1>Hi</h1>");
+  expect(buildCodePreview("<!doctype html><p>x</p>", "text", FINISHED).srcDoc).toBe("<!doctype html><p>x</p>");
+  expect(buildCodePreview("<svg></svg>", "xml", FINISHED)).toMatchObject({ label: "SVG" });
+  expect(buildCodePreview("p { color: red }", "css", FINISHED).srcDoc).toContain("<style>p { color: red }</style>");
+  expect(buildCodePreview("class A {}", "java", FINISHED)).toEqual({ label: "Source", srcDoc: null });
+});
+
+test("a finished Python block builds a frame that runs it; while its reply is written it is source only", () => {
+  const running = buildCodePreview("print(1)", "python", FINISHED);
+  expect(running.label).toBe("Python output");
+  expect(running.srcDoc).toContain("https://chat.example/assets/pyodide-1/");
+  expect(running.srcDoc).toContain("tally.py");
+  expect(buildCodePreview("print(1)", "python", { ...FINISHED, writing: true })).toEqual({ label: "Source", srcDoc: null });
 });
 
 describe("codeArtifactsFromMarkdown", () => {

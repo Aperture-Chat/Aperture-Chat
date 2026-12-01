@@ -80,6 +80,9 @@ def _conceal_dict_fields(
 # text previews are copied into the message by the client, and citation
 # snippets quote source documents; both are stored with the thread.
 _ATTACHMENT_FIELDS = ("name", "text_preview")
+# A memory saved from a message quotes what the person said. Its id and kind
+# are not text about them and are left as they are.
+_MEMORY_NOTE_FIELDS = ("content",)
 
 
 def _text_screen(categories: list[str], counts: Counter[str]) -> Callable[[str], str]:
@@ -116,8 +119,66 @@ def _conceal_metadata(metadata: dict[str, Any], categories: list[str], counts: C
                 version["attachments"] = _conceal_dict_fields(
                     version["attachments"], _ATTACHMENT_FIELDS, categories, counts
                 )
+            if "memorySaved" in version:
+                version["memorySaved"] = _conceal_dict_fields(
+                    version["memorySaved"], _MEMORY_NOTE_FIELDS, categories, counts
+                )
         updated.append(version)
     return {**metadata, "responseVersions": updated}
+
+
+def _concealed_steps(message: ChatMessage, categories: list[str], counts: Counter[str]) -> list[Any]:
+    return [
+        step.model_copy(
+            update={
+                "label": _text(step.label, categories, counts) or "",
+                "detail": _text(step.detail, categories, counts),
+            }
+        )
+        for step in message.activityTrace
+    ]
+
+
+def _concealed_attachments(attachments: list[Any], categories: list[str], counts: Counter[str]) -> list[Any]:
+    return [
+        attachment.model_copy(
+            update={
+                "name": _text(attachment.name, categories, counts) or attachment.name,
+                "text_preview": _text(attachment.text_preview, categories, counts),
+            }
+        )
+        for attachment in attachments
+    ]
+
+
+def _concealed_memory_notes(message: ChatMessage, categories: list[str], counts: Counter[str]) -> list[Any]:
+    return [
+        note.model_copy(update={"content": _text(note.content, categories, counts) or ""})
+        for note in message.memorySaved
+    ]
+
+
+def _concealed_citations(message: ChatMessage, categories: list[str], counts: Counter[str]) -> list[Any]:
+    screen = _text_screen(categories, counts)
+    return [
+        citation.model_copy(update=screened_fields(citation.model_dump(), screen))
+        for citation in message.citations
+    ]
+
+
+def _conceal_message(message: ChatMessage, categories: list[str], counts: Counter[str]) -> ChatMessage:
+    update: dict[str, Any] = {"content": _text(message.content, categories, counts) or ""}
+    if message.activityTrace:
+        update["activityTrace"] = _concealed_steps(message, categories, counts)
+    if message.metadata:
+        update["metadata"] = _conceal_metadata(message.metadata, categories, counts)
+    if message.attachments:
+        update["attachments"] = _concealed_attachments(message.attachments, categories, counts)
+    if message.memorySaved:
+        update["memorySaved"] = _concealed_memory_notes(message, categories, counts)
+    if message.citations:
+        update["citations"] = _concealed_citations(message, categories, counts)
+    return message.model_copy(update=update)
 
 
 def conceal_thread(thread: ChatThread, policy: TenantPrivacyPolicy) -> tuple[ChatThread, Counter[str]]:
@@ -125,41 +186,7 @@ def conceal_thread(thread: ChatThread, policy: TenantPrivacyPolicy) -> tuple[Cha
     if not policy.enabled:
         return thread, counts
     categories = list(policy.categories)
-    messages = []
-    for message in thread.messages:
-        update: dict[str, Any] = {"content": _text(message.content, categories, counts) or ""}
-        if message.activityTrace:
-            update["activityTrace"] = [
-                step.model_copy(
-                    update={
-                        "label": _text(step.label, categories, counts) or "",
-                        "detail": _text(step.detail, categories, counts),
-                    }
-                )
-                for step in message.activityTrace
-            ]
-        if message.metadata:
-            update["metadata"] = _conceal_metadata(message.metadata, categories, counts)
-        if message.attachments:
-            update["attachments"] = [
-                attachment.model_copy(
-                    update={
-                        "name": _text(attachment.name, categories, counts) or attachment.name,
-                        "text_preview": _text(attachment.text_preview, categories, counts),
-                    }
-                )
-                for attachment in message.attachments
-            ]
-        if message.citations:
-            update["citations"] = [
-                citation.model_copy(
-                    update=screened_fields(
-                        citation.model_dump(), _text_screen(categories, counts)
-                    )
-                )
-                for citation in message.citations
-            ]
-        messages.append(message.model_copy(update=update))
+    messages = [_conceal_message(message, categories, counts) for message in thread.messages]
     concealed = thread.model_copy(
         update={"title": _text(thread.title, categories, counts) or thread.title, "messages": messages}
     )

@@ -15,6 +15,7 @@ from datetime import datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
+from app.core.retry_signal import NOT_RETRYABLE
 from app.core.usage_budget import (
     TemporaryAccessGrantExhausted,
     UsageBudgetError,
@@ -231,6 +232,8 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
                 "Your 30,000-token temporary access grant has been used. "
                 "Ask a workspace administrator to convert your account for continued access."
             ),
+            # The grant never renews, so waiting and asking again cannot help.
+            headers=dict(NOT_RETRYABLE),
             daily_token_limit=error.token_limit,
             reported_tokens=error.reported_tokens,
             budget_unit="tokens",
@@ -277,7 +280,8 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             status_code=int(HTTPStatus.TOO_MANY_REQUESTS),
             code=code,
             detail=detail,
-            headers={"Retry-After": str(error.retry_after_seconds)},
+            # Nothing changes before the reset, so the client is told not to try again.
+            headers={"Retry-After": str(error.retry_after_seconds), **NOT_RETRYABLE},
             retry_after_seconds=error.retry_after_seconds,
             reset_at=error.reset_at,
             daily_token_limit=error.daily_token_limit,

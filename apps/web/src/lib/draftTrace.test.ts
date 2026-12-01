@@ -209,6 +209,21 @@ describe("recordResearch", () => {
     expect(recordResearch(twice, [again])).toBe(twice);
   });
 
+  it.each([
+    ["planned", run({ activeIndex: 2 })],
+    ["spreadsheet", run({ factRun: { activity: [], thinking: [], requestEventId: "e1" } })],
+  ])("flags a failed web search once in a %s run, beside the hand-off, however many calls report it", (_kind, start) => {
+    const failed: ChatStreamActivity = { kind: "web-failed", engine: "duckduckgo", reason: "could not be reached" };
+    const first = recordResearch(start, [failed, handOff, failed]);
+    const again = recordResearch(first, [failed]);
+    const shown = readTrace(draftRunMessage(again).activityTrace);
+    expect(shown.filter((step) => step.id === "flag:web-search").map((step) => step.label)).toEqual(["Could not search the web"]);
+    expect(shown.filter((step) => step.id === "route:fallback")).toHaveLength(1);
+    expect(traceSummary(shown).flags).toBe(1);
+    // A call that reports only what is already shown changes nothing.
+    expect(again).toBe(first);
+  });
+
   it("says when a step could not be done", () => {
     const failed: ChatStreamActivity = { kind: "step", number: 1, do: "read_page", ok: false, found: 0, about: "" };
     const steps = readTrace(draftRunMessage(recordResearch(run({ activeIndex: 2 }), [failed])).activityTrace);

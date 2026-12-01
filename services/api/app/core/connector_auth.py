@@ -27,7 +27,7 @@ from app.core.cloud_sources import (
     get_microsoft_graph_client,
 )
 from app.core.config import get_settings
-from app.core.net_guard import EgressBlocked, validate_public_url
+from app.core.net_guard import EgressBlocked, is_web_address, validate_public_url
 from app.core.sessions import sign_oidc_state
 from app.core.web_search import (
     KEYED_SEARCH_ENGINE_KINDS,
@@ -476,6 +476,11 @@ def build_user_authorize_url(
         return None, (
             f"{provider.label} needs these connector fields saved by an admin before you can "
             f"connect your account: {', '.join(missing)}."
+        )
+    if not is_web_address(provider.authorization_url):
+        return None, (
+            f"The {provider.label} authorization address is not an ordinary web address. "
+            "Ask an administrator to correct the connector."
         )
     state = sign_oidc_state(
         {"config_id": config.id, "actor_id": actor_id, "subject": "user"},

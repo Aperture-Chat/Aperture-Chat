@@ -4,6 +4,9 @@ import {
   drawEdgeRoute,
   elbowPath,
   freeEdgeSkeleton,
+  routeBottom,
+  runSkeleton,
+  spreadOffset,
   stewardBendFromPointer,
   type RouteBox,
 } from "./stewardDiagramRoutes";
@@ -80,4 +83,22 @@ test("two-point routes draw a line with their own label and no handle", () => {
 test("elbows round their corners but never past half a short leg", () => {
   expect(elbowPath([[0, 0], [0, 40], [40, 40]])).toBe("M 0 0 L 0 31 Q 0 40 9 40 L 40 40");
   expect(elbowPath([[0, 0], [0, 1], [40, 1]])).toBe("M 0 0 L 0 1 L 40 1");
+});
+
+test("arrows sharing a line are spread evenly about it, in slot order", () => {
+  expect(spreadOffset(0, 1, 14)).toBe(0);
+  expect([0, 1].map((slot) => spreadOffset(slot, 2, 14))).toEqual([-7, 7]);
+  expect([0, 1, 2].map((slot) => spreadOffset(slot, 3, 10))).toEqual([-10, 0, 10]);
+});
+
+test("an arrow's lowest point is an end or its middle run", () => {
+  const [from, to] = [box(0, 0, 100, 40), box(300, 0, 100, 40)];
+  const under = drawEdgeRoute(runSkeleton([50, 40], [350, 44], "y", 70), "elbow", from, to, 0);
+  expect(routeBottom(under)).toBe(70);
+  const over = drawEdgeRoute(runSkeleton([50, 40], [350, 44], "y", 10), "elbow", from, to, 0);
+  expect(routeBottom(over)).toBe(44);
+  const rising = drawEdgeRoute(runSkeleton([50, 48], [350, 44], "y", 10), "elbow", from, to, 0);
+  expect(routeBottom(rising)).toBe(48);
+  const line = drawEdgeRoute({ points: [[100, 30], [296, 20]], label: [198, 4] }, "elbow", from, to, 0);
+  expect(routeBottom(line)).toBe(30);
 });

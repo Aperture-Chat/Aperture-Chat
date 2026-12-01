@@ -9,6 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.audit_severity import decorate_audit_events
 from app.core.model_gateway import (
     ModelGatewayClient,
     ModelGatewayError,
@@ -287,6 +288,26 @@ def test_a_reply_the_upstream_will_not_serve_is_answered_by_another_vendors_mode
     assert [event.target_name for event in audit] == ["gpt-4.1"]
     assert audit[0].metadata["fallback_from"] == "gpt-4o-mini"
     assert audit[0].metadata["reason"] == "provider_unavailable"
+    # The row says in one line which model failed, why, which answered, and who served it.
+    names = {model_id: get_store().models[model_id].name for model_id in ("gpt-4o-mini", "gpt-4.1")}
+    assert audit[0].metadata["fallback_from_name"] == names["gpt-4o-mini"]
+    assert audit[0].metadata["fallback_to_name"] == names["gpt-4.1"]
+    assert audit[0].metadata["fallback_cause"] == "was not available"
+    provider = audit[0].metadata["provider"]
+    assert provider
+    # The refusal arrived inside the stream with its own code, and the row carries it.
+    assert audit[0].metadata["provider_http_status"] == 502
+    assert audit[0].detail == (
+        f"{names['gpt-4o-mini']} was not available (HTTP 502), so {names['gpt-4.1']} answered instead "
+        f"through {provider}."
+    )
+    # Neither the provider's own words nor the person's prompt are recorded.
+    recorded = audit[0].model_dump_json()
+    assert BLOCKED not in recorded
+    assert "oral argument" not in recorded
+    (decorated,) = decorate_audit_events(audit)
+    assert decorated.severity == "warning"
+    assert decorated.severity_reason == "A different model replied because the selected model was not available."
 
 
 def test_a_switch_from_an_upstream_nobody_named_names_none(monkeypatch: pytest.MonkeyPatch) -> None:

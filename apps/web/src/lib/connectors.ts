@@ -20,10 +20,17 @@ export function connectorEnabled(connectors: Connector[], connectorId: string): 
   return connectorSwitchedOn(connector);
 }
 
-/** Cloud file sources the workspace admins took out of the attach menus. The
- * API refuses them too, so leaving them out is the honest menu. */
-export function connectorHidden(connectors: Connector[], connectorId: string): boolean {
-  return Boolean(connectors.find((item) => item.id === connectorId)?.hidden);
+/** Whether a cloud file source belongs in an attach menu. It is left out when
+ * the workspace hid it, when the platform owner closed it for every workspace,
+ * or when the workspace set it up and then switched it off. A source that was
+ * never set up here stays: choosing it explains that an administrator has to
+ * connect it first. A menu entry with no connector behind it stays too. */
+export function cloudSourceOffered(connectors: Connector[], connectorId: string): boolean {
+  const connector = connectors.find((item) => item.id === connectorId);
+  if (!connector) return true;
+  if (connector.hidden || !connectorDeploymentAllowed(connector)) return false;
+  const setUpHere = Boolean(connector.tenant_config_id);
+  return !setUpHere || connector.tenant_enabled;
 }
 
 /** True when a tool executes through the MCP runtime (and is therefore

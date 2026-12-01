@@ -423,6 +423,7 @@ def test_stream_reports_resolved_context_before_the_first_delta(
                 Directive(id="standing:1", label="secret standing rule", instruction="secret", standing=True),
             ],
             "privacy_concealed_prompt": "Hello [NAME]",
+            "privacy_conceal_from_model": True,
         },
     )
     monkeypatch.setattr("app.routes.chat._gateway_stream", lambda *args, **kwargs: iter(["Hi"]))
@@ -433,7 +434,7 @@ def test_stream_reports_resolved_context_before_the_first_delta(
 
     assert opening == [
         {"kind": "agent", "name": "Research desk"},
-        {"kind": "privacy", "concealed": True},
+        {"kind": "privacy", "concealed": True, "hidden_from_model": True},
         {"kind": "knowledge", "passages": 3, "sources": 2},
         {"kind": "web", "results": 2, "engine": "searxng"},
         {"kind": "fetch", "pages": 1},

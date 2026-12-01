@@ -3,8 +3,9 @@ import type { BootstrapData, Group, User } from "./types";
 /*
  * Group membership rules the admin console shows. A tenant admin may add or
  * remove only themself, and only in a group they created; adding any other
- * administrator stays with the platform owner. Platform owners hold no group
- * membership. The API enforces the same boundary.
+ * administrator stays with the platform owner, whom a tenant admin knows as
+ * their service team. Platform owners hold no group membership. The API
+ * enforces the same boundary.
  */
 
 export function canJoinOwnGroup(actor: User, group: Group): boolean {
@@ -63,7 +64,7 @@ function ownGroupCopy(group: Group, isMember: boolean): MemberToggleCopy {
 function memberToggleTooltip(actor: User, user: User, group: Group, isMember: boolean) {
   if (user.id === actor.id) return "You can add yourself only to groups you created";
   if (actor.role === "TENANT_ADMIN" && user.role === "TENANT_ADMIN") {
-    return "Only the platform owner can add or remove administrators";
+    return "Only your service team can add or remove administrators";
   }
   return isMember
     ? `Remove ${user.display_name} from ${group.name} and its access`

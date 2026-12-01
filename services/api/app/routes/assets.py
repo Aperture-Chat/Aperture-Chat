@@ -10,15 +10,17 @@ embed exactly what the draft preview shows.
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.connector_availability import WEB_SEARCH_OFF_FOR_WORKSPACE, connector_enabled_for_tenant
 from app.core.licensed_pictures import PictureSearchUnavailable, find_licensed_pictures
 from app.core.net_guard import REDIRECT_GUARD_HOOKS, EgressBlocked, validate_public_url
 from app.models.schemas import User
 from app.repositories.deps import get_store
 from app.repositories.seed import SeedStore
+from app.routes.chat import _gateway_tenant_id
 from app.routes.dependencies import current_user
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -99,6 +101,9 @@ class LicensedPictureRequest(BaseModel):
     # The paper's subject, searched when the precise description finds nothing.
     subject: str | None = Field(default=None, max_length=120)
     limit: int = Field(default=1, ge=1, le=4)
+    # Whether the person's Web switch was on for this request. The browser is
+    # the only one that knows; a request that does not say so counts as off.
+    web_enabled: bool | None = None
 
     @field_validator("query")
     @classmethod
@@ -122,16 +127,40 @@ class LicensedPictureResponse(BaseModel):
     pictures: list[LicensedPictureOut]
 
 
+WEB_OFF_FOR_PICTURE_SEARCH = (
+    "Web is off. Nothing was searched. Turn on Web to search Wikimedia Commons for a photo."
+)
+
+
+def _picture_search_refusal(
+    payload: LicensedPictureRequest, workspace_id: str | None, store: SeedStore
+) -> str | None:
+    """Why this search may not leave the deployment, or None when it may."""
+    if not payload.web_enabled:
+        return WEB_OFF_FOR_PICTURE_SEARCH
+    if not connector_enabled_for_tenant(store, "web", workspace_id):
+        return WEB_SEARCH_OFF_FOR_WORKSPACE
+    return None
+
+
 @router.post("/licensed-pictures")
 def find_pictures(
     payload: LicensedPictureRequest,
     user: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
 ) -> LicensedPictureResponse:
     """Freely licensed photos (Wikimedia Commons) ready to place in a draft,
     each with the credit line its license asks for. An empty list means
-    nothing suitable was found, not an error."""
+    nothing suitable was found, not an error. Nothing is searched, and
+    nothing is recorded, unless the person had Web on and the workspace allows
+    web search."""
 
+    # The workspace whose Web switch counts is resolved as chat resolves it, so
+    # a platform owner, who belongs to none, is held to the one they work in.
+    refusal = _picture_search_refusal(payload, _gateway_tenant_id(store, user, tenant_slug), store)
+    if refusal:
+        raise HTTPException(status_code=400, detail=refusal)
     # The words sent outside the deployment are recorded before they leave.
     store.record_audit(
         user,

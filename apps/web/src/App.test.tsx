@@ -1515,6 +1515,84 @@ test("chat keeps provider setup errors out of the empty chat surface", async () 
   expect(screen.queryByText(providerStatus)).not.toBeInTheDocument();
 });
 
+test("a tenant administrator whose provider is offline is told their service team reconnects it", async () => {
+  window.localStorage.clear();
+  window.localStorage.setItem(SESSION_STORAGE_KEY, "user-admin");
+  const admin = sampleData.users.find((user) => user.id === "user-admin")!;
+  const offline = {
+    model: { id: "m-offline", name: "Offline", provider_id: "p1", provider_name: "Example Provider", upstream_model_id: null, platform_enabled: true, is_custom: false, visibility: "organization", context_window: null },
+    decision: { allowed: true, usable: false, reason_code: "provider_connected", reason: "The provider for this model is not connected.", gates: [], requestable: false },
+    open_request: null,
+  };
+  const reply = (body: unknown) =>
+    new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/bootstrap")) {
+      return reply({
+        ...sampleData,
+        me: admin,
+        providers: sampleData.providers.map((provider) => ({ ...provider, connected: false })),
+        visibleUsers: sampleData.users.filter((user) => user.role !== "PLATFORM_OWNER"),
+      });
+    }
+    if (url.endsWith("/api/me/model-catalog")) return reply({ browsing_enabled: true, entries: [offline] });
+    return new Response("unavailable", { status: 503 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /No connected models/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Models in your organization" });
+  expect(await within(dialog).findByRole("button", { name: "Request access" })).toHaveAttribute(
+    "data-tooltip",
+    "You already have access; the provider needs to be reconnected by your service team.",
+  );
+});
+
+test("the chat attach menu leaves out sources the workspace switched off or the service closed", async () => {
+  window.localStorage.clear();
+  window.localStorage.setItem(SESSION_STORAGE_KEY, "user-jane");
+  const jane = sampleData.users.find((user) => user.id === "user-jane")!;
+  const record = (connectorId: string, enabled: boolean) => ({
+    id: `conncfg-${connectorId}`, tenant_id: "tenant-example", connector_id: connectorId, enabled,
+    auth_type: "oauth", scopes: [], settings: {}, secret_set: true, masked_secret: "saved",
+  });
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/api/bootstrap")) {
+      return new Response(
+        JSON.stringify({
+          ...sampleData,
+          me: jane,
+          // iManage is closed for every workspace; Microsoft 365 is switched
+          // off here; Box was never set up here; Google Drive is on.
+          connectors: sampleData.connectors.map((connector) =>
+            connector.id === "imanage" ? { ...connector, platform_enabled: false } : connector,
+          ),
+          connectorConfigs: [record("google-drive", true), record("microsoft-graph", false)],
+          visibleUsers: sampleData.users.filter((user) => user.role !== "PLATFORM_OWNER"),
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response("unavailable", { status: 503 });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Add attachment" }));
+  const menu = await screen.findByRole("menu", { name: "Add attachment" });
+  const offered = (label: string) => within(menu).queryByRole("menuitem", { name: new RegExp(`^${label}`) });
+  expect(offered("Google Drive")).toBeInTheDocument();
+  expect(offered("Box")).toBeInTheDocument();
+  expect(offered("OneDrive")).not.toBeInTheDocument();
+  expect(offered("SharePoint")).not.toBeInTheDocument();
+  expect(offered("iManage")).not.toBeInTheDocument();
+});
+
 test("knowledge bases load documents and sync through the knowledge API", async () => {
   const fetchMock = vi.fn(
     async (input: RequestInfo | URL, init?: RequestInit) => {

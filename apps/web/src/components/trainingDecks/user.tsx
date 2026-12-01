@@ -1750,7 +1750,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     troubleshooting: [
       { symptom: "Web is greyed out: \"Web search is turned off for this model by your workspace configuration\"", fix: "Your workspace has not connected web search to this model. Choose another model, or ask your administrator." },
       { symptom: "With Web on, the reply stays on Aperture Chat is working", fix: "Some self-hosted models currently reject web-search requests. Choose · stop, turn Web off, and resend; tell your administrator." },
-      { symptom: "\"Web search (…) is unavailable: … Turn off Web for this reply to continue without it.\"", fix: "The search service could not be reached. Turn Web off for this message, or try again later." },
+      { symptom: "The work trace shows a flag: \"Could not search the web\"", fix: "The search did not succeed, so the reply was written with no web results behind it. Send the message again later, or tell an administrator if it keeps happening." },
       { symptom: "A knowledge reply has no View N citations button", fix: "Only sources the reply cited are listed, and this reply wrote no markers such as [K1]. Ask again and add \"cite the source after each sentence\". The trace still says what was found." },
       { symptom: "Knowledge cannot be chosen", fix: "No knowledge base is shared with you. Ask your administrator, or create one if your account can (see Knowledge bases)." },
       { symptom: "\"Create an agent profile in Agents to enable this mode.\"", fix: "No agent profile is available to you. Build one under Agents, or ask your administrator to share one." },
@@ -2112,7 +2112,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Send a message. Under the reply's heading, the work trace opens by itself: Aperture Chat is working, a timer, each step as it lands, and Next.",
       "To fold it to one line while it runs, choose the arrow beside the timer (Collapse work trace). · stop stays available.",
       "When the reply lands, the trace reads Worked for, the time it took, and the number of steps, such as Worked for 13s · 5 steps.",
-      "Choose that line (Expand work trace) to read every step: Routed to names the model, Thought for is the time until the first words arrived, and Delivered the reply gives the length.",
+      "Choose that line (Expand work trace) to read every step: Routed to names the model, Started writing after is the wait before the first words arrived, and Delivered the reply gives the length.",
       "Choose it again to fold it (Collapse work trace).",
       "Choose Send positive feedback (thumbs up) or Send negative feedback (thumbs down) under the reply.",
       "Optionally type a note in the box that opens, then choose Send note. Note sent confirms it.",
@@ -2125,7 +2125,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         steps: [
           "Routed to names the model, and With lists what you switched on: knowledge, web search, tools, attachments.",
           "Then what was really gathered: Found 2 passages in workspace knowledge, Searched the web, Read 1 attachment, Read 1 linked page, Recalled 2 memories, or Working as and an agent's name.",
-          "Thought for is the time until the first words arrived. Wrote the reply, Wrote python, Drew a diagram, and Built a table name what the reply holds.",
+          "Started writing after is the wait before the first words arrived. Wrote the reply, Wrote python, Drew a diagram, and Built a table name what the reply holds.",
           "Checks on the finished reply count in the summary, such as 1 check passed: Verified, Code blocks are all closed, Every citation links to a source.",
           "A flag in amber is a problem to read before you rely on the reply, such as A code block was left open.",
         ],
@@ -2179,7 +2179,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Drafts opens the reply in the format you chose, as Version 1, and the assistant rail says it was transferred.",
     ],
     troubleshooting: [
-      { symptom: "Thinking keeps counting and no words arrive", fix: "The model is busy or slow. Wait, or choose · stop and resend. Thought for records how long the first words took." },
+      { symptom: "Thinking keeps counting and no words arrive", fix: "The model is busy or slow. Wait, or choose · stop and resend. Started writing after records how long the first words took." },
       { symptom: "\"Connection dropped — resumed where it left off\"", fix: "The connection dropped and the reply picked up again, so nothing is needed. If it repeats with no words arriving, choose · stop and resend when the model is less busy." },
       { symptom: "A step lands just after the reply appears", fix: "Steps play in one at a time, so the trace can finish a moment after the reply. The finished trace is the record." },
       { symptom: "\"A code block was left open\"", fix: "The reply ends inside a code block, so it may be cut off. Ask it to continue, or regenerate." },
@@ -2215,8 +2215,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       },
       {
         title: "Expand every step",
-        caption: "Routed to names the model. Thought for is the time until the first words arrived.",
-        narration: "Choose that line to expand it. Routed to names the model that answered. Recalled counts the memories it used. Thought for is the time until the first words arrived. Then come Wrote the reply, and Delivered the reply, with its length in words.",
+        caption: "Routed to names the model. Started writing after is the wait before the first words arrived.",
+        narration: "Choose that line to expand it. Routed to names the model that answered. Recalled counts the memories it used. Started writing after is the wait before the first words arrived. Then come Wrote the reply, and Delivered the reply, with its length in words.",
         durationSeconds: 17,
         focus: "traceExpanded",
         captionPlacement: "top",
@@ -2304,7 +2304,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     outcomes: ["Code saved as a named file", "Code edited and saved into the reply", "Selected lines changed with AI", "Page run and edited in the artifact canvas"],
     prerequisites: [
       "A chat with an available model. Ask AI uses the model selected for the chat.",
-      "Preview runs HTML, SVG, and CSS. Other languages open in the canvas as source.",
+      "Preview runs HTML, SVG, and CSS, and runs Python to show what it prints. Other languages have no Preview; the pull tab at the right edge opens their source.",
     ],
     setupSteps: [
       "Ask for code, and name the language and the function or page you want.",
@@ -2315,7 +2315,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Select lines in the block with the pointer. Choose Ask AI, or press ⌘J (Ctrl+J on Windows).",
       "Choose an action such as Add comments, or type your own instruction, and press Enter.",
       "Read the suggestion's line changes, then choose Replace or Discard.",
-      "On an HTML, SVG, or CSS block, choose Preview to run it in the artifact canvas.",
+      "On an HTML, SVG, CSS, or Python block, choose Preview to run it in the artifact canvas.",
     ],
     paths: [
       {
@@ -2369,7 +2369,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"Choose a model in the composer to edit code with AI.\"", fix: "Choose a model in the model selector at the top right, then select the code again." },
       { symptom: "Edit code with AI shows \"System message must be at the beginning.\"", fix: "Some self-hosted models accept only one system message, so they refuse this request. Choose another model, or ask for the change in chat and paste it in with Edit." },
       { symptom: "\"Personal data was hidden from the model. Check the ⟦ ⟧ placeholders.\"", fix: "Your organization conceals personal data, so the suggestion holds placeholders. Replace them before you accept it." },
-      { symptom: "Preview shows only the source", fix: "Preview runs HTML, SVG, and CSS. Other languages open as source, and you run them yourself." },
+      { symptom: "A code block has no Preview", fix: "Preview runs HTML, SVG, CSS, and Python. Other languages have nothing to show, so you run them yourself. The pull tab at the right edge opens their source." },
       { symptom: "A page in the canvas cannot reach the internet or another site's files", fix: "The canvas runs pages in a sandbox. Ask for one self-contained page with inline CSS and scripts." },
       { symptom: "\"A code block was left open\" or \"HTML page ends early\" in the trace", fix: "The reply was cut off. Ask it to continue, or regenerate." },
     ],
@@ -2816,8 +2816,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"The original file is not available, so this shows the text that was indexed.\"", fix: "The document was uploaded before originals were kept. Ask whoever manages the knowledge base to upload it again and remove the old copy, because an upload adds a new document. A connected source gets its originals at the next sync." },
       { symptom: "\"This server cannot show this file type with its original layout, so this shows the text that was indexed.\"", fix: "The server has no converter for this file type. The text and the passage are still shown. Download the original to see its layout." },
       { symptom: "\"The original layout could not be prepared, so this shows the text that was indexed.\"", fix: "The conversion failed for this file. Download the original to read it." },
-      { symptom: "\"These words could not be marked on this page, so they are shown here.\"", fix: "The page's text differs from what was indexed, as a scan can. Read Cited passage, then find the words on the page." },
-      { symptom: "\"The cited sentence could not be picked out on this page, so the whole passage is shaded.\"", fix: "Read the shaded passage for the sentence." },
+      { symptom: "\"These words could not be marked where they were cited, so they are shown here.\"", fix: "The page's text differs from what was indexed, as a scan can. Read Cited passage, then find the words on the page." },
+      { symptom: "\"The cited sentence could not be picked out on its own, so the whole passage is shaded.\"", fix: "Read the shaded passage for the sentence." },
       { symptom: "\"This is the best match for the passage, not an exact location.\"", fix: "The page is the closest match. Check the pages around it." },
       { symptom: "\"This passage has moved or was removed, so this opens at the page it was cited from.\"", fix: "The document changed after the reply was written. Check that the reply still holds, and ask again." },
       { symptom: "\"This document is no longer available\"", fix: "It was removed, or you no longer have access to it. Ask the knowledge base's owner." },
@@ -3043,7 +3043,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
           "Your sent message still shows locked chips.",
           "The model read the values for that turn, so it can use them, for example in a signature block.",
           "Any value it writes is replaced with a locked chip before you see the reply and before the chat is saved.",
-          "The work trace may still say the model saw placeholders. In this mode that line is wrong.",
+          "The work trace says so: The model was given the real values for this reply. Only the saved chat hides them.",
         ],
       },
       {
@@ -3867,7 +3867,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     troubleshooting: [
       { symptom: "Building slides… runs for several minutes", fix: "Larger decks take longer, especially on smaller models. Ask for fewer slides, or wait; your draft stays intact meanwhile." },
       { symptom: "\"The model's structured output failed validation twice, so the deck was built from its outline instead.\"", fix: "Smaller models can return slides in the wrong format, so the deck may have only a couple of slides, with raw text on one. Undo, then ask again and add: Each slide's layout value is just the layout's name, with its fields beside it. Or choose a stronger model." },
-      { symptom: "Generate AI picture is off: \"The image model is turned off.\"", fix: "Ask your administrator to turn one on, or upload your own picture from Slide pictures instead." },
+      { symptom: "Generate AI picture is off: \"You have no image model you can use.\"", fix: "Ask your administrator to turn one on or to share one with your group. Or upload your own picture from Slide pictures instead." },
       { symptom: "\"Could not open … Choose a PowerPoint .pptx file.\"", fix: "Open in editor in a deck accepts .pptx and .potx files. Save other formats as .pptx first." },
       { symptom: "\"… exceeds the 30 MB brand-template upload limit.\" or \"Macro-enabled presentations are not accepted. Save as .pptx or .potx first.\"", fix: "Use a smaller template, and save it without macros." },
       { symptom: "After a brand is applied, slide text is hard to read on its background", fix: "Some brand templates pair a dark background with dark text. Choose Load all N slides to start from the template's own slide designs, or recolor the text with Text color." },
@@ -4038,16 +4038,16 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         label: "Find a picture on the web",
         steps: [
-          "In the Picture panel, type a few words in Or describe the picture, then choose Find web images.",
-          "Choose a result to use it on the slide.",
-          "If nothing comes back, the panel says No web images were found. Try other words, or upload your own picture.",
+          "Turn Web on. In the Picture panel, type a few words in Or describe the picture, then choose Find web images.",
+          "Choose a result to use it on the slide. The photo's credit is added to the slide's speaker notes.",
+          "If nothing comes back, the panel says No freely licensed photos were found. Try other words, or upload your own picture.",
         ],
       },
       {
         label: "Generate an AI picture",
         steps: [
           "Describe the picture in Or describe the picture, then choose Generate AI picture.",
-          "It needs an image model. Without one the button is off and the panel says The image model is turned off, and what to do about it.",
+          "It needs an image model. Without one the button is off and the panel says You have no image model you can use, and what to do about it.",
         ],
       },
       {
@@ -4090,8 +4090,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     troubleshooting: [
       { symptom: "\"Pictures can be PNG, JPEG, WebP, or GIF.\"", fix: "Save the picture in one of those formats and upload it again." },
       { symptom: "\"… has no picture. Switch this slide to a layout that holds one; its words come along.\"", fix: "Choose Picture + bullets or Image + caption under Layouts with a picture, then add the picture." },
-      { symptom: "\"No web images were found for … Try other words.\"", fix: "Try other words, or upload your own picture. The search reaches public web pictures, so it needs internet access from your browser." },
-      { symptom: "Generate AI picture is off: \"The image model is turned off.\"", fix: "Upload your own picture, or ask your administrator to turn on an image model." },
+      { symptom: "\"No freely licensed photos were found for … Try other words.\"", fix: "Try other words, or upload your own picture. The search looks on Wikimedia Commons for photos that are free to use, and it needs Web turned on." },
+      { symptom: "Generate AI picture is off: \"You have no image model you can use.\"", fix: "Upload your own picture. Or ask your administrator to turn on an image model or to share one with your group." },
       { symptom: "\"Text overflows this box · shorten it, size it down, or drag a corner\"", fix: "Shorten the text, choose a smaller size, drag a corner of the box, or use Edit slide with AI and Cut the text in half." },
       { symptom: "Bullets after the eighth disappear when you leave the slide", fix: "A bullet box keeps up to eight bullets; extra lines are not saved. Shorten the list, or use Edit slide with AI and Split into two slides." },
       { symptom: "\"… had no slot in this layout — undo restores them.\"", fix: "The new layout has fewer text boxes. Undo, or pick a layout with more boxes." },
@@ -4136,7 +4136,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         title: "Find web images",
         caption: "Describe the picture and choose Find web images. If nothing comes back, try other words.",
-        narration: "To search the web instead, describe the picture and choose Find web images, then choose a result. If nothing comes back, as here, the panel says No web images were found. Try other words, or upload your own.",
+        narration: "To search the web instead, turn Web on, describe the picture and choose Find web images, then choose a result. If nothing comes back, as here, the panel says No freely licensed photos were found. Try other words, or upload your own.",
         durationSeconds: 15,
         focus: "deckWebImages",
       },

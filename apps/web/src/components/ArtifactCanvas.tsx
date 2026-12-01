@@ -35,9 +35,11 @@ import {
   hasOpenCodeFence,
   type CodeArtifact,
 } from "../lib/codeArtifacts";
+import { pythonInterpreterUrl } from "../lib/pythonPreview";
 import type { ChatMessage } from "../lib/types";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
 import { useModalFocus } from "../lib/useModalFocus";
+import { isDarkTheme } from "../lib/workspaceTheme";
 import { CodeLines } from "./CodeLines";
 import { CodeBlockEditor, CodeEditButtons, CodeSaveNotice } from "./CodeBlockEditor";
 import { useCodeAiEdit, useCodeEditAssist } from "./CodeAiEdit";
@@ -100,17 +102,33 @@ export function threadArtifactWorking(messages: ChatMessage[]): boolean {
   return display.status === "pending" && hasOpenCodeFence(splitAssistantThinking(display.content).visibleContent);
 }
 
+/** The reply that holds artifact `key`, if it is still in the thread. Keys
+ * read `${messageId}:${n}` (codeArtifactsFromMarkdown). */
+function artifactReply(messages: ChatMessage[], key: string): ChatMessage | undefined {
+  const messageId = key.slice(0, key.lastIndexOf(":"));
+  return messages.find((item) => item.id === messageId);
+}
+
+/** The artifact's own reply is still being written. Judged from the reply
+ * that owns the artifact, not from the thread: an earlier, finished reply's
+ * code is whole even while a newer reply streams. An edited copy (no key)
+ * and an artifact whose reply is gone are not being written. */
+export function artifactBeingWritten(messages: ChatMessage[], key: string | undefined): boolean {
+  const reply = key === undefined ? undefined : artifactReply(messages, key);
+  return reply !== undefined && messageWithActiveResponseVersion(reply).status === "pending";
+}
+
 /** Where edits to artifact `key` are saved: its reply, unless that reply is
- * still being written. Keys read `${messageId}:${n}` (codeArtifactsFromMarkdown). */
+ * still being written. */
 export function artifactSave(
   messages: ChatMessage[],
   artifacts: CodeArtifact[],
   key: string,
   onUpdateCode: MessageCodeSave,
 ): ArtifactSave | undefined {
-  const messageId = key.slice(0, key.lastIndexOf(":"));
-  const message = messages.find((item) => item.id === messageId);
+  const message = artifactReply(messages, key);
   if (!message || message.status === "pending") return undefined;
+  const messageId = message.id;
   const index = artifacts.findIndex((item) => item.key === key);
   const code = artifacts[index]!.code;
   const occurrence = artifacts
@@ -242,6 +260,7 @@ export function ArtifactCanvasProvider({
           artifact={current}
           artifacts={artifacts}
           save={current.key && onUpdateCode ? artifactSave(messages, artifacts, current.key, onUpdateCode) : undefined}
+          writing={artifactBeingWritten(messages, current.key)}
           onClose={close}
           onSelect={select}
         />
@@ -475,12 +494,27 @@ const NO_SAVE = { occurrence: 0 };
 /** Everything the canvas shows for one artifact. Edits happen in place and
  * save into the reply when `save` exists; Preview, Copy, and Download read
  * the code as edited, so the chat and the canvas never disagree. */
-function useArtifactWork(artifact: CanvasArtifact, save: ArtifactSave | undefined, codeRef: RefObject<HTMLDivElement | null>) {
+function useArtifactWork(
+  artifact: CanvasArtifact,
+  save: ArtifactSave | undefined,
+  writing: boolean,
+  codeRef: RefObject<HTMLDivElement | null>,
+) {
   const [view, setView] = useState<CanvasView>("preview");
   const edit = useCodeBlockEditing(artifact.code, save ?? NO_SAVE, Boolean(save));
   const code = edit.code;
   const lines = useMemo(() => code.split("\n"), [code]);
-  const preview = useMemo(() => buildCodePreview(code, artifact.language), [code, artifact.language]);
+  // A Python run is built for this site and in the theme showing right now.
+  const preview = useMemo(
+    () =>
+      buildCodePreview(code, artifact.language, {
+        writing,
+        filename: artifact.filename,
+        interpreterUrl: pythonInterpreterUrl(window.location.origin, import.meta.env.BASE_URL),
+        dark: isDarkTheme(),
+      }),
+    [code, artifact.language, artifact.filename, writing],
+  );
   const identity = artifact.key ?? `snapshot:${artifact.filename}`;
   // A finished edit applies at once; only streaming replies settle first.
   const frameDoc = useSettledValue(preview.srcDoc, PREVIEW_SETTLE_MS, `${identity}:${edit.editing}`);
@@ -579,6 +613,7 @@ export function ArtifactCanvasBlade({
   artifact,
   artifacts = [],
   save,
+  writing = false,
   onClose,
   onSelect,
 }: {
@@ -587,6 +622,8 @@ export function ArtifactCanvasBlade({
   artifacts?: CodeArtifact[];
   /** Present when edits can be saved into the artifact's reply. */
   save?: ArtifactSave;
+  /** The artifact's reply is still being written (artifactBeingWritten). */
+  writing?: boolean;
   onClose: () => void;
   onSelect?: (key: string) => void;
 }) {
@@ -595,7 +632,7 @@ export function ArtifactCanvasBlade({
   const [expanded, setExpanded] = useState(false);
   const [reloads, setReloads] = useState(0);
   useModalFocus(panelRef, true, onClose);
-  const work = useArtifactWork(artifact, save, codeRef);
+  const work = useArtifactWork(artifact, save, writing, codeRef);
 
   const style = anchorLeft === undefined ? undefined : ({ "--artifact-canvas-left": `${anchorLeft}px` } as CSSProperties);
 

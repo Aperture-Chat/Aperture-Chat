@@ -2,9 +2,58 @@ import { describe, expect, test } from "vitest";
 import { answeredBy, parseStreamActivity } from "./streamActivity";
 
 describe("parseStreamActivity", () => {
+  test("a web search that failed is its own kind of activity, with the engine and the reason", () => {
+    expect(
+      parseStreamActivity({ kind: "web", failed: true, engine: "duckduckgo", reason: "could not be reached" }),
+    ).toStrictEqual({ kind: "web-failed", engine: "duckduckgo", reason: "could not be reached" });
+    // A failure that names neither is still a failure.
+    expect(parseStreamActivity({ kind: "web", failed: true })).toStrictEqual({ kind: "web-failed", engine: "", reason: "" });
+    expect(parseStreamActivity({ kind: "web", failed: true, engine: 7, reason: ["x"] })).toStrictEqual({
+      kind: "web-failed",
+      engine: "",
+      reason: "",
+    });
+  });
+
+  test("a failed search's reason is kept to one short line", () => {
+    const long = `took too long\n\n  to answer ${"and then some ".repeat(30)}`;
+    const parsed = parseStreamActivity({ kind: "web", failed: true, engine: " searxng\n", reason: long });
+    expect(parsed).toMatchObject({ kind: "web-failed", engine: "searxng" });
+    const reason = (parsed as { reason: string }).reason;
+    expect(reason.startsWith("took too long to answer and then some and then some")).toBe(true);
+    expect(reason).not.toMatch(/\s\s|\n/);
+    expect(reason).toHaveLength(120);
+    expect(reason.endsWith("…")).toBe(true);
+    const exact = "x".repeat(120);
+    expect(parseStreamActivity({ kind: "web", failed: true, reason: exact })).toMatchObject({ reason: exact });
+  });
+
+  test("only a search marked failed reads as a failure", () => {
+    for (const failed of [false, "true", 1, undefined]) {
+      expect(parseStreamActivity({ kind: "web", failed, results: 2, engine: "searxng" })).toStrictEqual({
+        kind: "web",
+        results: 2,
+        engine: "searxng",
+      });
+    }
+  });
+
+  test("a privacy fact that does not say what the model saw leaves it unsaid", () => {
+    for (const unsaid of [undefined, null, "true", 1, 0, {}]) {
+      const parsed = parseStreamActivity({ kind: "privacy", concealed: true, hidden_from_model: unsaid });
+      expect(parsed).toStrictEqual({ kind: "privacy" });
+    }
+    expect(parseStreamActivity({ kind: "privacy", hidden_from_model: false })).toStrictEqual({
+      kind: "privacy",
+      hiddenFromModel: false,
+    });
+  });
+
   test.each([
     [{ kind: "agent", name: "Research desk" }, { kind: "agent", name: "Research desk" }],
     [{ kind: "privacy", concealed: true }, { kind: "privacy" }],
+    [{ kind: "privacy", concealed: true, hidden_from_model: true }, { kind: "privacy", hiddenFromModel: true }],
+    [{ kind: "privacy", concealed: true, hidden_from_model: false }, { kind: "privacy", hiddenFromModel: false }],
     [{ kind: "knowledge", passages: 6, sources: 2 }, { kind: "knowledge", passages: 6, sources: 2 }],
     [{ kind: "web", results: 5, engine: "searxng" }, { kind: "web", results: 5, engine: "searxng" }],
     [{ kind: "web", provider: true }, { kind: "web-provider" }],
