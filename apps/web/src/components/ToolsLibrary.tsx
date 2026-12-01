@@ -379,7 +379,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
       setEditor({ kind: "edit", toolId: saved.id });
       setStatus({
         tone: "success",
-        message: `${saved.name} was added and is off. Test it below, choose who can use it, then turn it on.`,
+        message: addConnectionWords(isAdmin).added(saved.name),
       });
     } catch (error) {
       setStatus({ tone: "danger", message: `The connection was not added: ${errorMessage(error)}` });
@@ -648,7 +648,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
           <h2>{canAuthor ? "Connect your first tool" : "No connections are shared with you yet"}</h2>
           <p>
             {canAuthor
-              ? "A connection lets agents call an external tool server through the Model Context Protocol (MCP). Add the server's address, test it, then choose who can use it. Nothing is saved until you add it."
+              ? addConnectionWords(isAdmin).empty
               : "When an administrator shares a connection with one of your groups, it appears here and in Agent mode."}
           </p>
           <div className="ws-empty-actions">{addButton}</div>
@@ -845,6 +845,32 @@ function ConnectionIcon({ tool, size = 18 }: { tool: ToolConfig; size?: number }
   return <Blocks size={size} />;
 }
 
+const ADMIN_ONLY_NOTE = "Only an administrator can test or share a connection.";
+
+/** What someone adding a connection is told. An administrator tests it and
+ * chooses who can use it; a person adding their own can do neither, so is
+ * told what they can do and whose job the rest is. */
+function addConnectionWords(isAdmin: boolean) {
+  const whatItIs = "A connection lets agents call an external tool server through the Model Context Protocol (MCP).";
+  if (isAdmin) {
+    return {
+      empty: `${whatItIs} Add the server's address, test it, then choose who can use it. Nothing is saved until you add it.`,
+      header: "Connect an MCP server. It starts turned off, so you can test it before anyone uses it.",
+      intro: "Name it for the people who will use it, then tell Aperture where the server is.",
+      footer: "Sign-in, access, and approvals are set on the next screen.",
+      added: (name: string) => `${name} was added and is off. Test it below, choose who can use it, then turn it on.`,
+    };
+  }
+  return {
+    empty: `${whatItIs} Add the server's address, then turn it on when you are ready. Nothing is saved until you add it. ${ADMIN_ONLY_NOTE}`,
+    header: "Connect an MCP server. It starts turned off, and nobody else can use it.",
+    intro: "Give it a clear name, then tell Aperture where the server is.",
+    footer: `Sign-in and approvals are set on the next screen. ${ADMIN_ONLY_NOTE}`,
+    added: (name: string) =>
+      `${name} was added and is off. Only you can use it. Turn it on when you want it in Agent mode. ${ADMIN_ONLY_NOTE}`,
+  };
+}
+
 type NewConnection = { name: string; url: string; transport: TransportChoice; command: string; argsText: string; onlyMe: boolean };
 
 function CreateConnectionForm({
@@ -856,13 +882,15 @@ function CreateConnectionForm({
   onSubmit,
 }: {
   canUseCommand: boolean;
-  /** Administrators choose Only me or Everyone up front; others' connections are already private. */
+  /** Administrators choose Only me or Everyone up front; others' connections are already private.
+   * The same line decides the wording: only administrators are told to test and share. */
   canChooseAudience: boolean;
   pending: boolean;
   statusNotice: ReactNode;
   onCancel: () => void;
   onSubmit: (input: NewConnection) => void;
 }) {
+  const words = addConnectionWords(canChooseAudience);
   const [audience, setAudience] = useState<Audience>("everyone");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -884,7 +912,7 @@ function CreateConnectionForm({
           </span>
           <div>
             <h2>Add a connection</h2>
-            <p>Connect an MCP server. It starts turned off, so you can test it before anyone uses it.</p>
+            <p>{words.header}</p>
           </div>
         </div>
       </div>
@@ -898,7 +926,7 @@ function CreateConnectionForm({
         }}
       >
         <div className="tab-content tools-tab">
-          <p className="agent-tab-intro">Name it for the people who will use it, then tell Aperture where the server is.</p>
+          <p className="agent-tab-intro">{words.intro}</p>
           <div className="tools-tab-fields">
             <label className="lib-field">
               Name
@@ -958,7 +986,7 @@ function CreateConnectionForm({
           </div>
         </div>
         <div className="agent-editor-foot">
-          <span className="agent-editor-foot-note">Sign-in, access, and approvals are set on the next screen.</span>
+          <span className="agent-editor-foot-note">{words.footer}</span>
           <span className="ws-spacer" />
           <button className="secondary-button compact-button" type="button" onClick={onCancel} disabled={pending}>
             Cancel
@@ -1194,7 +1222,7 @@ function ConnectionEditor({
                       hint={
                         isOwner
                           ? "Separate arguments with commas. The command runs on Aperture's server."
-                          : "This connection runs a program on Aperture's server. Only the service owner can change how it starts."
+                          : "This connection runs a program on Aperture's server. Only the platform owner can change how it starts."
                       }
                     >
                       {(control) => (

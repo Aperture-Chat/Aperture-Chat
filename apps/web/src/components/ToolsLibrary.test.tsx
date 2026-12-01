@@ -270,7 +270,11 @@ test("saving a service-managed stdio tool as a tenant admin never sends command 
   renderTools();
   fireEvent.click(within(card("Hermes Agent MCP")).getByRole("button", { name: "Edit Hermes Agent MCP" }));
   expect(screen.getByLabelText("Command")).toHaveAttribute("readonly");
-  expect(screen.getByText(/Only the service owner can change how it starts/)).toBeInTheDocument();
+  // Named by a role this product has: the platform owner changes what runs on the server.
+  expect(
+    screen.getByText("This connection runs a program on Aperture's server. Only the platform owner can change how it starts."),
+  ).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/service owner/i);
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Hermes" } });
   openTab("Access & approval");
   fireEvent.click(screen.getByRole("switch", { name: "Available to Hermes companion" }));
@@ -673,4 +677,105 @@ test("people adding their own connection are not asked who can use it", () => {
   renderTools();
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
   expect(screen.queryByRole("radiogroup", { name: "Who can use it" })).not.toBeInTheDocument();
+});
+
+const ADMIN_ONLY_STEPS = /test it|choose who can use it|who will use it|before anyone uses it|access, and approvals/i;
+const ADMIN_JOB = "Only an administrator can test or share a connection.";
+
+function asAuthoringUser() {
+  const me = { ...sampleData.users.find((user) => user.id === "user-jane")!, role: "USER" as const };
+  currentData = { ...currentData, me, tools: [], authoringState: { knowledge_enabled: false, tools_enabled: true } };
+  return me;
+}
+
+test("a person adding their own connection is not told to test it or to choose who can use it", async () => {
+  const me = asAuthoringUser();
+  respond = (call) =>
+    json({ ...call.body, id: "tool-own", tenant_id: "tenant-example", owner_user_id: me.id, secret_set: false }, 201);
+  renderTools();
+
+  // Empty state: what a connection is, the two steps this person can take, and whose job the rest is.
+  const empty = screen.getByRole("heading", { name: "Connect your first tool" }).parentElement!;
+  expect(empty).toHaveTextContent(
+    "A connection lets agents call an external tool server through the Model Context Protocol (MCP). " +
+      "Add the server's address, then turn it on when you are ready. Nothing is saved until you add it. " +
+      ADMIN_JOB,
+  );
+  expect(empty).not.toHaveTextContent(ADMIN_ONLY_STEPS);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  const form = screen.getByRole("form", { name: "Add a connection" });
+  const page = form.parentElement!;
+  expect(page).toHaveTextContent("Connect an MCP server. It starts turned off, and nobody else can use it.");
+  expect(form).toHaveTextContent("Give it a clear name, then tell Aperture where the server is.");
+  expect(form).toHaveTextContent(`Sign-in and approvals are set on the next screen. ${ADMIN_JOB}`);
+  expect(page).not.toHaveTextContent(ADMIN_ONLY_STEPS);
+  // Wording only: this person is still not offered the audience choice.
+  expect(within(form).queryByRole("radiogroup", { name: "Who can use it" })).not.toBeInTheDocument();
+
+  fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Matter search" } });
+  fireEvent.change(within(form).getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+  fireEvent.click(within(form).getByRole("button", { name: "Add connection" }));
+
+  const status = await screen.findByText(/Matter search was added and is off/);
+  expect(status).toHaveTextContent(
+    `Matter search was added and is off. Only you can use it. Turn it on when you want it in Agent mode. ${ADMIN_JOB}`,
+  );
+  expect(status).not.toHaveTextContent(ADMIN_ONLY_STEPS);
+  // And the test itself is still an administrator's to run.
+  openTab("Test");
+  expect(screen.getByRole("button", { name: /Test connection/ })).toBeDisabled();
+});
+
+test("an administrator adding a connection is still told to test it and choose who can use it", async () => {
+  currentData = { ...currentData, tools: [] };
+  respond = (call) =>
+    json({ ...call.body, id: "tool-shared", tenant_id: "tenant-example", owner_user_id: null, secret_set: false }, 201);
+  renderTools();
+
+  expect(screen.getByRole("heading", { name: "Connect your first tool" }).parentElement).toHaveTextContent(
+    "A connection lets agents call an external tool server through the Model Context Protocol (MCP). " +
+      "Add the server's address, test it, then choose who can use it. Nothing is saved until you add it.",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
+  const form = screen.getByRole("form", { name: "Add a connection" });
+  expect(form.parentElement).toHaveTextContent("Connect an MCP server. It starts turned off, so you can test it before anyone uses it.");
+  expect(form).toHaveTextContent("Name it for the people who will use it, then tell Aperture where the server is.");
+  expect(form).toHaveTextContent("Sign-in, access, and approvals are set on the next screen.");
+  expect(form.parentElement).not.toHaveTextContent(ADMIN_JOB);
+
+  fireEvent.change(within(form).getByLabelText("Name"), { target: { value: "Matter search" } });
+  fireEvent.change(within(form).getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
+  fireEvent.click(within(form).getByRole("button", { name: "Add connection" }));
+  expect(
+    await screen.findByText("Matter search was added and is off. Test it below, choose who can use it, then turn it on."),
+  ).toBeInTheDocument();
+});
+
+test("the server program hint names the platform owner for everyone else, and keeps the owner's own hint", () => {
+  const hermes = sampleData.tools.find((tool) => tool.id === "tool-hermes-agent-mcp")!;
+  const lockedHint = "This connection runs a program on Aperture's server. Only the platform owner can change how it starts.";
+  const ownerHint = "Separate arguments with commas. The command runs on Aperture's server.";
+
+  currentData = { ...currentData, me: { ...currentData.me, role: "PLATFORM_OWNER" } };
+  const owner = renderTools();
+  fireEvent.click(within(card("Hermes Agent MCP")).getByRole("button", { name: "Edit Hermes Agent MCP" }));
+  expect(screen.getByText(ownerHint)).toBeInTheDocument();
+  expect(screen.queryByText(lockedHint)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Command")).not.toHaveAttribute("readonly");
+  owner.unmount();
+
+  // A person who was given this connection sees the same true sentence, and still cannot edit it.
+  const me = { ...sampleData.users.find((user) => user.id === "user-jane")!, role: "USER" as const };
+  currentData = {
+    ...currentData,
+    me,
+    authoringState: { knowledge_enabled: false, tools_enabled: true, hermes_enabled: true },
+    tools: [{ ...hermes, owner_user_id: me.id }],
+  };
+  renderTools();
+  fireEvent.click(within(card("Hermes Agent MCP")).getByRole("button", { name: "Edit Hermes Agent MCP" }));
+  expect(screen.getByText(lockedHint)).toBeInTheDocument();
+  expect(document.body).not.toHaveTextContent(/service owner/i);
+  expect(screen.getByLabelText("Command")).toHaveAttribute("readonly");
 });
