@@ -93,6 +93,7 @@ from app.core.cloud_sources import (
     get_microsoft_graph_client,
 )
 from app.core.connector_availability import (
+    WEB_SEARCH_OFF_FOR_WORKSPACE,
     connector_allowed_for_deployment,
     connector_enabled_for_tenant,
     connector_hidden_for_tenant,
@@ -4016,7 +4017,7 @@ def _platform_web_search(
     if not connector_enabled_for_tenant(store, "web", tenant_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Web search is turned off for this workspace. An admin can enable the Web Search connector under Admin → Connections.",
+            detail=WEB_SEARCH_OFF_FOR_WORKSPACE,
         )
     if _route_provider_kind(route) == "openrouter":
         # OpenRouter's server tool searches on OpenRouter's side for every

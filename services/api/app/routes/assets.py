@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.connector_availability import WEB_SEARCH_OFF_FOR_WORKSPACE, connector_enabled_for_tenant
 from app.core.licensed_pictures import PictureSearchUnavailable, find_licensed_pictures
 from app.core.net_guard import REDIRECT_GUARD_HOOKS, EgressBlocked, validate_public_url
 from app.models.schemas import User
@@ -99,6 +100,9 @@ class LicensedPictureRequest(BaseModel):
     # The paper's subject, searched when the precise description finds nothing.
     subject: str | None = Field(default=None, max_length=120)
     limit: int = Field(default=1, ge=1, le=4)
+    # Whether the person's Web switch was on for this request. The browser is
+    # the only one that knows; a request that does not say so counts as off.
+    web_enabled: bool | None = None
 
     @field_validator("query")
     @classmethod
@@ -122,6 +126,20 @@ class LicensedPictureResponse(BaseModel):
     pictures: list[LicensedPictureOut]
 
 
+WEB_OFF_FOR_PICTURE_SEARCH = (
+    "Web is off. Nothing was searched. Turn on Web to search Wikimedia Commons for a photo."
+)
+
+
+def _picture_search_refusal(payload: LicensedPictureRequest, user: User, store: SeedStore) -> str | None:
+    """Why this search may not leave the deployment, or None when it may."""
+    if not payload.web_enabled:
+        return WEB_OFF_FOR_PICTURE_SEARCH
+    if not connector_enabled_for_tenant(store, "web", user.tenant_id):
+        return WEB_SEARCH_OFF_FOR_WORKSPACE
+    return None
+
+
 @router.post("/licensed-pictures")
 def find_pictures(
     payload: LicensedPictureRequest,
@@ -130,8 +148,13 @@ def find_pictures(
 ) -> LicensedPictureResponse:
     """Freely licensed photos (Wikimedia Commons) ready to place in a draft,
     each with the credit line its license asks for. An empty list means
-    nothing suitable was found, not an error."""
+    nothing suitable was found, not an error. Nothing is searched, and
+    nothing is recorded, unless the person had Web on and the workspace allows
+    web search."""
 
+    refusal = _picture_search_refusal(payload, user, store)
+    if refusal:
+        raise HTTPException(status_code=400, detail=refusal)
     # The words sent outside the deployment are recorded before they leave.
     store.record_audit(
         user,
