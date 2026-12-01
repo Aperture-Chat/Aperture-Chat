@@ -299,7 +299,7 @@ test("the picture notice says why no picture can be generated and what the reade
   // may use. So the notice names both remedies and claims neither cause.
   const adminHasNone = {
     headline: "Your groups have no image model they can use.",
-    fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask the platform owner to turn one on.",
+    fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
   };
   expect(pictureModelNotice(world(admin))).toEqual(adminHasNone);
   expect(pictureModelNotice(world(admin, off))).toEqual(adminHasNone);

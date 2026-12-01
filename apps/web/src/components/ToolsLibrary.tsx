@@ -1222,7 +1222,9 @@ function ConnectionEditor({
                       hint={
                         isOwner
                           ? "Separate arguments with commas. The command runs on Aperture's server."
-                          : "This connection runs a program on Aperture's server. Only the platform owner can change how it starts."
+                          : `This connection runs a program on Aperture's server. Only ${
+                              isAdmin ? "your service team" : "the platform owner"
+                            } can change how it starts.`
                       }
                     >
                       {(control) => (
