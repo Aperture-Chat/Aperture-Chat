@@ -221,7 +221,7 @@ test("a streamed reply grows its own work trace", () => {
   expect(streamed.activityTrace?.map((step) => step.label)).toEqual([
     "Routed to M",
     "Searched the web · 2 results",
-    "Thought for 3s",
+    "Started writing after 3s",
     "Drafting “Plan”",
   ]);
 });
@@ -997,12 +997,50 @@ test.each([
   expect(loaded?.metadata?.serverSettled).toEqual(message.metadata?.serverSettled);
 });
 
-test("a server-finished reply's trace says how long the run took when the page never saw the first words", async () => {
+test("a server-finished reply never reports its whole run as the wait for the first words", async () => {
   const loaded = await loadedReply(
     runReply({ status: "ok", content: "Hello.", durationMs: 2_500, metadata: { runId: "run-1", serverSettled: { activities: [] } } }),
   );
 
-  expect(loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label).toBe("Thought for 3s");
+  expect(loaded?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "write:intro", "done:reply"]);
+});
+
+test("a server-finished reply shows the wait its run measured", async () => {
+  const waited = async (firstWordsMs: unknown) => {
+    vi.restoreAllMocks();
+    const loaded = await loadedReply(
+      runReply({
+        status: "ok",
+        content: "Hello.",
+        durationMs: 90_000,
+        metadata: { runId: "run-1", serverSettled: { activities: [], firstWordsMs } },
+      }),
+    );
+    return loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label;
+  };
+
+  expect(await waited(4_200)).toBe("Started writing after 4s");
+  expect(await waited(0)).toBe("Started writing after 1s");
+  for (const unmeasured of [-1, "4200", null, Number.NaN, Number.POSITIVE_INFINITY, true]) {
+    expect(await waited(unmeasured)).toBeUndefined();
+  }
+});
+
+test("a reply the page watched keeps the wait it recorded when the server finishes it", async () => {
+  const loaded = await loadedReply(
+    runReply({
+      status: "ok",
+      content: "Hello.",
+      durationMs: 90_000,
+      activityTrace: [
+        { id: "route:model", label: "Routed to GPT-4o mini" },
+        { id: "think:first-token", label: "Started writing after 2s" },
+      ],
+      metadata: { runId: "run-1", serverSettled: { activities: [] } },
+    }),
+  );
+
+  expect(loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label).toBe("Started writing after 2s");
 });
 
 test("a server-finished failure keeps its partial text's steps only when it has a notice", async () => {
@@ -1019,7 +1057,8 @@ test("a server-finished failure keeps its partial text's steps only when it has 
     runReply({ status: "error", content: "Usage budget exhausted.", metadata: { runId: "run-1", serverSettled: { activities: [] } } }),
   );
 
-  expect(withNotice?.activityTrace?.map((step) => step.id)).toContain("think:first-token");
+  expect(withNotice?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "write:intro"]);
+  expect(withNotice?.activityTrace?.at(-1)?.label).toBe("Wrote the reply");
   expect(withNotice?.metadata?.failureNotice).toBe("timeout");
   expect(withoutNotice?.activityTrace?.map((step) => step.id)).toEqual(["route:model"]);
 });

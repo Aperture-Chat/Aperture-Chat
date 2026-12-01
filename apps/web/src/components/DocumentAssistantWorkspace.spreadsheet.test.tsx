@@ -204,7 +204,7 @@ test("a spreadsheet request is traced the way the chat traces a reply", async ()
   for (const label of ["Starting from a blank workbook", "Built the workbook", "Recalculated every formula"]) {
     expect(within(finished).getByText(label)).toBeInTheDocument();
   }
-  expect(within(finished).getByText(/^Thought for \d+s$/)).toBeInTheDocument();
+  expect(within(finished).getByText(/^Reply came back after \d+s$/)).toBeInTheDocument();
   expect(within(finished).getByText(/^Saved as Version \d+$/)).toBeInTheDocument();
   expect(within(finished).queryByText(/^Fixing /)).not.toBeInTheDocument();
   expect(within(finished).queryByText("Thinking the model exposed")).not.toBeInTheDocument();
@@ -241,7 +241,7 @@ test("the spreadsheet trace records a formula fix round and the thinking the mod
   fireEvent.click(within(finished).getByRole("button", { name: "Collapse work trace" }));
   fireEvent.click(within(finished).getByRole("button", { name: "Expand work trace" }));
   expect(within(finished).getByText("Fixing 1 formula that errored")).toBeInTheDocument();
-  expect(within(finished).getAllByText(/^Thought for \d+s$/)).toHaveLength(2);
+  expect(within(finished).getAllByText(/^Reply came back after \d+s$/)).toHaveLength(2);
   expect(within(finished).getByText("Recalculated every formula")).toBeInTheDocument();
   expect(within(finished).getByText("Thinking the model exposed")).toBeInTheDocument();
   expect(cellText("B1")).toBe("0");

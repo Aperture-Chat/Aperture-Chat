@@ -2112,7 +2112,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Send a message. Under the reply's heading, the work trace opens by itself: Aperture Chat is working, a timer, each step as it lands, and Next.",
       "To fold it to one line while it runs, choose the arrow beside the timer (Collapse work trace). · stop stays available.",
       "When the reply lands, the trace reads Worked for, the time it took, and the number of steps, such as Worked for 13s · 5 steps.",
-      "Choose that line (Expand work trace) to read every step: Routed to names the model, Thought for is the time until the first words arrived, and Delivered the reply gives the length.",
+      "Choose that line (Expand work trace) to read every step: Routed to names the model, Started writing after is the wait before the first words arrived, and Delivered the reply gives the length.",
       "Choose it again to fold it (Collapse work trace).",
       "Choose Send positive feedback (thumbs up) or Send negative feedback (thumbs down) under the reply.",
       "Optionally type a note in the box that opens, then choose Send note. Note sent confirms it.",
@@ -2125,7 +2125,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         steps: [
           "Routed to names the model, and With lists what you switched on: knowledge, web search, tools, attachments.",
           "Then what was really gathered: Found 2 passages in workspace knowledge, Searched the web, Read 1 attachment, Read 1 linked page, Recalled 2 memories, or Working as and an agent's name.",
-          "Thought for is the time until the first words arrived. Wrote the reply, Wrote python, Drew a diagram, and Built a table name what the reply holds.",
+          "Started writing after is the wait before the first words arrived. Wrote the reply, Wrote python, Drew a diagram, and Built a table name what the reply holds.",
           "Checks on the finished reply count in the summary, such as 1 check passed: Verified, Code blocks are all closed, Every citation links to a source.",
           "A flag in amber is a problem to read before you rely on the reply, such as A code block was left open.",
         ],
@@ -2179,7 +2179,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Drafts opens the reply in the format you chose, as Version 1, and the assistant rail says it was transferred.",
     ],
     troubleshooting: [
-      { symptom: "Thinking keeps counting and no words arrive", fix: "The model is busy or slow. Wait, or choose · stop and resend. Thought for records how long the first words took." },
+      { symptom: "Thinking keeps counting and no words arrive", fix: "The model is busy or slow. Wait, or choose · stop and resend. Started writing after records how long the first words took." },
       { symptom: "\"Connection dropped — resumed where it left off\"", fix: "The connection dropped and the reply picked up again, so nothing is needed. If it repeats with no words arriving, choose · stop and resend when the model is less busy." },
       { symptom: "A step lands just after the reply appears", fix: "Steps play in one at a time, so the trace can finish a moment after the reply. The finished trace is the record." },
       { symptom: "\"A code block was left open\"", fix: "The reply ends inside a code block, so it may be cut off. Ask it to continue, or regenerate." },
@@ -2215,8 +2215,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       },
       {
         title: "Expand every step",
-        caption: "Routed to names the model. Thought for is the time until the first words arrived.",
-        narration: "Choose that line to expand it. Routed to names the model that answered. Recalled counts the memories it used. Thought for is the time until the first words arrived. Then come Wrote the reply, and Delivered the reply, with its length in words.",
+        caption: "Routed to names the model. Started writing after is the wait before the first words arrived.",
+        narration: "Choose that line to expand it. Routed to names the model that answered. Recalled counts the memories it used. Started writing after is the wait before the first words arrived. Then come Wrote the reply, and Delivered the reply, with its length in words.",
         durationSeconds: 17,
         focus: "traceExpanded",
         captionPlacement: "top",

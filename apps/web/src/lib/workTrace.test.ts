@@ -14,6 +14,7 @@ import {
 } from "./workTrace";
 
 const T0 = 1_000_000;
+const WAIT_DETAIL = "This time includes gathering and reading sources, and any reasoning the model did.";
 
 function ids(steps: ChatActivityTraceStep[]) {
   return steps.map((step) => step.id);
@@ -249,22 +250,44 @@ describe("advanceTrace", () => {
     expect(advanceTrace(route, { content: "", startedAtMs: T0, nowMs: T0 + 9000, final: false })).toEqual(route);
   });
 
-  test("the first words record how long the model thought", () => {
+  test("the first words record how long the reply waited before writing began", () => {
     const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 6400, final: false });
     expect(step(next, "think:first-token")).toEqual({
       id: "think:first-token",
-      label: "Thought for 6s",
-      detail: "Time until the first words arrived",
+      label: "Started writing after 6s",
+      detail: WAIT_DETAIL,
     });
     expect(ids(next).slice(0, 3)).toEqual(["route:model", "think:first-token", "write:intro"]);
     // Later advances keep the recorded time instead of re-measuring.
     const later = advanceTrace(next, { content: "Oak trees", startedAtMs: T0, nowMs: T0 + 60_000, final: false });
-    expect(step(later, "think:first-token")?.label).toBe("Thought for 6s");
+    expect(step(later, "think:first-token")?.label).toBe("Started writing after 6s");
+  });
+
+  test("the wait step never says the model thought for that time", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 6400, final: false });
+    const wait = step(next, "think:first-token")!;
+    expect(`${wait.label} ${wait.detail}`).not.toMatch(/thought|thinking/i);
+    expect(wait.detail).toMatch(/sources/);
+    expect(wait.detail).toMatch(/reasoning/);
   });
 
   test("an instant first token still reads as a whole second", () => {
     const next = advanceTrace([], { content: "Hi", startedAtMs: T0, nowMs: T0 + 120, final: false });
-    expect(step(next, "think:first-token")?.label).toBe("Thought for 1s");
+    expect(step(next, "think:first-token")?.label).toBe("Started writing after 1s");
+  });
+
+  test("a wait the run measured is shown instead of the clock", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: false, waitedMs: 4200 });
+    expect(step(next, "think:first-token")?.label).toBe("Started writing after 4s");
+    const instant = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: false, waitedMs: 0 });
+    expect(step(instant, "think:first-token")?.label).toBe("Started writing after 1s");
+  });
+
+  test("a wait nobody measured adds no wait step", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: true, waitedMs: null });
+    expect(ids(next)).toEqual(["route:model", "write:intro"]);
+    const done = finishTrace(route, { content: "Oak", citations: [], startedAtMs: T0, nowMs: T0 + 90_000, waitedMs: null });
+    expect(ids(done)).toEqual(["route:model", "write:intro", "done:reply"]);
   });
 
   test("a screened reply records no thinking time", () => {
@@ -632,6 +655,28 @@ describe("finishTrace tense", () => {
 });
 
 describe("readTrace", () => {
+  test("a wait step saved with the old wording reads with what it measured", () => {
+    const streamed = { id: "think:first-token", kind: "think", label: "Started writing after 6s", detail: WAIT_DETAIL };
+    expect(readTrace([{ id: "think:first-token", label: "Thought for 6s" }])).toEqual([streamed]);
+    expect(
+      readTrace([{ id: "think:first-token", label: "Thought for 6s", detail: "Time until the first words arrived" }]),
+    ).toEqual([streamed]);
+    expect(readTrace([{ id: "think:reply-2", label: "Thought for 4s", detail: "Until the model's reply arrived" }])).toEqual([
+      { id: "think:reply-2", kind: "think", label: "Reply came back after 4s", detail: WAIT_DETAIL },
+    ]);
+    // Reading what was already reworded changes nothing.
+    expect(readTrace([streamed])).toEqual([streamed]);
+  });
+
+  test("only a wait step is reworded, and only when its label is exactly the old form", () => {
+    expect(readTrace([{ id: "write:intro", label: "Thought for 6s" }])).toEqual([
+      { id: "write:intro", kind: "write", label: "Thought for 6s" },
+    ]);
+    for (const label of ["Thought for 6s today", "I Thought for 6s", "Thought for s", "Thought for 6 s"]) {
+      expect(readTrace([{ id: "think:first-token", label }])).toEqual([{ id: "think:first-token", kind: "think", label }]);
+    }
+  });
+
   test("new ids carry their kind", () => {
     expect(
       readTrace([

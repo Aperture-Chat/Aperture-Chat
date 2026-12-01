@@ -29,7 +29,16 @@ import type {
 import { laterReadMarker, readableMessageId } from "./chatReadState";
 import { useThreadMatterSync } from "./useThreadMatterSync";
 import { parseStreamActivity, type ChatStreamActivity } from "./streamActivity";
-import { advanceTrace, finishTrace, forReplay, pausedTrace, recordActivity, startTrace, type TraceStart } from "./workTrace";
+import {
+  advanceTrace,
+  finishTrace,
+  forReplay,
+  pausedTrace,
+  recordActivity,
+  startTrace,
+  type ReplyWait,
+  type TraceStart,
+} from "./workTrace";
 import {
   answeredActivity,
   clarifyTurns,
@@ -285,31 +294,38 @@ function withReplayTrace(message: ChatMessage): ChatMessage {
   return patchPendingReply(message, (reply) => ({ activityTrace: forReplay(reply.activityTrace) }));
 }
 
+/** The wait for the first words as the run measured it, in milliseconds;
+ * null when the record holds no such measurement. */
+function measuredWait(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 /** What the server recorded when it finished a reply no page was watching:
- * the run's reported activity, and the reply's metadata without that record. */
+ * the run's reported activity, how long the run waited for its first words
+ * when it measured that, and the reply's metadata without that record. */
 function serverSettlement(
   reply: PendingReply,
-): { activities: ChatStreamActivity[]; metadata: Record<string, unknown> } | null {
+): { activities: ChatStreamActivity[]; waitedMs: number | null; metadata: Record<string, unknown> } | null {
   const { serverSettled, ...metadata } = { ...reply.metadata };
   if (!isRecord(serverSettled) || reply.status === "pending") return null;
   const raw: unknown[] = Array.isArray(serverSettled.activities) ? serverSettled.activities : [];
   const activities = raw
     .map(parseStreamActivity)
     .filter((activity): activity is ChatStreamActivity => activity !== null);
-  return { activities, metadata };
+  return { activities, waitedMs: measuredWait(serverSettled.firstWordsMs), metadata };
 }
 
-/** Settles a reply the server finished as the page would have. Elapsed time
- * is all the trace reads, so the run's own duration settles it the same way
- * on every load. */
+/** Settles a reply the server finished as the page would have. The page saw
+ * no first words, so the trace shows a wait only when the run measured one;
+ * the run's whole duration is never that wait. */
 function withSettledServerTrace<T extends PendingReply>(reply: T): T {
   const settlement = serverSettlement(reply);
   if (!settlement) return reply;
-  const { activities, metadata } = settlement;
+  const { activities, waitedMs, metadata } = settlement;
   const failureNotice = typeof metadata.failureNotice === "string" ? metadata.failureNotice : null;
   const replayed = activities.reduce(recordActivity, forReplay(reply.activityTrace));
   const activityTrace = settledTrace(
-    { ...reply, activityTrace: replayed, startedAtMs: 0 },
+    { ...reply, activityTrace: replayed },
     {
       content: reply.content,
       status: reply.status === "ok" ? "ok" : "error",
@@ -317,7 +333,7 @@ function withSettledServerTrace<T extends PendingReply>(reply: T): T {
       failureNotice,
       paused: readClarification(metadata)?.state === "waiting",
     },
-    reply.durationMs || 0,
+    { waitedMs },
   );
   return { ...reply, metadata, activityTrace };
 }
@@ -779,7 +795,7 @@ function finalizeAssistantMessage(message: ChatMessage, patch: ReplyOutcome): Ch
       activityTrace: settledTrace(
         reply,
         { ...patch, citations, failureNotice: status.failureNotice, paused: Boolean(patch.questions) },
-        nowMs,
+        { startedAtMs: reply.startedAtMs ?? nowMs, nowMs },
       ),
       metadata: { ...(reply.metadata ?? {}), ...status, ...paused },
     };
@@ -792,16 +808,15 @@ function finalizeAssistantMessage(message: ChatMessage, patch: ReplyOutcome): Ch
 function settledTrace(
   reply: PendingReply,
   outcome: Pick<ReplyOutcome, "content" | "status" | "citations" | "failureNotice"> & { paused?: boolean },
-  nowMs: number,
+  wait: ReplyWait,
 ): ChatActivityTraceStep[] {
   const trace = reply.activityTrace ?? [];
-  const startedAtMs = reply.startedAtMs ?? nowMs;
   if (outcome.paused) return pausedTrace(trace);
   if (outcome.status === "ok") {
-    return finishTrace(trace, { content: outcome.content, citations: outcome.citations ?? [], startedAtMs, nowMs });
+    return finishTrace(trace, { content: outcome.content, citations: outcome.citations ?? [], ...wait });
   }
   if (!outcome.failureNotice) return trace;
-  return advanceTrace(trace, { content: outcome.content, startedAtMs, nowMs, final: true });
+  return advanceTrace(trace, { content: outcome.content, ...wait, final: true });
 }
 
 function wireMessagesFrom(messages: ChatMessage[]): ChatWireMessage[] {

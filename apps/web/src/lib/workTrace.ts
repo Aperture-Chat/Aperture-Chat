@@ -106,15 +106,48 @@ function wholeSeconds(ms: number): number {
 }
 
 /* ------------------------------------------------------------------ */
+/* The wait before a reply                                             */
+/* ------------------------------------------------------------------ */
+
+const FIRST_WORDS_ID = "think:first-token";
+
+/** The wait is all that is measured. No provider reports how it divides
+ * between searching, reading, queueing, and reasoning, so the step never
+ * says the model thought for that long. */
+const WAIT_DETAIL = "This time includes gathering and reading sources, and any reasoning the model did.";
+
+function waitStep(id: string, seconds: number): ChatActivityTraceStep {
+  const label = id === FIRST_WORDS_ID ? `Started writing after ${seconds}s` : `Reply came back after ${seconds}s`;
+  return stepOf(id, label, WAIT_DETAIL);
+}
+
+/** How long a reply waited: before its first words (`think:first-token`), or,
+ * under any other id, before the whole of it came back. */
+export function waitedStep(id: string, waitedMs: number): ChatActivityTraceStep {
+  return waitStep(id, Math.max(1, Math.round(waitedMs / 1000)));
+}
+
+/** The wait step as traces saved it before it said what it measures. */
+const OLD_WAIT_LABEL = /^Thought for (\d+)s$/;
+
+function waitAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
+  const seconds = step.id.startsWith("think:") ? OLD_WAIT_LABEL.exec(step.label)?.[1] : undefined;
+  return seconds ? waitStep(step.id, Number(seconds)) : step;
+}
+
+/* ------------------------------------------------------------------ */
 /* Reading and merging stored steps                                    */
 /* ------------------------------------------------------------------ */
 
-/** Stored steps → typed steps (the boundary for persisted traces). */
+/** Stored steps → typed steps (the boundary for persisted traces). A step
+ * saved with wording that claimed more than was known is shown with today's
+ * wording; storage is never rewritten. */
 export function readTrace(steps: ChatActivityTraceStep[] = []): TraceStep[] {
   const read: TraceStep[] = [];
-  for (const step of steps) {
-    const kind = kindOf(step.id);
+  for (const saved of steps) {
+    const kind = kindOf(saved.id);
     if (kind === null) continue;
+    const step = waitAsRead(saved);
     read.push(step.detail ? { id: step.id, kind, label: step.label, detail: step.detail } : { id: step.id, kind, label: step.label });
   }
   return read;
@@ -585,25 +618,31 @@ function hasStep(trace: ChatActivityTraceStep[], test: (kind: TraceKind | null, 
   return trace.some((step) => test(kindOf(step.id), step.id));
 }
 
-export type TraceProgress = {
+/** How the wait for a reply's first words is known: this page's clock since
+ * the moment of sending, or the milliseconds the run itself measured (null
+ * when nobody measured it). */
+export type ReplyWait = { startedAtMs: number; nowMs: number } | { waitedMs: number | null };
+
+export type TraceProgress = ReplyWait & {
   content: string;
-  startedAtMs: number;
-  nowMs: number;
   /** The reply is complete: every discovered step settles into the past tense. */
   final: boolean;
 };
 
+function waitFor(wait: ReplyWait): number | null {
+  return "waitedMs" in wait ? wait.waitedMs : wait.nowMs - wait.startedAtMs;
+}
+
 /** Folds the streamed reply into the trace: the first words record how long
- * the model thought, then each section, code block, diagram, table, and image
- * becomes a step the moment it appears. Idempotent for the same content. */
+ * the reply waited before writing began, then each section, code block,
+ * diagram, table, and image becomes a step the moment it appears. Idempotent
+ * for the same content. */
 export function advanceTrace(trace: ChatActivityTraceStep[], progress: TraceProgress): ChatActivityTraceStep[] {
   if (!progress.content.trim()) return trace;
   let next = trace;
   const started = hasStep(trace, (kind, id) => kind === "think" || id === "screen:hold" || CONTENT_KINDS.has(kind as TraceKind));
-  if (!started) {
-    const seconds = Math.max(1, Math.round((progress.nowMs - progress.startedAtMs) / 1000));
-    next = [...next, stepOf("think:first-token", `Thought for ${seconds}s`, "Time until the first words arrived")];
-  }
+  const waited = started ? null : waitFor(progress);
+  if (waited !== null) next = [...next, waitedStep(FIRST_WORDS_ID, waited)];
   // Steps discovered from the reply always mirror it as it stands now, so a
   // step the stream outgrew (a fence that turned out to be a diagram) never
   // survives; steps the API reported stay where they happened.
@@ -732,7 +771,7 @@ function proseWords(content: string): number {
  * checks on the reply, and the delivery. Finishing twice changes nothing. */
 export function finishTrace(
   trace: ChatActivityTraceStep[],
-  finish: { content: string; citations: ChatCitation[]; startedAtMs: number; nowMs: number },
+  finish: ReplyWait & { content: string; citations: ChatCitation[] },
 ): ChatActivityTraceStep[] {
   const settled = advanceTrace(trace, { ...finish, final: true });
   const words = proseWords(finish.content);
