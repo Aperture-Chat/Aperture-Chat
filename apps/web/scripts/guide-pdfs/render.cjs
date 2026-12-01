@@ -41,9 +41,8 @@ function renderLesson(block) {
   for (const route of lesson.paths) parts.push(`<h4>Path: ${escapeHtml(route.label)}</h4>${steps(route.steps)}`);
   if (lesson.verify.length) parts.push(`<h4>Check that it worked</h4>${list(lesson.verify, "checks")}`);
   if (lesson.troubleshooting.length) {
-    parts.push(`<h4>Troubleshooting</h4><table class="ref wrap-first"><thead><tr><th>What you see</th><th>What to do</th></tr></thead><tbody>${lesson.troubleshooting
-      .map((item) => `<tr><td>${richText(item.symptom)}</td><td>${richText(item.fix)}</td></tr>`)
-      .join("")}</tbody></table>`);
+    const rows = lesson.troubleshooting.map((item) => [item.symptom, item.fix]);
+    parts.push(`<h4>Troubleshooting</h4>${renderReferenceTable(["What you see", "What to do"], rows, true)}`);
   }
   return `<div class="lesson-box">${parts.join("")}</div>`;
 }
@@ -186,8 +185,10 @@ const CSS = `
   .note-info .note-label { color: var(--blue); }
   .note-warning { background: var(--orange-soft); border-color: var(--orange-border); }
   .note-warning .note-label { color: var(--orange); }
-  table.ref { width: 100%; border-collapse: separate; border-spacing: 0; margin: 10px 0; font-size: 9.8pt;
-    break-inside: avoid; page-break-inside: avoid; }
+  table.ref { width: 100%; border-collapse: separate; border-spacing: 0; margin: 10px 0; font-size: 9.8pt; }
+  table.ref.keep-together { break-inside: avoid; page-break-inside: avoid; }
+  table.ref tr { break-inside: avoid; page-break-inside: avoid; }
+  table.ref thead { display: table-header-group; break-inside: avoid; page-break-inside: avoid; }
   table.ref th { text-align: left; background: var(--surface-sunken); color: var(--text-strong); font-size: 8.6pt;
     font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; padding: 7px 10px;
     border-bottom: 1.5px solid var(--border-strong); }
@@ -316,6 +317,19 @@ function richText(text) {
     .replaceAll("https://aperturechat.com/guide.html", '<a href="https://aperturechat.com/guide.html">https://aperturechat.com/guide.html</a>');
 }
 
+/* A table this short is kept on one page. A longer one may break between
+ * rows: forcing it whole onto the next page left most of a page blank. */
+const KEEP_TOGETHER_MAX_ROWS = 3;
+
+function renderReferenceTable(headers, rows, wrapFirst) {
+  const classes = ["ref", wrapFirst && "wrap-first", rows.length <= KEEP_TOGETHER_MAX_ROWS && "keep-together"].filter(Boolean);
+  return `<table class="${classes.join(" ")}"><thead><tr>${headers
+    .map((header) => `<th>${escapeHtml(header)}</th>`)
+    .join("")}</tr></thead><tbody>${rows
+    .map((row) => `<tr>${row.map((cell) => `<td>${richText(cell)}</td>`).join("")}</tr>`)
+    .join("")}</tbody></table>`;
+}
+
 function renderBlock(block) {
   switch (block.type) {
     case "p":
@@ -330,14 +344,8 @@ function renderBlock(block) {
       const label = block.tone === "warning" ? "Careful" : block.tone === "tip" ? "Tip" : "Good to know";
       return `<div class="note note-${block.tone}"><span class="note-label">${label}</span>${richText(block.text)}</div>`;
     }
-    case "table": {
-      const wide = block.rows.some((row) => row[0].length > 28);
-      return `<table class="ref${wide ? " wrap-first" : ""}"><thead><tr>${block.headers
-        .map((header) => `<th>${escapeHtml(header)}</th>`)
-        .join("")}</tr></thead><tbody>${block.rows
-        .map((row) => `<tr>${row.map((cell) => `<td>${richText(cell)}</td>`).join("")}</tr>`)
-        .join("")}</tbody></table>`;
-    }
+    case "table":
+      return renderReferenceTable(block.headers, block.rows, block.rows.some((row) => row[0].length > 28));
     case "lesson":
       return renderLesson(block);
     default:
@@ -406,4 +414,4 @@ ${body}
 </body></html>`;
 }
 
-module.exports = { renderGuideHtml, GUIDES };
+module.exports = { renderGuideHtml, renderBlock, GUIDES };
