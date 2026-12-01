@@ -37,7 +37,7 @@ export function pictureModelNotice(data: BootstrapData): PictureModelNotice | nu
     return {
       headline: "An image model is on, but your group cannot use it.",
       fix: admin
-        ? `In the Admin console, open Models & workspace and share ${on.name} with your group.`
+        ? `In the Admin console, open Model Access and share ${on.name} with your group.`
         : "Ask your administrator to share it with your group.",
     };
   }
@@ -47,7 +47,7 @@ export function pictureModelNotice(data: BootstrapData): PictureModelNotice | nu
   return admin
     ? {
         headline: "Your groups have no image model they can use.",
-        fix: "In the Admin console, open Models & workspace and share one with your group. If none is listed there, ask the platform owner to turn one on.",
+        fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask the platform owner to turn one on.",
       }
     : {
         headline: "You have no image model you can use.",
