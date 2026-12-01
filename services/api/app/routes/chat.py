@@ -3628,6 +3628,30 @@ def _draws_only(model: ModelConfig) -> bool:
     return "image" in outputs and "text" not in outputs
 
 
+def _image_call_messages(
+    messages: list[dict[str, Any]], call_index: int, requested: int, image_only: bool
+) -> list[dict[str, Any]]:
+    """The conversation for one of the ``requested`` picture calls.
+
+    A model that also writes is told which picture of how many this call is,
+    so the pictures differ. A picture-only model draws from a prompt, where
+    that line would be drawn into the picture: every call sends the same
+    request and the model draws a fresh picture each time.
+    """
+    if requested == 1 or image_only:
+        return list(messages)
+    return [
+        *messages,
+        {
+            "role": "user",
+            "content": (
+                f"Generate image {call_index + 1} of the {requested} requested. "
+                "Render exactly one image in this response, distinct from the others."
+            ),
+        },
+    ]
+
+
 def _requested_image_count(prompt: str) -> int:
     """Read how many images the user asked for, clamped to the per-request cap."""
     best = 1
@@ -3682,21 +3706,13 @@ def _generate_image_completion(
         saved_names: list[str] = []
         commentary: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        image_only = _draws_only(model_config)
         for call_index in range(requested):
-            call_messages = list(messages)
-            if requested > 1:
-                call_messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Generate image {call_index + 1} of the {requested} requested. "
-                            "Render exactly one image in this response, distinct from the others."
-                        ),
-                    }
-                )
             completion_id = new_accounting_id()
             payload = client.generate_images(
-                route=route, messages=call_messages, image_only=_draws_only(model_config)
+                route=route,
+                messages=_image_call_messages(messages, call_index, requested, image_only),
+                image_only=image_only,
             )
             settlement = usage_context.settle_provider_child(
                 completion_id=completion_id,
