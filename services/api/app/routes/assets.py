@@ -10,7 +10,7 @@ embed exactly what the draft preview shows.
 from __future__ import annotations
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, field_validator
 
@@ -20,6 +20,7 @@ from app.core.net_guard import REDIRECT_GUARD_HOOKS, EgressBlocked, validate_pub
 from app.models.schemas import User
 from app.repositories.deps import get_store
 from app.repositories.seed import SeedStore
+from app.routes.chat import _gateway_tenant_id
 from app.routes.dependencies import current_user
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
@@ -131,11 +132,13 @@ WEB_OFF_FOR_PICTURE_SEARCH = (
 )
 
 
-def _picture_search_refusal(payload: LicensedPictureRequest, user: User, store: SeedStore) -> str | None:
+def _picture_search_refusal(
+    payload: LicensedPictureRequest, workspace_id: str | None, store: SeedStore
+) -> str | None:
     """Why this search may not leave the deployment, or None when it may."""
     if not payload.web_enabled:
         return WEB_OFF_FOR_PICTURE_SEARCH
-    if not connector_enabled_for_tenant(store, "web", user.tenant_id):
+    if not connector_enabled_for_tenant(store, "web", workspace_id):
         return WEB_SEARCH_OFF_FOR_WORKSPACE
     return None
 
@@ -145,6 +148,7 @@ def find_pictures(
     payload: LicensedPictureRequest,
     user: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
 ) -> LicensedPictureResponse:
     """Freely licensed photos (Wikimedia Commons) ready to place in a draft,
     each with the credit line its license asks for. An empty list means
@@ -152,7 +156,9 @@ def find_pictures(
     nothing is recorded, unless the person had Web on and the workspace allows
     web search."""
 
-    refusal = _picture_search_refusal(payload, user, store)
+    # The workspace whose Web switch counts is resolved as chat resolves it, so
+    # a platform owner, who belongs to none, is held to the one they work in.
+    refusal = _picture_search_refusal(payload, _gateway_tenant_id(store, user, tenant_slug), store)
     if refusal:
         raise HTTPException(status_code=400, detail=refusal)
     # The words sent outside the deployment are recorded before they leave.

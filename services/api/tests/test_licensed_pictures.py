@@ -308,6 +308,54 @@ def test_another_workspace_turning_web_off_does_not_close_the_search_here() -> N
     assert len(_searches_audited()) == 1
 
 
+def _find_as_platform_owner(workspace_slug: str | None) -> httpx.Response:
+    headers = {"x-aperture-user": "user-owner"}
+    if workspace_slug:
+        headers["x-aperture-tenant"] = workspace_slug
+    return client.post(
+        "/api/assets/licensed-pictures",
+        json={"query": "Napoleon at Brienne", "limit": 2, "web_enabled": True},
+        headers=headers,
+    )
+
+
+def test_a_platform_owner_working_in_a_workspace_is_held_to_that_workspaces_web_switch() -> None:
+    # A platform owner belongs to no workspace; the one they are working in is
+    # the one whose switch counts, as it does for their chat requests.
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+    _workspace_turns_web_off()
+
+    refused = _find_as_platform_owner("example")
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"].startswith("Web search is turned off for this workspace.")
+    assert seen == []
+    assert _searches_audited() == []
+
+
+def test_a_platform_owner_in_a_single_workspace_install_needs_no_workspace_named() -> None:
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+    _workspace_turns_web_off()
+
+    assert _find_as_platform_owner(None).status_code == 400
+    assert seen == []
+
+
+def test_a_platform_owner_may_search_from_a_workspace_that_has_web_on() -> None:
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")])
+    store = get_store()
+    store.tenants["tenant-second"] = Tenant(id="tenant-second", name="Second Tenant", slug="second")
+    store.connector_configs["conncfg-web-off"] = ConnectorConfig(
+        id="conncfg-web-off", tenant_id="tenant-second", connector_id="web", enabled=False
+    )
+
+    assert len(_find_as_platform_owner("example").json()["pictures"]) == 1
+    assert _find_as_platform_owner("second").status_code == 400
+    assert _find_as_platform_owner("no-such-workspace").status_code == 404
+
+
 def test_the_words_are_recorded_before_they_leave_even_when_commons_is_unreachable() -> None:
     assets.transport = httpx.MockTransport(lambda request: httpx.Response(503))
 
