@@ -100,6 +100,12 @@ policies appropriate for your organization's data.
 
 <sub>Scripted as well: one stand-in model (<code>qa-drops</code>) sent the first two sentences and then broke its connection, and a second stand-in (<code>qa-stub</code>) wrote the rest. The switch, the joined answer, and the trace are the application's own. No real model failed for this picture.</sub>
 
+<p align="center">
+  <img src="docs/images/chat-python-light.png" alt="The artifact canvas after Preview ran a Python code block: Python output, Finished in 0.01 seconds, and a printed table of six monthly figures with their total and average" width="760">
+</p>
+
+<sub>The Python code in this picture was written by a scripted stand-in model. It ran in the browser, and the printed table and the run time are the application's own.</sub>
+
 - **Approved models and agents.** Pick a model or agent for each conversation. Access follows provider, platform, tenant, group, user, and deny policies.
 - **Reasoning levels.** Under **Reasoning** in **Send options**, choose **Fast**, **Balanced**, or **Smart**. They ask the model for low, medium, and high reasoning, the same on every model that supports it. **Fast** also keeps the answer short and skips research steps. Check **Auto** and Aperture picks the level for each message from its words and attachments, without asking a model. The rail then shows the level it picked.
 - **Grounded answers.** Use attachments, knowledge bases, connected documents, and web search, then open the citations behind an answer. Attached files are kept and open in the document viewer, and typing `#` brings a knowledge file or a whole base into the message as a block you can check before you send.

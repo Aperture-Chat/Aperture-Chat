@@ -282,7 +282,8 @@ database migration.
   The `/v1` routes still answer 503, and a search refused by policy still
   answers 400. Error text names the engine and never an internal address.
 - **Picture searches use only the words you give.** **Insert**, then **Web
-  image**, now asks what the picture should show. It may start from selected
+  image**, now asks what the picture should show and puts the picture where
+  the caret was. It may start from selected
   text and never from the draft's title, and nothing is sent until **Find
   picture** is chosen. A typed picture request with no subject asks instead
   of searching. The slide picture panel no longer starts from the slide's or
@@ -416,7 +417,18 @@ database migration.
   generator fixes (a lesson's header stays with its lesson, long tables
   break between rows, cron examples print whole) take effect the next time
   the guides are rebuilt. The Python preview was run in Chromium and WebKit
-  and not in Firefox.
+  and not in Firefox. Everything was tried with scripted stand-in models, not
+  a real provider; photo searches did reach Wikimedia Commons. The
+  clean-install check ran the release files on an empty volume: Python from
+  Preview through the release web image, the Drafts card, a failed web
+  search in chat and through `/v1`, the picture route and the Web image form,
+  ratings, memory notes, the hand-over audit row, an Only me connection after
+  a demotion, and a refused sign-in address. It upgraded data written by
+  v0.5.30, v0.5.29, and v0.5.18, and started v0.5.30 again on a volume this
+  release had written to. It did not cover slide pictures and their credits,
+  a shared draft after access is lost, the diagram and spreadsheet fixes, or
+  alert mail. Pulling the published images from GHCR without signing in was
+  not checked for this release; it was refused on 2026-11-25.
 
 ## New Since v0.5.29
 
