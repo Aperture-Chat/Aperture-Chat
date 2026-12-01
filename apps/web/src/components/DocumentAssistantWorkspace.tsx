@@ -89,7 +89,7 @@ import { formatMlaDocument } from "../lib/draftMla";
 import { DictationControl } from "./DictationControl";
 import { DraftModelMenu } from "./DraftModelMenu";
 import { DraftSaveStatus } from "./DraftSaveStatus";
-import { draftSaveStatus, type DraftServerSaveState } from "../lib/draftSaveStatus";
+import { draftAccessLostMessage, draftSaveStatus, type DraftServerSaveState } from "../lib/draftSaveStatus";
 import type { DraftNavigationGuard } from "../lib/draftNavigation";
 import { OPEN_IN_EDITOR_EXTENSIONS, type DraftHandoffRequest } from "../lib/draftHandoff";
 import { applyDocumentPatch, documentBlocks, documentPatchPrompt, parseDocumentPatch } from "../lib/documentBlockEdit";
@@ -3076,14 +3076,12 @@ export function DocumentAssistantWorkspace({
     const timer = window.setTimeout(() => setLiveNotice(null), 8000);
     return () => window.clearTimeout(timer);
   }, [collab.lastRemoteChange, completionUserId]);
+  // Why this window can no longer save the open draft, or null. Shown in the
+  // save status, on the Share button, and in the Share dialog.
+  const accessLostMessage = collab.accessLost ? draftAccessLostMessage(collab.accessLost) : null;
   useEffect(() => {
-    if (!collab.accessLost) return;
-    setStatus(
-      collab.accessLost === "deleted"
-        ? "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved."
-        : "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.",
-    );
-  }, [collab.accessLost]);
+    if (accessLostMessage) setStatus(accessLostMessage);
+  }, [accessLostMessage]);
   const exportSaveReceipt =
     !hasUnsavedEdits && exportSavedVersion?.id === selectedVersionId ? exportSavedVersion : null;
   useEffect(() => {
@@ -3100,7 +3098,12 @@ export function DocumentAssistantWorkspace({
     versions.length > 1 &&
     Boolean(latestSavedVersion) &&
     dismissedChangeSummaryVersionId !== latestSavedVersion.id;
-  const saveStatus = draftSaveStatus(hasUnsavedEdits, serverSaveState, collab.live ? collab.status : null);
+  const saveStatus = draftSaveStatus(
+    hasUnsavedEdits,
+    serverSaveState,
+    collab.live ? collab.status : null,
+    collab.accessLost,
+  );
   const visibleDocumentHistory = documentHistory.filter(
     (item) => Boolean(item.archived) === showArchivedDrafts && !(item.serverId && sharedWithMeServerIds.has(item.serverId)),
   );
@@ -7404,6 +7407,9 @@ export function DocumentAssistantWorkspace({
     snapshot: DraftServerSyncSnapshot,
     binding: DraftServerBinding,
   ) {
+    // Access to this shared draft was lost: nothing more is sent toward it.
+    // The copy stays in this window and in this browser's own history.
+    if (collabRef.current.accessLost && binding.id !== null && collabTargetRef.current?.id === binding.id) return;
     // A save owns the document binding captured when it was queued. Switching
     // the editor must never retarget a pending PUT or adopt its response.
     const reportSaveState = (state: DraftServerSaveState) => {
@@ -7648,6 +7654,8 @@ export function DocumentAssistantWorkspace({
 
   function openShareDialog() {
     setShareDialogOpen(true);
+    // With access lost there is nothing to share and nothing may be saved.
+    if (collab.accessLost) return;
     if (!activeServerBinding().id || (hasUnsavedEdits && !collab.live)) saveDraftForSharing();
   }
 
@@ -13559,27 +13567,35 @@ export function DocumentAssistantWorkspace({
                 aria-haspopup="dialog"
                 aria-expanded={shareDialogOpen}
                 data-tooltip={
-                  collab.sharing?.role === "collaborator"
+                  accessLostMessage ??
+                  (collab.sharing?.role === "collaborator"
                     ? `${collab.sharing.owner.display_name} shared this draft with you`
                     : collab.live
                       ? "See or change who can open and edit this draft"
-                      : "Let people in your group open and edit this draft with you"
+                      : "Let people in your group open and edit this draft with you")
                 }
                 onClick={openShareDialog}
               >
                 <Users size={16} aria-hidden="true" />
-                {collab.sharing?.role === "collaborator" ? "Shared with you" : collab.live ? "Shared" : "Share"}
+                {accessLostMessage
+                  ? "No longer shared"
+                  : collab.sharing?.role === "collaborator"
+                    ? "Shared with you"
+                    : collab.live
+                      ? "Shared"
+                      : "Share"}
               </button>
               {shareDialogOpen && (
                 <DraftShareDialog
                   userId={completionUserId}
                   tenantSlug={draftTenantSlug}
                   title={documentTitle}
-                  sharing={collab.sharing}
+                  sharing={accessLostMessage ? null : collab.sharing}
                   waitingMessage={
-                    !collabTarget && (serverSaveState.kind === "local-only" || serverSaveState.kind === "not-stored")
+                    accessLostMessage ??
+                    (!collabTarget && (serverSaveState.kind === "local-only" || serverSaveState.kind === "not-stored")
                       ? `This draft could not be saved to your account yet. ${serverSaveState.message}`
-                      : null
+                      : null)
                   }
                   onSave={collab.updateSharing}
                   onClose={() => setShareDialogOpen(false)}
