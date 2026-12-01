@@ -95,6 +95,7 @@ const CSS = `
   }
   code { font-family: "JetBrains Mono", ui-monospace, Menlo, monospace; font-size: 0.86em;
     background: var(--surface-sunken); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
+  code.cron { white-space: nowrap; }
   a { color: var(--teal-strong); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
   .sec-marker { position: absolute; font-size: 2px; color: #fff; }
 
@@ -300,7 +301,18 @@ const LABEL_PATTERN = new RegExp(
   `(?<![\\w>])(${[...UI_LABELS].sort((a, b) => b.length - a.length).map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w<])`,
   "g",
 );
-const CODE_PATTERN = /\{\{variables\}\}|\{issuer\}\/\.well-known\/openid-configuration|\{tenant-id\}|0 9 \* \* 1|you@company\.com/g;
+const CODE_PATTERN = /\{\{variables\}\}|\{issuer\}\/\.well-known\/openid-configuration|\{tenant-id\}|you@company\.com/g;
+/* A whole five-field cron expression. A field is a star, a number, or a range,
+ * each with an optional step, or a comma list of those. */
+const CRON_FIELD = String.raw`(?:\*|\d+(?:-\d+)?)(?:/\d+)?(?:,(?:\*|\d+(?:-\d+)?)(?:/\d+)?)*`;
+const CRON_PATTERN = new RegExp(String.raw`(?<![\w*/,-])${CRON_FIELD}(?: ${CRON_FIELD}){4}(?![\w*/])`, "g");
+
+/* Shown as code in one piece, so a line never ends in the middle of it. Five
+ * plain numbers in a row ("Seats 3 4 5 6 7") are ordinary text: a cron
+ * expression in the guides always has a star in it. */
+function cronAsCode(expression) {
+  return expression.includes("*") ? `<code class="cron">${expression}</code>` : expression;
+}
 
 function richText(text) {
   /* The product name contains the "Chat" nav label, and "Social Security"
@@ -310,6 +322,7 @@ function richText(text) {
   return escapeHtml(text)
     .replaceAll("Aperture Chat", BRAND)
     .replaceAll("Social Security", SSA)
+    .replace(CRON_PATTERN, cronAsCode)
     .replace(CODE_PATTERN, (match) => `<code>${match}</code>`)
     .replace(LABEL_PATTERN, "<strong>$1</strong>")
     .replaceAll(BRAND, "Aperture Chat")
@@ -330,6 +343,17 @@ function renderReferenceTable(headers, rows, wrapFirst) {
     .join("")}</tbody></table>`;
 }
 
+/* A first column with long entries wraps; short labels stay on one line. */
+function hasLongFirstCells(rows) {
+  return rows.some((row) => row[0].length > 28);
+}
+
+const NOTE_LABELS = { warning: "Careful", tip: "Tip" };
+
+function noteLabel(tone) {
+  return NOTE_LABELS[tone] ?? "Good to know";
+}
+
 function renderBlock(block) {
   switch (block.type) {
     case "p":
@@ -340,12 +364,10 @@ function renderBlock(block) {
       return `<ol class="steps">${block.items.map((item) => `<li>${richText(item)}</li>`).join("")}</ol>`;
     case "list":
       return `<ul class="plain">${block.items.map((item) => `<li>${richText(item)}</li>`).join("")}</ul>`;
-    case "note": {
-      const label = block.tone === "warning" ? "Careful" : block.tone === "tip" ? "Tip" : "Good to know";
-      return `<div class="note note-${block.tone}"><span class="note-label">${label}</span>${richText(block.text)}</div>`;
-    }
+    case "note":
+      return `<div class="note note-${block.tone}"><span class="note-label">${noteLabel(block.tone)}</span>${richText(block.text)}</div>`;
     case "table":
-      return renderReferenceTable(block.headers, block.rows, block.rows.some((row) => row[0].length > 28));
+      return renderReferenceTable(block.headers, block.rows, hasLongFirstCells(block.rows));
     case "lesson":
       return renderLesson(block);
     default:
@@ -414,4 +436,4 @@ ${body}
 </body></html>`;
 }
 
-module.exports = { renderGuideHtml, renderBlock, GUIDES };
+module.exports = { renderGuideHtml, renderBlock, richText, GUIDES };
