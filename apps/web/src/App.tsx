@@ -123,6 +123,7 @@ import {
   createAdminSsoConfig,
   deleteAdminSsoConfig,
   testAdminSsoConfig,
+  getToolOAuthAuthorizeUrl,
   updateAdminToolConfig,
   updateAdminUser,
   ChatRequestError,
@@ -993,6 +994,8 @@ export function App() {
         await deleteAdminToolConfig(actorUserId, toolId);
       },
       previewToolScript: (actorUserId, payload) => previewAdminToolScript(actorUserId, payload),
+      getToolSignInUrl: async (actorUserId, toolId) =>
+        (await getToolOAuthAuthorizeUrl(actorUserId, toolId)).authorize_url,
       setToolEnabled: async (actorUserId, _toolId, enabled, context) => {
         const record = await updateAdminToolConfig(
           actorUserId,
