@@ -291,7 +291,7 @@ test("the picture notice says why no picture can be generated and what the reade
   const admin = { ...regularUser, role: "TENANT_ADMIN" as const };
   expect(pictureModelNotice(world(admin, unshared))).toEqual({
     headline: "An image model is on, but your group cannot use it.",
-    fix: "In the Admin console, open Models & workspace and share MAI-Image 2.5 Pro with your group.",
+    fix: "In the Admin console, open Model Access and share MAI-Image 2.5 Pro with your group.",
   });
   expect(pictureModelNotice(world(admin, shared))).toBeNull();
   // With none in view, the browser cannot tell a model that is off from one
@@ -299,7 +299,7 @@ test("the picture notice says why no picture can be generated and what the reade
   // may use. So the notice names both remedies and claims neither cause.
   const adminHasNone = {
     headline: "Your groups have no image model they can use.",
-    fix: "In the Admin console, open Models & workspace and share one with your group. If none is listed there, ask the platform owner to turn one on.",
+    fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask the platform owner to turn one on.",
   };
   expect(pictureModelNotice(world(admin))).toEqual(adminHasNone);
   expect(pictureModelNotice(world(admin, off))).toEqual(adminHasNone);
