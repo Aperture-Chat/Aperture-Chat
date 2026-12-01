@@ -2304,7 +2304,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     outcomes: ["Code saved as a named file", "Code edited and saved into the reply", "Selected lines changed with AI", "Page run and edited in the artifact canvas"],
     prerequisites: [
       "A chat with an available model. Ask AI uses the model selected for the chat.",
-      "Preview runs HTML, SVG, and CSS. Other languages open in the canvas as source.",
+      "Preview runs HTML, SVG, and CSS, and runs Python to show what it prints. Other languages have no Preview; the pull tab at the right edge opens their source.",
     ],
     setupSteps: [
       "Ask for code, and name the language and the function or page you want.",
@@ -2315,7 +2315,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Select lines in the block with the pointer. Choose Ask AI, or press ⌘J (Ctrl+J on Windows).",
       "Choose an action such as Add comments, or type your own instruction, and press Enter.",
       "Read the suggestion's line changes, then choose Replace or Discard.",
-      "On an HTML, SVG, or CSS block, choose Preview to run it in the artifact canvas.",
+      "On an HTML, SVG, CSS, or Python block, choose Preview to run it in the artifact canvas.",
     ],
     paths: [
       {
@@ -2369,7 +2369,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"Choose a model in the composer to edit code with AI.\"", fix: "Choose a model in the model selector at the top right, then select the code again." },
       { symptom: "Edit code with AI shows \"System message must be at the beginning.\"", fix: "Some self-hosted models accept only one system message, so they refuse this request. Choose another model, or ask for the change in chat and paste it in with Edit." },
       { symptom: "\"Personal data was hidden from the model. Check the ⟦ ⟧ placeholders.\"", fix: "Your organization conceals personal data, so the suggestion holds placeholders. Replace them before you accept it." },
-      { symptom: "Preview shows only the source", fix: "Preview runs HTML, SVG, and CSS. Other languages open as source, and you run them yourself." },
+      { symptom: "A code block has no Preview", fix: "Preview runs HTML, SVG, CSS, and Python. Other languages have nothing to show, so you run them yourself. The pull tab at the right edge opens their source." },
       { symptom: "A page in the canvas cannot reach the internet or another site's files", fix: "The canvas runs pages in a sandbox. Ask for one self-contained page with inline CSS and scripts." },
       { symptom: "\"A code block was left open\" or \"HTML page ends early\" in the trace", fix: "The reply was cut off. Ask it to continue, or regenerate." },
     ],
