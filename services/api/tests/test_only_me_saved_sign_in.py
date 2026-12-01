@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from app.core.security import SecretVault
 from app.models.schemas import ToolConfig
 from app.repositories.deps import get_store
@@ -127,26 +129,22 @@ def test_opening_it_keeps_everything_that_is_not_a_credential() -> None:
     assert tool.owner_user_id is None
 
 
-def test_the_owner_opening_their_own_connection_keeps_their_sign_in() -> None:
+@pytest.mark.parametrize(
+    ("actor", "changes", "only_me_after"),
+    [(ADMIN_A, {"only_me": False}, False), (OWNER, {"name": "Renamed notes"}, True)],
+    ids=["the-owner-opens-their-own", "a-platform-owner-renames-it"],
+)
+def test_an_update_that_does_not_open_someone_elses_connection_keeps_the_sign_in(
+    actor: str, changes: dict, only_me_after: bool
+) -> None:
     tool_id = _signed_in_only_me_tool()
 
-    opened = _patch(tool_id, ADMIN_A, only_me=False)
+    updated = _patch(tool_id, actor, **changes)
 
-    assert opened.status_code == 200, opened.text
-    assert opened.json()["secret_set"] is True
+    assert updated.status_code == 200, updated.text
+    assert (updated.json()["only_me"], updated.json()["secret_set"]) == (only_me_after, True)
     assert _vault(tool_id) == (PASTED_SECRET, OAUTH_SIGN_IN)
     assert get_store().tool_configs[tool_id].settings["oauth_token_status"] == "stored"
-    assert "credentials_removed" not in _newest_event(tool_id).metadata
-
-
-def test_a_platform_owner_renaming_it_keeps_the_sign_in() -> None:
-    tool_id = _signed_in_only_me_tool()
-
-    renamed = _patch(tool_id, OWNER, name="Renamed notes")
-
-    assert renamed.status_code == 200, renamed.text
-    assert renamed.json()["only_me"] is True
-    assert _vault(tool_id) == (PASTED_SECRET, OAUTH_SIGN_IN)
     assert "credentials_removed" not in _newest_event(tool_id).metadata
 
 

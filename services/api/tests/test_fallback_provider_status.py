@@ -64,13 +64,36 @@ def test_the_entry_name_survives_audit_redaction() -> None:
     assert PROVIDER_STATUS_AUDIT_ENTRY == "provider_http_status"
 
 
+def _streamed_hand_over(monkeypatch: pytest.MonkeyPatch, first_reply: object, reason: str) -> dict:
+    """Stream a chat reply whose first model gives ``first_reply`` and whose
+    second answers; returns the hand-over event's metadata."""
+    _only_models("gpt-4o-mini", "gpt-4.1")
+    _serve(monkeypatch, {"gpt-4o-mini": [first_reply], "gpt-4.1": [ANSWER]})
+    assert _text(_ask()) == "May it please the court."
+    return _the_hand_over(reason)
+
+
+def _draft_hand_over(monkeypatch: pytest.MonkeyPatch, first_reply: object, reason: str) -> dict:
+    """The same for a draft, which is written in whole replies."""
+    _only_models("gpt-4o-mini", "gpt-4.1")
+    _serve(monkeypatch, {"gpt-4o-mini": [first_reply], "gpt-4.1": [_whole(DRAFT)]})
+    assert _draft().status_code == 200
+    metadata = _the_hand_over(reason)
+    assert metadata["stream"] is False
+    return metadata
+
+
+NO_SUCH_DEPLOYMENT = httpx.Response(404, content=b"no such deployment")
+DROPPED = httpx.ConnectError("All connection attempts failed")
+
+
 # --- A failure that carries a status ----------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("failure", "status_code"),
     [
-        (httpx.Response(404, content=b"no such deployment"), 404),
+        (NO_SUCH_DEPLOYMENT, 404),
         (httpx.Response(429, content=b"slow down"), 429),
         (httpx.Response(500, content=b"upstream exploded"), 500),
         (_sse({"choices": [], "error": {"code": 503, "message": "Overloaded."}}), 503),
@@ -80,29 +103,17 @@ def test_the_entry_name_survives_audit_redaction() -> None:
 def test_a_streamed_reply_handed_over_records_the_providers_status(
     monkeypatch: pytest.MonkeyPatch, failure: httpx.Response, status_code: int
 ) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(monkeypatch, {"gpt-4o-mini": [failure], "gpt-4.1": [ANSWER]})
-
-    assert _text(_ask()) == "May it please the court."
-
-    assert _the_hand_over("model_failed")[PROVIDER_STATUS_AUDIT_ENTRY] == status_code
+    assert _streamed_hand_over(monkeypatch, failure, "model_failed")[PROVIDER_STATUS_AUDIT_ENTRY] == status_code
 
 
 def test_an_upstream_that_turns_the_reply_away_records_its_status_too(monkeypatch: pytest.MonkeyPatch) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(monkeypatch, {"gpt-4o-mini": [_sse(IN_STREAM_REFUSAL)], "gpt-4.1": [ANSWER]})
-
-    _ask()
-
-    assert _the_hand_over("provider_unavailable")[PROVIDER_STATUS_AUDIT_ENTRY] == 502
+    metadata = _streamed_hand_over(monkeypatch, _sse(IN_STREAM_REFUSAL), "provider_unavailable")
+    assert metadata[PROVIDER_STATUS_AUDIT_ENTRY] == 502
 
 
 def test_a_whole_chat_reply_handed_over_records_the_providers_status(monkeypatch: pytest.MonkeyPatch) -> None:
     _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(
-        monkeypatch,
-        {"gpt-4o-mini": [httpx.Response(404, content=b"no such deployment")], "gpt-4.1": [_whole("May it please the court.")]},
-    )
+    _serve(monkeypatch, {"gpt-4o-mini": [NO_SUCH_DEPLOYMENT], "gpt-4.1": [_whole("May it please the court.")]})
 
     response = _whole_chat()
 
@@ -112,65 +123,36 @@ def test_a_whole_chat_reply_handed_over_records_the_providers_status(monkeypatch
 
 
 def test_a_draft_handed_over_records_the_providers_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(
-        monkeypatch,
-        {"gpt-4o-mini": [httpx.Response(404, content=b"no such deployment")], "gpt-4.1": [_whole(DRAFT)]},
-    )
-
-    response = _draft()
-
-    assert response.status_code == 200, response.text
-    metadata = _the_hand_over("model_failed")
-    assert metadata[PROVIDER_STATUS_AUDIT_ENTRY] == 404
-    assert metadata["stream"] is False
+    assert _draft_hand_over(monkeypatch, NO_SUCH_DEPLOYMENT, "model_failed")[PROVIDER_STATUS_AUDIT_ENTRY] == 404
 
 
 # --- A cause with no status: the entry is absent, not null --------------------------
 
 
 @pytest.mark.parametrize(
-    "failure",
-    [httpx.ConnectError("All connection attempts failed"), httpx.ReadTimeout("The read operation timed out")],
-    ids=["dropped", "timed-out"],
+    ("first_reply", "reason"),
+    [
+        (DROPPED, "model_failed"),
+        (httpx.ReadTimeout("The read operation timed out"), "model_failed"),
+        (_sse(_words("", "stop")), "empty_reply"),
+    ],
+    ids=["dropped", "timed-out", "empty"],
 )
-def test_a_connection_that_fails_records_no_status(monkeypatch: pytest.MonkeyPatch, failure: Exception) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(monkeypatch, {"gpt-4o-mini": [failure], "gpt-4.1": [ANSWER]})
-
-    assert _text(_ask()) == "May it please the court."
-
-    assert PROVIDER_STATUS_AUDIT_ENTRY not in _the_hand_over("model_failed")
+def test_a_streamed_reply_handed_over_without_a_status_records_none(
+    monkeypatch: pytest.MonkeyPatch, first_reply: object, reason: str
+) -> None:
+    assert PROVIDER_STATUS_AUDIT_ENTRY not in _streamed_hand_over(monkeypatch, first_reply, reason)
 
 
-def test_a_draft_whose_connection_fails_records_no_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(
-        monkeypatch,
-        {"gpt-4o-mini": [httpx.ConnectError("All connection attempts failed")], "gpt-4.1": [_whole(DRAFT)]},
-    )
-
-    assert _draft().status_code == 200
-
-    assert PROVIDER_STATUS_AUDIT_ENTRY not in _the_hand_over("model_failed")
-
-
-def test_an_empty_streamed_reply_records_no_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(monkeypatch, {"gpt-4o-mini": [_sse(_words("", "stop"))], "gpt-4.1": [ANSWER]})
-
-    assert _text(_ask()) == "May it please the court."
-
-    assert PROVIDER_STATUS_AUDIT_ENTRY not in _the_hand_over("empty_reply")
-
-
-def test_an_empty_draft_records_no_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    _only_models("gpt-4o-mini", "gpt-4.1")
-    _serve(monkeypatch, {"gpt-4o-mini": [_whole("")], "gpt-4.1": [_whole(DRAFT)]})
-
-    assert _draft().status_code == 200
-
-    assert PROVIDER_STATUS_AUDIT_ENTRY not in _the_hand_over("empty_reply")
+@pytest.mark.parametrize(
+    ("first_reply", "reason"),
+    [(DROPPED, "model_failed"), (_whole(""), "empty_reply")],
+    ids=["dropped", "empty"],
+)
+def test_a_draft_handed_over_without_a_status_records_none(
+    monkeypatch: pytest.MonkeyPatch, first_reply: object, reason: str
+) -> None:
+    assert PROVIDER_STATUS_AUDIT_ENTRY not in _draft_hand_over(monkeypatch, first_reply, reason)
 
 
 def test_a_streamed_reply_a_safety_filter_keeps_withholding_records_no_status(

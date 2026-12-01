@@ -8,17 +8,17 @@ the newest N events gets N as long as that many visible ones exist nearby.
 from __future__ import annotations
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.main import app
 from app.repositories.deps import get_store
 from app.routes.admin import AUDIT_LOOK_BACK_PAGES
-
-client = TestClient(app)
-
-ADMIN_A = "user-admin"
-ADMIN_B = "user-drew"
-OWNER = "user-owner"
+from tests.test_tool_only_me import (  # noqa: F401 - reset_store is an autouse fixture
+    ADMIN_A,
+    ADMIN_B,
+    OWNER,
+    client,
+    headers,
+    reset_store,
+)
 
 CONNECTIONS = "/api/admin/tool-configs"
 PROMPTS = "/api/admin/prompt-templates"
@@ -28,18 +28,6 @@ BODIES: dict[str, dict[str, object]] = {
     PROMPTS: {"name": "Hearing notes", "content": "Summarize {{topic}} for me."},
     SKILLS: {"name": "Drafting habits", "content": "# Write in short sentences"},
 }
-KINDS = pytest.mark.parametrize("path", [CONNECTIONS, PROMPTS, SKILLS], ids=["connection", "prompt", "skill"])
-
-
-@pytest.fixture(autouse=True)
-def reset_store() -> None:
-    get_store.cache_clear()
-    yield
-    get_store.cache_clear()
-
-
-def headers(user_id: str) -> dict[str, str]:
-    return {"x-aperture-user": user_id}
 
 
 def _create(path: str, *, only_me: bool, name: str) -> str:
@@ -71,22 +59,26 @@ def _targets(user_id: str, limit: int) -> list[str]:
     return [event["target"] for event in _page(user_id, limit)]
 
 
-@KINDS
-def test_hidden_events_do_not_shorten_another_admins_page(path: str) -> None:
-    shared = [_create(path, only_me=False, name=f"Shared {number}") for number in range(3)]
-    private = _busy_only_me_item(path, edits=5)
+@pytest.mark.parametrize(
+    ("path", "shared_count", "edits", "limit"),
+    [
+        (CONNECTIONS, 3, 5, 3),
+        (PROMPTS, 3, 5, 3),
+        (SKILLS, 3, 5, 3),
+        # Fewer visible events than the page asks for: a short page, not an empty one.
+        (CONNECTIONS, 2, 12, 5),
+    ],
+    ids=["connection", "prompt", "skill", "short-trail"],
+)
+def test_hidden_events_do_not_shorten_another_admins_page(
+    path: str, shared_count: int, edits: int, limit: int
+) -> None:
+    shared = [_create(path, only_me=False, name=f"Shared {number}") for number in range(shared_count)]
+    private = _busy_only_me_item(path, edits=edits)
 
-    assert _targets(ADMIN_B, 3) == shared[::-1]
+    assert _targets(ADMIN_B, limit) == shared[::-1]
     # The owner of the Only me item still gets the newest events, all about it.
-    assert _targets(ADMIN_A, 3) == [private] * 3
-
-
-def test_a_short_trail_gives_a_short_page() -> None:
-    shared = [_create(CONNECTIONS, only_me=False, name=f"Shared {number}") for number in range(2)]
-    private = _busy_only_me_item(CONNECTIONS, edits=12)
-
-    assert _targets(ADMIN_B, 5) == shared[::-1]
-    assert _targets(ADMIN_A, 5) == [private] * 5
+    assert _targets(ADMIN_A, limit) == [private] * limit
 
 
 def test_a_hidden_event_is_never_returned_at_any_page_size() -> None:

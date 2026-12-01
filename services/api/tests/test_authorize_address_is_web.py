@@ -17,6 +17,7 @@ from app.core.net_guard import is_web_address
 from app.main import app
 from app.models.schemas import ToolConfig
 from app.repositories.deps import get_store
+from tests.test_tool_only_me import reset_store  # noqa: F401 - an autouse fixture
 
 client = TestClient(app)
 
@@ -55,13 +56,6 @@ WEB_ADDRESSES = [
     "https://someone@id.example.com/authorize",
     "  https://id.example.com/authorize  ",
 ]
-
-
-@pytest.fixture(autouse=True)
-def reset_store() -> None:
-    get_store.cache_clear()
-    yield
-    get_store.cache_clear()
 
 
 def headers(user_id: str = "user-admin") -> dict[str, str]:
@@ -183,29 +177,27 @@ def test_google_drive_missing_its_client_secret_keeps_its_own_message() -> None:
 # --- A person's own cloud connection ----------------------------------------------------
 
 
-def _box(**settings: str):
+def _cloud_connector(connector_id: str, auth_mode: str, **settings: str):
+    """Switch on a seeded cloud connector that people sign in to themselves."""
     store = get_store()
-    config = store.connector_configs["conncfg-box-example"]
+    config = store.connector_configs[f"conncfg-{connector_id}-example"]
     config.enabled = True
-    config.settings.update({"auth_mode": "client-credentials", "client_id": "box-client-id", **settings})
-    store.set_configuration_secret("connector", config.id, "box-client-secret")
-    store.connectors["box"].platform_enabled = True
-    store.connectors["box"].tenant_enabled = True
+    config.auth_type = auth_mode
+    config.settings.update(
+        {"auth_mode": auth_mode, "client_id": f"{connector_id}-client-id", "workspace_id": "WS-1042", **settings}
+    )
+    store.set_configuration_secret("connector", config.id, f"{connector_id}-client-secret")
+    store.connectors[connector_id].platform_enabled = True
+    store.connectors[connector_id].tenant_enabled = True
     return config
+
+
+def _box(**settings: str):
+    return _cloud_connector("box", "client-credentials", **settings)
 
 
 def _imanage(**settings: str):
-    store = get_store()
-    config = store.connector_configs["conncfg-imanage-example"]
-    config.enabled = True
-    config.auth_type = "oauth-client"
-    config.settings.update(
-        {"auth_mode": "oauth-client", "client_id": "imanage-client-id", "workspace_id": "WS-1042", **settings}
-    )
-    store.set_configuration_secret("connector", config.id, "imanage-client-secret")
-    store.connectors["imanage"].platform_enabled = True
-    store.connectors["imanage"].tenant_enabled = True
-    return config
+    return _cloud_connector("imanage", "oauth-client", **settings)
 
 
 BOX_REFUSAL = (
