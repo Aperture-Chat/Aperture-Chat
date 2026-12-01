@@ -273,9 +273,16 @@ function webSteps(results: number, engine: string): ChatActivityTraceStep[] {
 /** The search did not succeed: who failed and why, then what that means for
  * the reply. With no reason given, only what it means. */
 function webFailedSteps(engine: string, reason: string): ChatActivityTraceStep[] {
+  const cause = webFailureCause(engine, reason);
+  return [stepOf(WEB_FAILED_ID, "Could not search the web", `${cause ? `${cause}. ` : ""}${NO_WEB_RESULTS}`)];
+}
+
+/** Who failed to search and why, as a clause with no full stop ("DuckDuckGo
+ * took too long to answer"). Empty when the server gave no reason. */
+export function webFailureCause(engine: string, reason: string): string {
+  if (!reason) return "";
   const name = engine ? (ENGINE_LABELS[engine] ?? engine) : "The search engine";
-  const cause = reason ? `${name} ${reason.replace(/\.+$/, "")}. ` : "";
-  return [stepOf(WEB_FAILED_ID, "Could not search the web", `${cause}${NO_WEB_RESULTS}`)];
+  return `${name} ${reason.replace(/\.+$/, "")}`;
 }
 
 function knowledgeSteps(passages: number, sources: number): ChatActivityTraceStep[] {

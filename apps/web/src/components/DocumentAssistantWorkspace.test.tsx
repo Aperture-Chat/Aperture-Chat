@@ -237,7 +237,7 @@ function disableWebSearch() {
 
 function installChatCompletionFetchMock(
   content: string | ((payload: Record<string, unknown>) => string),
-  options: { uploadError?: string } = {},
+  options: { uploadError?: string; activity?: unknown[] } = {},
 ) {
   const requests: unknown[] = [];
   const fetchMock = globalThis.fetch as unknown as {
@@ -280,6 +280,7 @@ function installChatCompletionFetchMock(
               snippet: "NASA's Artemis II mission page.",
             },
           ],
+          ...(options.activity ? { activity: options.activity } : {}),
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -503,6 +504,37 @@ test("keeps workspace knowledge and templates off while web search defaults on f
   expect(request.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expectDraftContext({ sources: "Off", web: "On", templates: "Off" });
   expect(screen.getByText(/drafted with provider-hosted web search/)).toBeInTheDocument();
+});
+
+test("a draft written after its web search failed says so in the reply, the status, and the saved version", async () => {
+  installChatCompletionFetchMock(providerPagedDraft("Harbor Lease Memo", 1, "Harbor lease"), {
+    activity: [{ kind: "web", failed: true, engine: "duckduckgo", reason: "took too long to answer" }],
+  });
+  render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
+
+  fireEvent.change(screen.getByLabelText("Ask the document assistant"), {
+    target: { value: "write a 2 page paper on the Harbor lease renewal" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
+
+  await waitFor(() => expect(screen.getByLabelText("Document title")).toHaveValue("Harbor Lease Renewal Draft"));
+  expectDraftContext({ sources: "Off", web: "On", templates: "Off" });
+  const rail = screen.getByLabelText("Assistant events");
+  expect(
+    within(rail).getByText(
+      /The web search failed \(DuckDuckGo took too long to answer\), so this draft was written without web results\./,
+    ),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Harbor Lease Renewal Draft drafted without web results, because the web search failed\./),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Document history" }));
+  expect(
+    screen.getByText(/Drafted without web results: the web search failed \(DuckDuckGo took too long to answer\)/),
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/drafted with provider-hosted web search/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Drafted with provider web search/)).not.toBeInTheDocument();
+  expect(within(rail).queryByText(/Provider web search completed/)).not.toBeInTheDocument();
 });
 
 test("a long request still gets a short document title", async () => {

@@ -101,6 +101,13 @@ import { draftIntakePrompt, requestWithAnswers, revealScrollTop } from "../lib/d
 import { loadAskPreference, storeAskPreference } from "../lib/streamPreference";
 import { answeredBy, type ChatStreamActivity } from "../lib/streamActivity";
 import {
+  draftCompletionText,
+  draftEventKind,
+  draftStatusText,
+  draftVersionSummary,
+  draftWebOutcome,
+} from "../lib/draftWebOutcome";
+import {
   ALargeSmall,
   AlignCenter,
   AlignJustify,
@@ -8654,23 +8661,20 @@ export function DocumentAssistantWorkspace({
       }
       const completedAt = draftNowIso();
       const durationMs = timestampDifferenceMs(requestStartedAt, completedAt);
+      // Web on does not mean web results: the search may have failed.
+      const webOutcome = draftWebOutcome(liveWebSearch, reply.activity);
       const finalVersion: DraftVersion = {
         id: "version-1",
         label: "Version 1",
         time: draftTimeLabel(completedAt),
         executedAt: completedAt,
         content: nextContentHtml,
-        summary: `${liveWebSearch ? "Drafted with provider web search" : "Drafted with selected model"}${
-          reply.citations.length
-            ? ` and ${reply.citations.length} citation${reply.citations.length === 1 ? "" : "s"}`
-          : ""
-        }`,
+        summary: draftVersionSummary(webOutcome, reply.citations.length),
       };
       const assistantCompletionEvent = assistantEvent(
-        liveWebSearch ? "provider-web-draft" : "provider-draft",
-        `${liveWebSearch ? "Provider web search" : "Provider drafting"} completed through ${answeredBy(selectedAgent.name, reply.activity)}; ${reply.citations.length} citation${
-          reply.citations.length === 1 ? "" : "s"
-        } returned.${pictureNote}`,
+        draftEventKind(webOutcome),
+        draftCompletionText(webOutcome, answeredBy(selectedAgent.name, reply.activity), reply.citations.length) +
+          pictureNote,
         { createdAt: completedAt, executedAt: requestStartedAt, durationMs },
       );
       liveDraftRunIds.delete(historyItemId);
@@ -8708,11 +8712,7 @@ export function DocumentAssistantWorkspace({
       setSelectedVersionId(finalVersion.id);
       setPageCount(Math.max(1, countDocumentPages(nextContentHtml) || pageTotal));
       setCurrentPage(1);
-      setStatus(
-        (liveWebSearch
-          ? `${nextTitle} drafted with provider-hosted web search.`
-          : `${nextTitle} drafted with the selected model.`) + pictureNote,
-      );
+      setStatus(draftStatusText(webOutcome, nextTitle) + pictureNote);
       setDocumentHistory(completedHistory);
       setActiveHistoryItemId(null);
       setEvents([userEvent, assistantCompletionEvent]);
