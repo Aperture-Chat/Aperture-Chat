@@ -1,8 +1,10 @@
 import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
+import { pythonInterpreterAssets } from "./pythonInterpreterAssets";
 
 export default defineConfig({
-  plugins: [react()],
+  // The interpreter plugin tells the code under test which folder the build uses.
+  plugins: [react(), pythonInterpreterAssets()],
   resolve: {
     // mammoth's node build cannot read the { arrayBuffer } uploads the
     // browser sends; tests must run the same browser bundle Vite serves.
