@@ -5618,7 +5618,9 @@ class SeedStore:
                 limit=limit,
             )
 
-    def tenant_audit_events_newest_first(self, tenant_id: str | None, limit: int | None = None) -> list[AuditEvent]:
+    def tenant_audit_events_newest_first(
+        self, tenant_id: str | None, limit: int | None = None, offset: int = 0
+    ) -> list[AuditEvent]:
         # Tenant-scoped trail: platform-owner-only actions (key reveals, provider
         # mutations) are recorded without a tenant_id and never appear here.
         with self._store_lock:
@@ -5628,6 +5630,7 @@ class SeedStore:
                 excluded_actor_roles={str(Role.PLATFORM_OWNER)},
                 newest_first=True,
                 limit=limit,
+                offset=offset,
             )
 
     def audit_event_count(

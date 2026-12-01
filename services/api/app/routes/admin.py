@@ -3271,12 +3271,32 @@ def tenant_audit_events(
     # (key reveals, provider mutations) are recorded without a tenant and never
     # appear here. Owners previewing this surface see all tenant-scoped events.
     tenant_id = actor.tenant_id if actor.role != Role.PLATFORM_OWNER else None
-    events = [
-        event
-        for event in store.tenant_audit_events_newest_first(tenant_id, limit)
-        if _audit_event_visible_to(actor, store, event)
-    ]
-    return decorate_audit_events(events)
+    return decorate_audit_events(_newest_visible_audit_events(actor, store, tenant_id, limit))
+
+
+# How far back a page of the audit trail may read to replace events the viewer
+# may not see, as a multiple of the page size. A trail made mostly of hidden
+# events then costs a bounded read and gives a short page.
+AUDIT_LOOK_BACK_PAGES = 25
+
+
+def _newest_visible_audit_events(
+    actor: User, store: SeedStore, tenant_id: str | None, limit: int
+) -> list[AuditEvent]:
+    """The newest ``limit`` events of the tenant trail that ``actor`` may see.
+
+    Hidden events are skipped, not counted: the read goes further back, one
+    page at a time and only while the page is short. The store lock keeps the
+    trail still between reads, so no event is read twice or missed.
+    """
+    visible: list[AuditEvent] = []
+    with store._store_lock:
+        for offset in range(0, limit * AUDIT_LOOK_BACK_PAGES, limit):
+            page = store.tenant_audit_events_newest_first(tenant_id, limit, offset)
+            visible.extend(event for event in page if _audit_event_visible_to(actor, store, event))
+            if len(visible) >= limit or len(page) < limit:
+                break
+    return visible[:limit]
 
 
 def _audit_event_visible_to(actor: User, store: SeedStore, event: AuditEvent) -> bool:
