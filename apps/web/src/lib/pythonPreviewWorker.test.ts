@@ -73,6 +73,10 @@ describe("running a program", () => {
     expect(second.err).toContain("NameError: name 'remembered' is not defined");
   });
 
+  test("the program is the main module, for code that looks itself up", () => {
+    expect(run("value = 7\nimport __main__\nprint(__main__.value)")).toMatchObject({ outcome: "ok", text: "7\n" });
+  });
+
   test("the program sees itself as a script, with its file name", () => {
     const result = run("import sys\nprint(__name__, __file__, sys.argv, sys.modules['__main__'].__name__)", { filename: "tally.py" });
     expect(result.out).toBe("__main__ tally.py ['tally.py'] __main__\n");
@@ -116,6 +120,37 @@ describe("output", () => {
     const result = run("import sys\nsys.stdout.write('x' * 9000)", { outputLimit: 50_000 });
     expect(result.outcome).toBe("ok");
     expect(result.text).toBe("x".repeat(9000));
+  });
+
+  test("a batch goes as soon as 4,096 characters are waiting, not one later", () => {
+    const result = run(lines("import sys", "sys.stdout.write('a' * 4095)", "sys.stdout.write('b')", "sys.stdout.write('c')"), { outputLimit: 50_000 });
+    expect(result.chunks).toEqual([
+      ["out", `${"a".repeat(4095)}b`],
+      ["out", "c"],
+    ]);
+    expect(result.batches).toBe(2);
+  });
+
+  test("an empty write hands over nothing", () => {
+    expect(run("import sys\nsys.stdout.write('')\nprint(end='')\nsys.stdout.flush()")).toMatchObject({ outcome: "ok", batches: 0 });
+  });
+
+  test("writing something that is not text is refused, as Python refuses it", () => {
+    const result = run("import sys\nsys.stdout.write(b'bytes')");
+    expect(result.outcome).toBe("error");
+    expect(result.err).toContain("TypeError: write() argument must be str, not bytes");
+  });
+
+  test("write reports how much it wrote, and the streams look like text streams to other code", () => {
+    const result = run(
+      lines(
+        "import sys",
+        "count = sys.stdout.write('abc')",
+        "print()",
+        "print(count, sys.stdout.writable(), sys.stdout.isatty(), sys.stdout.encoding, sys.stdin.readable())",
+      ),
+    );
+    expect(result.text).toBe("abc\n3 True False utf-8 True\n");
   });
 
   test("flush hands over what is waiting", () => {
@@ -172,6 +207,7 @@ describe("errors", () => {
 
   test("reading standard input says the same thing", () => {
     expect(run("import sys\nsys.stdin.readline()").err).toMatch(/^This preview cannot take typing/);
+    expect(run("import sys\nsys.stdin.read()").err).toMatch(/^This preview cannot take typing/);
     expect(run("import sys\nfor line in sys.stdin:\n    pass").err).toMatch(/^This preview cannot take typing/);
   });
 
@@ -191,6 +227,8 @@ describe("errors", () => {
         "Use Download to run this code on your own computer.\n",
     )).toBe(true);
     expect(run("from scipy.stats import norm").err).toContain('The module "scipy" is not available in this preview.');
+    // The note names what Python named: here json is present and only the part after the dot is missing.
+    expect(run("import json.nothing_here").err).toContain('The module "json.nothing_here" is not available in this preview.');
   });
 
   test("other errors carry no such note", () => {
@@ -198,6 +236,10 @@ describe("errors", () => {
     expect(result.err.trimEnd().endsWith("RuntimeError: ordinary")).toBe(true);
     expect(result.err).not.toContain("not available in this preview");
     expect(run("from math import nothing_here").err).not.toContain("not available in this preview");
+    const unnamed = run("raise ModuleNotFoundError('made up by the program')");
+    expect(unnamed.outcome).toBe("error");
+    expect(unnamed.err.trimEnd().endsWith("ModuleNotFoundError: made up by the program")).toBe(true);
+    expect(unnamed.err).not.toContain("not available in this preview");
   });
 
   test("an error whose own text cannot be made is still an error ending", () => {
@@ -273,6 +315,17 @@ describe("the output limit inside the interpreter", () => {
     expect(looping.endedLast).toBe(true);
   });
 
+  test("an ordinary handler does not swallow the stop: the program ends where it printed too much", () => {
+    const reached = globalThis as { __afterTheLimit?: boolean };
+    delete reached.__afterTheLimit;
+    const result = run(
+      lines("import js", "try:", "    print('x' * 2000)", "except Exception:", "    pass", "js.globalThis.__afterTheLimit = True"),
+      { outputLimit: 1_000 },
+    );
+    expect(result.outcome).toBe("output-limit");
+    expect(reached.__afterTheLimit).toBeUndefined();
+  });
+
   test("prints and error text are counted together, and the error text is cut at what is left", () => {
     const result = run(lines("import sys", "sys.stdout.write('p' * 600)", "sys.stderr.write('e' * 600)"), { outputLimit: 1_000 });
     expect(result.outcome).toBe("output-limit");
@@ -336,10 +389,25 @@ describe("the worker's start-up", () => {
       { type: "output", chunks: [["err", "Python stopped unexpectedly.\nstand-in interpreter\n"]] },
       { type: "end", outcome: "error" },
     ]);
-    const options = (globalThis as Record<string, unknown>).__loadedWith as { indexURL: string; packageBaseUrl: string };
+    const options = (globalThis as Record<string, unknown>).__loadedWith as {
+      indexURL: string;
+      packageBaseUrl: string;
+      stdout: () => void;
+      stderr: () => void;
+    };
+    // The interpreter's own start-up chatter goes nowhere.
+    expect([typeof options.stdout, typeof options.stderr]).toEqual(["function", "function"]);
     // Packages are looked for in the interpreter's own folder, never on a CDN.
     expect(options.packageBaseUrl).toBe(options.indexURL);
     expect(options.indexURL.startsWith("data:text/javascript,")).toBe(true);
+  });
+
+  test("the worker runs one program: a second request is not heard", async () => {
+    const { posted, scope } = await boot(
+      "export async function loadPyodide() { return { globals: { get() { throw new Error('stand-in interpreter') } } }; }",
+    );
+    expect(posted.filter((message) => message.type === "ready")).toHaveLength(1);
+    expect(scope.onmessage).toBeNull();
   });
 
   test("a loader that cannot be imported is a failed start, said at once", async () => {

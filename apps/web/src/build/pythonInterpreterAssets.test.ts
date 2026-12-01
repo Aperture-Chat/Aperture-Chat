@@ -84,6 +84,7 @@ describe("the dev and preview servers", () => {
     ["a source map", `/${installed.folder}/pyodide.mjs.map`],
     ["one of the five names under another folder", "/assets/other/pyodide.mjs"],
     ["one of the five names in a sub-folder", `/${installed.folder}/deeper/pyodide.mjs`],
+    ["the interpreter folder under some other path", `/elsewhere/${installed.folder}/pyodide.mjs`],
     ["a path that climbs out of the folder", `/${installed.folder}/../pyodide-314.0.8/package.json`],
   ])("pass %s on untouched, with no CORS header", async (_label, path) => {
     const reply = await request(`${origin}${path}`);

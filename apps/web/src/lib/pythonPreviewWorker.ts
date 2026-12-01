@@ -36,7 +36,6 @@ MISSING_MODULE = (
 )
 EXIT_STATUS = "The code ended with exit status {status}."
 EXIT_UNREADABLE = "The code ended with an exit value that has no readable form."
-ERROR_UNREADABLE = "The code ended with an error that has no readable form."
 
 
 class OutputLimitReached(BaseException):
@@ -140,8 +139,6 @@ def fresh_main(filename):
 
 def leave(code, error):
     """How a call to exit ends the run, saying what Python itself would say."""
-    if code is None:
-        return "ok"
     if isinstance(code, int):
         status = int.__index__(code)
         if status == 0:
@@ -162,7 +159,7 @@ def missing_module_note(failure):
     name = getattr(failure, "name", None)
     if not isinstance(failure, ModuleNotFoundError) or not isinstance(name, str) or not name:
         return ""
-    return "\n" + MISSING_MODULE.format(module=name.partition(".")[0]) + "\n"
+    return "\n" + MISSING_MODULE.format(module=name) + "\n"
 
 
 def describe(failure, runner_code):
@@ -171,11 +168,7 @@ def describe(failure, runner_code):
     shown = failure.__traceback__
     while shown is not None and shown.tb_frame.f_code is runner_code:
         shown = shown.tb_next
-    try:
-        text = "".join(format_exception(type(failure), failure, shown))
-    except Exception:
-        text = ERROR_UNREADABLE + "\n"
-    return text + missing_module_note(failure)
+    return "".join(format_exception(type(failure), failure, shown)) + missing_module_note(failure)
 
 
 def execute(code, filename, printed):
@@ -190,9 +183,7 @@ def execute(code, filename, printed):
     # Lets a traceback show the program's own lines.
     linecache.cache[filename] = (len(code), None, code.splitlines(True), filename)
     try:
-        exec(compile(code, filename, "exec", dont_inherit=True), fresh_main(filename))
-    except OutputLimitReached:
-        raise
+        exec(compile(code, filename, "exec"), fresh_main(filename))
     except SystemExit as leaving:
         return leave(leaving.code, error)
     except TypingUnavailable:
@@ -201,6 +192,8 @@ def execute(code, filename, printed):
     except BaseException as failure:
         # Written through the runner's own writer, not sys.stderr, so the
         # error still shows if the program replaced or broke that stream.
+        # When the failure is the output limit itself, nothing is left to
+        # write with, so this write raises it again and the run ends there.
         error(describe(failure, execute.__code__))
         return "error"
     return "ok"
@@ -208,12 +201,11 @@ def execute(code, filename, printed):
 
 def run(code, filename, limit, send):
     printed = Printed(limit, send)
-    outcome = "output-limit"
     try:
         outcome = execute(code, filename, printed)
         printed.hand_over()
     except OutputLimitReached:
-        pass
+        return  # the ending was said from inside the write that reached the limit
     # Only the first ending counts (see runPythonProgram), so a program that
     # caught the stop and went on to finish still ended by printing too much.
     send("end", outcome)
@@ -260,12 +252,7 @@ ${PYTHON_RUN_FUNCTION}
 // The program gets one thread: the worker constructors are gone before any
 // of it runs, and nothing in a worker can bring them back.
 ["Worker", "SharedWorker"].forEach(function (name) {
-  try {
-    delete self[name];
-  } catch (ignored) {}
-  try {
-    Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false });
-  } catch (ignored) {}
+  Object.defineProperty(self, name, { value: undefined, writable: false, configurable: false });
 });
 self.importScripts = undefined;
 

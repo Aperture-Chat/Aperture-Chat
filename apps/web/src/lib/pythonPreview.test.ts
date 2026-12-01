@@ -73,6 +73,10 @@ describe("the frame document", () => {
     expect(page.querySelector("style")!.textContent).toMatch(/#stop:focus-visible, #output:focus-visible \{ outline: 2px solid/);
   });
 
+  test("output keeps its spaces and line breaks, and a long line wraps", () => {
+    expect(build("print(1)").page.querySelector("style")!.textContent).toMatch(/#output \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere;/);
+  });
+
   test("the text is no smaller than the canvas's own 13px source text", () => {
     const sizes = [...build("print(1)").page.querySelector("style")!.textContent!.matchAll(/font: (\d+)px/g)].map((match) => Number(match[1]));
     expect(sizes.length).toBeGreaterThan(0);
@@ -107,13 +111,15 @@ describe("the frame's content policy", () => {
   });
 
   test("an address cannot add a source or a directive of its own", () => {
-    const hostile = "https://chat.example/a;b, c'd\"e/ script-src *;";
+    const hostile = "https://chat.example/a;b, c\"d&quot;e<f>/\tscript-src\n*;";
     const built = build("print(1)", { interpreterUrl: hostile });
     const parsed = directives(built.policy);
     expect(Object.keys(parsed).sort()).toEqual(Object.keys(policy).sort());
     expect(parsed["connect-src"]).toHaveLength(1);
     expect(parsed["script-src"]).toHaveLength(5);
     expect(built.policy).toBe(pythonPreviewPolicy(hostile));
+    // A comma would start a second policy and cut the address short.
+    expect(built.policy).not.toContain(",");
     expect(built.run.interpreterUrl).toBe(hostile);
   });
 });

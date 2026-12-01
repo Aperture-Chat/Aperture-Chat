@@ -40,10 +40,11 @@ export function pythonInterpreterUrl(origin: string, basePath: string): string {
   return `${origin}${path}/${__PYTHON_INTERPRETER_FOLDER__}/`;
 }
 
-/** An address as one content-policy source: the characters that end a source
- * or a directive are encoded, so the address can only ever be an address. */
+/** An address as one content-policy source: the characters that end a
+ * source, a directive, or a policy are encoded, so the address can only ever
+ * be an address. */
 function policySource(url: string): string {
-  return url.replace(/[\s;,'"]/g, (character) => encodeURIComponent(character));
+  return url.replace(/[\s;,]/g, (character) => encodeURIComponent(character));
 }
 
 /** The frame's own content policy. Everything is denied unless named: script
@@ -66,8 +67,9 @@ export function pythonPreviewPolicy(interpreterUrl: string): string {
   ].join("; ");
 }
 
+/** Text as a double-quoted HTML attribute value. */
 function attribute(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 }
 
 /** JSON that cannot end the script element carrying it: no "<" survives, so
@@ -83,7 +85,6 @@ function styles(dark: boolean): string {
     html, body { height: 100%; margin: 0; }
     body { display: flex; flex-direction: column; background: ${color.page}; color: ${color.ink};
       font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-    [hidden] { display: none !important; }
     .bar { display: flex; align-items: center; gap: 12px; min-height: 52px; box-sizing: border-box;
       padding: 8px 14px; background: ${color.bar}; border-bottom: 1px solid ${color.edge}; }
     #status { flex: 1 1 auto; margin: 0; font-weight: 600; }

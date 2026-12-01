@@ -59,6 +59,8 @@ function openFrame(
 ) {
   const workers: StandInWorker[] = [];
   const blobs: Blob[] = [];
+  const revoked: string[] = [];
+  let appends = 0;
   let drawsAsked = 0;
   const dom = new JSDOM(
     pythonPreviewDocument({
@@ -84,7 +86,12 @@ function openFrame(
           blobs.push(blob);
           return "blob:null/worker";
         };
-        window.URL.revokeObjectURL = () => undefined;
+        window.URL.revokeObjectURL = (address: string) => void revoked.push(address);
+        const appendData = window.Text.prototype.appendData;
+        window.Text.prototype.appendData = function (this: Text, data: string) {
+          appends += 1;
+          appendData.call(this, data);
+        };
         const clock = options.clock;
         if (clock) window.performance.now = () => clock.now;
         if (options.timersHeld) window.setTimeout = (() => 0) as unknown as typeof window.setTimeout;
@@ -105,6 +112,9 @@ function openFrame(
     worker: workers[0]!,
     workers,
     blobs,
+    revoked,
+    /** How many times text was added to a stretch already on the page. */
+    appends: () => appends,
     drawsAsked: () => drawsAsked,
     status: () => page.getElementById("status")!.textContent,
     tone: () => page.getElementById("status")!.getAttribute("data-tone"),
@@ -157,6 +167,12 @@ describe("starting", () => {
     expect(frame.worker.terminated).toBe(true);
   });
 
+  test("a long reason is cut short, so a failure cannot fill the page", () => {
+    const frame = openFrame();
+    frame.worker.send({ type: "fail", detail: "x".repeat(50_000) });
+    expect(frame.errorText()).toBe(`${"x".repeat(2_000)}\n`);
+  });
+
   test("a worker that fails before the interpreter is ready is a could-not-start", () => {
     const frame = openFrame();
     frame.worker.onerror!({ message: "Refused to create a worker" });
@@ -183,6 +199,15 @@ describe("starting", () => {
     expect(frame.stop().hidden).toBe(true);
   });
 
+  test("a slow load is given the whole start limit", async () => {
+    const frame = openFrame({ limits: { ...QUICK, startSeconds: 0.4 } });
+    await frame.wait(150);
+    expect(frame.status()).toBe("Getting Python ready. The first time can take a moment.");
+    expect(frame.worker.terminated).toBe(false);
+    await frame.wait(400);
+    expect(frame.status()).toBe("Python could not start here. It did not load within 0.4 seconds.");
+  });
+
   test("the start limit stops counting once the code has begun", async () => {
     const frame = openFrame({ limits: { ...QUICK, startSeconds: 0.05 } });
     frame.worker.send({ type: "ready" });
@@ -195,6 +220,7 @@ describe("starting", () => {
     const frame = openFrame();
     frame.worker.output(["out", "too early"]);
     frame.worker.send({ type: "end", outcome: "ok" });
+    for (let index = 0; index < 2_000; index += 1) frame.worker.onmessageerror!();
     await frame.drawn();
     expect(frame.text()).toBe("");
     expect(frame.status()).toBe("Getting Python ready. The first time can take a moment.");
@@ -234,6 +260,18 @@ describe("output", () => {
     expect(frame.drawsAsked()).toBe(3); // one more for the frame, one for this test's own wait
   });
 
+  test("output that keeps its colour stays one stretch, added to once per animation frame", async () => {
+    const frame = running({ limits: { ...QUICK, outputCharacters: 100_000 } });
+    for (let index = 0; index < 500; index += 1) frame.worker.output(["out", "a"]);
+    await frame.drawn();
+    expect(frame.appends()).toBe(0);
+    for (let index = 0; index < 500; index += 1) frame.worker.output(["out", "b"]);
+    await frame.drawn();
+    expect(frame.text()).toBe("a".repeat(500) + "b".repeat(500));
+    expect(frame.output.childNodes).toHaveLength(1);
+    expect(frame.appends()).toBe(1);
+  });
+
   test("after 5,000 changes between prints and error text, later output is one plain stretch", async () => {
     const frame = running({ limits: { ...QUICK, outputCharacters: 100_000 } });
     const expected: string[] = [];
@@ -265,6 +303,13 @@ describe("how a run ends", () => {
     expect(frame.text()).toBe("42\n");
     expect(frame.stop().hidden).toBe(true);
     expect(frame.worker.terminated).toBe(true);
+  });
+
+  test("the worker's blob address is given back when the run ends", () => {
+    const frame = running();
+    expect(frame.revoked).toEqual([]);
+    frame.worker.send({ type: "end", outcome: "ok" });
+    expect(frame.revoked).toEqual(["blob:null/worker"]);
   });
 
   test("a clean finish that printed nothing says so in the same line", () => {
@@ -302,6 +347,12 @@ describe("how a run ends", () => {
     const silent = running();
     silent.worker.onerror!({});
     expect(silent.errorText()).toBe("Python stopped unexpectedly.\n");
+
+    // The reason starts on a line of its own, with no blank line when one is already free.
+    const closed = running();
+    closed.worker.output(["out", "done\n"]);
+    closed.worker.onerror!({ message: "out of memory" });
+    expect(closed.text()).toBe("done\nout of memory\n");
   });
 
   test("Stop ends the run at once and says who stopped it", () => {
@@ -351,6 +402,15 @@ describe("the limits the frame holds", () => {
     expect(frame.stop().hidden).toBe(true);
   });
 
+  test("a run is given the whole run limit", async () => {
+    const frame = running({ limits: { ...QUICK, runSeconds: 0.4 } });
+    await frame.wait(150);
+    expect(frame.status()).toBe("The code is running.");
+    expect(frame.worker.terminated).toBe(false);
+    await frame.wait(400);
+    expect(frame.status()).toBe("Stopped: the code was still running after 0.4 seconds.");
+  });
+
   test("the real limits read 60 seconds, 20 seconds, and 200,000 characters", () => {
     const frame = openFrame({ limits: "real" });
     expect(frame.worker.received).toMatchObject([{ outputLimit: 200_000 }]);
@@ -395,6 +455,15 @@ describe("the limits the frame holds", () => {
     expect(frame.text()).toHaveLength(1_000);
   });
 
+  test("text that arrives when nothing is left adds nothing, not even an empty stretch", () => {
+    const frame = running();
+    frame.worker.output(["out", "x".repeat(1_000)], ["err", "over"]);
+    expect(frame.worker.terminated).toBe(true);
+    expect(frame.text()).toBe("x".repeat(1_000));
+    expect(frame.output.querySelectorAll(".err")).toHaveLength(0);
+    expect(frame.output.childNodes).toHaveLength(1);
+  });
+
   test("a run that writes around the interpreter's guard is still cut at the limit, however it sends the text", () => {
     const frame = running();
     for (let index = 0; index < 400; index += 1) frame.worker.output(["out", "abc"]);
@@ -414,6 +483,11 @@ describe("the limits the frame holds", () => {
     expect(frame.text()).toBe("😀😀😀😀😀");
     expect(frame.worker.terminated).toBe(true);
 
+    // Half of a pair on its own is a character of its own.
+    const lone = running({ limits: { ...QUICK, outputCharacters: 2 } });
+    lone.worker.output(["out", "a\udc00b"]);
+    expect(lone.text()).toBe("a\udc00");
+
     const exact = running({ limits: { ...QUICK, outputCharacters: 5 } });
     exact.worker.output(["out", "a😀b😀c"]);
     expect(exact.status()).toBe("The code is running.");
@@ -427,6 +501,8 @@ describe("the limits the frame holds", () => {
     ["output with no text in it", (worker) => worker.output(["out", ""])],
     ["messages the frame does not understand", (worker) => worker.send({ type: "noise" })],
     ["messages that are not objects", (worker) => worker.send("flood")],
+    ["messages that are nothing at all", (worker) => worker.send(null)],
+    ["output with no pieces at all", (worker) => worker.send({ type: "output", chunks: null })],
     ["output whose text is not text", (worker) => worker.output(["out", 12345])],
     ["output that is not in pieces", (worker) => worker.output("loose" as unknown as Chunk)],
     ["messages that failed to arrive whole", (worker) => worker.onmessageerror!()],
@@ -447,6 +523,20 @@ describe("the limits the frame holds", () => {
     frame.worker.output(...pieces);
     expect(frame.worker.terminated).toBe(true);
     expect(frame.text()).toBe("");
+  });
+
+  test("once the run has ended, the rest of a message's pieces are not even looked at", () => {
+    const frame = running();
+    let looked = 0;
+    const pieces = new Proxy(Array.from({ length: 50_000 }, () => ["out", ""]), {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) looked += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    frame.worker.send({ type: "output", chunks: pieces });
+    expect(frame.worker.terminated).toBe(true);
+    expect(looked).toBe(1_001);
   });
 
   test("text and empty messages draw on the same allowance", () => {
@@ -516,7 +606,9 @@ describe("a flood must not hold the page", () => {
     frame.worker.output(["out", "in time\n"]);
     expect(frame.status()).toBe("The code is running.");
     clock.now += 1;
+    const readBefore = frame.worker.reads;
     frame.worker.output(["out", "too late\n"]);
+    expect(frame.worker.reads).toBe(readBefore);
     expect(frame.status()).toBe("Stopped: the code was still running after 20 seconds.");
     expect(frame.tone()).toBe("warning");
     expect(frame.worker.terminated).toBe(true);

@@ -56,11 +56,9 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
   /* ---------------------------------------------------------------- */
 
   function queue(stream, text) {
-    var kind = switches >= COLOURED_STRETCHES ? "plain" : stream === "err" ? "err" : "out";
-    if (kind !== "plain" && queuedKind && kind !== queuedKind) {
-      switches += 1;
-      if (switches >= COLOURED_STRETCHES) kind = "plain";
-    }
+    var kind = stream === "err" ? "err" : "out";
+    if (queuedKind && kind !== queuedKind) switches += 1;
+    if (switches >= COLOURED_STRETCHES) kind = "plain";
     queuedKind = kind;
     lineOpen = text.charAt(text.length - 1) !== "\n";
     var last = waiting[waiting.length - 1];
@@ -201,7 +199,7 @@ export const PYTHON_FRAME_SCRIPT = String.raw`(function () {
   }
 
   function read(message) {
-    var type = message && typeof message === "object" ? message.type : "";
+    var type = message ? message.type : "";
     if (state === "starting") {
       if (type === "ready") begin();
       else if (type === "fail") couldNotStart("Its files did not load.", message.detail);
