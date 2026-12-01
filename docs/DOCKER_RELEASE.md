@@ -330,10 +330,12 @@ database migration.
   for a dropped connection, a timeout, an empty reply, and a withheld reply.
 - **Only me connections.** When an administrator is demoted or moved, their
   **Only me** connections return to the administrators' view, so someone
-  can still see, switch off, or delete a tool that keeps running. When
-  someone other than its owner takes a connection out of **Only me**, or its
-  owner's account is deleted, the secret and the OAuth sign-in saved on it
-  are removed and the audit event says so. Another administrator's audit
+  can still see, switch off, or delete a tool that keeps running. The secret
+  and the OAuth sign-in saved on such a connection are removed at that
+  moment, and also when someone other than its owner takes a connection out
+  of **Only me** or its owner's account is deleted, because other
+  administrators can then use the connection. The audit event says so, and
+  the person signs in again to go on using it. Another administrator's audit
   page is no longer cut short by the events they may not see. **Duplicate**
   on a shared agent keeps only the connections, prompts, and skills the
   person copying it can see, so the copy can be saved.
@@ -353,7 +355,9 @@ database migration.
   cloud source the workspace switched off is gone from the attach menus in
   chat and in Drafts and is refused for that reason. A picture-only model
   gets the latest request with up to two earlier ones as context, 4,000
-  characters at most. An attached prompt or skill keeps its lines.
+  characters at most. An attached prompt or skill keeps its lines. The
+  feedback preview in the consoles still marks the exchange that was rated
+  when the rating was on a regenerated reply.
 - **Smaller fixes in the consoles.** Group member counts shown to
   administrators and users come from current membership. Tenant
   administrators are told "your service team" where only the people who run
