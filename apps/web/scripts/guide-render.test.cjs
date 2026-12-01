@@ -41,30 +41,30 @@ test("a reference table of three rows or fewer stays together, and a longer one 
       const short = ofKind.filter((table) => table.rows <= 3);
       const long = ofKind.filter((table) => table.rows > 3);
       assert.ok(short.length > 0 && long.length > 0, `${role} guide has short and long tables, troubleshooting ${kind}`);
-      assert.ok(short.every((table) => table.classes.includes("keep-together")), `${role}: short tables stay together`);
-      assert.ok(long.every((table) => !table.classes.includes("keep-together")), `${role}: long tables may break`);
+      assert.ok(short.every((table) => table.classes.includes("one-page")), `${role}: short tables stay together`);
+      assert.ok(long.every((table) => !table.classes.includes("one-page")), `${role}: long tables may break`);
     }
   }
 });
 
 test("the limit for keeping a table together is three rows", () => {
   const table = (count) => renderBlock({ type: "table", headers: ["Setting", "What it does"], rows: Array.from({ length: count }, (_, row) => [`Setting ${row}`, "Synthetic"]) });
-  assert.match(table(1), /^<table class="ref keep-together">/);
-  assert.match(table(3), /^<table class="ref keep-together">/);
+  assert.match(table(1), /^<table class="ref one-page">/);
+  assert.match(table(3), /^<table class="ref one-page">/);
   assert.match(table(4), /^<table class="ref">/);
 });
 
 test("a table's first column wraps only when an entry in it runs past 28 characters", () => {
   const table = (first) => renderBlock({ type: "table", headers: ["Setting", "What it does"], rows: [["Short", "Synthetic"], [first, "Synthetic"]] });
-  assert.match(table("x".repeat(28)), /^<table class="ref keep-together">/);
-  assert.match(table("x".repeat(29)), /^<table class="ref wrap-first keep-together">/);
+  assert.match(table("x".repeat(28)), /^<table class="ref one-page">/);
+  assert.match(table("x".repeat(29)), /^<table class="ref wrap-first one-page">/);
 });
 
 test("a table breaks between rows, never inside one, and repeats its header on the next page", () => {
   for (const role of ROLES) {
     const html = GUIDE_HTML[role];
     assert.doesNotMatch(styleOf(html, "table.ref"), /break-inside/, `${role}: the table itself may break`);
-    assert.ok(forbidsBreak(styleOf(html, "table.ref.keep-together"), "inside"), `${role}: a short table stays together`);
+    assert.ok(forbidsBreak(styleOf(html, "table.ref.one-page"), "inside"), `${role}: a short table stays together`);
     assert.ok(forbidsBreak(styleOf(html, "table.ref tr"), "inside"), `${role}: a row never splits`);
     const header = styleOf(html, "table.ref thead");
     assert.match(header, /display: table-header-group;/, `${role}: the header group repeats`);

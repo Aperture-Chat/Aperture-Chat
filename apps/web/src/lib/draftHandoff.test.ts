@@ -2151,6 +2151,8 @@ describe("detectDraftHandoff: more names for a document", () => {
     "quitclaim deed", "warranty deed", "grant deed", "gift deed", "deed of trust", "deed of gift", "deed of conveyance",
     "term sheet", "client alert", "closing checklist", "diligence checklist", "compliance checklist", "audit checklist",
     "onboarding checklist", "offboarding checklist", "cheat sheet", "reference sheet", "tip sheet", "info sheet",
+    "special warranty deed", "bargain and sale deed", "deed of reconveyance", "deed of release", "shareholder minutes",
+    "stockholder minutes", "signing checklist", "filing checklist", "request for quotation",
   ])("knows %j as a document", (name) => {
     expect(detectDraftHandoff(singular(name))).toBe("document");
   });

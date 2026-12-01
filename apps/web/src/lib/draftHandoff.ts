@@ -81,6 +81,20 @@ const SHEET_PHRASES = [
   /\bexcel (?:work[\s-]?books?|files?|sheets?|documents?|docs?)\b/g,
   /\bxlsx(?: files?)?\b/g,
 ];
+/** One pattern for "<kind> <name>" and, where a name takes one, "<name> of <kind>". */
+function namedByKind(name: string, kinds: string[], ofKinds: string[] = []): RegExp[] {
+  const before = new RegExp(`\\b(?:${kinds.join("|")}) ${name}\\b`, "g");
+  return ofKinds.length ? [before, new RegExp(`\\b${name} of (?:${ofKinds.join("|")})\\b`, "g")] : [before];
+}
+const KINDS_OF_DOCUMENT = [
+  ...namedByKind("deeds?", ["warranty", "quitclaim", "bargain and sale", "gift", "grant"], [
+    "trust", "reconveyance", "release", "conveyance", "gift",
+  ]),
+  ...namedByKind("minutes", ["board", "shareholder", "stockholder", "committee", "council"]),
+  ...namedByKind("checklists?", [
+    "closing", "signing", "filing", "diligence", "compliance", "audit", "onboarding", "offboarding",
+  ]),
+];
 const DOC_PHRASES = [
   /\bstatements? of (?:work|purpose)\b/g,
   /\banswers? to (?:the |a |an |this )?(?:complaint|petition|counterclaim|cross-?claim)\b/g,
@@ -89,7 +103,7 @@ const DOC_PHRASES = [
   /\bletters? of (?:recommendation|intent|support|reference|resignation)\b/g,
   /\b(?:cover|recommendation|reference|resignation|demand|engagement|offer|appeal|complaint|fundraising|motivation) letters?\b/g,
   /\bstandard operating procedures?\b/g,
-  /\brequests? for (?:proposals?|information|quotes?|production|admissions?)\b/g,
+  /\brequests? for (?:proposals?|quot(?:es?|ations?)|information|admissions?|production)\b/g,
   /\bdiscovery requests?\b/g,
   /\bcease[\s-]and[\s-]desist(?: (?:letter|notice|order)s?)?\b/g,
   /\blast will and testament\b/g,
@@ -97,10 +111,7 @@ const DOC_PHRASES = [
   /\bpowers? of attorney\b/g,
   // A will, a deed, minutes, a checklist, and a sheet have other lives, so
   // each is a document only when its kind is named.
-  /\b(?:quitclaim|warranty|grant|gift) deeds?\b/g,
-  /\bdeeds? of (?:trust|gift|conveyance)\b/g,
-  /\b(?:board|committee|council) minutes\b/g,
-  /\b(?:closing|diligence|compliance|audit|onboarding|offboarding) checklists?\b/g,
+  ...KINDS_OF_DOCUMENT,
   /\b(?:cheat|reference|tip|info) sheets?\b/g,
   /\bterm sheets?\b/g,
   /\bclient alerts?\b/g,

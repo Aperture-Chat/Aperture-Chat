@@ -187,7 +187,7 @@ const CSS = `
   .note-warning { background: var(--orange-soft); border-color: var(--orange-border); }
   .note-warning .note-label { color: var(--orange); }
   table.ref { width: 100%; border-collapse: separate; border-spacing: 0; margin: 10px 0; font-size: 9.8pt; }
-  table.ref.keep-together { break-inside: avoid; page-break-inside: avoid; }
+  table.ref.one-page { break-inside: avoid; page-break-inside: avoid; }
   table.ref tr { break-inside: avoid; page-break-inside: avoid; }
   table.ref thead { display: table-header-group; break-inside: avoid; page-break-inside: avoid; }
   table.ref th { text-align: left; background: var(--surface-sunken); color: var(--text-strong); font-size: 8.6pt;
@@ -332,10 +332,10 @@ function richText(text) {
 
 /* A table this short is kept on one page. A longer one may break between
  * rows: forcing it whole onto the next page left most of a page blank. */
-const KEEP_TOGETHER_MAX_ROWS = 3;
+const ONE_PAGE_MAX_ROWS = 3;
 
 function renderReferenceTable(headers, rows, wrapFirst) {
-  const classes = ["ref", wrapFirst && "wrap-first", rows.length <= KEEP_TOGETHER_MAX_ROWS && "keep-together"].filter(Boolean);
+  const classes = ["ref", wrapFirst && "wrap-first", rows.length <= ONE_PAGE_MAX_ROWS && "one-page"].filter(Boolean);
   return `<table class="${classes.join(" ")}"><thead><tr>${headers
     .map((header) => `<th>${escapeHtml(header)}</th>`)
     .join("")}</tr></thead><tbody>${rows
