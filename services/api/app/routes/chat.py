@@ -9172,7 +9172,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             content = str(template.get("content") or "").strip()
             if content:
                 context_lines.append(
-                    f"- {name}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {name}: {_library_item_text(content)}"
                 )
     hermes_memories = runtime_context.get("hermes_memories")
     if isinstance(hermes_memories, list) and hermes_memories:
@@ -9198,7 +9198,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             if content:
                 label = f"{name} v{version}" if version else name
                 context_lines.append(
-                    f"- {label}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {label}: {_library_item_text(content)}"
                 )
     mcp_servers = runtime_context.get("mcp_servers")
     if isinstance(mcp_servers, list) and mcp_servers:
@@ -9464,6 +9464,23 @@ def _prompt_cites_strictly(runtime_context: dict[str, object]) -> bool:
 # get a larger budget than retrieved snippets. The Library editor shows this
 # limit to authors; keep the two in sync (ToolLibraryManager.tsx).
 PROMPT_LIBRARY_EXCERPT_CHARS = 65_000
+
+
+_BLANK_LINE_RUN = re.compile(r"\n{3,}")
+
+
+def _library_item_text(text: str) -> str:
+    """An attached prompt template's or skill file's text, laid out as written.
+
+    Numbered steps, lists, indents, and code blocks only mean something on
+    their own lines, so the lines are kept. Tidying stops at what cannot
+    matter: space around the whole text, space at the end of a line, runs of
+    blank lines, and line endings other than a line feed.
+    """
+    tidy = _BLANK_LINE_RUN.sub("\n\n", "\n".join(line.rstrip() for line in text.splitlines())).strip()
+    if len(tidy) <= PROMPT_LIBRARY_EXCERPT_CHARS:
+        return tidy
+    return f"{tidy[: PROMPT_LIBRARY_EXCERPT_CHARS - 3].rstrip()}..."
 
 
 def _prompt_excerpt(text: str, *, limit: int = 1000) -> str:
