@@ -25,6 +25,10 @@ export type ChatStreamActivity =
   | { kind: "knowledge"; passages: number; sources: number }
   | { kind: "web"; results: number; engine: string }
   | { kind: "web-provider" }
+  /** The reply's web search did not succeed, and it was written without web
+   * results. `engine` is the engine's id and `reason` a few plain words that
+   * read after its name; either is empty when the reply did not say. */
+  | { kind: "web-failed"; engine: string; reason: string }
   | { kind: "fetch"; pages: number }
   | { kind: "tools"; servers: number; calls: StreamToolCall[] }
   | { kind: "attachments"; files: number; images: number }
@@ -110,7 +114,18 @@ function parseRequirements(raw: Raw): ChatStreamActivity | null {
   return { kind: "requirements-checked", checks };
 }
 
+/** The longest a failed search's reason is shown. */
+const MAX_REASON = 120;
+
+/** Text on one line, cut short with a mark that it was cut; empty when it is not text. */
+function oneLine(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const line = value.replace(/\s+/g, " ").trim();
+  return line.length > MAX_REASON ? `${line.slice(0, MAX_REASON - 1)}…` : line;
+}
+
 function parseWeb(raw: Raw): ChatStreamActivity | null {
+  if (raw.failed === true) return { kind: "web-failed", engine: oneLine(raw.engine), reason: oneLine(raw.reason) };
   if (raw.provider === true) return { kind: "web-provider" };
   const results = count(raw.results);
   if (results === null) return null;

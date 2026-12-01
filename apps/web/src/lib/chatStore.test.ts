@@ -1043,6 +1043,27 @@ test("a reply the page watched keeps the wait it recorded when the server finish
   expect(loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label).toBe("Started writing after 2s");
 });
 
+test("a server-finished reply whose web search failed loads with the flag", async () => {
+  const loaded = await loadedReply(
+    runReply({
+      status: "ok",
+      content: "Hello.",
+      durationMs: 2_500,
+      activityTrace: [{ id: "route:model", label: "Routed to GPT-4o mini", detail: "With web search" }],
+      metadata: {
+        runId: "run-1",
+        serverSettled: {
+          activities: [{ kind: "web", failed: true, engine: "duckduckgo", reason: "could not be reached" }],
+        },
+      },
+    }),
+  );
+
+  expect(loaded?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "flag:web-search", "write:intro", "done:reply"]);
+  expect(loaded?.activityTrace?.[0]?.detail).toBe("Web was switched on for this reply, but its search did not succeed.");
+  expect(loaded?.activityTrace?.[1]?.detail).toBe("DuckDuckGo could not be reached. The reply has no web results behind it.");
+});
+
 test("a server-finished failure keeps its partial text's steps only when it has a notice", async () => {
   const withNotice = await loadedReply(
     runReply({

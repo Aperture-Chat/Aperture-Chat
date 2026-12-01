@@ -160,6 +160,43 @@ function privacyAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
 }
 
 /* ------------------------------------------------------------------ */
+/* A web search that failed                                            */
+/* ------------------------------------------------------------------ */
+
+const ROUTE_ID = "route:model";
+const ROUTE_WITH = "With ";
+const WEB_OPTION = "web search";
+const WEB_FAILED_ID = "flag:web-search";
+const NO_WEB_RESULTS = "The reply has no web results behind it.";
+const WEB_DID_NOT_SUCCEED = "Web was switched on for this reply, but its search did not succeed.";
+
+/** What the route step says the reply was sent with. */
+function routeDetail(options: string[]): string | undefined {
+  return options.length ? `${ROUTE_WITH}${sentenceList(options)}` : undefined;
+}
+
+/** The options a route step's detail lists; none when it is not such a list. */
+function listedOptions(detail = ""): string[] {
+  return detail.startsWith(ROUTE_WITH) ? detail.slice(ROUTE_WITH.length).split(/, and | and |, /) : [];
+}
+
+/** The route step of a reply whose web search failed: it no longer lists web
+ * search among what the reply had, and says Web was on all the same. */
+function routeWithoutWeb(route: ChatActivityTraceStep): ChatActivityTraceStep {
+  const options = listedOptions(route.detail);
+  if (!options.includes(WEB_OPTION)) return route;
+  const rest = routeDetail(options.filter((option) => option !== WEB_OPTION));
+  return { ...route, detail: rest ? `${rest}. ${WEB_DID_NOT_SUCCEED}` : WEB_DID_NOT_SUCCEED };
+}
+
+/** A trace that flags a failed web search does not also claim, on its route
+ * step, that the reply had web search. Applying it twice changes nothing. */
+function withWebFailureNoted(trace: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
+  if (!trace.some((step) => step.id === WEB_FAILED_ID)) return trace;
+  return trace.map((step) => (step.id === ROUTE_ID ? routeWithoutWeb(step) : step));
+}
+
+/* ------------------------------------------------------------------ */
 /* Reading and merging stored steps                                    */
 /* ------------------------------------------------------------------ */
 
@@ -168,7 +205,7 @@ function privacyAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
  * wording; storage is never rewritten. */
 export function readTrace(steps: ChatActivityTraceStep[] = []): TraceStep[] {
   const read: TraceStep[] = [];
-  for (const saved of steps) {
+  for (const saved of withWebFailureNoted(steps)) {
     const kind = kindOf(saved.id);
     if (kind === null) continue;
     const step = privacyAsRead(waitAsRead(saved));
@@ -208,11 +245,11 @@ export type TraceStart = {
 export function startTrace(start: TraceStart): ChatActivityTraceStep[] {
   const parts = [
     start.knowledge > 0 ? plural(start.knowledge, "knowledge source") : "",
-    start.web ? "web search" : "",
+    start.web ? WEB_OPTION : "",
     start.tools > 0 ? plural(start.tools, "tool") : "",
     start.attachments > 0 ? plural(start.attachments, "attachment") : "",
   ].filter(Boolean);
-  return [stepOf("route:model", `Routed to ${start.modelLabel}`, parts.length ? `With ${sentenceList(parts)}` : undefined)];
+  return [stepOf(ROUTE_ID, `Routed to ${start.modelLabel}`, routeDetail(parts))];
 }
 
 /* ------------------------------------------------------------------ */
@@ -231,6 +268,14 @@ function webSteps(results: number, engine: string): ChatActivityTraceStep[] {
   if (results === 0) return [stepOf("web:search", "Searched the web", "No results came back.")];
   const via = engine ? `Via ${ENGINE_LABELS[engine] ?? engine}` : undefined;
   return [stepOf("web:search", `Searched the web · ${plural(results, "result")}`, via)];
+}
+
+/** The search did not succeed: who failed and why, then what that means for
+ * the reply. With no reason given, only what it means. */
+function webFailedSteps(engine: string, reason: string): ChatActivityTraceStep[] {
+  const name = engine ? (ENGINE_LABELS[engine] ?? engine) : "The search engine";
+  const cause = reason ? `${name} ${reason.replace(/\.+$/, "")}. ` : "";
+  return [stepOf(WEB_FAILED_ID, "Could not search the web", `${cause}${NO_WEB_RESULTS}`)];
 }
 
 function knowledgeSteps(passages: number, sources: number): ChatActivityTraceStep[] {
@@ -349,6 +394,7 @@ const ACTIVITY_STEPS: StepBuilders = {
   privacy: ({ hiddenFromModel }) => [privacyStep(hiddenFromModel)],
   knowledge: ({ passages, sources }) => knowledgeSteps(passages, sources),
   web: ({ results, engine }) => webSteps(results, engine),
+  "web-failed": ({ engine, reason }) => webFailedSteps(engine, reason),
   "web-provider": () => [
     stepOf("web:provider", "Handed web search to the model provider", "Its results arrive with the reply's citations."),
   ],
@@ -431,7 +477,7 @@ export function recordActivity(trace: ChatActivityTraceStep[], activity: ChatStr
     const repeatable = REPEATABLE_KINDS.has(kindOf(step.id) as TraceKind);
     next = repeatable ? [...next, { ...step, id: uniqueId(next, step.id) }] : mergeSteps(next, [step]);
   }
-  return next;
+  return withWebFailureNoted(next);
 }
 
 /* ------------------------------------------------------------------ */

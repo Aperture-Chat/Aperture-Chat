@@ -37,7 +37,14 @@ from starlette.concurrency import run_in_threadpool
 
 from app.repositories.application_state import RetentionDeletedError
 from app.core import clock, hermes
-from app.core.stream_activity import ask_activity, context_activity, hermes_activity, requirement_checks
+from app.core.stream_activity import (
+    WEB_SEARCH_FAILURE,
+    ask_activity,
+    context_activity,
+    failed_web_activity,
+    hermes_activity,
+    requirement_checks,
+)
 from app.core.retention import (
     SUBJECT_TAG_NAMESPACE,
     apply_attachment_runtime_tags,
@@ -1523,7 +1530,7 @@ def complete(
             usage_context=usage_context,
         )
     web_tenant_id = _gateway_tenant_id(store, actor, tenant_slug)
-    _attach_platform_web_search(request, route, runtime_context, store, web_tenant_id)
+    _attach_chat_web_search(store, actor, request, model, route, runtime_context, web_tenant_id)
     step_runners = _work_step_runners(store, actor, request, route, runtime_context, web_tenant_id)
     if step_runners:
         # Recorded with the completion, so the audit trail says what the
@@ -1577,7 +1584,7 @@ def complete(
             fallback=fallback,
             pictures=pictures,
         )
-    return _generate_completion(
+    answer = _generate_completion(
         request,
         model,
         route,
@@ -1588,6 +1595,9 @@ def complete(
         step_runners=step_runners,
         fallback=fallback,
     )
+    # A web search that failed is the first thing the reply reports.
+    answer.activity = [*filter(None, [failed_web_activity(runtime_context)]), *answer.activity]
+    return answer
 
 
 # A run id in a route's address has the shape the request body requires, so
@@ -3954,13 +3964,18 @@ def _dictation_failure_detail(
     return f"{failure.route.provider_name} could not transcribe the dictation: {failure.error}"
 
 
-def _attach_platform_web_search(
+# Replies that have a work trace to flag a failed search in. Everywhere else
+# a failed search stays an error: the client has nowhere to be told.
+_ANSWERS_WITHOUT_WEB = frozenset({"chat", "draft"})
+
+
+def _platform_web_search(
     request: ChatCompletionRequest,
     route: ModelGatewayRoute,
     runtime_context: dict[str, object],
     store: SeedStore,
     tenant_id: str | None,
-) -> None:
+) -> dict[str, str] | None:
     """Run the platform-hosted web search for providers without native search.
 
     The Web Search connector (Admin → Tools) is the governance switch: when
@@ -3970,11 +3985,14 @@ def _attach_platform_web_search(
     providers get live results from the admin-configured engine (SearXNG,
     DuckDuckGo, or provider-hosted OpenAI/Anthropic search riding the
     workspace's stored provider key) injected as prompt context with real
-    citations. A failed search raises an honest 503 instead of silently
-    answering without the web.
+    citations.
+
+    A search that fails attaches nothing and is returned as its engine and a
+    short plain-words reason, never the engine's own error text, which can
+    carry an internal address. The caller decides what a failure means.
     """
     if not runtime_context.get("web_enabled"):
-        return
+        return None
     # The admin toggle writes the workspace's "web" connector-config record;
     # the catalog entry carries the platform-level ceiling. No record at all
     # means the keyless platform default applies (web search on).
@@ -3986,7 +4004,7 @@ def _attach_platform_web_search(
     if _route_provider_kind(route) == "openrouter":
         # OpenRouter's server tool searches on OpenRouter's side for every
         # upstream family, so the platform engine never runs for these routes.
-        return
+        return None
 
     client = _platform_web_search_client(store, route, tenant_id)
     query = str(runtime_context.get("retrieval_query") or "") or _latest_user_message(
@@ -3995,19 +4013,68 @@ def _attach_platform_web_search(
     try:
         results = client.search(query)
     except WebSearchError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Web search ({client.engine}) is unavailable: {exc} Turn off Web for this reply to continue without it.",
-            # The same request would fail the same way, and the message says
-            # what to do instead, so the page shows it without retrying.
-            headers={NOT_RETRYABLE_HEADER: "false"},
-        ) from exc
+        return {"engine": client.engine, "reason": exc.reason}
 
     # One page, one number: a second number for a URL would have no row to cite.
     results = list({result.url: result for result in reversed(results)}.values())[::-1]
     runtime_context["web_search_engine"] = client.engine
     runtime_context["web_results"] = []
     _add_web_results(runtime_context, results)
+    return None
+
+
+def _web_search_unavailable(failure: Mapping[str, str]) -> HTTPException:
+    """A failed search as an honest 503 instead of an answer without the web."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            f"Web search ({failure['engine']}) is unavailable: it {failure['reason']}. "
+            "Turn off Web for this reply to continue without it."
+        ),
+        # The same request would fail the same way, and the message says
+        # what to do instead, so the page shows it without retrying.
+        headers={NOT_RETRYABLE_HEADER: "false"},
+    )
+
+
+def _attach_platform_web_search(
+    request: ChatCompletionRequest,
+    route: ModelGatewayRoute,
+    runtime_context: dict[str, object],
+    store: SeedStore,
+    tenant_id: str | None,
+) -> None:
+    """The platform web search for a client that cannot be shown a flag: a
+    failed search fails the request."""
+    failure = _platform_web_search(request, route, runtime_context, store, tenant_id)
+    if failure is not None:
+        raise _web_search_unavailable(failure)
+
+
+def _attach_chat_web_search(
+    store: SeedStore,
+    actor: User,
+    request: ChatCompletionRequest,
+    model: ModelConfig,
+    route: ModelGatewayRoute,
+    runtime_context: dict[str, object],
+    tenant_id: str | None,
+) -> None:
+    """The platform web search for the chat route. A chat or Drafts reply is
+    still written when its search fails: the run records the failure, the
+    model is told it has no web results, and the reply's trace flags it."""
+    failure = _platform_web_search(request, route, runtime_context, store, tenant_id)
+    if failure is None:
+        return
+    if request.surface not in _ANSWERS_WITHOUT_WEB:
+        raise _web_search_unavailable(failure)
+    runtime_context[WEB_SEARCH_FAILURE] = failure
+    store.record_audit(
+        actor,
+        "chat.web_search_failed",
+        model.id,
+        {**failure, "surface": request.surface, "thread_id": request.thread_id},
+    )
 
 
 def _platform_web_search_client(
@@ -8967,6 +9034,35 @@ def _messages_with_attachment_images(
     return messages
 
 
+def _web_search_prompt_line(runtime_context: dict[str, object], today: str) -> str:
+    """What a web-enabled turn tells the model about its web search."""
+    if runtime_context.get(WEB_SEARCH_FAILURE):
+        # The model must never be left believing it has web results.
+        return (
+            "- Web search: the live web search for this turn failed. No web results are "
+            "included. Do not say or imply that you looked anything up online, and do not "
+            f"cite online sources that are not included in this context. Today is {today}. "
+            "Answer from your own knowledge. If the question depends on current "
+            "information, tell the person that no live web results were available this time."
+        )
+    if runtime_context.get("web_results"):
+        return (
+            f"- Web search: live results from platform-hosted web search are included below, "
+            f"retrieved today, {today}. They are more current than your training data - "
+            + (
+                "trust them for anything recent. Cite each claim that relies on a result "
+                "inline with its exact [W#] label (for example, [W1]), and cite only "
+                "results you actually used."
+                if _prompt_cites_strictly(runtime_context)
+                else "trust them for anything recent and cite the [W#] sources by URL."
+            )
+        )
+    return (
+        f"- Web search: enabled through provider-hosted public web search. Today is {today}; "
+        "use it for current or public facts and cite returned sources."
+    )
+
+
 def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object]) -> str:
     parts: list[str] = []
     if model_config.system_prompt:
@@ -9106,23 +9202,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
         # without web stay byte-identical.
         now = clock.now()
         today = f"{now.strftime('%B')} {now.day}, {now.year}"
-        if runtime_context.get("web_results"):
-            context_lines.append(
-                f"- Web search: live results from platform-hosted web search are included below, "
-                f"retrieved today, {today}. They are more current than your training data - "
-                + (
-                    "trust them for anything recent. Cite each claim that relies on a result "
-                    "inline with its exact [W#] label (for example, [W1]), and cite only "
-                    "results you actually used."
-                    if _prompt_cites_strictly(runtime_context)
-                    else "trust them for anything recent and cite the [W#] sources by URL."
-                )
-            )
-        else:
-            context_lines.append(
-                f"- Web search: enabled through provider-hosted public web search. Today is {today}; "
-                "use it for current or public facts and cite returned sources."
-            )
+        context_lines.append(_web_search_prompt_line(runtime_context, today))
     if runtime_context.get("agentic_companion") == hermes.HERMES_COMPANION:
         context_lines.append(
             "- Hermes companion: active. You can create durable artifacts that outlive this "

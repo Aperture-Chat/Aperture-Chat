@@ -27,7 +27,7 @@ from app.core.model_gateway import (
     supports_reasoning_effort,
 )
 from app.core.openrouter import OpenRouterClient, map_model
-from app.core.web_search import WebSearchError, WebSearchResult
+from app.core.web_search import WebSearchResult
 from app.main import app
 from app.models.schemas import (
     ConnectorConfig,
@@ -1807,36 +1807,6 @@ def test_web_connector_test_endpoint_is_incomplete_without_searxng_url() -> None
     body = result.json()
     assert body["status"] == "incomplete"
     assert "SearXNG instance URL" in body["message"]
-
-
-def test_platform_web_search_failure_returns_honest_503(monkeypatch) -> None:
-    _activate_provider("provider-openai")
-
-    class BrokenWebSearch:
-        engine = "searxng"
-
-        def search(self, query: str) -> list[WebSearchResult]:
-            raise WebSearchError("SearXNG request failed: ConnectError")
-
-    monkeypatch.setattr(
-        "app.routes.chat.web_search_client_from_config", lambda _settings: BrokenWebSearch()
-    )
-
-    response = client.post(
-        "/api/chat/complete",
-        json={
-            "model": "gpt-4.1",
-            "messages": [{"role": "user", "content": "Search the web."}],
-            "web_enabled": True,
-        },
-        headers=headers("user-admin"),
-    )
-
-    assert response.status_code == 503
-    assert "Web search (searxng) is unavailable" in response.json()["detail"]
-    # The message tells the person what to do, so the page shows it at once
-    # instead of quietly trying again.
-    assert response.headers["x-aperture-retryable"] == "false"
 
 
 def test_a_browser_on_another_origin_can_read_the_do_not_retry_signal() -> None:

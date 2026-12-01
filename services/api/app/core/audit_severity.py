@@ -77,6 +77,9 @@ _WARNING_ACTIONS: dict[str, str] = {
     "automation.run_failed": "A scheduled automation run failed.",
     "automation.run_skipped": "A scheduled automation run was skipped.",
     "chat.completion_refused": "A chat request was refused before any provider call ran.",
+    "chat.web_search_failed": (
+        "A web search did not succeed, so the answer was written with no web results behind it."
+    ),
 }
 
 _INFO_SECURITY_ACTIONS = {"security.alert_acknowledged", "security.alert_reopened"}

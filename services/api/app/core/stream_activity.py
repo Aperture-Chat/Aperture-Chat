@@ -67,7 +67,23 @@ def _knowledge(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
     return {"kind": "knowledge", "passages": len(hits), "sources": len(sources - {""})}
 
 
+# Where a run records that its platform web search failed: the engine's id
+# and a short plain-words reason, never the underlying error's text.
+WEB_SEARCH_FAILURE = "web_search_failure"
+
+
+def failed_web_activity(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
+    """The web search for this reply did not succeed: which engine, and why."""
+    failure = runtime_context.get(WEB_SEARCH_FAILURE)
+    if not isinstance(failure, Mapping):
+        return None
+    return {"kind": "web", "failed": True, "engine": failure["engine"], "reason": failure["reason"]}
+
+
 def _web(runtime_context: Mapping[str, object], provider_web_search: bool) -> dict[str, Any] | None:
+    failed = failed_web_activity(runtime_context)
+    if failed is not None:
+        return failed
     if "web_results" in runtime_context:
         engine = runtime_context.get("web_search_engine")
         return {

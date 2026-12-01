@@ -1750,7 +1750,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     troubleshooting: [
       { symptom: "Web is greyed out: \"Web search is turned off for this model by your workspace configuration\"", fix: "Your workspace has not connected web search to this model. Choose another model, or ask your administrator." },
       { symptom: "With Web on, the reply stays on Aperture Chat is working", fix: "Some self-hosted models currently reject web-search requests. Choose · stop, turn Web off, and resend; tell your administrator." },
-      { symptom: "\"Web search (…) is unavailable: … Turn off Web for this reply to continue without it.\"", fix: "The search service could not be reached. Turn Web off for this message, or try again later." },
+      { symptom: "The work trace shows a flag: \"Could not search the web\"", fix: "The search did not succeed, so the reply was written with no web results behind it. Send the message again later, or tell an administrator if it keeps happening." },
       { symptom: "A knowledge reply has no View N citations button", fix: "Only sources the reply cited are listed, and this reply wrote no markers such as [K1]. Ask again and add \"cite the source after each sentence\". The trace still says what was found." },
       { symptom: "Knowledge cannot be chosen", fix: "No knowledge base is shared with you. Ask your administrator, or create one if your account can (see Knowledge bases)." },
       { symptom: "\"Create an agent profile in Agents to enable this mode.\"", fix: "No agent profile is available to you. Build one under Agents, or ask your administrator to share one." },

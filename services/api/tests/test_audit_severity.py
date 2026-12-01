@@ -122,3 +122,12 @@ def test_elastic_mirror_carries_severity() -> None:
     admin = store.users["user-admin"]
     store.record_audit(admin, "admin.sso_config_updated", "sso-1", {})
     assert store.elastic_events[-1]["severity"] == "critical"
+
+
+def test_a_failed_web_search_is_a_warning_that_says_the_answer_had_no_web_results() -> None:
+    severity, reason = classify_audit_event(
+        "chat.web_search_failed", {"engine": "duckduckgo", "reason": "could not be reached"}
+    )
+
+    assert severity == "warning"
+    assert reason == "A web search did not succeed, so the answer was written with no web results behind it."

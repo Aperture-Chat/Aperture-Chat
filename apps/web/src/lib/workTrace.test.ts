@@ -278,6 +278,84 @@ describe("the privacy step", () => {
   });
 });
 
+describe("a web search that failed", () => {
+  const NO_RESULTS = "The reply has no web results behind it.";
+  const WEB_FAILED = "Web was switched on for this reply, but its search did not succeed.";
+  const failed = (engine = "duckduckgo", reason = "could not be reached") =>
+    ({ kind: "web-failed", engine, reason }) as const;
+  const routed = (start: Partial<Parameters<typeof startTrace>[0]>) =>
+    startTrace({ modelLabel: "M", knowledge: 0, tools: 0, web: true, attachments: 0, ...start });
+
+  test("is flagged with its cause, and says the reply has no web results behind it", () => {
+    const trace = recordActivity([], failed());
+    expect(trace).toEqual([
+      { id: "flag:web-search", label: "Could not search the web", detail: `DuckDuckGo could not be reached. ${NO_RESULTS}` },
+    ]);
+    expect(traceSummary(readTrace(trace))).toEqual({ steps: 1, checks: 0, flags: 1 });
+  });
+
+  test.each([
+    ["an engine with no display name is shown by its id", failed("kagi", "answered with HTTP 503"), `kagi answered with HTTP 503. ${NO_RESULTS}`],
+    ["an unnamed engine is the search engine", failed("", "took too long to answer"), `The search engine took too long to answer. ${NO_RESULTS}`],
+    ["a reason's own full stop is not doubled", failed("searxng", "found nothing for this search."), `SearXNG found nothing for this search. ${NO_RESULTS}`],
+    ["no reason leaves only what it means for the reply", failed("duckduckgo", ""), NO_RESULTS],
+    ["neither engine nor reason leaves only what it means for the reply", failed("", ""), NO_RESULTS],
+  ])("%s", (_case, activity, detail) => {
+    expect(recordActivity([], activity)[0]?.detail).toBe(detail);
+  });
+
+  test.each([
+    ["Web was the only thing switched on", routed({}), WEB_FAILED],
+    ["knowledge was on too", routed({ knowledge: 2 }), `With 2 knowledge sources. ${WEB_FAILED}`],
+    ["web search was listed first of two", routed({ tools: 1 }), `With 1 tool. ${WEB_FAILED}`],
+    [
+      "knowledge, tools, and attachments were on too",
+      routed({ knowledge: 2, tools: 1, attachments: 3 }),
+      `With 2 knowledge sources, 1 tool, and 3 attachments. ${WEB_FAILED}`,
+    ],
+  ])("the route step stops listing web search when %s", (_case, route, detail) => {
+    const trace = recordActivity(route, failed());
+    expect(step(trace, "route:model")?.detail).toBe(detail);
+    expect(ids(trace)).toEqual(["route:model", "flag:web-search"]);
+    // Recording it again, and reading it back, change nothing.
+    expect(recordActivity(trace, failed())).toEqual(trace);
+    expect(readTrace(trace).map(({ id, label, detail: read }) => ({ id, label, detail: read }))).toEqual(trace);
+  });
+
+  test("a route step that never listed web search is left alone", () => {
+    const bare = [{ id: "route:model", label: "Routed to M" }];
+    expect(recordActivity(bare, failed())[0]).toEqual(bare[0]);
+    const other = routed({ web: false, knowledge: 1 });
+    expect(recordActivity(other, failed())[0]).toEqual(other[0]);
+  });
+
+  test("only the route step is corrected", () => {
+    const trace = [...routed({}), { id: "context:note", label: "Note", detail: "With web search" }];
+    expect(step(recordActivity(trace, failed()), "context:note")?.detail).toBe("With web search");
+  });
+
+  test("a search that worked leaves the route step as sent", () => {
+    const route = routed({ knowledge: 1 });
+    const trace = recordActivity(route, { kind: "web", results: 3, engine: "searxng" });
+    expect(step(trace, "route:model")?.detail).toBe("With 1 knowledge source and web search");
+    expect(readTrace(trace)[0]?.detail).toBe("With 1 knowledge source and web search");
+  });
+
+  test("a trace saved with the flag and a route step that still lists web search reads corrected", () => {
+    const saved = [
+      ...routed({ knowledge: 2 }),
+      { id: "flag:web-search", label: "Could not search the web", detail: NO_RESULTS },
+      { id: "done:reply", label: "Delivered the reply" },
+    ];
+    expect(readTrace(saved)[0]).toEqual({
+      id: "route:model",
+      kind: "route",
+      label: "Routed to M",
+      detail: `With 2 knowledge sources. ${WEB_FAILED}`,
+    });
+  });
+});
+
 describe("advanceTrace", () => {
   const route = startTrace({ modelLabel: "M", knowledge: 0, tools: 0, web: false, attachments: 0 });
 

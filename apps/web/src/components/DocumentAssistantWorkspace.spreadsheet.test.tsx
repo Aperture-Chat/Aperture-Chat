@@ -230,6 +230,26 @@ test("the spreadsheet trace says when another model answered because the chosen 
   await waitFor(() => expect(cellText("B4")).toBe("$2,220"));
 });
 
+test("the spreadsheet trace flags a web search that failed, once, and the workbook is still built", async () => {
+  const failed = { kind: "web", failed: true, engine: "duckduckgo", reason: "could not be reached" };
+  const broken = JSON.stringify({ message: "Built it.", ops: [{ op: "set", range: "A1", values: [["Total", "=1/0"]] }] });
+  const fixed = JSON.stringify({ message: "Fixed B1.", ops: [{ op: "set", range: "B1", values: [[0]] }] });
+  // Two model calls (the build and one formula fix round) both report the failure.
+  const prompts = installSheetReply(undefined, [broken, fixed], [failed]);
+  renderSheetHandoff();
+  const events = screen.getByLabelText("Assistant events");
+  const finished = await within(events).findByRole("region", { name: "Aperture Chat activity trace" });
+  expect(prompts).toHaveLength(2);
+  expect(finished).toHaveTextContent(/· 1 flag/);
+  fireEvent.click(within(finished).getByRole("button", { name: "Collapse work trace" }));
+  fireEvent.click(within(finished).getByRole("button", { name: "Expand work trace" }));
+  expect(within(finished).getAllByText("Could not search the web")).toHaveLength(1);
+  expect(
+    within(finished).getByText("DuckDuckGo could not be reached. The reply has no web results behind it."),
+  ).toBeInTheDocument();
+  expect(cellText("B1")).toBe("0");
+});
+
 test("the spreadsheet trace records a formula fix round and the thinking the model exposed", async () => {
   const broken = JSON.stringify({ message: "Built it.", ops: [{ op: "set", range: "A1", values: [["Total", "=1/0"]] }] });
   const fixed = JSON.stringify({ message: "Fixed B1.", ops: [{ op: "set", range: "B1", values: [[0]] }] });
