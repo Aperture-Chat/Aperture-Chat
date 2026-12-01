@@ -295,8 +295,11 @@ def test_a_reply_the_upstream_will_not_serve_is_answered_by_another_vendors_mode
     assert audit[0].metadata["fallback_cause"] == "was not available"
     provider = audit[0].metadata["provider"]
     assert provider
+    # The refusal arrived inside the stream with its own code, and the row carries it.
+    assert audit[0].metadata["provider_http_status"] == 502
     assert audit[0].detail == (
-        f"{names['gpt-4o-mini']} was not available, so {names['gpt-4.1']} answered instead through {provider}."
+        f"{names['gpt-4o-mini']} was not available (HTTP 502), so {names['gpt-4.1']} answered instead "
+        f"through {provider}."
     )
     # Neither the provider's own words nor the person's prompt are recorded.
     recorded = audit[0].model_dump_json()

@@ -23,8 +23,10 @@ FALLBACK_FOR_FAILURE = "model_failed"
 FALLBACK_FOR_EMPTY = "empty_reply"
 
 # The metadata entry that holds the provider's HTTP status for the failure.
-# It is written elsewhere; this is the one name it is read under.
-FALLBACK_PROVIDER_STATUS = "provider_status"
+# The chat route writes it and the audit row reads it, both under this name.
+# It is not "provider_status": every chat audit row already carries the
+# route's status text under that key.
+FALLBACK_PROVIDER_STATUS = "provider_http_status"
 
 FROM_NAME = "fallback_from_name"
 TO_NAME = "fallback_to_name"

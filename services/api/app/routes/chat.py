@@ -14,7 +14,7 @@ from functools import partial
 from html import unescape
 from itertools import chain, groupby
 from io import BytesIO
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Protocol, cast
 from urllib.parse import urlparse, urlsplit, urlunsplit
 from uuid import uuid4
 from xml.etree import ElementTree
@@ -104,7 +104,7 @@ from app.core.connector_auth import (
     build_user_authorize_url,
     user_oauth_provider,
 )
-from app.core.fallback_audit import FALLBACK_ACTION, fallback_audit_fields
+from app.core.fallback_audit import FALLBACK_ACTION, FALLBACK_PROVIDER_STATUS, fallback_audit_fields
 from app.core.model_fallback import (
     FALLBACK_FOR_EMPTY,
     FALLBACK_FOR_FAILURE,
@@ -3111,7 +3111,7 @@ def _elsewhere(
     """The hand-off to the model that answers for one that failed; None when
     no other model may, or the failure is not another model's to answer for."""
     cause = reason_to_switch(failure)
-    switch = fallback(cause) if fallback is not None and cause is not None else None
+    switch = fallback(cause, failure) if fallback is not None and cause is not None else None
     if switch is None:
         return None
     logger.warning("%s failed; %s answers instead. (%s)", current.name, switch.model.name, failure)
@@ -3639,6 +3639,30 @@ def _draws_only(model: ModelConfig) -> bool:
     return "image" in outputs and "text" not in outputs
 
 
+def _image_call_messages(
+    messages: list[dict[str, Any]], call_index: int, requested: int, image_only: bool
+) -> list[dict[str, Any]]:
+    """The conversation for one of the ``requested`` picture calls.
+
+    A model that also writes is told which picture of how many this call is,
+    so the pictures differ. A picture-only model draws from a prompt, where
+    that line would be drawn into the picture: every call sends the same
+    request and the model draws a fresh picture each time.
+    """
+    if requested == 1 or image_only:
+        return list(messages)
+    return [
+        *messages,
+        {
+            "role": "user",
+            "content": (
+                f"Generate image {call_index + 1} of the {requested} requested. "
+                "Render exactly one image in this response, distinct from the others."
+            ),
+        },
+    ]
+
+
 def _requested_image_count(prompt: str) -> int:
     """Read how many images the user asked for, clamped to the per-request cap."""
     best = 1
@@ -3693,21 +3717,13 @@ def _generate_image_completion(
         saved_names: list[str] = []
         commentary: list[str] = []
         usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+        image_only = _draws_only(model_config)
         for call_index in range(requested):
-            call_messages = list(messages)
-            if requested > 1:
-                call_messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            f"Generate image {call_index + 1} of the {requested} requested. "
-                            "Render exactly one image in this response, distinct from the others."
-                        ),
-                    }
-                )
             completion_id = new_accounting_id()
             payload = client.generate_images(
-                route=route, messages=call_messages, image_only=_draws_only(model_config)
+                route=route,
+                messages=_image_call_messages(messages, call_index, requested, image_only),
+                image_only=image_only,
             )
             settlement = usage_context.settle_provider_child(
                 completion_id=completion_id,
@@ -4824,7 +4840,7 @@ def _stream_events(
                     cause = _unanswered_cause(verdict == "fail", _silent_turn(said, finish_reason, usage_sink))
             if cause is not None:
                 served_by = _served_by(failed) or usage_sink.get("served_by")
-                switch = None if switched or fallback is None else fallback(cause)
+                switch = None if switched or fallback is None else fallback(cause, failed)
                 if switch is not None:
                     # Another model takes the turn, after the same
                     # conversation; text already shown stays as it is, and
@@ -6028,8 +6044,25 @@ class FilterSwitch:
     route: ModelGatewayRoute
 
 
-# Called with why the reply needs another model; None when none may answer.
-FilterFallback = Callable[[str], "FilterSwitch | None"]
+class FilterFallback(Protocol):
+    """Called with why the reply needs another model, and the failure behind
+    that when there was one; None when none may answer."""
+
+    def __call__(
+        self, reason: str, failure: ModelGatewayError | None = None
+    ) -> FilterSwitch | None: ...
+
+
+# Audit metadata entry on a hand-over: the HTTP status the failing model's
+# provider answered with. Absent, not null, when the cause carried none (a
+# dropped connection, a timeout, an empty reply, a reply a filter withheld).
+# The audit row reads it under the same name, so the name lives with the row.
+PROVIDER_STATUS_AUDIT_ENTRY = FALLBACK_PROVIDER_STATUS
+
+
+def _provider_status_entry(failure: ModelGatewayError | None) -> dict[str, int]:
+    status_code = getattr(failure, "status_code", None)
+    return {} if status_code is None else {PROVIDER_STATUS_AUDIT_ENTRY: status_code}
 
 
 def _may_answer_instead(actor: User, current: ModelConfig, model: ModelConfig) -> bool:
@@ -6053,6 +6086,7 @@ def _filter_fallback(
     runtime_context: dict[str, object],
     tenant_id: str | None,
     reason: str = FALLBACK_FOR_FILTER,
+    failure: ModelGatewayError | None = None,
     *,
     stream: bool = True,
 ) -> FilterSwitch | None:
@@ -6060,6 +6094,8 @@ def _filter_fallback(
 
     ``reason`` is why the first model could not: its provider's filter kept
     withholding the reply, or its upstream would not serve it at all.
+    ``failure`` is the error behind that, when there was one; the status its
+    provider answered with goes into the audit trail.
 
     Only a model the person may use themselves, under the same content rules,
     from the same tenant (or the platform), and not a workspace agent; it is
@@ -6097,6 +6133,7 @@ def _filter_fallback(
                 "fallback_from": current.id,
                 "reason": reason,
                 **fallback_audit_fields(current.name, model.name, reason),
+                **_provider_status_entry(failure),
             },
         )
         return FilterSwitch(model, route)
@@ -9241,7 +9278,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             content = str(template.get("content") or "").strip()
             if content:
                 context_lines.append(
-                    f"- {name}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {name}: {_library_item_text(content)}"
                 )
     hermes_memories = runtime_context.get("hermes_memories")
     if isinstance(hermes_memories, list) and hermes_memories:
@@ -9267,7 +9304,7 @@ def _runtime_prompt(model_config: ModelConfig, runtime_context: dict[str, object
             if content:
                 label = f"{name} v{version}" if version else name
                 context_lines.append(
-                    f"- {label}: {_prompt_excerpt(content, limit=PROMPT_LIBRARY_EXCERPT_CHARS)}"
+                    f"- {label}: {_library_item_text(content)}"
                 )
     mcp_servers = runtime_context.get("mcp_servers")
     if isinstance(mcp_servers, list) and mcp_servers:
@@ -9533,6 +9570,23 @@ def _prompt_cites_strictly(runtime_context: dict[str, object]) -> bool:
 # get a larger budget than retrieved snippets. The Library editor shows this
 # limit to authors; keep the two in sync (ToolLibraryManager.tsx).
 PROMPT_LIBRARY_EXCERPT_CHARS = 65_000
+
+
+_BLANK_LINE_RUN = re.compile(r"\n{3,}")
+
+
+def _library_item_text(text: str) -> str:
+    """An attached prompt template's or skill file's text, laid out as written.
+
+    Numbered steps, lists, indents, and code blocks only mean something on
+    their own lines, so the lines are kept. Tidying stops at what cannot
+    matter: space around the whole text, space at the end of a line, runs of
+    blank lines, and line endings other than a line feed.
+    """
+    tidy = _BLANK_LINE_RUN.sub("\n\n", "\n".join(line.rstrip() for line in text.splitlines())).strip()
+    if len(tidy) <= PROMPT_LIBRARY_EXCERPT_CHARS:
+        return tidy
+    return f"{tidy[: PROMPT_LIBRARY_EXCERPT_CHARS - 3].rstrip()}..."
 
 
 def _prompt_excerpt(text: str, *, limit: int = 1000) -> str:

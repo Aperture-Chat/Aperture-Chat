@@ -18,6 +18,7 @@ import pytest
 from app.core.model_discovery import ModelDiscoveryError, discover_provider_models
 from app.core.model_gateway import (
     DEFAULT_ANTHROPIC_VERSION,
+    IMAGES_PROMPT_MAX_CHARS,
     ModelGatewayClient,
     ModelGatewayError,
     ModelGatewayRoute,
@@ -1556,17 +1557,24 @@ def test_a_picture_only_openrouter_model_is_asked_on_the_images_endpoint() -> No
             {"role": "user", "content": "An earlier request"},
             {"role": "assistant", "content": "Done."},
             {"role": "user", "content": [{"type": "text", "text": "A harbor at dawn"}, {"type": "image_url", "image_url": {"url": "x"}}]},
-            {"role": "user", "content": "Generate image 2 of the 3 requested."},
+            {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "y"}}]},
         ],
         image_only=True,
     )
 
     assert captured["url"] == "https://openrouter.ai/api/v1/images"
     assert captured["auth"] == "Bearer sk-or-test"
-    # The words to draw: the user's last turn, without the system text or earlier turns.
+    # The words to draw: the person's latest request, with what they asked for
+    # before as context. No system text, no reply, and no picture goes along.
     assert captured["body"] == {
         "model": "microsoft/mai-image-2.7",
-        "prompt": "A harbor at dawn\n\nGenerate image 2 of the 3 requested.",
+        "prompt": (
+            "Earlier requests in this conversation, for context only:\n"
+            "- An earlier request\n"
+            "\n"
+            "Draw this now:\n"
+            "A harbor at dawn"
+        ),
         "n": 1,
     }
     # The reply reads like a chat reply with pictures, which is what callers save.
@@ -1576,6 +1584,87 @@ def test_a_picture_only_openrouter_model_is_asked_on_the_images_endpoint() -> No
         "data:image/png;base64,REVG",
     ]
     assert reply["usage"] == {"prompt_tokens": 0, "completion_tokens": 4175, "total_tokens": 4175, "cost": 0.04}
+
+
+def _images_prompt_for(*requests: object) -> str:
+    """The prompt a picture-only model receives for these user messages."""
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"data": [{"b64_json": "QUJD"}]})
+
+    ModelGatewayClient(transport=httpx.MockTransport(handler)).generate_images(
+        route=_openrouter_route("microsoft/mai-image-2.7"),
+        messages=[{"role": "user", "content": words} for words in requests],
+        image_only=True,
+    )
+    return captured["body"]["prompt"]
+
+
+def test_a_single_request_is_the_whole_prompt_and_is_cut_at_the_limit() -> None:
+    assert _images_prompt_for("  A harbor at dawn\nin watercolor  ") == "A harbor at dawn\nin watercolor"
+    assert _images_prompt_for("a" * IMAGES_PROMPT_MAX_CHARS) == "a" * IMAGES_PROMPT_MAX_CHARS
+    long_prompt = _images_prompt_for("ab" * 10_000)
+    assert long_prompt == "ab" * (IMAGES_PROMPT_MAX_CHARS // 2)
+    assert IMAGES_PROMPT_MAX_CHARS == 4000
+
+
+def test_a_follow_up_carries_the_two_requests_before_it() -> None:
+    prompt = _images_prompt_for(
+        "A red barn", "", "Add snow\n on the roof", [{"type": "text", "text": "At night"}], "Make it blue"
+    )
+    assert prompt == (
+        "Earlier requests in this conversation, for context only:\n"
+        "- Add snow on the roof\n"
+        "- At night\n"
+        "\n"
+        "Draw this now:\n"
+        "Make it blue"
+    )
+
+
+EARLIER_LEAD_IN = "Earlier requests in this conversation, for context only:"
+CURRENT_LABEL = "Draw this now:"
+# Everything in a prompt with context that is neither an earlier request nor the latest one.
+LABELS_LENGTH = len(f"{EARLIER_LEAD_IN}\n\n\n{CURRENT_LABEL}\n")
+
+
+def test_earlier_requests_are_cut_to_keep_the_prompt_inside_the_limit() -> None:
+    latest = "Make it blue. " + "b" * 3000
+    prompt = _images_prompt_for("e" * 3000, "z" * 3000, latest)
+    assert len(prompt) == IMAGES_PROMPT_MAX_CHARS
+    assert prompt.startswith(f"{EARLIER_LEAD_IN}\n- eee")
+    assert prompt.endswith(f"eee\n\n{CURRENT_LABEL}\n{latest}")
+    # The first earlier request used all the room, so the second is left out whole.
+    assert "z" not in prompt
+    # A cut never leaves an earlier request ending in white space.
+    room_ending_in_a_space = len("- word word word word word ")
+    latest = "x" * (IMAGES_PROMPT_MAX_CHARS - LABELS_LENGTH - room_ending_in_a_space)
+    assert _images_prompt_for("word " * 600, latest) == (
+        f"{EARLIER_LEAD_IN}\n- word word word word word\n\n{CURRENT_LABEL}\n{latest}"
+    )
+
+
+def test_the_second_earlier_request_gets_the_room_the_first_left() -> None:
+    room = len("- A red barn\n- Add s")
+    latest = "y" * (IMAGES_PROMPT_MAX_CHARS - LABELS_LENGTH - room)
+    prompt = _images_prompt_for("A red barn", "Add snow on the roof", latest)
+    assert prompt == f"{EARLIER_LEAD_IN}\n- A red barn\n- Add s\n\n{CURRENT_LABEL}\n{latest}"
+    assert len(prompt) == IMAGES_PROMPT_MAX_CHARS
+
+
+def test_a_request_that_fills_the_limit_goes_alone() -> None:
+    full = "c" * IMAGES_PROMPT_MAX_CHARS
+    assert _images_prompt_for("A red barn", "Add snow", full) == full
+    assert _images_prompt_for("A red barn", full + "overflow") == full
+    # Room for the labels and a list mark, but not for one character of an earlier request.
+    no_room = "d" * (IMAGES_PROMPT_MAX_CHARS - LABELS_LENGTH - len("- "))
+    assert _images_prompt_for("A red barn", no_room) == no_room
+    one_character = no_room[:-1]
+    assert _images_prompt_for("A red barn", "Add snow", one_character) == (
+        f"{EARLIER_LEAD_IN}\n- A\n\n{CURRENT_LABEL}\n{one_character}"
+    )
 
 
 def test_picture_models_that_also_write_keep_the_chat_request() -> None:

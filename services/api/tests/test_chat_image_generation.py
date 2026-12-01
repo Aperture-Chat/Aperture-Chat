@@ -188,6 +188,113 @@ def test_image_model_generates_and_serves_downloadable_images(monkeypatch) -> No
         assert "attachment" in download.headers["content-disposition"]
 
 
+def _ask_for_two_pictures(monkeypatch, model: ModelConfig, reply: dict) -> list[tuple[str, dict]]:
+    """Ask ``model`` for two pictures and return each provider call as (path, body)."""
+    _activate_openrouter_with_model(model)
+    calls: list[tuple[str, dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.url.path, json.loads(request.read().decode())))
+        return httpx.Response(200, json=reply)
+
+    fake = ModelGatewayClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.routes.chat.get_model_gateway_client", lambda: fake)
+    response = client.post(
+        "/api/chat/complete",
+        json={
+            "model": model.id,
+            "messages": [{"role": "user", "content": "generate two pictures of a lighthouse"}],
+        },
+        headers=headers(),
+    )
+    assert response.status_code == 200, response.text
+    content = response.json()["choices"][0]["message"]["content"]
+    assert len([line for line in content.splitlines() if line.startswith("![")]) == 2
+    return calls
+
+
+def test_a_picture_only_model_is_never_sent_which_picture_of_how_many(monkeypatch) -> None:
+    from app.models.schemas import ModelCapabilities
+
+    draws_only = _image_model().model_copy(
+        update={
+            "upstream_model_id": "microsoft/mai-image-2.7",
+            "capabilities": ModelCapabilities(output_modalities=["image"]),
+        }
+    )
+    calls = _ask_for_two_pictures(
+        monkeypatch,
+        draws_only,
+        {"data": [{"b64_json": base64.b64encode(PNG_BYTES).decode()}], "usage": {"total_tokens": 7}},
+    )
+
+    # Two calls, each the person's request and nothing else: a line saying
+    # which picture this is would be drawn into the picture.
+    assert [path for path, _ in calls] == ["/api/v1/images", "/api/v1/images"]
+    assert [body["prompt"] for _, body in calls] == ["generate two pictures of a lighthouse"] * 2
+    assert [body["n"] for _, body in calls] == [1, 1]
+    assert _daily_usage().metered_completions == 2
+
+
+def test_a_model_that_also_writes_is_still_told_which_picture_of_how_many(monkeypatch) -> None:
+    calls = _ask_for_two_pictures(
+        monkeypatch,
+        _image_model(),
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": "",
+                        "images": [{"type": "image_url", "image_url": {"url": PNG_DATA_URL}}],
+                    }
+                }
+            ],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        },
+    )
+
+    assert [path for path, _ in calls] == ["/api/v1/chat/completions"] * 2
+    assert [body["messages"][-1] for _, body in calls] == [
+        {
+            "role": "user",
+            "content": (
+                f"Generate image {number} of the 2 requested. "
+                "Render exactly one image in this response, distinct from the others."
+            ),
+        }
+        for number in (1, 2)
+    ]
+    assert [body["messages"][-2]["content"] for _, body in calls] == ["generate two pictures of a lighthouse"] * 2
+
+
+def test_one_picture_is_asked_for_without_a_which_picture_line(monkeypatch) -> None:
+    _activate_openrouter_with_model(_image_model())
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.read().decode()))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"content": "", "images": [{"type": "image_url", "image_url": {"url": PNG_DATA_URL}}]}}
+                ]
+            },
+        )
+
+    fake = ModelGatewayClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.routes.chat.get_model_gateway_client", lambda: fake)
+    response = client.post(
+        "/api/chat/complete",
+        json={"model": "model-image-test", "messages": [{"role": "user", "content": "draw a lighthouse"}]},
+        headers=headers(),
+    )
+    assert response.status_code == 200, response.text
+    assert len(bodies) == 1
+    assert bodies[0]["messages"][-1]["content"] == "draw a lighthouse"
+
+
 def test_generated_image_route_rejects_unknown_names() -> None:
     assert client.get("/api/chat/generated-images/not-a-real-name.png").status_code == 404
     assert client.get(f"/api/chat/generated-images/{'0' * 32}.png").status_code == 404

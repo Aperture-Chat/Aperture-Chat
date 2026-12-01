@@ -1490,18 +1490,56 @@ def _openrouter_images_url(route: ModelGatewayRoute) -> str:
     return f"{base_url}/images"
 
 
+# The Images endpoint takes a prompt, not a conversation. The prompt is the
+# person's latest request; up to two requests before it ride along so a
+# follow-up such as "make it blue" keeps its subject.
+IMAGES_PROMPT_MAX_CHARS = 4000
+IMAGES_PROMPT_EARLIER_REQUESTS = 2
+_IMAGES_PROMPT_EARLIER_LEAD_IN = "Earlier requests in this conversation, for context only:"
+_IMAGES_PROMPT_CURRENT_LABEL = "Draw this now:"
+
+
 def _images_prompt(messages: list[dict[str, Any]]) -> str:
-    """The words an Images endpoint draws from: the user's last turn, which
-    may be several messages in a row. Pictures sent along are left out."""
-    turn: list[str] = []
-    for message in reversed(messages):
-        if message.get("role") != "user":
-            break
-        turn.append(_message_words(message.get("content")))
-    prompt = "\n\n".join(words for words in reversed(turn) if words)
-    if not prompt:
+    """The words an Images endpoint draws from, never longer than the limit.
+
+    Only what the person wrote counts: system text, replies, and pictures
+    sent along are left out. The latest request is kept whole up to the
+    limit; earlier requests are what gets cut to fit.
+    """
+    requests = [
+        words
+        for message in messages
+        if message.get("role") == "user" and (words := _message_words(message.get("content")))
+    ]
+    if not requests:
         raise ModelGatewayError("There was nothing to draw: the request had no words.")
-    return prompt
+    latest = requests[-1][:IMAGES_PROMPT_MAX_CHARS]
+    labels = f"{_IMAGES_PROMPT_EARLIER_LEAD_IN}\n\n\n{_IMAGES_PROMPT_CURRENT_LABEL}\n"
+    earlier = _earlier_requests_list(
+        requests[:-1][-IMAGES_PROMPT_EARLIER_REQUESTS:],
+        IMAGES_PROMPT_MAX_CHARS - len(latest) - len(labels),
+    )
+    if not earlier:
+        return latest
+    return (
+        f"{_IMAGES_PROMPT_EARLIER_LEAD_IN}\n{earlier}\n\n{_IMAGES_PROMPT_CURRENT_LABEL}\n{latest}"
+    )
+
+
+def _earlier_requests_list(requests: list[str], room: int) -> str:
+    """Earlier requests as a list, one to a line, in at most ``room`` characters.
+
+    A request that does not fit is cut; one with no room for even its first
+    character is left out, along with any after it.
+    """
+    lines: list[str] = []
+    for request in requests:
+        if room < len("- x"):
+            break
+        line = f"- {' '.join(request.split())}"[:room].rstrip()
+        lines.append(line)
+        room -= len(line) + len("\n")
+    return "\n".join(lines)
 
 
 def _message_words(content: object) -> str:
