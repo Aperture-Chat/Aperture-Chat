@@ -615,6 +615,12 @@ function canvasLines(canvas: HTMLElement) {
   return [...canvas.querySelectorAll(".md-code-line-text")].map((line) => line.textContent);
 }
 
+/** What a Python preview frame was handed to run. */
+function pythonRunData(frame: HTMLElement) {
+  const page = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html");
+  return JSON.parse(page.getElementById("run-data")!.textContent!) as { code: string; filename: string; interpreterUrl: string };
+}
+
 test("the canvas flips between the running preview and numbered code, and expands", () => {
   render(<Markdown content={'```html\n<title>Pong</title>\n<canvas></canvas>\n```'} />);
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -635,14 +641,78 @@ test("the canvas flips between the running preview and numbered code, and expand
   expect(screen.queryByRole("dialog", { name: "Artifact canvas" })).not.toBeInTheDocument();
 });
 
-test("code with no live preview opens straight to its source", () => {
+test("code in a language with nothing to show has no Preview; Copy, Download, and Edit stay", () => {
+  render(<Markdown content={"```java\nclass Ledger {}\n```"} />);
+  expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+  for (const name of ["Copy", "Download", "Edit"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+});
+
+test("a finished Python block offers Preview, and the tooltip says the code will be run", () => {
   render(<Markdown content={"```python\nprint('hi')\n```"} />);
+  const preview = screen.getByRole("button", { name: "Preview" });
+  expect(preview).toHaveAttribute("data-tooltip", "Run this Python code and show what it prints");
+  for (const name of ["Copy", "Download", "Edit"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+});
+
+test("a web page keeps today's Preview tooltip", () => {
+  render(<Markdown content={"```html\n<h1>Hi</h1>\n```"} />);
+  expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute("data-tooltip", "Open this code in the artifact canvas");
+});
+
+test("Python still being written has no Preview; the button appears when the reply finishes", () => {
+  const content = "```python\nprint('hi')\n```";
+  const view = render(<Markdown content={content} streaming />);
+  expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+  view.rerender(<Markdown content={content} />);
+  expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
+});
+
+test("a web page previews while its reply is still being written", () => {
+  render(<Markdown content={"```html\n<h1>Hi</h1>"} streaming />);
+  expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
+});
+
+test("Preview on a Python block runs it: the canvas holds a locked-down frame carrying the code", () => {
+  render(<Markdown content={"## Tally\n\n```python\ndef tally():\n    print('</script>')\n```"} />);
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   const canvas = screen.getByRole("dialog", { name: "Artifact canvas" });
-  expect(within(canvas).queryByRole("radiogroup", { name: "Artifact view" })).not.toBeInTheDocument();
-  expect(within(canvas).queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
-  expect(canvasLines(canvas)).toContain("print('hi')");
-  expect(within(canvas).getByText(/Source/)).toBeInTheDocument();
+  const frame = within(canvas).getByTitle("tally.py preview");
+  // The frame has no origin: allow-scripts and nothing else, ever.
+  expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+  const run = pythonRunData(frame);
+  expect(run.code).toBe("def tally():\n    print('</script>')");
+  expect(run.filename).toBe("tally.py");
+  expect(run.interpreterUrl).toBe(`${window.location.origin}/assets/pyodide-314.0.8/`);
+  expect(within(canvas).getByText(/Python output/)).toBeInTheDocument();
+  expect(within(canvas).getByRole("radiogroup", { name: "Artifact view" })).toBeInTheDocument();
+  expect(within(canvas).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+
+  fireEvent.click(within(canvas).getByRole("radio", { name: "Code" }));
+  expect(within(canvas).queryByTitle("tally.py preview")).not.toBeInTheDocument();
+  expect(canvasLines(canvas)).toContain("    print('</script>')");
+  fireEvent.click(within(canvas).getByRole("radio", { name: "Preview" }));
+  expect(within(canvas).getByTitle("tally.py preview")).toBeInTheDocument();
+});
+
+test("the Python output panel is built in the workspace's theme", () => {
+  const content = "```python\nprint('hi')\n```";
+  const background = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const frame = within(screen.getByRole("dialog", { name: "Artifact canvas" })).getByTitle(/preview$/);
+    return /body \{[^}]*background: (#[0-9a-f]{6})/.exec(frame.getAttribute("srcdoc")!)![1];
+  };
+  const light = render(<Markdown content={content} />);
+  expect(background()).toBe("#e0e9e5");
+  light.unmount();
+
+  document.documentElement.classList.add("theme-dark");
+  try {
+    render(<Markdown content={content} />);
+    expect(background()).toBe("#070d10");
+  } finally {
+    document.documentElement.classList.remove("theme-dark");
+  }
 });
 
 test("switching response versions replaces code and closes the previous version's preview", async () => {

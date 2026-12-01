@@ -3570,6 +3570,21 @@ a.nav-item {
   padding: 10px 12px;
 }
 
+/* An archive, return or delete that did not go through. */
+.draft-history-empty.draft-history-error {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  color: var(--danger);
+  font-size: 13px;
+}
+
+/* The same reason inside the delete-draft dialog. */
+.confirm-dialog > .composer-error {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .draft-document-history-list {
   display: grid;
   gap: 9px;
@@ -22735,7 +22750,7 @@ button.retention-tagged-title:focus-visible strong {
   border-radius: 12px;
   border: 1px solid var(--border);
   /* The default install icon's paper tile. */
-  background: #f9f7f2;
+  background: #f5faf7;
 }
 
 .pwa-install-preview-icon img {

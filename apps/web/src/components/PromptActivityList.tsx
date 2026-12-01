@@ -2,6 +2,7 @@ import { Bot, Eye, MessageSquareText, ThumbsDown, ThumbsUp, UserRound, X } from 
 import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ChatFeedbackRating, Role, UserPromptRecord } from "../lib/types";
+import { ratedMessageId } from "../lib/replyRating";
 import { Markdown } from "./Markdown";
 import { renderConcealed } from "./ConcealedText";
 import { Pill } from "./Primitives";
@@ -553,9 +554,11 @@ export function FeedbackConversationPreview({
   useCloseOnEscape(onClose);
 
   // Feedback targets an assistant message; its exchange is the prompt whose
-  // saved response carries that id.
+  // saved response carries that id. A rating on a regenerated version names
+  // the version too, and still belongs to that reply's exchange.
+  const ratedId = ratedMessageId(item.message_id);
   const isRatedExchange = (record: UserPromptRecord) =>
-    record.response_message_id === item.message_id || record.id === item.message_id;
+    record.response_message_id === ratedId || record.id === ratedId;
 
   useEffect(() => {
     ratedExchangeRef.current?.scrollIntoView?.({ block: "nearest" });

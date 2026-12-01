@@ -14,6 +14,7 @@ import {
 } from "./workTrace";
 
 const T0 = 1_000_000;
+const WAIT_DETAIL = "This time includes gathering and reading sources, and any reasoning the model did.";
 
 function ids(steps: ChatActivityTraceStep[]) {
   return steps.map((step) => step.id);
@@ -242,6 +243,119 @@ describe("recordActivity", () => {
   });
 });
 
+describe("the privacy step", () => {
+  const LABEL = "Concealed personal data in your message";
+  const HIDDEN = "The model was given placeholders, never the real values.";
+  const SHOWN = "The model was given the real values for this reply. Only the saved chat hides them.";
+  const UNSAID = "The saved chat hides the personal data.";
+  const OLD = "The model saw placeholders, not the original values.";
+
+  test.each([
+    ["the model saw only placeholders", { kind: "privacy", hiddenFromModel: true } as const, HIDDEN],
+    ["the model read the real values", { kind: "privacy", hiddenFromModel: false } as const, SHOWN],
+    ["the reply did not say", { kind: "privacy" } as const, UNSAID],
+  ])("claims only what is known when %s", (_case, activity, detail) => {
+    expect(recordActivity([], activity)).toEqual([{ id: "privacy:prompt", label: LABEL, detail }]);
+  });
+
+  test("a step saved with the old claim reads without a claim about the model", () => {
+    expect(readTrace([{ id: "privacy:prompt", label: LABEL, detail: OLD }])).toEqual([
+      { id: "privacy:prompt", kind: "privacy", label: LABEL, detail: UNSAID },
+    ]);
+  });
+
+  test("a step recorded with today's wording reads as saved", () => {
+    for (const detail of [HIDDEN, SHOWN, UNSAID]) {
+      const saved = { id: "privacy:prompt", label: LABEL, detail };
+      expect(readTrace([saved])).toEqual([{ ...saved, kind: "privacy" }]);
+    }
+  });
+
+  test("the old sentence on any other step is left alone", () => {
+    expect(readTrace([{ id: "context:note", label: "Note", detail: OLD }])).toEqual([
+      { id: "context:note", kind: "context", label: "Note", detail: OLD },
+    ]);
+  });
+});
+
+describe("a web search that failed", () => {
+  const NO_RESULTS = "The reply has no web results behind it.";
+  const WEB_FAILED = "Web was switched on for this reply, but its search did not succeed.";
+  const failed = (engine = "duckduckgo", reason = "could not be reached") =>
+    ({ kind: "web-failed", engine, reason }) as const;
+  const routed = (start: Partial<Parameters<typeof startTrace>[0]>) =>
+    startTrace({ modelLabel: "M", knowledge: 0, tools: 0, web: true, attachments: 0, ...start });
+
+  test("is flagged with its cause, and says the reply has no web results behind it", () => {
+    const trace = recordActivity([], failed());
+    expect(trace).toEqual([
+      { id: "flag:web-search", label: "Could not search the web", detail: `DuckDuckGo could not be reached. ${NO_RESULTS}` },
+    ]);
+    expect(traceSummary(readTrace(trace))).toEqual({ steps: 1, checks: 0, flags: 1 });
+  });
+
+  test.each([
+    ["an engine with no display name is shown by its id", failed("kagi", "answered with HTTP 503"), `kagi answered with HTTP 503. ${NO_RESULTS}`],
+    ["an unnamed engine is the search engine", failed("", "took too long to answer"), `The search engine took too long to answer. ${NO_RESULTS}`],
+    ["a reason's own full stop is not doubled", failed("searxng", "found nothing for this search."), `SearXNG found nothing for this search. ${NO_RESULTS}`],
+    ["no reason leaves only what it means for the reply", failed("duckduckgo", ""), NO_RESULTS],
+    ["neither engine nor reason leaves only what it means for the reply", failed("", ""), NO_RESULTS],
+  ])("%s", (_case, activity, detail) => {
+    expect(recordActivity([], activity)[0]?.detail).toBe(detail);
+  });
+
+  test.each([
+    ["Web was the only thing switched on", routed({}), WEB_FAILED],
+    ["knowledge was on too", routed({ knowledge: 2 }), `With 2 knowledge sources. ${WEB_FAILED}`],
+    ["web search was listed first of two", routed({ tools: 1 }), `With 1 tool. ${WEB_FAILED}`],
+    [
+      "knowledge, tools, and attachments were on too",
+      routed({ knowledge: 2, tools: 1, attachments: 3 }),
+      `With 2 knowledge sources, 1 tool, and 3 attachments. ${WEB_FAILED}`,
+    ],
+  ])("the route step stops listing web search when %s", (_case, route, detail) => {
+    const trace = recordActivity(route, failed());
+    expect(step(trace, "route:model")?.detail).toBe(detail);
+    expect(ids(trace)).toEqual(["route:model", "flag:web-search"]);
+    // Recording it again, and reading it back, change nothing.
+    expect(recordActivity(trace, failed())).toEqual(trace);
+    expect(readTrace(trace).map(({ id, label, detail: read }) => ({ id, label, detail: read }))).toEqual(trace);
+  });
+
+  test("a route step that never listed web search is left alone", () => {
+    const bare = [{ id: "route:model", label: "Routed to M" }];
+    expect(recordActivity(bare, failed())[0]).toEqual(bare[0]);
+    const other = routed({ web: false, knowledge: 1 });
+    expect(recordActivity(other, failed())[0]).toEqual(other[0]);
+  });
+
+  test("only the route step is corrected", () => {
+    const trace = [...routed({}), { id: "context:note", label: "Note", detail: "With web search" }];
+    expect(step(recordActivity(trace, failed()), "context:note")?.detail).toBe("With web search");
+  });
+
+  test("a search that worked leaves the route step as sent", () => {
+    const route = routed({ knowledge: 1 });
+    const trace = recordActivity(route, { kind: "web", results: 3, engine: "searxng" });
+    expect(step(trace, "route:model")?.detail).toBe("With 1 knowledge source and web search");
+    expect(readTrace(trace)[0]?.detail).toBe("With 1 knowledge source and web search");
+  });
+
+  test("a trace saved with the flag and a route step that still lists web search reads corrected", () => {
+    const saved = [
+      ...routed({ knowledge: 2 }),
+      { id: "flag:web-search", label: "Could not search the web", detail: NO_RESULTS },
+      { id: "done:reply", label: "Delivered the reply" },
+    ];
+    expect(readTrace(saved)[0]).toEqual({
+      id: "route:model",
+      kind: "route",
+      label: "Routed to M",
+      detail: `With 2 knowledge sources. ${WEB_FAILED}`,
+    });
+  });
+});
+
 describe("advanceTrace", () => {
   const route = startTrace({ modelLabel: "M", knowledge: 0, tools: 0, web: false, attachments: 0 });
 
@@ -249,22 +363,44 @@ describe("advanceTrace", () => {
     expect(advanceTrace(route, { content: "", startedAtMs: T0, nowMs: T0 + 9000, final: false })).toEqual(route);
   });
 
-  test("the first words record how long the model thought", () => {
+  test("the first words record how long the reply waited before writing began", () => {
     const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 6400, final: false });
     expect(step(next, "think:first-token")).toEqual({
       id: "think:first-token",
-      label: "Thought for 6s",
-      detail: "Time until the first words arrived",
+      label: "Started writing after 6s",
+      detail: WAIT_DETAIL,
     });
     expect(ids(next).slice(0, 3)).toEqual(["route:model", "think:first-token", "write:intro"]);
     // Later advances keep the recorded time instead of re-measuring.
     const later = advanceTrace(next, { content: "Oak trees", startedAtMs: T0, nowMs: T0 + 60_000, final: false });
-    expect(step(later, "think:first-token")?.label).toBe("Thought for 6s");
+    expect(step(later, "think:first-token")?.label).toBe("Started writing after 6s");
+  });
+
+  test("the wait step never says the model thought for that time", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 6400, final: false });
+    const wait = step(next, "think:first-token")!;
+    expect(`${wait.label} ${wait.detail}`).not.toMatch(/thought|thinking/i);
+    expect(wait.detail).toMatch(/sources/);
+    expect(wait.detail).toMatch(/reasoning/);
   });
 
   test("an instant first token still reads as a whole second", () => {
     const next = advanceTrace([], { content: "Hi", startedAtMs: T0, nowMs: T0 + 120, final: false });
-    expect(step(next, "think:first-token")?.label).toBe("Thought for 1s");
+    expect(step(next, "think:first-token")?.label).toBe("Started writing after 1s");
+  });
+
+  test("a wait the run measured is shown instead of the clock", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: false, waitedMs: 4200 });
+    expect(step(next, "think:first-token")?.label).toBe("Started writing after 4s");
+    const instant = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: false, waitedMs: 0 });
+    expect(step(instant, "think:first-token")?.label).toBe("Started writing after 1s");
+  });
+
+  test("a wait nobody measured adds no wait step", () => {
+    const next = advanceTrace(route, { content: "Oak", startedAtMs: T0, nowMs: T0 + 90_000, final: true, waitedMs: null });
+    expect(ids(next)).toEqual(["route:model", "write:intro"]);
+    const done = finishTrace(route, { content: "Oak", citations: [], startedAtMs: T0, nowMs: T0 + 90_000, waitedMs: null });
+    expect(ids(done)).toEqual(["route:model", "write:intro", "done:reply"]);
   });
 
   test("a screened reply records no thinking time", () => {
@@ -632,6 +768,28 @@ describe("finishTrace tense", () => {
 });
 
 describe("readTrace", () => {
+  test("a wait step saved with the old wording reads with what it measured", () => {
+    const streamed = { id: "think:first-token", kind: "think", label: "Started writing after 6s", detail: WAIT_DETAIL };
+    expect(readTrace([{ id: "think:first-token", label: "Thought for 6s" }])).toEqual([streamed]);
+    expect(
+      readTrace([{ id: "think:first-token", label: "Thought for 6s", detail: "Time until the first words arrived" }]),
+    ).toEqual([streamed]);
+    expect(readTrace([{ id: "think:reply-2", label: "Thought for 4s", detail: "Until the model's reply arrived" }])).toEqual([
+      { id: "think:reply-2", kind: "think", label: "Reply came back after 4s", detail: WAIT_DETAIL },
+    ]);
+    // Reading what was already reworded changes nothing.
+    expect(readTrace([streamed])).toEqual([streamed]);
+  });
+
+  test("only a wait step is reworded, and only when its label is exactly the old form", () => {
+    expect(readTrace([{ id: "write:intro", label: "Thought for 6s" }])).toEqual([
+      { id: "write:intro", kind: "write", label: "Thought for 6s" },
+    ]);
+    for (const label of ["Thought for 6s today", "I Thought for 6s", "Thought for s", "Thought for 6 s"]) {
+      expect(readTrace([{ id: "think:first-token", label }])).toEqual([{ id: "think:first-token", kind: "think", label }]);
+    }
+  });
+
   test("new ids carry their kind", () => {
     expect(
       readTrace([

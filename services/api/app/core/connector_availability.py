@@ -27,6 +27,13 @@ if TYPE_CHECKING:
 # can be hidden; other connectors never appear there.
 ATTACHABLE_CONNECTOR_IDS = frozenset({"google-drive", "microsoft-graph", "box", "imanage"})
 
+# What a person is told when a request needs the web and the Web Search
+# connector is off for their workspace. Every route that refuses says the same.
+WEB_SEARCH_OFF_FOR_WORKSPACE = (
+    "Web search is turned off for this workspace. "
+    "An admin can enable the Web Search connector under Admin → Connections."
+)
+
 
 def tenant_connector_configs(
     store: SeedStore, connector_id: str, tenant_id: str | None

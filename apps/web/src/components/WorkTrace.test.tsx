@@ -119,7 +119,7 @@ describe("WorkTrace while the reply is running", () => {
     expect(kinds(steps)).toEqual(["route", "web", "think", "next"]);
   });
 
-  test("when the first words arrive, Thinking turns into how long it thought, in place", () => {
+  test("when the first words arrive, Thinking turns into how long the wait was, in place", () => {
     const thinking = message({ startedAtMs: 1_000, activityTrace: gathered!.slice(0, 2) });
     const { rerender } = render(<WorkTrace brandName="Aperture Chat" message={thinking} state="pending" />);
     const steps = screen.getByRole("list", { name: "Steps so far" });
@@ -132,13 +132,13 @@ describe("WorkTrace while the reply is running", () => {
         message={message({
           startedAtMs: 1_000,
           content: "Oak trees",
-          activityTrace: [...gathered!.slice(0, 2), { id: "think:first-token", label: "Thought for 4s" }],
+          activityTrace: [...gathered!.slice(0, 2), { id: "think:first-token", label: "Started writing after 4s" }],
         })}
         state="pending"
       />,
     );
     expect(kinds(steps)).toEqual(["route", "web", "think", "next"]);
-    expect(within(steps).getByText("Thought for 4s")).toBeInTheDocument();
+    expect(within(steps).getByText("Started writing after 4s")).toBeInTheDocument();
     expect(within(steps).getAllByRole("listitem")[2]).toHaveClass("is-active");
   });
 
@@ -225,7 +225,9 @@ describe("WorkTrace while the reply is running", () => {
     // While the reply streams and steps are still playing in, the newest one
     // on screen is the one in progress (the finished thinking comes with the
     // step before it).
-    expect(within(trace).getByText("Thought for 3s")).toBeInTheDocument();
+    // A trace saved with the old wait label reads with what the wait measured.
+    expect(within(trace).getByText(/^Started writing after 3s/)).toBeInTheDocument();
+    expect(within(trace).queryByText(/Thought for/)).not.toBeInTheDocument();
     nextStep();
     expect(within(trace).getByText("Drafted “Build”")).toBeInTheDocument();
     nextStep();
@@ -347,6 +349,37 @@ describe("WorkTrace after the reply", () => {
     expect(within(trace).getByText("Worked for 48s")).toBeInTheDocument();
     expect(within(trace).getByText("9 steps · 2 checks passed · 1 flag")).toBeInTheDocument();
     expect(within(trace).queryByText("Searched the web · 5 results")).not.toBeInTheDocument();
+  });
+
+  test("a reply whose web search failed counts one flag and shows it when opened", () => {
+    render(
+      <WorkTrace
+        brandName="Aperture Chat"
+        message={message({
+          status: "ok",
+          content: "Done",
+          durationMs: 9_000,
+          activityTrace: [
+            { id: "route:model", label: "Routed to GPT-6 Astra", detail: "Web was switched on for this reply, but its search did not succeed." },
+            {
+              id: "flag:web-search",
+              label: "Could not search the web",
+              detail: "DuckDuckGo could not be reached. The reply has no web results behind it.",
+            },
+            { id: "write:intro", label: "Wrote the reply" },
+            { id: "done:reply", label: "Delivered the reply", detail: "≈ 12 words" },
+          ],
+        })}
+        state="complete"
+      />,
+    );
+
+    const trace = screen.getByRole("region", { name: "Aperture Chat activity trace" });
+    expect(within(trace).getByText("4 steps · 1 flag")).toBeInTheDocument();
+    fireEvent.click(within(trace).getByRole("button", { name: "Expand work trace" }));
+    const items = within(within(trace).getByRole("list", { name: "Steps" })).getAllByRole("listitem");
+    expect(items[1]).toHaveTextContent("Needs attention: Could not search the web");
+    expect(items[1]).toHaveTextContent("DuckDuckGo could not be reached. The reply has no web results behind it.");
   });
 
   test("expanded, each step carries its kind and checks say whether they passed", () => {

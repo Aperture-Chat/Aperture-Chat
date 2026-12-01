@@ -100,6 +100,82 @@ describe("SpreadsheetEditor", () => {
     expect(document.querySelector(".sheet-notice")?.textContent).toMatch(/Choose one of: Open, Done/);
   });
 
+  describe("a cell with a list rule", () => {
+    const listWorkbook = () => {
+      const parsed = parseWorkbook({
+        sheets: [{ id: "s", name: "Tasks", cells: { A1: { v: "Paid" }, B2: { v: "Other" } }, validations: [{ id: "v", ref: "A1:A9", kind: "list", items: ["Open", "Paid"], strict: true }] }],
+      });
+      if (!parsed.ok) throw new Error(parsed.error);
+      return parsed.workbook;
+    };
+    const listButton = () => screen.queryByRole("button", { name: "Choose from the list" });
+
+    it("offers its list from a button beside the cell, not inside it, and keeps the cell's whole value", () => {
+      render(<Harness initial={listWorkbook()} />);
+      const button = listButton();
+      expect(button).not.toBeNull();
+      // Part of the selection layer of the pane holding the active cell: a
+      // button inside the cell would be cut off by the cell's own clipping.
+      expect(button!.closest(".sheet-cell")).toBeNull();
+      expect(button!.closest(".sheet-pane.is-main")).not.toBeNull();
+      expect(document.querySelectorAll(".sheet-validation-button")).toHaveLength(1);
+      expect(cellText("A1")).toBe("Paid");
+      expect(document.querySelector(".sheet-pane.is-main [data-cell='A1']")!.querySelector("button")).toBeNull();
+    });
+
+    it("lists the allowed values and writes the chosen one into the cell", () => {
+      let latest: Workbook | null = null;
+      render(<Harness initial={listWorkbook()} onState={(workbook) => { latest = workbook; }} />);
+      fireEvent.click(listButton()!);
+      const list = screen.getByRole("listbox", { name: "Allowed values" });
+      expect(within(list).getAllByRole("option").map((option) => option.textContent)).toEqual(["Open", "Paid"]);
+      // The cell reads the same while its list is open.
+      expect(cellText("A1")).toBe("Paid");
+      fireEvent.click(within(list).getByRole("option", { name: "Open" }));
+      expect(latest!.sheets[0]!.cells.A1).toMatchObject({ v: "Open" });
+      expect(cellText("A1")).toBe("Open");
+      expect(screen.queryByRole("listbox", { name: "Allowed values" })).toBeNull();
+    });
+
+    it("follows the selection: shown on an empty cell with the rule, gone on a cell without it", () => {
+      render(<Harness initial={listWorkbook()} />);
+      fireEvent.keyDown(grid(), { key: "ArrowDown" });
+      expect(nameBox().value).toBe("A2");
+      expect(listButton()).not.toBeNull();
+      // An empty cell needs no cell element of its own just to carry the button.
+      expect(document.querySelector(".sheet-pane.is-main [data-cell='A2']")).toBeNull();
+      fireEvent.keyDown(grid(), { key: "ArrowRight" });
+      expect(nameBox().value).toBe("B2");
+      expect(listButton()).toBeNull();
+    });
+
+    it("is hidden while the cell is being edited", () => {
+      render(<Harness initial={listWorkbook()} />);
+      fireEvent.keyDown(grid(), { key: "O" });
+      expect(screen.getByLabelText("Edit A1")).toBeInTheDocument();
+      expect(listButton()).toBeNull();
+      fireEvent.keyDown(screen.getByLabelText("Edit A1"), { key: "Escape" });
+      expect(listButton()).not.toBeNull();
+    });
+
+    it("is not offered on a read-only workbook", () => {
+      render(
+        <SpreadsheetEditor
+          workbook={listWorkbook()}
+          historyKey="read-only"
+          title="Read-only workbook"
+          onChange={() => undefined}
+          readOnly
+          mobileExpanded={false}
+          onToggleMobile={() => undefined}
+          ai={{ available: false, reason: "No model", ask: async () => "" }}
+        />,
+      );
+      expect(cellText("A1")).toBe("Paid");
+      expect(listButton()).toBeNull();
+    });
+  });
+
   it("adds and renames sheets from the tabs", () => {
     let latest: Workbook | null = null;
     render(<Harness onState={(workbook) => { latest = workbook; }} />);

@@ -360,3 +360,121 @@ def test_max_results_caps_output() -> None:
 
     client = WebSearchClient(engine="duckduckgo", max_results=1, transport=httpx.MockTransport(handler))
     assert len(client.search("latest python release")) == 1
+
+
+# --- The short reason a failure carries for people who are not administrators ---
+
+PRIVATE_ADDRESS = "10.20.30.40"
+
+
+def _failure(client: WebSearchClient) -> WebSearchError:
+    with pytest.raises(WebSearchError) as caught:
+        client.search("synthetic query")
+    return caught.value
+
+
+def _raising(error: Exception) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    return httpx.MockTransport(handler)
+
+
+def _answering(response: httpx.Response) -> httpx.MockTransport:
+    return httpx.MockTransport(lambda request: response)
+
+
+def _searxng(transport: httpx.MockTransport) -> WebSearchClient:
+    return WebSearchClient(engine="searxng", searxng_base_url="http://searxng.example.test:8080", transport=transport)
+
+
+def test_an_http_error_reason_states_the_status_the_engine_answered_with() -> None:
+    for engine in ("duckduckgo", "openai", "anthropic", "openrouter"):
+        client = WebSearchClient(engine=engine, api_key="synthetic", transport=_answering(httpx.Response(503)))
+        assert _failure(client).reason == "answered with HTTP 503"
+    assert _failure(_searxng(_answering(httpx.Response(502)))).reason == "answered with HTTP 502"
+
+
+def test_a_page_with_nothing_parseable_says_the_engine_limits_automated_searches() -> None:
+    client = WebSearchClient(engine="duckduckgo", transport=_answering(httpx.Response(200, text="<html></html>")))
+
+    assert _failure(client).reason == "sent back nothing usable; it limits automated searches"
+
+
+@pytest.mark.parametrize("engine", ["duckduckgo", "searxng", "openai", "anthropic", "openrouter"])
+def test_a_timeout_reason_never_carries_the_address_it_timed_out_on(engine: str) -> None:
+    timeout = httpx.ReadTimeout(f"timed out reading http://{PRIVATE_ADDRESS}:8080/search")
+    client = WebSearchClient(
+        engine=engine, api_key="synthetic", searxng_base_url="http://searxng.example.test:8080", transport=_raising(timeout)
+    )
+
+    failure = _failure(client)
+
+    assert failure.reason == "took too long to answer"
+    assert PRIVATE_ADDRESS not in failure.reason
+
+
+@pytest.mark.parametrize("engine", ["duckduckgo", "searxng", "openai", "anthropic", "openrouter"])
+def test_a_refused_connection_reason_says_the_engine_could_not_be_reached(engine: str) -> None:
+    refused = httpx.ConnectError(f"connection refused by {PRIVATE_ADDRESS}:8080")
+    client = WebSearchClient(
+        engine=engine, api_key="synthetic", searxng_base_url="http://searxng.example.test:8080", transport=_raising(refused)
+    )
+
+    failure = _failure(client)
+
+    assert failure.reason == "could not be reached"
+    assert PRIVATE_ADDRESS not in failure.reason
+
+
+def test_a_connection_that_could_not_be_opened_in_time_took_too_long() -> None:
+    client = WebSearchClient(engine="duckduckgo", transport=_raising(httpx.ConnectTimeout("no answer")))
+
+    assert _failure(client).reason == "took too long to answer"
+
+
+def test_searxng_with_an_empty_result_list_found_nothing() -> None:
+    client = _searxng(_answering(httpx.Response(200, json={"results": []})))
+
+    assert _failure(client).reason == "found nothing for this search"
+
+
+def test_an_address_blocked_by_the_egress_policy_gets_only_the_generic_reason() -> None:
+    # A link-local address is refused in every environment, before any request.
+    blocked = "169.254.169.254"
+    client = WebSearchClient(engine="searxng", searxng_base_url=f"http://{blocked}")
+
+    failure = _failure(client)
+
+    assert failure.reason == "did not complete the search"
+    assert blocked not in failure.reason
+    # The administrator-facing message keeps its detail.
+    assert "egress policy" in str(failure)
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        WebSearchClient(engine="openai"),
+        WebSearchClient(engine="anthropic"),
+        WebSearchClient(engine="openrouter"),
+        WebSearchClient(engine="searxng"),
+        WebSearchClient(engine="altavista"),
+    ],
+    ids=["openai-no-key", "anthropic-no-key", "openrouter-no-key", "searxng-no-address", "unknown-engine"],
+)
+def test_an_engine_that_is_not_usable_here_has_not_been_set_up(client: WebSearchClient) -> None:
+    assert _failure(client).reason == "has not been set up for this workspace"
+
+
+def test_any_other_failure_says_only_that_the_search_did_not_complete() -> None:
+    unreadable = _searxng(_answering(httpx.Response(200, text="not json")))
+    no_list = _searxng(_answering(httpx.Response(200, json={"results": "none"})))
+    uncited = WebSearchClient(
+        engine="openai", api_key="synthetic", transport=_answering(httpx.Response(200, json={"output": []}))
+    )
+    dropped = WebSearchClient(engine="duckduckgo", transport=_raising(httpx.ReadError("peer closed the connection")))
+
+    for client in (unreadable, no_list, uncited, dropped):
+        assert _failure(client).reason == "did not complete the search"
+    assert WebSearchError("An error raised with no reason given.").reason == "did not complete the search"

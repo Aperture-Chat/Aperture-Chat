@@ -247,8 +247,30 @@ describe("a PDF citation", () => {
 
     const callout = await screen.findByRole("note", { name: "Cited passage" });
     expect(callout).toHaveTextContent(PASSAGE);
-    await waitFor(() => expect(callout).toHaveTextContent("could not be marked on this page"));
+    await waitFor(() => expect(callout).toHaveTextContent("could not be marked where they were cited"));
     expect(document.querySelector("mark")).toBeNull();
+  });
+
+  it("keeps the same note on every page of a scanned passage that runs over two pages", async () => {
+    fakePdf({ text: {} });
+    serveApi({
+      view: {
+        body: pdfView({
+          target: { page: 40, page_end: 41, locator: "Page 40", excerpt: PASSAGE, chunk_id: "chunk-1", exact: true },
+        }),
+      },
+    });
+    openViewer();
+
+    const callout = await screen.findByRole("note", { name: "Cited passage" });
+    const note = "These words could not be marked where they were cited, so they are shown here.";
+    await waitFor(() => expect(callout).toHaveTextContent(note));
+    expect(callout).not.toHaveTextContent(/this page/i);
+    await screen.findByText("Page 40 of 60");
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await screen.findByText("Page 41 of 60");
+    expect(screen.getByRole("note", { name: "Cited passage" })).toHaveTextContent(note);
+    expect(screen.getByRole("note", { name: "Cited passage" })).not.toHaveTextContent(/this page/i);
   });
 
   it("does not claim a mark failed while the page is still being read", async () => {
@@ -1042,7 +1064,7 @@ describe("a citation with no sentence singled out", () => {
     serveApi({ view: { body: pdfView() } });
     openViewer();
     const callout = await screen.findByRole("note", { name: "Cited passage" });
-    await waitFor(() => expect(callout).toHaveTextContent("could not be marked on this page"));
+    await waitFor(() => expect(callout).toHaveTextContent("could not be marked where they were cited"));
     expect(callout).not.toHaveTextContent("shaded");
   });
 });

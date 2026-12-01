@@ -13,6 +13,7 @@ from PIL import Image
 
 from app.core import licensed_pictures
 from app.main import app
+from app.models.schemas import ConnectorConfig, Tenant
 from app.repositories.deps import get_store
 from app.routes import assets
 
@@ -67,12 +68,16 @@ def _reset_transport():
     get_store.cache_clear()
 
 
-def _find(query: str, limit: int = 2) -> httpx.Response:
+def _find(query: str, limit: int = 2, **fields: object) -> httpx.Response:
     return client.post(
         "/api/assets/licensed-pictures",
-        json={"query": query, "limit": limit},
+        json={"query": query, "limit": limit, "web_enabled": True, **fields},
         headers={"x-aperture-user": "user-admin"},
     )
+
+
+def _searches_audited() -> list:
+    return [event for event in get_store().audit_events if event.action == "assets.licensed_picture_search"]
 
 
 def test_finds_freely_licensed_photos_as_embeddable_jpegs_with_their_credit() -> None:
@@ -147,7 +152,12 @@ def test_a_search_that_finds_nothing_tries_the_broader_subject_next() -> None:
     assets.transport = httpx.MockTransport(handler)
     response = client.post(
         "/api/assets/licensed-pictures",
-        json={"query": "Ruth Bader Ginsburg at Columbia Law School", "subject": "Ruth Bader Ginsburg", "limit": 1},
+        json={
+            "query": "Ruth Bader Ginsburg at Columbia Law School",
+            "subject": "Ruth Bader Ginsburg",
+            "limit": 1,
+            "web_enabled": True,
+        },
         headers={"x-aperture-user": "user-admin"},
     )
 
@@ -158,7 +168,8 @@ def test_a_search_that_finds_nothing_tries_the_broader_subject_next() -> None:
 
 
 def test_requires_a_signed_in_user_and_a_real_query() -> None:
-    assert client.post("/api/assets/licensed-pictures", json={"query": "Napoleon"}).status_code == 401
+    signed_out = client.post("/api/assets/licensed-pictures", json={"query": "Napoleon", "web_enabled": True})
+    assert signed_out.status_code == 401
     assert _find(" ").status_code == 422
     assert _find("Napoleon", limit=9).status_code == 422
 
@@ -232,3 +243,123 @@ def test_a_title_loses_its_language_label_and_is_kept_to_a_caption_length() -> N
 
     assert alt.startswith("Sacre de l'empereur Napoléon Ier")
     assert len(alt) <= 120 and alt.endswith("…")
+
+
+@pytest.mark.parametrize("body", [{}, {"web_enabled": False}, {"web_enabled": None}])
+def test_nothing_is_searched_or_recorded_when_the_person_had_web_off(body: dict) -> None:
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+
+    response = client.post(
+        "/api/assets/licensed-pictures",
+        json={"query": "Napoleon at Brienne", **body},
+        headers={"x-aperture-user": "user-admin"},
+    )
+
+    assert response.status_code == 400, response.text
+    detail = response.json()["detail"]
+    assert "Web is off" in detail and "Nothing was searched" in detail and "Wikimedia Commons" in detail
+    assert seen == []
+    assert _searches_audited() == []
+
+
+def _workspace_turns_web_off() -> None:
+    store = get_store()
+    tenant_id = store.users["user-admin"].tenant_id
+    assert tenant_id is not None
+    store.connector_configs["conncfg-web-off"] = ConnectorConfig(
+        id="conncfg-web-off", tenant_id=tenant_id, connector_id="web", enabled=False
+    )
+
+
+def _platform_closes_web_for_workspaces() -> None:
+    get_store().connectors["web"].tenant_enabled = False
+
+
+def _platform_turns_web_off() -> None:
+    get_store().connectors["web"].platform_enabled = False
+
+
+@pytest.mark.parametrize(
+    "switch_off", [_workspace_turns_web_off, _platform_closes_web_for_workspaces, _platform_turns_web_off]
+)
+def test_nothing_is_searched_or_recorded_when_the_workspace_has_web_search_off(switch_off) -> None:
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+    switch_off()
+
+    response = _find("Napoleon at Brienne")
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"].startswith("Web search is turned off for this workspace.")
+    assert seen == []
+    assert _searches_audited() == []
+
+
+def test_another_workspace_turning_web_off_does_not_close_the_search_here() -> None:
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")])
+    store = get_store()
+    store.tenants["tenant-second"] = Tenant(id="tenant-second", name="Second Tenant", slug="second")
+    store.connector_configs["conncfg-web-off"] = ConnectorConfig(
+        id="conncfg-web-off", tenant_id="tenant-second", connector_id="web", enabled=False
+    )
+
+    assert len(_find("Napoleon at Brienne").json()["pictures"]) == 1
+    assert len(_searches_audited()) == 1
+
+
+def _find_as_platform_owner(workspace_slug: str | None) -> httpx.Response:
+    headers = {"x-aperture-user": "user-owner"}
+    if workspace_slug:
+        headers["x-aperture-tenant"] = workspace_slug
+    return client.post(
+        "/api/assets/licensed-pictures",
+        json={"query": "Napoleon at Brienne", "limit": 2, "web_enabled": True},
+        headers=headers,
+    )
+
+
+def test_a_platform_owner_working_in_a_workspace_is_held_to_that_workspaces_web_switch() -> None:
+    # A platform owner belongs to no workspace; the one they are working in is
+    # the one whose switch counts, as it does for their chat requests.
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+    _workspace_turns_web_off()
+
+    refused = _find_as_platform_owner("example")
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["detail"].startswith("Web search is turned off for this workspace.")
+    assert seen == []
+    assert _searches_audited() == []
+
+
+def test_a_platform_owner_in_a_single_workspace_install_needs_no_workspace_named() -> None:
+    seen: list[httpx.Request] = []
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")], seen)
+    _workspace_turns_web_off()
+
+    assert _find_as_platform_owner(None).status_code == 400
+    assert seen == []
+
+
+def test_a_platform_owner_may_search_from_a_workspace_that_has_web_on() -> None:
+    assets.transport = _commons([_page(1, "Napoleon.png", "Public domain")])
+    store = get_store()
+    store.tenants["tenant-second"] = Tenant(id="tenant-second", name="Second Tenant", slug="second")
+    store.connector_configs["conncfg-web-off"] = ConnectorConfig(
+        id="conncfg-web-off", tenant_id="tenant-second", connector_id="web", enabled=False
+    )
+
+    assert len(_find_as_platform_owner("example").json()["pictures"]) == 1
+    assert _find_as_platform_owner("second").status_code == 400
+    assert _find_as_platform_owner("no-such-workspace").status_code == 404
+
+
+def test_the_words_are_recorded_before_they_leave_even_when_commons_is_unreachable() -> None:
+    assets.transport = httpx.MockTransport(lambda request: httpx.Response(503))
+
+    assert _find("Napoleon at Brienne", subject="Napoleon").status_code == 502
+    (event,) = _searches_audited()
+    assert event.target == "wikimedia-commons"
+    assert event.metadata == {"query": "Napoleon at Brienne", "subject": "Napoleon"}

@@ -1,10 +1,10 @@
 /** A Drafts spreadsheet run, told the way the chat work trace tells a reply:
  * the route chosen, then only facts as they happen (the workbook read, how
- * long the model thought, a formula fix round, what landed, what the
+ * long each reply took to come back, a formula fix round, what landed, what the
  * recalculation found, the version saved). Steps use the chat trace's
  * `<kind>:<slug>` ids, so WorkTrace draws them as it draws a chat reply. */
 
-import { startTrace } from "../workTrace";
+import { startTrace, waitedStep } from "../workTrace";
 import type { ChatActivityTraceStep } from "../types";
 import type { FormulaProblem } from "./recalc";
 import type { Workbook } from "./sheetModel";
@@ -39,13 +39,12 @@ export function sheetRunStart(start: SheetRunStart): Step[] {
   return [...startTrace({ ...route, tools: 0 }), readStep(workbook)];
 }
 
-/** A reply arrived: the time the model spent on it, the way the chat trace
- * records time to first words. */
+/** A reply arrived whole: how long it took to come back, worded as the chat
+ * trace words its wait for the first words. */
 export function sheetRunReplied(activity: Step[], askedAt: number, now: number): Step[] {
   const replies = activity.filter((step) => step.id.startsWith("think:reply")).length;
-  const seconds = Math.max(1, Math.round((now - askedAt) / 1000));
   const id = replies ? `think:reply-${replies + 1}` : "think:reply";
-  return [...activity, stepOf(id, `Thought for ${seconds}s`, "Until the model's reply arrived")];
+  return [...activity, waitedStep(id, now - askedAt)];
 }
 
 /** The first pass left formulas erroring, so they go back to the model once. */

@@ -3149,6 +3149,19 @@ class ChatActivityTraceStep(BaseModel):
     detail: str | None = None
 
 
+class ChatMemoryNote(BaseModel):
+    """A memory saved from the message that produced a reply, as kept with the chat.
+
+    ``kind`` is plain text, not :class:`MemoryKind`: stored messages are
+    validated in strict mode, which refuses text where an enumeration is
+    declared, so :class:`MemorySavedNotice` cannot be the stored type.
+    """
+
+    id: str
+    kind: str
+    content: str
+
+
 class ChatMessage(BaseModel):
     id: str
     role: str
@@ -3167,6 +3180,11 @@ class ChatMessage(BaseModel):
     # Provider-reported token usage for assistant replies; absent when the
     # provider did not report usage. Never synthesized.
     usage: dict[str, int] | None = None
+    # Memory notes for an assistant reply, so they outlive a reload: how many
+    # of the person's memories personalised it (None when the run did not
+    # report it) and the memories saved from the message that produced it.
+    memoryUsed: int | None = Field(default=None, ge=0)
+    memorySaved: list[ChatMemoryNote] = Field(default_factory=list)
 
 
 class ChatThread(ChatSession):

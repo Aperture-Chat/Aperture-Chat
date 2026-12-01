@@ -226,7 +226,7 @@ function freshReveal(pending: boolean, runStartedAt: number | undefined, steps: 
   return { runStartedAt, live: pending, expanded: pending, shown: pending ? Math.max(Math.min(total, 1), resumeAt) : total };
 }
 
-/** "Thought for 4s" is the Thinking row finishing, not a new step: when
+/** "Started writing after 4s" is the Thinking row finishing, not a new step: when
  * every step before it is on screen it shows at once, in that row's place. */
 function throughThinking(shown: number, steps: TraceStep[]): number {
   return steps[shown]?.kind === "think" ? shown + 1 : shown;

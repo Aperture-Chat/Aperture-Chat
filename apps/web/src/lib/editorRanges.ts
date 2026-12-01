@@ -37,7 +37,11 @@ export function clearPaint(name: string) {
 export function caretTextOffset(root: HTMLElement): number | null {
   const selection = window.getSelection?.();
   if (!selection || selection.rangeCount === 0) return null;
-  const range = selection.getRangeAt(0);
+  return rangeTextOffset(root, selection.getRangeAt(0));
+}
+
+/** How many characters of `root`'s text come before where `range` starts. */
+function rangeTextOffset(root: HTMLElement, range: Range): number | null {
   if (!root.contains(range.startContainer)) return null;
   try {
     const probe = document.createRange();
@@ -47,6 +51,44 @@ export function caretTextOffset(root: HTMLElement): number | null {
   } catch {
     return null;
   }
+}
+
+/** A place in the editor that outlives its nodes. When the page draws again
+ * the editor's nodes are replaced. A live range does not survive that: the
+ * browser moves its ends up to the editor itself, which reads as the top of
+ * the page. So the place is kept as the node and offset it was taken at, and
+ * as a count of characters into the words it was taken from. */
+export type EditorPlace = { node: Node; offset: number; textOffset: number; text: string };
+
+export function rememberEditorPlace(root: HTMLElement, range: Range): EditorPlace | null {
+  const textOffset = rangeTextOffset(root, range);
+  if (textOffset === null) return null;
+  return { node: range.startContainer, offset: range.startOffset, textOffset, text: root.textContent ?? "" };
+}
+
+/** Puts the caret back at a remembered place: in its own node while that node
+ * is still in the editor, failing that at the same character of the same
+ * words. When the words have changed the place is not guessed at, and the
+ * caller's own position stands. Returns whether the caret was placed. */
+export function restoreEditorPlace(root: HTMLElement, place: EditorPlace | null): boolean {
+  const selection = window.getSelection?.();
+  if (!place || !selection) return false;
+  if (place.node.isConnected && root.contains(place.node)) {
+    // A new range starts and ends at the same point once its start is set.
+    const range = document.createRange();
+    range.setStart(place.node, Math.min(place.offset, deepestOffset(place.node)));
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+  if ((root.textContent ?? "") !== place.text) return false;
+  placeCaretAtTextOffset(root, place.textOffset);
+  return true;
+}
+
+/** The last offset a range may have in `node`: characters in text, children otherwise. */
+function deepestOffset(node: Node): number {
+  return node instanceof CharacterData ? node.length : node.childNodes.length;
 }
 
 /** Puts a collapsed caret `offset` characters into `root`'s text. */

@@ -518,6 +518,23 @@ test.each(MODES)("an Only me %s whose owner is unknown or gone still says who ha
   expect(screen.getByRole("article", { name: orphan.name })).toHaveTextContent("Only platform owners");
 });
 
+test.each(MODES)("a tenant administrator reads that their service team sees an ownerless Only me %s", (mode) => {
+  asTenantAdmin("user-admin");
+  const orphan = setFirstItem(mode, { owner_user_id: null, only_me: true, group_ids: [] });
+  renderToolLibrary(mode);
+  expect(screen.getByRole("article", { name: orphan.name })).toHaveTextContent("Only your service team");
+  expect(document.body).not.toHaveTextContent(/platform owner/i);
+});
+
+test.each(MODES)("a tenant administrator choosing Only me for a %s is told their service team can see it", (mode) => {
+  asTenantAdmin("user-admin");
+  renderToolLibrary(mode);
+  fillNew(mode);
+  fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Only me" }));
+  expect(screen.getByText("Other administrators can't see it. Your service team can.")).toHaveClass("lib-field-hint");
+  expect(document.body).not.toHaveTextContent(/platform owner/i);
+});
+
 test.each(MODES)("a %s card names up to two groups and counts the rest", (mode) => {
   const two = setFirstItem(mode, { group_ids: ["group-litigation", "group-corporate"] });
   renderToolLibrary(mode);

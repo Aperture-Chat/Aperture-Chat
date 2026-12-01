@@ -64,13 +64,13 @@ Requests to configured model providers, cloud connectors, and web search leave
 your deployment when those features are used. Choose providers and access
 policies appropriate for your organization's data.
 
-> **Current release: [v0.5.30](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.30)**:
-> When the model you chose fails (an error, a lost connection, or an empty
-> reply), another model of similar ability takes over, in chat and in Drafts,
-> and the work trace says which one and why.
-> v0.5.29 let whoever creates a prompt or skill choose who gets it: **Only
-> me**, **Everyone**, or **Specific groups**.
-> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0529) and
+> **Current release: [v0.5.31](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.31)**:
+> **Preview** on a Python code block runs the code in your browser and shows
+> what it prints. Chat offers Drafts for more of the requests that ask for a
+> document. A failed web search no longer fails the reply, and picture
+> searches in Drafts use only the words you give them, never a draft's title.
+> v0.5.30 had another model take over when the one you chose fails.
+> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0530) and
 > [all releases](https://github.com/Aperture-Chat/Aperture-Chat/releases).
 
 ## Features
@@ -100,9 +100,16 @@ policies appropriate for your organization's data.
 
 <sub>Scripted as well: one stand-in model (<code>qa-drops</code>) sent the first two sentences and then broke its connection, and a second stand-in (<code>qa-stub</code>) wrote the rest. The switch, the joined answer, and the trace are the application's own. No real model failed for this picture.</sub>
 
+<p align="center">
+  <img src="docs/images/chat-python-light.png" alt="The artifact canvas after Preview ran a Python code block: Python output, Finished in 0.01 seconds, and a printed table of six monthly figures with their total and average" width="760">
+</p>
+
+<sub>The Python code in this picture was written by a scripted stand-in model. It ran in the browser, and the printed table and the run time are the application's own.</sub>
+
 - **Approved models and agents.** Pick a model or agent for each conversation. Access follows provider, platform, tenant, group, user, and deny policies.
 - **Reasoning levels.** Under **Reasoning** in **Send options**, choose **Fast**, **Balanced**, or **Smart**. They ask the model for low, medium, and high reasoning, the same on every model that supports it. **Fast** also keeps the answer short and skips research steps. Check **Auto** and Aperture picks the level for each message from its words and attachments, without asking a model. The rail then shows the level it picked.
 - **Grounded answers.** Use attachments, knowledge bases, connected documents, and web search, then open the citations behind an answer. Attached files are kept and open in the document viewer, and typing `#` brings a knowledge file or a whole base into the message as a block you can check before you send.
+- **When a web search fails.** With **Web** on, a search that fails no longer ends the reply with an error. The reply is written without web results, the work trace shows **Could not search the web** with the search engine and a short reason, and the failure is recorded in the audit log. Drafts does the same and says the draft was written without web results.
 - **Research steps.** Before it answers, a reply can search your knowledge again, search the web, read a linked page, or work out a figure exactly, up to three rounds of four steps. Each step shows in the work trace with what it looked for. Steps use only the knowledge and web access already allowed for that message, a page step reads only an address from the search results, your own messages, or your knowledge sources, and Fast replies skip them.
 - **Clarifying questions.** When a request is unclear, a reply pauses to ask up to three multiple-choice questions, one at a time, with a suggested choice. **Decide for me** lets the assistant choose and say what it assumed, and the **Ask me when unclear** switch in Send options turns questions off.
 - **Replies that keep running.** A reply runs on the server, so it keeps going when you reload, close the browser, or switch to another chat, and it is there when you come back. **Stop** ends it. If the connection drops, the reply picks up where it stopped, and an empty answer to "continue" is asked again instead of ending the reply.
@@ -110,11 +117,12 @@ policies appropriate for your organization's data.
 - **When a provider's filter refuses.** Some providers run their own safety filter (Azure does for the OpenAI models it hosts) and send "I'm sorry, but I cannot assist with that request." in place of the answer. Aperture asks again twice. If the filter keeps refusing, another model you are allowed to use answers instead, and the work trace names it. A reply the filter cuts off partway goes on from where it stopped. Each switch is recorded in the audit log.
 - **When a provider cannot serve a model.** A router such as OpenRouter passes each model to the company that hosts it, and that host can decline to serve a request. The reply used to come back empty. Now another model you are allowed to use answers instead, and the work trace says which model was not available and where. If no other model may answer, the message names the host and gives its reason. Each switch is recorded in the audit log.
 - **Pictures in replies.** Ask for pictures, photos, or images and the reply places them where they belong. With **Web** on, each one is a freely licensed photo from Wikimedia Commons (public domain, CC0, CC BY, or CC BY-SA) with its credit and a link to its source. Otherwise, or when no photo fits, an image model you may use draws an illustration that is labelled as one. When neither is possible, the reply says so in that place. The OpenRouter model sync also brings in models that only make pictures, such as MAI-Image.
-- **Code and diagrams.** Code blocks are colored, editable in place, and offer **AI edit** on a highlighted selection; **Download** names the file from its contents, and HTML previews open in a canvas. A code block that is still being written keeps its newest lines in view until you scroll up in it. Ask for a diagram and get a structure chart you can restyle with eight themes, rearrange by dragging, and export as PNG or SVG.
+- **Code and diagrams.** Code blocks are colored, editable in place, and offer **AI edit** on a highlighted selection; **Download** names the file from its contents, and HTML, SVG, and CSS previews open in a canvas. A code block that is still being written keeps its newest lines in view until you scroll up in it. Ask for a diagram and get a structure chart you can restyle with eight themes, rearrange by dragging, and export as PNG or SVG. Arrow labels keep clear of each other and of the cards, and two arrows between the same two cards are drawn apart.
+- **Run Python.** **Preview** on a Python code block runs the code in your own browser and shows what it prints. Nothing is sent to the server, and the code cannot read the page, your files, or the internet. It has Python's built-in library only. A run is stopped after 20 seconds or 200,000 characters of output, and **Stop** ends it sooner. Code in a language with nothing to show, such as Java or shell, has no **Preview** button; its source still opens from the pull tab at the right edge of the chat.
 - **Client-matter numbers.** File a chat under a client-matter number from the **Matter** row in **Send options**. Numbers you type are saved for reuse, and the same numbers tag knowledge bases, so records staff can find a matter's chats in retention and its knowledge bases in Library search.
 - **Dictation.** Speak into the composer's microphone. Transcription uses a Gemini Flash model or a speech model such as Whisper or gpt-4o-transcribe (on Groq, OpenAI, Azure OpenAI, or Azure AI Foundry), and a busy or unreachable model hands the recording to the next one.
-- **Work traces.** Review the steps, sources, and provider-reported usage behind each reply, live while it streams. Provider-reported usage depends on the provider.
-- **Response actions.** Copy, share, regenerate, rate, and transfer an answer to Drafts.
+- **Work traces.** Review the steps, sources, and provider-reported usage behind each reply, live while it streams. The finished step reads **Started writing after** the time you waited for the first words. Provider-reported usage depends on the provider.
+- **Response actions.** Copy, share, regenerate, rate, and transfer an answer to Drafts. A rating belongs to the version of the reply it was given on, so **Regenerate** starts unrated, and the notes about memories a reply used or saved stay with it on every device.
 - **Organized history.** Search conversations and keep them tidy with folders, pins, and archives. Read state follows your account across browsers.
 
 <details>
@@ -145,12 +153,13 @@ policies appropriate for your organization's data.
 <sub>The drafting model shown (<code>Foundry GPT-5.5 stand-in</code>) is a scripted stand-in registered as an Azure AI Foundry deployment; the settings panel is the application's own. See <a href="docs/images/README.md">how the pictures were made</a>.</sub>
 
 - **Keeps writing when you leave.** Go to chat or anywhere else while the assistant is writing a draft, and it finishes. Open **Drafts** again to find the finished draft. Reloading or closing the browser still stops it.
-- **Start from chat.** Ask for a document, a deck, or a spreadsheet in chat and choose **Write in Drafts** or **Build in deck editor** on the card that appears; the request and its context carry over with no retyping.
+- **Start from chat.** Ask for a document, a deck, or a spreadsheet in chat and choose **Write in Drafts** or **Build in deck editor** on the card that appears; the request and its context carry over with no retyping. The card also appears when a request states its length (a page count, or 500 words or more) and for many more kinds of document, such as an affidavit, a term sheet, board minutes, or a closing checklist. A request for an email, a post, or a web page stays in chat.
 - **Asks before it writes.** When a drafting request leaves something open, the assistant asks one to three multiple-choice questions under your request, for documents, decks, and spreadsheets, then writes with your answers. **Decide for me** skips them, and **Ask me when unclear** in the assistant's settings turns them off; chat shares the same switch.
 - **Research while it writes.** A writing request can search your knowledge, search the web, read a linked page, or work out a figure before it writes, and the steps it took are listed in the draft chat.
 - **Check.** The **Check** key in the document status bar reads the page and lists blanks and placeholders still to fill in, defined terms that are never used or never defined, references to a numbered section the document does not have, references to an exhibit or schedule that is missing from the ones attached, and numbering that skips or repeats. Choose an item to jump to it. The checks run in the browser without a model.
 - **Edit with AI.** Select text and choose **Ask AI**, or rework a whole slide with **Edit slide with AI**. Every suggestion is reviewed before it replaces anything, and word-level edits keep the original formatting. A **Legal & business** group adds actions such as **Tighten this clause**, **Break into numbered sub-clauses**, **Lead with the conclusion**, and **Make figures consistent**; decks add **Write a takeaway title**, and spreadsheets add **Add variance columns** and **Check that the totals add up**.
 - **Pictures in papers.** Ask for a paper with pictures, or choose **Add a picture**, and the editor finds a freely licensed photo (with **Web** on) or draws a labelled illustration, with the credit and source under each photo. Pictures are stored inside the document, so they stay when it saves; a document can hold up to 8 MB. When a save is refused, the status says why, and **Retry** tries again.
+- **Picture searches use your words only.** **Insert**, then **Web image**, asks what the picture should show and searches only for those words. A draft's title and a slide's text are never sent, because they can name a client or a matter. Slide picture searches go through the server with **Web** on, return only freely licensed photos from Wikimedia Commons, are recorded in the audit log, and put each photo's credit in the slide's notes. Slide backgrounds come from an image model or an upload, never from a web search.
 - **Editor tools.** A `/` command menu, Markdown shortcuts, find and replace, a heading outline, zoom, and table and picture tools. For decks, a slide panel adds slides, changes layouts (including statement, big-number, and picture-with-bullets), and places pictures with alt text; a floating text toolbar formats text, overflowing text shrinks to fit as in PowerPoint, and seven theme designs, a slide sorter, snapping guides, and presenter view round it out.
 - **Delete and add slide blocks.** Select any block on a slide, such as the title, a list, or the picture, and delete it with its delete button or the Delete key. Undo brings it back with its words. **Put back deleted blocks** returns the blocks the slide's layout came with, empty. To add something, choose the plus in the slide's largest empty area, or right-click an empty spot. The menu offers **Ask AI**, **Text box**, **Bullet list**, and **Picture**, and a slide holds up to 12 added blocks. Added blocks appear in the slide thumbnails and the PowerPoint export.
 - **When AI pictures are off.** If no image model is available to you, **Generate AI picture** in the slide picture panel is greyed out and says what is missing and who can fix it.
@@ -161,7 +170,7 @@ policies appropriate for your organization's data.
 
 <sub>The model named in this picture (<code>qa-stub</code>) is a scripted stand-in that was not asked for anything; the slide text was typed by hand and the menu is the application's own. See <a href="docs/images/README.md">how the pictures were made</a>.</sub>
 
-- **Share and edit together.** Every draft starts private. **Share** offers **Only me**, **My group**, or **Specific people**; group shares follow current group membership, and a draft in a matter is shared only with people on that matter. A shared draft saves itself into one live copy, two people can edit at once, and their changes merge (documents by paragraph and word, decks by slide, spreadsheets by cell) while colored initials show who else is in it. Only the owner changes sharing, archives, or deletes it.
+- **Share and edit together.** Every draft starts private. **Share** offers **Only me**, **My group**, or **Specific people**; group shares follow current group membership, and a draft in a matter is shared only with people on that matter. A shared draft saves itself into one live copy, two people can edit at once, and their changes merge (documents by paragraph and word, decks by slide, spreadsheets by cell) while colored initials show who else is in it. Only the owner changes sharing, archives, or deletes it. If your access to a shared draft is removed, the editor says so on screen and stops saving, so nothing more is sent.
 - **Versions you can trust.** Save versions, compare and return to versions while a draft is open, preview history, and archive drafts. On a shared draft every saved version records who saved it and **Bring back** restores it for everyone. Entries marked **Local only** stay in the browser, so export a copy before switching devices.
 - **Academic formatting.** MLA-aware layout with double spacing, first-line indents, and reference formatting.
 - **Export.** Download Word (`.docx`), Markdown (`.md`), PowerPoint (`.pptx`), or Excel (`.xlsx`), build an archival PDF/A file, or print.
@@ -212,9 +221,9 @@ policies appropriate for your organization's data.
 - **Folders.** Drag in whole folders, several at once, or choose one. Each file keeps its subfolder, and uploading the same folder again adds new files, updates changed ones in place, and skips the rest; files you delete in Aperture stay out. Turn on **Keep in sync** to add new and changed files every few minutes while Aperture is open in that browser (Chrome and Edge; other browsers ask you to choose the folder again with **Sync now**). Files deleted on the computer are never deleted in Aperture.
 - **Client-matter numbers.** Give a knowledge base an optional client-matter number when you create it or in its settings. The number shows on the card and in the header, and searching for it lists every base filed under it.
 - **Sync** re-fetches web pages and API sources and never touches uploaded files. API requests pass the outbound guards and refuse redirects.
-- **Cloud sources.** Connect Google Drive, Box, SharePoint, OneDrive, or iManage with the provider's credentials and permissions. A successful connection does not grant every user access to every document.
+- **Cloud sources.** Connect Google Drive, Box, SharePoint, OneDrive, or iManage with the provider's credentials and permissions. A successful connection does not grant every user access to every document. A source the workspace has switched off is left out of the attach menus in chat and in Drafts. A sign-in address must be an ordinary web address (`https://` or `http://`); anything else is refused.
 - **Tools** hold MCP connections, prompt templates, and skills. Connections are tested before they are saved, and tool use remains subject to workspace policy: access is checked when a tool is approved and again at the moment it runs.
-- **Only me.** An administrator sets who can use an MCP connection under **Who can use it**: **Only me**, **Everyone**, or **Specific groups**. With **Only me**, other workspace administrators cannot see it, open it, or read its audit events. Platform owners still see every connection. Only the person who created the connection, or a platform owner, can choose **Only me**.
+- **Only me.** An administrator sets who can use an MCP connection under **Who can use it**: **Only me**, **Everyone**, or **Specific groups**. With **Only me**, other workspace administrators cannot see it, open it, or read its audit events. Platform owners still see every connection. Only the person who created the connection, or a platform owner, can choose **Only me**. When that person stops being an administrator, the connection returns to the administrators' view and the sign-in saved on it is removed. The same happens when someone else takes it out of **Only me**.
 
 <p align="center">
   <img src="docs/images/tools-only-me-light.png" alt="A connection in the Library's Tools with Who can use it set to Only me, beside Everyone and Specific groups, and the line Only you can use this connection" width="760">
@@ -243,7 +252,7 @@ policies appropriate for your organization's data.
 - **Secrets.** Provider and connector secrets are encrypted at rest and masked in the UI and API. Managing or revealing provider secrets requires platform-owner authorization; workspace admins can replace their own connectors' credentials but never read them back.
 - **Personal data.** Optionally conceal Social Security, card, and account numbers, contact details, health identifiers, and secrets wherever chats are stored, shown, or exported, and keep them from the model. Detection runs inside your deployment.
 - **Training datasets.** Optionally capture de-identified ratings and corrections, route them by practice area and department, review them, and download fine-tuning datasets for an open-weight model.
-- **Oversight.** Administrative actions and chat activity feed audit and analytics views that fit the window you have. Filter each section to one person or several, export what you see as an Excel workbook or a CSV file, and open the conversation behind a runtime record. Audit dashboards group signals by what needs attention and chart trends, and every number opens its records. Alert rules can email on matching activity, including chosen prompt detections such as prompt injection. Owners can send audit, usage, chats, documents, and users to Elastic for Kibana. Tenant administrators see prompt activity only for the users they administer.
+- **Oversight.** Administrative actions and chat activity feed audit and analytics views that fit the window you have. Filter each section to one person or several, export what you see as an Excel workbook or a CSV file, and open the conversation behind a runtime record. Audit dashboards group signals by what needs attention and chart trends, and every number opens its records. The row for a reply another model finished names both models, the reason, and the provider's HTTP status, and a web search that failed has its own row; both are rated as warnings. Alert rules can email on matching activity, including chosen prompt detections such as prompt injection. Owners can send audit, usage, chats, documents, and users to Elastic for Kibana. Tenant administrators see prompt activity only for the users they administer.
 - **Support tickets.** Problem reports become tickets that admins work in a Reports tab and reporters follow in **Help › My reports**. Owners can share a redacted copy with the maintainers, who track it as a GitHub issue. See [support tickets](docs/SUPPORT_TICKETS.md).
 - **Training.** Role-specific Help includes narrated walkthroughs and downloadable guides, with fullscreen playback on desktop and mobile.
 
@@ -258,7 +267,7 @@ then open a terminal in the extracted directory:
 ```bash
 cp .env.example .env
 # Edit .env before continuing:
-#   APERTURE_IMAGE_TAG=v0.5.30
+#   APERTURE_IMAGE_TAG=v0.5.31
 #   APERTURE_SECRET_KEY=<a unique, high-entropy secret of at least 32 characters>
 docker compose -f docker-compose.release.yml --profile local pull
 docker compose -f docker-compose.release.yml --profile local up -d
@@ -279,7 +288,7 @@ With Docker Compose, Python 3, a DNS hostname, and ports 80/443 available, run
 the installer from a reviewed release bundle:
 
 ```bash
-python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.30 --start
+python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.31 --start
 ```
 
 Replace the domain and version. The installer writes private configuration, a
@@ -314,10 +323,10 @@ to `ghcr.io/aperture-chat/aperture-chat-api` and
 
 | Tag | Use |
 | --- | --- |
-| `v0.5.30` | Reviewed stable release. Prefer a specific version for deployments. |
+| `v0.5.31` | Reviewed stable release. Prefer a specific version for deployments. |
 | `latest` | Moving alias for the newest stable release. |
 | `dev`, `test`, `main` | Moving image pairs for each release branch. |
-| `v0.5.30-dev`, `v0.5.30-test`, `v0.5.30-main` | Moving branch aliases for commits carrying that version. |
+| `v0.5.31-dev`, `v0.5.31-test`, `v0.5.31-main` | Moving branch aliases for commits carrying that version. |
 | `<branch>-<full-commit-sha>` | Commit-addressed builds. Record manifest digests for exact reproducibility. |
 
 Changes are promoted **dev → test → main**. Both test images must be inspectable

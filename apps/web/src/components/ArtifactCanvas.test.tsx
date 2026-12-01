@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import type { ChatMessage } from "../lib/types";
-import { ArtifactCanvasProvider } from "./ArtifactCanvas";
+import { ArtifactCanvasProvider, artifactBeingWritten } from "./ArtifactCanvas";
 import { Markdown } from "./Markdown";
 
 vi.mock("mermaid", () => ({
@@ -23,10 +23,24 @@ function Chat({ messages }: { messages: ChatMessage[] }) {
   return (
     <ArtifactCanvasProvider messages={messages} resetKey="thread-1">
       {messages.map((item) => (
-        <Markdown content={item.content} key={item.id} />
+        <Markdown content={item.content} key={item.id} streaming={item.status === "pending"} />
       ))}
     </ArtifactCanvasProvider>
   );
+}
+
+const TALLY = "```python\nprint('tally')\n```";
+const LEDGER = "```python\nprint('ledger')\n```";
+
+function openFromTab() {
+  fireEvent.click(screen.getByRole("button", { name: /Open the artifact canvas/ }));
+  return screen.getByRole("dialog", { name: "Artifact canvas" });
+}
+
+/** The code a Python preview frame was handed to run. */
+function codeInFrame(frame: HTMLElement): string {
+  const page = new DOMParser().parseFromString(frame.getAttribute("srcdoc")!, "text/html");
+  return (JSON.parse(page.getElementById("run-data")!.textContent!) as { code: string }).code;
 }
 
 test("the pull tab appears only when the chat's replies hold code", () => {
@@ -171,4 +185,116 @@ test("Copy in the canvas copies the artifact and reports a failure honestly", as
   expect(writeText).toHaveBeenCalledWith("<title>Snake</title>\n<canvas></canvas>");
   fireEvent.click(within(canvas).getByRole("button", { name: "Copied" }));
   await waitFor(() => expect(within(canvas).getByRole("button", { name: "Failed" })).toBeInTheDocument());
+});
+
+describe("what the canvas shows for each kind of code", () => {
+  test("code with nothing to show opens from the tab straight to its numbered source", () => {
+    render(<Chat messages={[message("u1", "user", "Write it"), message("a1", "assistant", "```java\nclass Ledger {}\n```")]} />);
+    expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+    const canvas = openFromTab();
+    expect(within(canvas).getByText(/· Source$/)).toBeInTheDocument();
+    expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("class Ledger {}");
+    expect(within(canvas).queryByRole("radiogroup", { name: "Artifact view" })).not.toBeInTheDocument();
+    expect(within(canvas).queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+    expect(canvas.querySelector("iframe")).toBeNull();
+  });
+
+  test("a finished Python reply runs in a frame with the view switch and Reload, and Reload starts a fresh run", () => {
+    render(<Chat messages={[message("u1", "user", "Tally"), message("a1", "assistant", TALLY)]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const canvas = screen.getByRole("dialog", { name: "Artifact canvas" });
+    const frame = within(canvas).getByTitle(/preview$/);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(codeInFrame(frame)).toBe("print('tally')");
+    expect(within(canvas).getByText(/· Python output$/)).toBeInTheDocument();
+    expect(within(canvas).getByRole("radiogroup", { name: "Artifact view" })).toBeInTheDocument();
+
+    fireEvent.click(within(canvas).getByRole("button", { name: "Reload" }));
+    const restarted = within(canvas).getByTitle(/preview$/);
+    expect(restarted).not.toBe(frame);
+    expect(codeInFrame(restarted)).toBe("print('tally')");
+  });
+
+  test("Python opened while its reply is being written is source only, then runs by itself once the reply finishes", async () => {
+    const view = render(
+      <Chat messages={[message("u1", "user", "Tally"), message("a1", "assistant", "```python\nprint('tal", "pending")]} />,
+    );
+    expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+    const canvas = openFromTab();
+    expect(canvas.querySelector("iframe")).toBeNull();
+    expect(canvas.querySelector(".md-code-lines")).toHaveTextContent("print('tal");
+    expect(within(canvas).queryByRole("radiogroup", { name: "Artifact view" })).not.toBeInTheDocument();
+    expect(within(canvas).queryByRole("button", { name: "Reload" })).not.toBeInTheDocument();
+    expect(within(canvas).getByText(/· Source$/)).toBeInTheDocument();
+
+    view.rerender(<Chat messages={[message("u1", "user", "Tally"), message("a1", "assistant", TALLY)]} />);
+    // The canvas waits out the settle delay, then turns into the running preview.
+    expect(canvas.querySelector("iframe")).toBeNull();
+    const frame = await waitFor(() => within(canvas).getByTitle(/preview$/), { timeout: 3000 });
+    expect(codeInFrame(frame)).toBe("print('tally')");
+    expect(within(canvas).getByRole("button", { name: "Reload" })).toBeInTheDocument();
+  });
+
+  test("an earlier, finished reply's Python still runs while a newer reply is being written", () => {
+    render(
+      <Chat
+        messages={[
+          message("u1", "user", "Tally"),
+          message("a1", "assistant", TALLY),
+          message("u2", "user", "Now the ledger"),
+          message("a2", "assistant", "```python\nprint('led", "pending"),
+        ]}
+      />,
+    );
+    const canvas = openFromTab();
+    expect(within(canvas).getByText("2 / 2")).toBeInTheDocument();
+    expect(canvas.querySelector("iframe")).toBeNull();
+
+    fireEvent.click(within(canvas).getByRole("button", { name: "Previous artifact" }));
+    expect(within(canvas).getByText("1 / 2")).toBeInTheDocument();
+    expect(codeInFrame(within(canvas).getByTitle(/preview$/))).toBe("print('tally')");
+  });
+
+  test("a web page still previews while its reply is being written", async () => {
+    render(<Chat messages={[message("u1", "user", "Page"), message("a1", "assistant", "```html\n<h1>Hi", "pending")]} />);
+    const canvas = openFromTab();
+    expect(within(canvas).getByTitle(/preview$/)).toBeInTheDocument();
+  });
+});
+
+describe("artifactBeingWritten", () => {
+  const messages = [
+    message("u1", "user", "Tally"),
+    message("a1", "assistant", TALLY),
+    message("a2", "assistant", LEDGER, "pending"),
+  ];
+
+  test("is true only for an artifact whose own reply is still being written", () => {
+    expect(artifactBeingWritten(messages, "a2:0")).toBe(true);
+    expect(artifactBeingWritten(messages, "a1:0")).toBe(false);
+  });
+
+  test("is false for an edited copy with no key, and for an artifact whose reply is gone", () => {
+    expect(artifactBeingWritten(messages, undefined)).toBe(false);
+    expect(artifactBeingWritten(messages, "a9:0")).toBe(false);
+    expect(artifactBeingWritten([], "a2:0")).toBe(false);
+  });
+
+  test("reads the reply id from a key even when the id itself holds a colon", () => {
+    expect(artifactBeingWritten([message("run:7", "assistant", LEDGER, "pending")], "run:7:0")).toBe(true);
+  });
+
+  test("goes by the response version on screen", () => {
+    const version = (id: string, content: string, status: ChatMessage["status"]) => ({ id, label: id, content, createdAt: "now", status });
+    const regenerating: ChatMessage = {
+      ...message("a3", "assistant", TALLY),
+      metadata: {
+        responseVersions: [version("v1", TALLY, "ok"), version("v2", "```python\nprint('led", "pending")],
+        activeResponseVersionIndex: 1,
+      },
+    };
+    expect(artifactBeingWritten([regenerating], "a3:0")).toBe(true);
+    const settled = { ...regenerating, metadata: { ...regenerating.metadata, activeResponseVersionIndex: 0 } };
+    expect(artifactBeingWritten([settled], "a3:0")).toBe(false);
+  });
 });

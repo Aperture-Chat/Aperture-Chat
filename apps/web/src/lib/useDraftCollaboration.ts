@@ -25,6 +25,7 @@ import {
 import type { DraftKind, DraftSnapshot } from "./api/drafts";
 import { isDraftConflictError } from "./api/drafts";
 import { mergeDraftContent } from "./draftMerge";
+import { draftAccessLostMessage } from "./draftSaveStatus";
 import {
   DraftLiveSession,
   type LiveDoc,
@@ -313,18 +314,21 @@ export function useDraftCollaboration(options: {
   });
   const { live, sessionRef, accessLost } = liveState;
   const controls = useSessionControls(sessionRef);
+  // Once access is lost, this window sends nothing more toward the draft.
   const saveVersion = useCallback(() => {
+    if (accessLost) return Promise.reject(new Error(draftAccessLostMessage(accessLost)));
     if (!targetId) return Promise.reject(new Error("This draft is not saved to your account yet."));
     return saveVersionWithRetry(sessionRef.current, { userId, tenantSlug }, targetId, clientId);
-  }, [targetId, userId, clientId, tenantSlug]);
+  }, [accessLost, targetId, userId, clientId, tenantSlug]);
   const updateSharing = useCallback(
     async (shares: { group_ids: string[]; user_ids: string[] }) => {
+      if (accessLost) throw new Error(draftAccessLostMessage(accessLost));
       if (!targetId) throw new Error("Save this draft to your account before sharing it.");
       const next = await putDraftSharing(userId, targetId, shares, { tenantSlug });
       setSharing(next);
       return next;
     },
-    [targetId, userId, tenantSlug, setSharing],
+    [accessLost, targetId, userId, tenantSlug, setSharing],
   );
   const setFocus = usePresenceFocus(live, { userId, tenantSlug }, targetId, clientId);
   const shown = live ? liveState.shown : NOT_LIVE;

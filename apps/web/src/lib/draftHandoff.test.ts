@@ -1946,6 +1946,460 @@ function message(overrides: Partial<ChatMessage>): ChatMessage {
   return { id: "m", role: "user", content: "", createdAt: "9:00 AM", status: "ok", ...overrides };
 }
 
+describe("detectDraftHandoff: a stated length asks for a document", () => {
+  it.each([
+    "Please write an 8-page overview of our parental leave options",
+    "Put together a twelve page guide to onboarding new associates",
+    "I want a 7-page analysis of the zoning change",
+    "Could you write up an 8-page overview of the vendor shortlist?",
+    "We need an 1,100-word rundown of the escrow process",
+    "Compose a 700-word story about a ferry captain's last crossing",
+    "Type up a 1,200 word account of yesterday's site visit",
+    "Can you produce a four-thousand-word evaluation of the pilot program?",
+    "Write a 600-word summary of the hearing",
+    "Prepare a one-page summary of the inspection results",
+    "Create a six-page plan for the office move",
+    "Write a 2-page outline of the appeal",
+    "Give me a ten-page analysis of the merger",
+    "I need a 3 page summary of the deposition",
+    "Can you make a 500-word note for the file?",
+    "Write a detailed 8-page overview of our leave options",
+    "Write a 12-page client overview of the new overtime rule",
+    "Draft an 8-page overview of the audit findings",
+    "Please prepare a thousand-word reflection on the retreat",
+    "Write a four thousand word history of the firm",
+    "Create a 2-page list of questions for the deposition",
+    "Help me write a 15-page analysis of the lease terms",
+    "I'd like a 5,000-word story about a lighthouse keeper",
+    "Write an 8 - page overview of the vendor shortlist",
+  ])("offers a document when the length sits in front of the noun: %j", (text) => {
+    expect(detectDraftHandoff(text)).toBe("document");
+  });
+
+  it.each([
+    "Prepare an assessment of the pilot program of about 2,500 words",
+    "Write an assessment, around six pages, of the pilot program",
+    "Write an assessment of the pilot program, around six pages",
+    "Write an assessment of the pilot program that is at least six pages long",
+    "Write an evaluation of the pilot program that's nine pages long",
+    "Write a summary of the hearing in 800 words",
+    "Write an explanation of the ruling in six pages",
+    "Write 2,000 words on the merger",
+    "Write four pages on the history of the firm",
+    "Write an overview of the clinic, roughly 1,500 words",
+    "Give me an analysis of the zoning change of no more than ten pages",
+    "Prepare a rundown of the escrow process in about four pages",
+    "I need a summary of the hearing, at most 3 pages",
+    "Write a story about a ferry captain, it's ten pages long",
+    "Write an account of the site visit of up to 2,000 words",
+    "Write a history of the firm of four thousand words",
+    "Compose a reflection on the retreat, exactly 600 words",
+    "Write a recap of the Dana interview in six pages",
+    "Write a note summarizing the hearing in 800 words",
+    "Write a summary of the hearing in one page",
+  ])("offers a document when the length follows what is asked for: %j", (text) => {
+    expect(detectDraftHandoff(text)).toBe("document");
+  });
+
+  it.each([
+    "Compose a 200-word story about a ferry captain",
+    "Write a 499-word account of the site visit",
+    "Write a 250-word overview of the pilot program",
+    "Prepare a half-page summary of the inspection results",
+    "Write a summary of the hearing in 300 words",
+    "Write a thorough assessment of the pilot program",
+    "Write a two-word summary of the hearing",
+    "Give me a one-word answer",
+    "Write a hundred-word bio",
+    "Write a summary of the hearing in about 450 words",
+    "Write an overview of the clinic, roughly 120 words",
+    "Write a front-page story about the flood",
+    "Write a summary of page 40",
+    "Give me a quick summary of the hearing",
+    "Write a five-paragraph summary of the hearing",
+    "Write a 3-sentence overview of the pilot program",
+    "Write a summary of the hearing in half a page",
+  ])("answers %j in chat: too short to count, or no length at all", (text) => {
+    expect(detectDraftHandoff(text)).toBeNull();
+  });
+
+  it.each([
+    ["Build a 15-slide deck on the pilot program", "deck"],
+    ["Please make a deck about the pilot program of 12 pages", "deck"],
+    ["Set up a 12-page spreadsheet of our suppliers", "spreadsheet"],
+    ["Create a 3-page table of open invoices", "spreadsheet"],
+    ["Write a shell script that emails a 20-page report", null],
+    ["Write a Python script that prints a 10-page summary", null],
+    ["Build a 6-page website for my bakery", null],
+    ["Create a 12-page PowerPoint on escrow", "deck"],
+    ["Write a 2-page summary in HTML", null],
+  ] as const)("leaves slides, tables, and code as they are whatever the length: %j", (text, kind) => {
+    expect(detectDraftHandoff(text)).toBe(kind);
+  });
+
+  it.each([
+    "Write a 4-page email to the board about the budget",
+    "Compose a 3-page mail to the trustees",
+    "Write an 800-word message to all staff about the move",
+    "Write a 600 word text to my sister",
+    "Write a 2-page SMS",
+    "Write a 2-page DM",
+    "Write a 1,000-word LinkedIn post on our anniversary",
+    "Write a 900-word post for our Facebook group",
+    "Write an 800-word caption",
+    "Write a 3-page comment on the proposed rule",
+    "Design a 4-page site for my dog-walking business",
+    "Write a 2-page landing page for the food drive",
+    "Write a 3-page webpage about the clinic",
+    "Write a 5-page microsite for the fundraiser",
+    "Write a 2-page e-mail to the landlord",
+    "Write a 600-word tweet thread post",
+    "Draft a 3-page email to the trustees",
+    "Write a 5-page homepage for the clinic",
+    "Create a 3-page web page about our services",
+    "Write an email to the board of about 800 words",
+    "Write a message to all staff, around two pages",
+  ])("writes %j in chat: a message or a web page stays one at any length", (text) => {
+    expect(detectDraftHandoff(text)).toBeNull();
+  });
+
+  it.each([
+    "Write an 8-page response to the demand letter",
+    "Write a 12-page reply to the inspector's findings",
+    "Write a 2-page bio for the conference programme",
+    "Write a 3-page note to the file on the Harlan call",
+    "Write a 2-page letter to the tenant about the repairs",
+    "Write a 1,000-word blog post about our anniversary",
+    "Write a 2-page comment letter on the proposed rule",
+  ])("offers a document for %j: sent to someone, and still a document", (text) => {
+    expect(detectDraftHandoff(text)).toBe("document");
+  });
+
+  it.each([
+    "Boil this 60-page lease down for me",
+    "What does the 30-page audit conclude?",
+    "Skim the first 15 pages and tell me what matters",
+    "Open page 40",
+    "Would a 12-page memo be too much for the committee?",
+    "How should I organise a 12-page memo?",
+    "Priya has been writing a 12-page memo all week",
+    "Write a recap of the first 15 pages",
+    "Write a recap of 80 pages of board testimony",
+    "Write a recap of my 3,000 words of interview notes",
+    "Write a critique of the manuscript, which is 400 pages",
+    "Write an overview of our leave rules, which is 4 pages",
+    "Write an overview of our leave rules that is 4 pages",
+    "Give me an assessment of the 25-page agreement",
+    "Trim the report to 12 pages",
+    "Get the report down to 12 pages",
+    "Write a critique of the proposal that is at least six pages long",
+    "How long is an 8-page overview when it is read aloud?",
+    "Is an 8-page overview too long for the board?",
+    "Dana wrote an 8-page overview of the leave options",
+    "Dana will write an 8-page overview of the leave options",
+    "Summarize the 40-page lease in a few sentences",
+    "Can you read a 90-page PDF?",
+    "I have a 12-page overview of the leave options",
+    "Give me a summary of the first 20 pages",
+    "Write a summary of all 80 pages",
+    "Write a note asking Sam to cut the brief to 12 pages",
+    "Write a recap of the memo, around six pages",
+    "Write a recap of what Dana said in six pages",
+    "Write a summary of the hearing, which ran 800 words",
+    "30-page audit on the vendors",
+    "8-page overview of our leave options",
+    "8-page overview on our leave options",
+    "8-page overview on our leave options please",
+    "Summary of the hearing in 800 words",
+    "Detailed 8-page overview on our leave options",
+    "Write an overview of our leave rules, which is 4 pages long",
+    "Write a story about a ferry captain, it's ten pages",
+    "Thanks for the 8-page overview",
+    "Explain the 8-page overview to me",
+    "What is a 500-word summary?",
+  ])("answers %j in chat: the length measures something else", (text) => {
+    expect(detectDraftHandoff(text)).toBeNull();
+  });
+});
+
+describe("detectDraftHandoff: more names for a document", () => {
+  // One plain sentence for every name, with a verb other than "draft", which
+  // already made a document of any noun.
+  const singular = (name: string) => `Prepare a new ${name} for the Hartwell matter`;
+  const plural = (name: string) => `Prepare new ${name} for the Hartwell matter`;
+
+  it.each([
+    "affidavit", "declaration", "stipulation", "petition", "subpoena", "codicil", "SOP", "treatise", "primer", "explainer",
+    "backgrounder", "advisory", "bulletin", "glossary", "chronology", "dossier", "curriculum", "worksheet", "questionnaire",
+    "rubric", "handout", "flyer", "brochure", "pamphlet", "obituary", "sermon",
+  ])("knows %j as a document", (name) => {
+    expect(detectDraftHandoff(singular(name))).toBe("document");
+  });
+
+  it.each([
+    "affidavits", "declarations", "stipulations", "petitions", "subpoenas", "interrogatories", "codicils", "SOPs", "treatises",
+    "primers", "explainers", "backgrounders", "advisories", "bulletins", "glossaries", "chronologies", "dossiers", "curricula",
+    "curriculums", "worksheets", "questionnaires", "rubrics", "handouts", "flyers", "brochures", "pamphlets", "obituaries",
+    "sermons",
+  ])("knows %j as documents", (name) => {
+    expect(detectDraftHandoff(plural(name))).toBe("document");
+  });
+
+  it.each([
+    "discovery request", "request for production", "request for admission", "cease and desist", "cease-and-desist",
+    "cease and desist letter", "cease-and-desist notice", "last will and testament", "living will", "power of attorney",
+    "quitclaim deed", "warranty deed", "grant deed", "gift deed", "deed of trust", "deed of gift", "deed of conveyance",
+    "term sheet", "client alert", "closing checklist", "diligence checklist", "compliance checklist", "audit checklist",
+    "onboarding checklist", "offboarding checklist", "cheat sheet", "reference sheet", "tip sheet", "info sheet",
+    "special warranty deed", "bargain and sale deed", "deed of reconveyance", "deed of release", "shareholder minutes",
+    "stockholder minutes", "signing checklist", "filing checklist", "request for quotation",
+  ])("knows %j as a document", (name) => {
+    expect(detectDraftHandoff(singular(name))).toBe("document");
+  });
+
+  it.each([
+    "discovery requests", "requests for production", "requests for admission", "requests for admissions", "living wills",
+    "powers of attorney", "quitclaim deeds", "deeds of trust", "term sheets", "client alerts", "board minutes",
+    "committee minutes", "council minutes", "closing checklists", "cheat sheets", "tip sheets",
+  ])("knows %j as documents", (name) => {
+    expect(detectDraftHandoff(plural(name))).toBe("document");
+  });
+
+  // The guard against the list growing by accident: these have another life,
+  // or are short enough to answer in chat, and need a stated length.
+  it.each([
+    "will", "deed", "checklist", "sheet", "analysis", "summary", "overview", "guide", "plan", "review", "story", "outline",
+    "explanation", "opinion", "notice", "statement", "form", "agenda", "itinerary", "announcement", "fact sheet",
+    "trust", "alert", "request", "testament", "attorney",
+  ])("leaves a plain %j in chat", (name) => {
+    expect(detectDraftHandoff(singular(name))).toBeNull();
+  });
+
+  it.each(["minutes", "wills", "deeds", "checklists", "sheets", "requests", "alerts", "notices", "forms"])(
+    "leaves plain %j in chat",
+    (name) => {
+      expect(detectDraftHandoff(plural(name))).toBeNull();
+    },
+  );
+
+  it.each(["analysis", "summary", "overview", "guide", "plan", "story", "outline", "notice", "checklist", "fact sheet"])(
+    "offers a document for a six-page %j",
+    (name) => {
+      expect(detectDraftHandoff(`Prepare a six-page ${name} for the Hartwell matter`)).toBe("document");
+    },
+  );
+
+  it.each([
+    ["Write an affidavit for the landlord dispute", "document"],
+    ["Prepare a declaration in support of the motion", "document"],
+    ["Write a stipulation extending the deadline", "document"],
+    ["Create a petition to rezone the lot", "document"],
+    ["Prepare a subpoena for the bank records", "document"],
+    ["We need interrogatories to serve on the landlord", "document"],
+    ["Put together discovery requests about the delivery delays", "document"],
+    ["Prepare requests for production covering the payroll records", "document"],
+    ["Write requests for admission about the signature", "document"],
+    ["Prepare a cease-and-desist for the shop copying our logo", "document"],
+    ["Prepare a cease and desist for the shop copying our logo", "document"],
+    ["Write a last will and testament for a single parent", "document"],
+    ["Create a living will for my father", "document"],
+    ["Write a codicil to my will", "document"],
+    ["Prepare a power of attorney for my mother", "document"],
+    ["Write a quitclaim deed for the cabin", "document"],
+    ["Prepare a warranty deed for the lake house", "document"],
+    ["Prepare a deed of trust for the Maple Street loan", "document"],
+    ["Prepare a term sheet for the seed round", "document"],
+    ["Write a client alert on the new overtime rule", "document"],
+    ["Write committee minutes for the budget hearing", "document"],
+    ["Prepare council minutes for the zoning vote", "document"],
+    ["Can you write up board minutes for the annual meeting?", "document"],
+    ["Prepare a diligence checklist for the acquisition", "document"],
+    ["Create an onboarding checklist for new paralegals", "document"],
+    ["Write an SOP for closing out a matter", "document"],
+    ["Write a treatise on water rights", "document"],
+    ["Write a primer on trade secrets", "document"],
+    ["Write an explainer on how escrow works", "document"],
+    ["Write a backgrounder on the zoning fight", "document"],
+    ["Write an advisory on wire fraud for our clients", "document"],
+    ["Create a bulletin about the office closure", "document"],
+    ["Write a glossary of shipping terms", "document"],
+    ["Write a chronology of the events in the Ramirez matter", "document"],
+    ["Compile a dossier on the opposing expert", "document"],
+    ["Make a cheat sheet for the new billing codes", "document"],
+    ["Create a tip sheet for first-time witnesses", "document"],
+    ["Create a reference sheet for filing deadlines", "document"],
+    ["Create an info sheet about the clinic", "document"],
+    ["Create a curriculum for a six-week mediation course", "document"],
+    ["Create a questionnaire for new client intake", "document"],
+    ["Create a rubric for grading moot court", "document"],
+    ["Make a handout for Thursday's seminar", "document"],
+    ["Make a flyer for the charity run", "document"],
+    ["Make a brochure for the open house", "document"],
+    ["Brochure for the open house please", "document"],
+    ["Create a pamphlet on tenant rights", "document"],
+    ["Write an obituary for my grandfather", "document"],
+    ["Write a sermon on forgiveness", "document"],
+    ["Create a worksheet on fractions for my fifth graders", "document"],
+    ["Create an Excel worksheet of bake sale takings", "spreadsheet"],
+    ["I need a worksheet that tallies volunteer hours", "spreadsheet"],
+    ["Make a worksheet for the bake sale takings in Excel", "spreadsheet"],
+    ["Draft an affidavit for the landlord dispute", "document"],
+    ["I need a term sheet for the bridge loan", "document"],
+    ["Give me a brochure for the summer camp", "document"],
+    ["Could you put together a handout on jury duty?", "document"],
+    ["Prepare a gift deed for the farm", "document"],
+    ["Write a deed of gift for the paintings", "document"],
+    ["Prepare a compliance checklist for the new privacy rule", "document"],
+    ["Turn these notes into an explainer for clients", "document"],
+  ] as const)("reads %j as %j", (text, kind) => {
+    expect(detectDraftHandoff(text)).toBe(kind);
+  });
+
+  it.each([
+    ["What goes into an affidavit?", null],
+    ["Help me understand this subpoena", null],
+    ["Is the attached declaration ready to sign?", null],
+    ["We filed the petition last week", null],
+    ["Jordan is preparing the term sheet", null],
+    ["Can you look over my brochure?", null],
+    ["Her will names two executors", null],
+    ["Write a will", null],
+    ["Write a deed", null],
+    ["Write the minutes", null],
+    ["Create a checklist for the camping trip", null],
+    ["Create a fact sheet about the clinic", null],
+    ["Write an announcement about the holiday schedule", null],
+    ["Create an agenda for Monday", null],
+    ["Make an itinerary for Lisbon", null],
+    ["Write a notice to the tenants", null],
+    ["Create a form for vacation requests", null],
+    ["Treatise on water rights", null],
+    ["Build slides for Thursday's seminar with a handout to match", "deck"],
+    ["Create a deck on escrow that ends with a glossary slide", "deck"],
+    ["Write a primer deck on trade secrets", "deck"],
+    ["Explain what a codicil does", null],
+    ["How do I serve a subpoena?", null],
+    ["Review this stipulation for errors", null],
+    ["Summarize the attached term sheet", null],
+    ["Who signs a power of attorney?", null],
+    ["The court denied the petition", null],
+    ["My pastor gave a sermon on forgiveness", null],
+    ["Where can I find a glossary of shipping terms?", null],
+    ["Is a living will the same as a power of attorney?", null],
+    ["Write a type declaration for the user object", null],
+    ["Write a declaration of the interface in TypeScript", null],
+    ["Write a variable declaration in Python", null],
+    ["Give me a primer on trade secrets", null],
+    ["Give me a quick explainer on how escrow works", null],
+    ["I need a quick primer on wire fraud", null],
+    ["Can I get a backgrounder on the zoning fight?", null],
+    ["Primer on trade secrets", null],
+    ["Quick explainer on escrow", null],
+    ["Make a sheet for the choir", null],
+    ["Create a cheat code for the game", null],
+    ["Write the board a note", null],
+  ] as const)("leaves %j as %j", (text, kind) => {
+    expect(detectDraftHandoff(text)).toBe(kind);
+  });
+
+  it("counts a new name in a fragment like any other document, and looks a lone treatise up", () => {
+    expect(detectDraftHandoff("Brochure for the open house please")).toBe("document");
+    expect(detectDraftHandoff("Affidavit for the landlord dispute")).toBe("document");
+    expect(detectDraftHandoff("Treatise on water rights")).toBeNull();
+    expect(detectDraftHandoff("Treatises on water rights")).toBeNull();
+  });
+
+  // "Declaration" is also a line of code.
+  it.each([
+    "Write a type declaration for the user object",
+    "Write a declaration of the interface in TypeScript",
+    "Write a variable declaration in Python",
+    "Create a class declaration for the invoice",
+    "Write forward declarations for the parser in Rust",
+    "Draft a type declaration for the user object",
+  ])("keeps %j in chat: it is code", (text) => {
+    expect(detectDraftHandoff(text)).toBeNull();
+  });
+
+  it.each([
+    "Prepare a declaration for Ruby Thompson",
+    "Prepare a declaration in support of the motion to compel",
+    "Write a declaration for the Swift Logistics dispute",
+    "Prepare declarations for the three class members",
+    "Prepare a class action declaration for the lead plaintiff",
+  ])("offers a document for %j: a sworn statement", (text) => {
+    expect(detectDraftHandoff(text)).toBe("document");
+  });
+
+  // "Give me a primer on…" asks to be told, and the answer belongs in chat.
+  it.each([
+    "Give me a primer on trade secrets",
+    "Give me a quick explainer on how escrow works",
+    "I need a quick primer on wire fraud",
+    "Can I get a backgrounder on the zoning fight?",
+    "I'd like an explainer on escrow",
+    "Show me a primer on trade secrets",
+    "Primer on trade secrets",
+    "Quick explainer on escrow",
+    "Backgrounders on the zoning fight please",
+  ])("answers %j in chat: it asks to be told", (text) => {
+    expect(detectDraftHandoff(text)).toBeNull();
+  });
+
+  it.each([
+    "Write a primer on trade secrets",
+    "Can you put together an explainer on how escrow works?",
+    "Prepare a backgrounder on the zoning fight for the reporters",
+    "Give me a five-page primer on trade secrets",
+    "I need a 1,200-word explainer on escrow",
+    "Give us two-page primers on each practice area",
+    "Turn these notes into an explainer for clients",
+    "Give me a glossary of shipping terms",
+    "I need a brochure for the open house",
+  ])("offers a document for %j: it asks for one to be made", (text) => {
+    expect(detectDraftHandoff(text)).toBe("document");
+  });
+
+  it.each([
+    ["Create a worksheet on fractions for my fifth graders", "document"],
+    ["Make a worksheet about the water cycle", "document"],
+    ["Create an Excel worksheet of bake sale takings", "spreadsheet"],
+    ["I need a worksheet that tallies volunteer hours", "spreadsheet"],
+    ["Make a worksheet for the bake sale takings in Excel", "spreadsheet"],
+    ["Create a worksheet to track the choir's dues", "spreadsheet"],
+  ] as const)("reads the worksheet in %j as a %s", (text, kind) => {
+    expect(detectDraftHandoff(text)).toBe(kind);
+  });
+});
+
+describe("detectDraftHandoff: a wish that opens with what", () => {
+  it.each([
+    ["What I'd love is for you to draft a welcome letter for new tenants", "document"],
+    ["What our director needs is for you to prepare a report on volunteer turnover", "document"],
+    ["Honestly, what we'd prefer is for you to write a 2,000-word piece on the reopening", "document"],
+    ["What I need is for you to put together a memo on parking", "document"],
+    ["What I want is for you to write an 8-page overview of the zoning change", "document"],
+    ["What we would really like is for you to write a proposal for the city", "document"],
+    ["What I'd like is for you to build a slide deck on escrow", "deck"],
+    ["To be honest what I'd love is for you to draft a welcome letter for new tenants", "document"],
+    ["What we would all really like is for you to write a proposal for the city", null],
+    ["What wants is for you to write a memo on parking", null],
+    ["What my manager wants is for me to draft the grant report myself", null],
+    ["What I need is for Dana to write a memo on parking", null],
+    ["What would you rather I put in the 8-page report?", null],
+    ["What do you think is the best way to write a memo?", null],
+    ["What I need is a memo on the vendor contract", null],
+    ["What I want to know is whether you can write a memo on parking", null],
+    ["What I need to know is how you would write a memo on parking", null],
+    ["What is the best way for you to write a memo on parking?", null],
+    ["What happens is that you write a memo and nobody reads it", null],
+    ["What the committee that reviews these always wants is for you to write a memo", null],
+    ["How I'd love for you to write a memo on parking", null],
+  ] as const)("reads %j as %j", (text, kind) => {
+    expect(detectDraftHandoff(text)).toBe(kind);
+  });
+});
+
 describe("draftHandoffChatContext", () => {
   it("returns null for a new chat", () => {
     expect(draftHandoffChatContext([])).toBeNull();

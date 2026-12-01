@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, select
 
+from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.usage_budget import (
     TemporaryAccessGrantExhausted,
     UsageBudgetExceeded,
@@ -153,7 +154,11 @@ def test_budget_errors_map_to_honest_http_ready_fail_closed_data() -> None:
     )
     assert exceeded.status_code == 429
     assert exceeded.code == "daily_token_budget_exceeded"
-    assert exceeded.headers == {"Retry-After": "3600"}
+    assert exceeded.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
+    assert exceeded.detail == (
+        "The workspace daily token budget has been reached. "
+        "Requests are blocked until the next UTC day."
+    )
     assert exceeded.retry_after_seconds == 3600
     assert exceeded.reset_at == now + timedelta(hours=1)
     assert exceeded.daily_token_limit == 100
@@ -172,6 +177,7 @@ def test_budget_errors_map_to_honest_http_ready_fail_closed_data() -> None:
     assert overflowed.status_code == 429
     assert overflowed.code == "usage_accounting_overflowed"
     assert "safe numeric limit" in overflowed.detail
+    assert overflowed.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
 
     cases = [
         (
@@ -194,6 +200,64 @@ def test_budget_errors_map_to_honest_http_ready_fail_closed_data() -> None:
         assert mapped.headers == {}
         assert mapped.retry_after_seconds is None
         assert str(error) not in mapped.detail
+
+
+def _spent_budget(**overrides: object) -> UsageBudgetExceeded:
+    now = datetime(2026, 7, 20, 23, tzinfo=UTC)
+    fields: dict[str, object] = {
+        "tenant_id": "tenant-a",
+        "daily_token_limit": 100,
+        "reported_tokens": 120,
+        "reset_at": now + timedelta(hours=1),
+        "retry_after_seconds": 3600,
+    }
+    return UsageBudgetExceeded(**{**fields, **overrides})  # type: ignore[arg-type]
+
+
+def test_the_retry_signal_keeps_the_name_browsers_already_read() -> None:
+    assert NOT_RETRYABLE_HEADER == "X-Aperture-Retryable"
+
+
+@pytest.mark.parametrize(
+    ("scope", "sentence"),
+    [
+        ("user", "Your daily token budget has been reached. Requests are blocked until the next UTC day."),
+        (
+            "group",
+            "Your group's daily token budget has been reached. Requests are blocked until the next UTC day.",
+        ),
+        (
+            "tenant",
+            "The workspace daily token budget has been reached. Requests are blocked until the next UTC day.",
+        ),
+    ],
+)
+def test_a_spent_budget_says_whose_it_is_and_is_not_worth_retrying(scope: str, sentence: str) -> None:
+    mapped = map_usage_budget_error(_spent_budget(scope=scope))
+
+    assert mapped.status_code == 429
+    assert mapped.detail == sentence
+    assert mapped.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
+
+
+@pytest.mark.parametrize(
+    ("period", "unit", "code"),
+    [
+        ("day", "tokens", "daily_token_budget_exceeded"),
+        ("week", "tokens", "week_tokens_budget_exceeded"),
+        ("month", "tokens", "month_tokens_budget_exceeded"),
+        ("day", "usd", "day_usd_budget_exceeded"),
+        ("month", "usd", "month_usd_budget_exceeded"),
+    ],
+)
+def test_every_spent_budget_period_and_unit_keeps_its_code_and_is_not_worth_retrying(
+    period: str, unit: str, code: str
+) -> None:
+    mapped = map_usage_budget_error(_spent_budget(budget_period=period, budget_unit=unit))
+
+    assert mapped.status_code == 429
+    assert mapped.code == code
+    assert mapped.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
 
 
 def test_temp_user_has_a_non_renewing_30000_token_grant_and_requires_exact_metering(tmp_path: Path) -> None:
@@ -250,7 +314,8 @@ def test_temp_user_has_a_non_renewing_30000_token_grant_and_requires_exact_meter
         mapped = map_usage_budget_error(raised.value)
         assert mapped.status_code == 429
         assert mapped.code == "temporary_access_exhausted"
-        assert mapped.headers == {}
+        # The grant never renews, so there is no time to wait for.
+        assert mapped.headers == {NOT_RETRYABLE_HEADER: "false"}
         assert mapped.budget_period == "lifetime"
     finally:
         engine.dispose()  # type: ignore[union-attr]

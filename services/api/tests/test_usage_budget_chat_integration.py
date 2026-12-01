@@ -197,6 +197,8 @@ def test_budget_rejection_stops_next_logical_request_before_provider_io(
 
     assert rejected.status_code == 429
     assert int(rejected.headers["retry-after"]) > 0
+    # A spent budget cannot succeed on a second try, so the browser is told not to make one.
+    assert rejected.headers["x-aperture-retryable"] == "false"
     assert calls == 1
     assert _permit_statuses() == ["completed"]
 

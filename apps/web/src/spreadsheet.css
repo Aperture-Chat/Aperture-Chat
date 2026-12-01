@@ -420,7 +420,10 @@
   display: flex;
   box-sizing: border-box;
   padding: 0 4px 2px;
+  /* Clip, never scroll: a cell must not shift its text to bring a child or a
+     focused control into view. (hidden is the fallback where clip is unknown.) */
   overflow: hidden;
+  overflow: clip;
   color: var(--sheet-ink);
   line-height: 1.25;
 }
@@ -490,7 +493,9 @@
   cursor: pointer;
 }
 .sheet-filter-button.is-active { color: var(--teal); border-color: var(--teal); }
-.sheet-validation-button { right: -22px; width: 20px; height: 20px; background: var(--surface); box-shadow: var(--shadow-sm); }
+/* Drawn in the selection layer beside the active cell (its left and top are
+   set inline), above the selection outline. */
+.sheet-validation-button { z-index: 7; right: auto; width: 20px; height: 20px; transform: none; background: var(--surface); box-shadow: var(--shadow-sm); }
 
 .sheet-selection,
 .sheet-active-cell,

@@ -6,6 +6,7 @@ import math
 from datetime import UTC, date, datetime
 from typing import Any
 
+from pydantic import BaseModel
 from sqlalchemy import (
     JSON,
     BigInteger,
@@ -43,6 +44,7 @@ from app.models.schemas import (
     ChatAttachment,
     ChatActivityTraceStep,
     ChatCitation,
+    ChatMemoryNote,
     ChatFeedbackRecord,
     ChatFolder,
     ChatMessage,
@@ -116,10 +118,7 @@ def _validate_json_value(value: Any) -> None:
     raise ValueError("Value contains data that cannot be represented as strict JSON.")
 
 
-def _reject_unknown_model_fields(
-    value: Any,
-    model_type: type[ChatMessage | ChatAttachment | ChatCitation | ChatActivityTraceStep],
-) -> None:
+def _reject_unknown_model_fields(value: Any, model_type: type[BaseModel]) -> None:
     if not isinstance(value, dict):
         return
     unknown = set(value).difference(model_type.model_fields)
@@ -129,10 +128,14 @@ def _reject_unknown_model_fields(
 
 logger = logging.getLogger(__name__)
 
-_NESTED_CHAT_MODELS: tuple[tuple[str, type[ChatAttachment | ChatCitation | ChatActivityTraceStep]], ...] = (
+# Every list of records a stored chat message holds, by field. Reading,
+# writing, and importing all walk this one list, so a record type registered
+# here is checked everywhere.
+NESTED_CHAT_MODELS: tuple[tuple[str, type[BaseModel]], ...] = (
     ("attachments", ChatAttachment),
     ("citations", ChatCitation),
     ("activityTrace", ChatActivityTraceStep),
+    ("memorySaved", ChatMemoryNote),
 )
 
 
@@ -157,7 +160,7 @@ def _without_unknown_chat_fields(value: Any) -> Any:
     for item in value:
         message = _known_fields(item, ChatMessage)
         if isinstance(message, dict):
-            for key, model_type in _NESTED_CHAT_MODELS:
+            for key, model_type in NESTED_CHAT_MODELS:
                 if isinstance(message.get(key), list):
                     message[key] = [_known_fields(entry, model_type) for entry in message[key]]
         messages.append(message)
@@ -172,18 +175,11 @@ def _canonical_chat_messages(value: Any) -> list[dict[str, Any]]:
     canonical: list[dict[str, Any]] = []
     for item in value:
         _reject_unknown_model_fields(item, ChatMessage)
-        attachments = item.get("attachments")
-        if isinstance(attachments, list):
-            for attachment in attachments:
-                _reject_unknown_model_fields(attachment, ChatAttachment)
-        citations = item.get("citations")
-        if isinstance(citations, list):
-            for citation in citations:
-                _reject_unknown_model_fields(citation, ChatCitation)
-        trace = item.get("activityTrace")
-        if isinstance(trace, list):
-            for step in trace:
-                _reject_unknown_model_fields(step, ChatActivityTraceStep)
+        for key, model_type in NESTED_CHAT_MODELS:
+            entries = item.get(key)
+            if isinstance(entries, list):
+                for entry in entries:
+                    _reject_unknown_model_fields(entry, model_type)
         try:
             message = ChatMessage.model_validate(item, strict=True)
         except (TypeError, ValueError) as exc:
