@@ -2,7 +2,13 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { Check, Code2, Copy, Download, Eye, LoaderCircle, Pencil, TriangleAlert, Workflow } from "lucide-react";
 import { Fragment, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { codeArtifactFilename, codeArtifactLanguage, precedingHeadings } from "../lib/codeArtifacts";
+import {
+  codeArtifactFilename,
+  codeArtifactLanguage,
+  codePreviewKind,
+  precedingHeadings,
+  type CodePreviewKind,
+} from "../lib/codeArtifacts";
 import { copyCodeToClipboard, triggerBlobDownload } from "../lib/clipboard";
 import {
   imageFallbackUrl,
@@ -32,6 +38,7 @@ import { CodeBlockEditor, CodeEditButtons, CodeSaveNotice } from "./CodeBlockEdi
 import { useCodeAiEdit, useCodeEditAssist } from "./CodeAiEdit";
 import { useCodeBlockEditing, type CodeSave } from "./useCodeBlockEditing";
 import { useCopyFeedback, type CopyStatus } from "../lib/useCopyFeedback";
+import { isDarkTheme } from "../lib/workspaceTheme";
 
 const GENERATED_IMAGE_PREFIX = "/api/chat/generated-images/";
 const PREVIEW_PAGE_BUDGET = 2300;
@@ -471,6 +478,7 @@ function MarkdownCodeBlock({
     [code, language, info, headingHint],
   );
   const artifact = { code, language: displayLanguage, filename };
+  const previewKind = codePreviewKind(code, displayLanguage, streaming);
   const ai = useCodeAiEdit({ assist: editable ? assist : null, blockRef, code, language: fenceLanguage, onApply: edit.commit });
 
   // Response versions and streamed completions reuse the same block position.
@@ -497,6 +505,7 @@ function MarkdownCodeBlock({
             onCopy={() => void copy(code)}
             onDownload={() => downloadCode(code, filename)}
             onPreview={() => (canvas ? canvas.open(artifact) : setPreviewOpen(true))}
+            previewKind={previewKind}
             onToggleEditing={edit.toggle}
             onUndo={edit.undo}
           />
@@ -525,6 +534,7 @@ function CodeBlockActions({
   onPreview,
   onToggleEditing,
   onUndo,
+  previewKind,
 }: {
   copyStatus: CopyStatus;
   editing: boolean;
@@ -532,6 +542,9 @@ function CodeBlockActions({
   onCopy: () => void;
   onDownload: () => void;
   onPreview: () => void;
+  /** How the block previews; null when there is nothing to show, and then
+   * there is no Preview button. */
+  previewKind: CodePreviewKind | null;
   /** Absent while the reply is still streaming. */
   onToggleEditing?: () => void;
   /** Present right after a saved edit, to put the previous code back. */
@@ -550,22 +563,20 @@ function CodeBlockActions({
         <Download size={14} />
         Download
       </button>
-      <button
-        className="md-code-action"
-        type="button"
-        data-tooltip="Open this code in the artifact canvas"
-        onClick={onPreview}
-      >
-        <Eye size={14} />
-        Preview
-      </button>
+      {previewKind && (
+        <button
+          className="md-code-action"
+          type="button"
+          data-tooltip={previewKind === "python" ? "Run this Python code and show what it prints" : "Open this code in the artifact canvas"}
+          onClick={onPreview}
+        >
+          <Eye size={14} />
+          Preview
+        </button>
+      )}
       <CodeEditButtons editing={editing} onToggleEditing={onToggleEditing} onUndo={onUndo} />
     </span>
   );
-}
-
-function isDarkTheme() {
-  return document.documentElement.classList.contains("theme-dark");
 }
 
 function MermaidDiagram({
