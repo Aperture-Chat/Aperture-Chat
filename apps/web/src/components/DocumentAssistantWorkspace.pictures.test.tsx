@@ -175,6 +175,30 @@ describe("Insert › Web image asks what the picture should show", () => {
     expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("is described below"));
   });
 
+  test("the picture lands at the caret even after the page redraws its words while the form is open", async () => {
+    install();
+    const editor = renderTitledDocument();
+    const second = editor.querySelectorAll("p")[1].firstChild as Text;
+    const caret = document.createRange();
+    caret.setStart(second, "Second".length);
+    caret.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(caret);
+
+    const form = openWebImageForm();
+    fireEvent.change(subjectField(form), { target: { value: "A lighthouse at dawn" } });
+    // In a browser, typing in the form redraws the page: the same words, in new nodes.
+    window.getSelection()?.removeAllRanges();
+    editor.innerHTML = editor.innerHTML;
+    fireEvent.click(within(form).getByRole("button", { name: "Find picture" }));
+
+    await waitFor(() => expect(documentBody().querySelector("figure.document-picture")).not.toBeNull());
+    const html = documentBody().innerHTML;
+    expect(html.indexOf("The harbor light is described below.")).toBeLessThan(html.indexOf("<figure"));
+    expect(html.indexOf("Second")).toBeLessThan(html.indexOf("<figure"));
+    expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("paragraph."));
+  });
+
   test("a place that is gone by the time the picture arrives falls back to the editor's own position", async () => {
     install();
     const editor = renderTitledDocument();

@@ -68,7 +68,10 @@ import {
   paintRanges,
   placeCaretAtTextOffset,
   rangeViewportRect,
+  rememberEditorPlace,
+  restoreEditorPlace,
   topLevelEditorBlock,
+  type EditorPlace,
 } from "../lib/editorRanges";
 import { DraftHistoryCard } from "./DraftHistoryCard";
 import { DraftShareDialog } from "./DraftShareDialog";
@@ -2506,7 +2509,7 @@ export function DocumentAssistantWorkspace({
   const [linkEditState, setLinkEditState] = useState<LinkEditState>(EMPTY_LINK_EDIT_STATE);
   const [webImageForm, setWebImageForm] = useState<WebImageFormState>(CLOSED_WEB_IMAGE_FORM);
   /** Where the caret was when the Web image form opened: the picture's place. */
-  const webImagePlaceRef = useRef<Range | null>(null);
+  const webImagePlaceRef = useRef<EditorPlace | null>(null);
   /** Counts form openings, closings and searches, so a late answer to a
    * search the person walked away from places nothing. */
   const webImageTicketRef = useRef(0);
@@ -11959,7 +11962,7 @@ export function DocumentAssistantWorkspace({
    * was placed, or null when a picture was (or the person walked away). */
   async function insertPictureOf(
     subject: string,
-    options: { requestStartedAt?: string; place?: Range | null; stillWanted?: () => boolean } = {},
+    options: { requestStartedAt?: string; place?: EditorPlace | null; stillWanted?: () => boolean } = {},
   ): Promise<string | null> {
     const requestStartedAt = options.requestStartedAt ?? draftNowIso();
     // Stored inside the document: a web link or a drawn stand-in was dropped
@@ -11985,7 +11988,7 @@ export function DocumentAssistantWorkspace({
       pictureEvent(reason);
       return reason;
     }
-    selectEditorPlace(editorRef.current, options.place ?? null);
+    if (editorRef.current) restoreEditorPlace(editorRef.current, options.place ?? null);
     const what = placement.kind === "photo" ? "freely licensed photo" : "AI-generated illustration";
     runEditorCommand("insertHTML", `Inserted a ${what} of ${subject}.`, pictureFigureHtml(subject, placement));
     pictureEvent(`Found and inserted a ${what} of ${subject}.`);
@@ -12017,7 +12020,8 @@ export function DocumentAssistantWorkspace({
     const place = highlighted ? highlighted.range : getCollapsedEditorRange(editor);
     // A picture goes after highlighted text, never in place of it.
     place?.collapse(false);
-    webImagePlaceRef.current = place;
+    // Typing in the form redraws the page, so the place has to outlive its nodes.
+    webImagePlaceRef.current = editor && place ? rememberEditorPlace(editor, place) : null;
     webImageTicketRef.current += 1;
     setWebImageForm({
       open: true,
@@ -19087,15 +19091,6 @@ function applyDocumentSignatureLines(html: string) {
  * rule is a real line no matter which surface produced it. */
 function documentHtmlFromMarkdown(markdown: string) {
   return applyDocumentSignatureLines(markdownToDocumentHtml(markdown));
-}
-
-/** Puts the caret back at a remembered place, when that place is still in
- * the document; otherwise the editor's own position stands. */
-function selectEditorPlace(editor: HTMLElement | null, place: Range | null) {
-  const selection = window.getSelection?.();
-  if (!editor || !place || !selection || !place.startContainer.isConnected || !isRangeInsideEditor(editor, place)) return;
-  selection.removeAllRanges();
-  selection.addRange(place);
 }
 
 function documentImageSources(contentHtml: string) {
