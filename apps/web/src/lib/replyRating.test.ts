@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { SENT_TO_MODEL_KEY } from "./chatStore";
-import { RATING_KEY_SEPARATOR, ratingTargetFor } from "./replyRating";
+import { RATING_KEY_SEPARATOR, ratedMessageId, ratingTargetFor } from "./replyRating";
 import type { ChatMessage } from "./types";
 
 /*
@@ -130,4 +130,12 @@ test("a prompt has no versions: its key is its own id and it names no model", ()
   };
 
   expect(ratingTargetFor(prompt)).toEqual({ key: "msg-question", modelId: null });
+});
+
+test("the reply a rating key belongs to is the key itself for a first version", () => {
+  expect(ratedMessageId("msg-reply-2")).toBe("msg-reply-2");
+});
+
+test("the reply a rating key belongs to drops the version from a later version's key", () => {
+  expect(ratedMessageId(`msg-reply-2${RATING_KEY_SEPARATOR}version-b`)).toBe("msg-reply-2");
 });

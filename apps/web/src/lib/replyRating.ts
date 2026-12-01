@@ -37,6 +37,11 @@ export function ratingTargetFor(message: ChatMessage): RatingTarget {
   return { key: `${message.id}${RATING_KEY_SEPARATOR}${versionId}`, modelId: sentToModel(shown.metadata) };
 }
 
+/** The id of the reply a rating key belongs to, whichever version was rated. */
+export function ratedMessageId(key: string): string {
+  return key.split(RATING_KEY_SEPARATOR, 1)[0];
+}
+
 function sentToModel(metadata: unknown): string | null {
   if (!metadata || typeof metadata !== "object") return null;
   const claimed = (metadata as Record<string, unknown>)[SENT_TO_MODEL_KEY];
