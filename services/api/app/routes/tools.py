@@ -43,7 +43,7 @@ from app.models.schemas import (
     User,
 )
 from app.repositories.deps import get_store
-from app.repositories.seed import SeedStore
+from app.repositories.seed import TOOL_OAUTH_SIGNED_IN_SETTINGS, SeedStore
 from app.routes.dependencies import current_user
 
 router = APIRouter(prefix="/api/tools", tags=["tools"])
@@ -215,13 +215,7 @@ def clear_mcp_oauth_token(
     tool = _get_configurable_tool(config_id, actor, store)
     store.delete_configuration_secret("tool-oauth-token", tool.id)
     settings = dict(tool.settings)
-    for key in (
-        "oauth_token_status",
-        "oauth_token_type",
-        "oauth_scope",
-        "oauth_connected_at",
-        "oauth_last_callback_state",
-    ):
+    for key in TOOL_OAUTH_SIGNED_IN_SETTINGS:
         settings.pop(key, None)
     tool.settings = settings
     store.record_audit(actor, "tool.oauth_disconnected", tool.id, {"name": tool.name})

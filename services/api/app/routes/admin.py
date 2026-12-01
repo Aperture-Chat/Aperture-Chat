@@ -2336,6 +2336,48 @@ def _only_me_change_audit(config: ToolConfig, audience: tuple[bool, str | None, 
     return {"owner_user_id": owner, "cleared_group_ids": cleared}
 
 
+# Audit metadata entry: true when an update removed the connection's saved
+# secret and OAuth sign-in. Absent on every other update.
+CREDENTIALS_REMOVED_AUDIT_ENTRY = "credentials_removed"
+
+
+def _only_me_opened_by_someone_else(
+    actor: User, config: ToolConfig, audience: tuple[bool, str | None, list[str]]
+) -> bool:
+    """Whether an update takes Only me off a connection that belongs to a
+    person other than ``actor``. ``config`` is the connection before the update."""
+    return (
+        config.only_me
+        and not audience[0]
+        and config.owner_user_id is not None
+        and config.owner_user_id != actor.id
+    )
+
+
+def _apply_tool_update(
+    actor: User,
+    store: SeedStore,
+    config: ToolConfig,
+    updates: dict[str, Any],
+    audience: tuple[bool, str | None, list[str]],
+) -> dict:
+    """Write an update's fields and the audience it leaves behind onto ``config``.
+
+    When that opens someone else's Only me connection, the saved sign-in goes:
+    it is the owner's own, not something for the people the connection is now
+    opened to. It goes after the fields are written, so settings the editor
+    sends back cannot leave the connection looking signed in. Returns the
+    audit entry for what was removed, if anything was.
+    """
+    opened_by_someone_else = _only_me_opened_by_someone_else(actor, config, audience)
+    _apply_config_updates(config, updates)
+    config.only_me, config.owner_user_id, config.allowed_group_ids = audience
+    if not opened_by_someone_else:
+        return {}
+    store.forget_tool_credentials(config)
+    return {CREDENTIALS_REMOVED_AUDIT_ENTRY: True}
+
+
 def _new_tool_owner(actor: User, only_me: bool) -> str | None:
     """Administrators' shared tools stay unowned; Only me and user tools are the actor's."""
     return actor.id if only_me or not _is_agent_profile_admin(actor) else None
@@ -2583,14 +2625,16 @@ def update_tool_config(
         _assert_valid_custom_script_settings({**config.settings, **(payload.settings or {})})
     if payload.allowed_group_ids is not None:
         _assert_group_scope(actor, payload.allowed_group_ids, store, tenant_id=config.tenant_id)
-    _apply_config_updates(config, updates)
-    config.only_me, config.owner_user_id, config.allowed_group_ids = audience
+    credentials_audit = _apply_tool_update(actor, store, config, updates, audience)
     masked_secret = _save_secret_if_present(store, "tool", config.id, payload.secret_value)
     if masked_secret is not None:
         config.secret_set = True
         config.masked_secret = masked_secret
     store.record_audit(
-        actor, "admin.tool_config_updated", config.id, _tool_audit_metadata({**updates, **audience_audit})
+        actor,
+        "admin.tool_config_updated",
+        config.id,
+        _tool_audit_metadata({**updates, **audience_audit, **credentials_audit}),
     )
     return config
 

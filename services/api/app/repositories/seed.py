@@ -2670,11 +2670,18 @@ class SeedStore:
                 self.user_memories.pop(memory_id, None)
             self.user_memory_settings.pop(user_id, None)
             removed["user_memories"] = len(memory_ids)
-            _release_tools_of_deleted_user(self.tool_configs.values(), user_id)
             _release_library_items_of_deleted_user(
                 [*self.prompt_templates.values(), *self.skill_files.values()], user_id
             )
+            # Last, because removing a saved sign-in saves the store.
+            self._release_tools_of_deleted_user_locked(user_id)
             return removed
+
+    def _release_tools_of_deleted_user_locked(self, user_id: str) -> None:
+        # The sign-in on an Only me connection was the deleted person's own.
+        # It must not wait for a platform owner to switch the connection back on.
+        for config in _release_tools_of_deleted_user(self.tool_configs.values(), user_id):
+            self.forget_tool_credentials(config)
 
     def _forget_group_creator_locked(self, user_id: str) -> None:
         # User ids can be reused (create_user takes any id; SSO ids derive
@@ -4798,6 +4805,21 @@ class SeedStore:
             self._configuration_secrets.pop(f"{namespace}:{record_id}", None)
             self.save_runtime_state(urgent=True)
 
+    def forget_tool_credentials(self, config: ToolConfig) -> None:
+        """Remove everything that lets ``config`` act as whoever signed it in:
+        the saved secret, the stored OAuth sign-in, and the settings that say
+        it is signed in. How to sign in (client id, addresses, scope) stays."""
+        with self._store_lock:
+            config.secret_set = False
+            config.masked_secret = None
+            config.settings = {
+                name: value
+                for name, value in config.settings.items()
+                if name not in TOOL_OAUTH_SIGNED_IN_SETTINGS
+            }
+            self.delete_configuration_secret("tool", config.id)
+            self.delete_configuration_secret("tool-oauth-token", config.id)
+
     def delete_configuration_secret_prefix(self, namespace: str, record_id_prefix: str) -> None:
         with self._store_lock:
             if namespace != "connector-user-oauth" or not record_id_prefix.endswith(":"):
@@ -6043,16 +6065,33 @@ _AUDIT_TARGET_TYPES = (
 )
 
 
-def _release_tools_of_deleted_user(tool_configs: Iterable[ToolConfig], user_id: str) -> None:
+# The settings a completed OAuth sign-in leaves on a connection. The browser
+# shows a connection as connected while ``oauth_token_status`` is present.
+TOOL_OAUTH_SIGNED_IN_SETTINGS = (
+    "oauth_token_status",
+    "oauth_token_type",
+    "oauth_scope",
+    "oauth_connected_at",
+    "oauth_last_callback_state",
+)
+
+
+def _release_tools_of_deleted_user(
+    tool_configs: Iterable[ToolConfig], user_id: str
+) -> list[ToolConfig]:
     """A later account may reuse a deleted account's id, and must inherit none
     of its tools. Its Only me connections turn off and lose their owner, which
-    leaves them to platform owners alone, and it stops being anyone's creator."""
+    leaves them to platform owners alone, and it stops being anyone's creator.
+    Returns those Only me connections."""
+    orphaned: list[ToolConfig] = []
     for config in tool_configs:
         if config.created_by_user_id == user_id:
             config.created_by_user_id = None
         if config.only_me and config.owner_user_id == user_id:
             config.owner_user_id = None
             config.enabled = False
+            orphaned.append(config)
+    return orphaned
 
 
 ONLY_ME_OWNER_LEFT_ADMIN_REASON = "owner_no_longer_workspace_admin"
