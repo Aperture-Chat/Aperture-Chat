@@ -3277,6 +3277,12 @@ figure.document-media-align-right {
   font-weight: 720;
 }
 
+/* Why a picture was not placed, inside the Web image form: full-size text. */
+.document-toolbar .web-image-form .document-link-error {
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 /* Why a picture was not found or not placed: an error row, not a hint. */
 .deck-blade-error {
   display: grid;
