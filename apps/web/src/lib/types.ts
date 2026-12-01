@@ -1880,8 +1880,9 @@ export type ChatMessage = {
   activityTrace?: ChatActivityTraceStep[];
   startedAtMs?: number;
   usage?: ChatTokenUsage | null;
-  /** How many of the user's own memories personalized this reply. */
-  memoryUsed?: number;
+  /** How many of the user's own memories personalized this reply. The
+   * server stores null when the run did not report a count. */
+  memoryUsed?: number | null;
   /** Memories captured from the message that produced this reply. */
   memorySaved?: MemorySavedNotice[];
 };

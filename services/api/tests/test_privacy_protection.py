@@ -469,6 +469,57 @@ def test_attachment_previews_and_citation_snippets_in_saved_chats_are_concealed(
     assert SSN not in dumped and "4111" not in dumped
 
 
+def test_saved_memory_content_is_concealed_on_the_reply_and_in_its_stored_versions() -> None:
+    enable_privacy()
+    note = {"id": "memory-card", "kind": "fact", "content": f"Pays with card {CARD}."}
+    earlier = {"id": "memory-ssn", "kind": "preference", "content": f"SSN on file is {SSN}."}
+    reply = {
+        **message("m2", "assistant", "Noted."),
+        "memoryUsed": 1,
+        "memorySaved": [note],
+        "activityTrace": [{"id": "step-1", "label": f"Read card {CARD}", "detail": "Checked one source."}],
+        "metadata": {
+            "activeResponseVersionIndex": 1,
+            "responseVersions": [
+                {"id": "m2", "label": "Response 1", "content": "Earlier.", "memoryUsed": 1, "memorySaved": [earlier]},
+                {"id": "m2-v2", "label": "Response 2", "content": "Noted.", "memoryUsed": 1, "memorySaved": [note]},
+                {"id": "m2-v3", "label": "Response 3", "content": "No notes.", "memorySaved": "not a list"},
+            ],
+        },
+    }
+
+    saved = save_thread("user-jane", "thread-memory-notes", [message("m1", "user", "Remember how I pay."), reply])
+
+    stored = get_store().chat_threads.get("thread-memory-notes").model_dump(mode="json")
+    for copy in (saved, stored):
+        shown = copy["messages"][1]
+        assert shown["memoryUsed"] == 1
+        assert shown["memorySaved"] == [{"id": "memory-card", "kind": "fact", "content": "Pays with card ⟦CARD NUMBER⟧."}]
+        first, second, third = shown["metadata"]["responseVersions"]
+        assert first["memorySaved"] == [
+            {"id": "memory-ssn", "kind": "preference", "content": "SSN on file is ⟦SSN⟧."}
+        ]
+        assert second["memorySaved"] == shown["memorySaved"]
+        assert first["memoryUsed"] == 1
+        # Anything that is not a list of notes is left as it was sent.
+        assert third["memorySaved"] == "not a list"
+        # The concealment that was already there behaves as before.
+        assert shown["activityTrace"][0]["label"] == "Read card ⟦CARD NUMBER⟧"
+        assert shown["activityTrace"][0]["detail"] == "Checked one source."
+        dumped = json.dumps(copy)
+        assert "4111" not in dumped and SSN not in dumped
+
+
+def test_saved_memory_content_is_left_alone_when_protection_is_off() -> None:
+    note = {"id": "memory-card", "kind": "fact", "content": f"Pays with card {CARD}."}
+
+    saved = save_thread(
+        "user-jane", "thread-memory-plain", [{**message("m2", "assistant", "Noted."), "memorySaved": [note]}]
+    )
+
+    assert saved["messages"][0]["memorySaved"] == [note]
+
+
 def test_concealing_older_history_does_not_reset_its_retention_clock() -> None:
     save_thread("user-jane", "thread-clock", [message("clock-1", "user", f"Old {SSN}")], title="Clock")
 

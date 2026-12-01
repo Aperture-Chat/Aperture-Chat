@@ -1358,3 +1358,104 @@ test("a reply that never paused has nothing to answer", async () => {
   expect(view.result.current.answerQuestions(answered.id, { kind: "decide" })).toBe(false);
   expect(stream).toHaveBeenCalledTimes(1);
 });
+
+// --- memory notes belong to the version whose run produced them ---------
+
+const memoryNote = { id: "memory-1", kind: "preference" as const, content: "Prefers short summaries." };
+
+function regeneratedWithNotes(activeIndex: number): ChatMessage {
+  const first: ChatResponseVersion = {
+    id: "msg-reply",
+    label: "Version 1",
+    content: "First answer.",
+    status: "ok",
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-0" },
+  };
+  const second: ChatResponseVersion = {
+    id: "msg-reply-v2",
+    label: "Version 2",
+    content: "",
+    status: "pending",
+    metadata: { runId: "run-1" },
+  };
+  return runReply({
+    // The message still mirrors the first version from before Regenerate.
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-0", responseVersions: [first, second], activeResponseVersionIndex: activeIndex },
+  });
+}
+
+test("a regenerated version in flight shows no memory notes of its own, and the earlier version keeps its notes", () => {
+  const shownSecond = messageWithActiveResponseVersion(regeneratedWithNotes(1));
+  expect(shownSecond.memoryUsed).toBeUndefined();
+  expect(shownSecond.memorySaved).toBeUndefined();
+
+  const shownFirst = messageWithActiveResponseVersion(regeneratedWithNotes(0));
+  expect(shownFirst.memoryUsed).toBe(2);
+  expect(shownFirst.memorySaved).toEqual([memoryNote]);
+});
+
+test("stepping back to the earlier version shows its notes again", () => {
+  const onSecond = messageWithActiveResponseVersion(regeneratedWithNotes(1));
+
+  const backOnFirst = messageWithActiveResponseVersion({
+    ...onSecond,
+    metadata: { ...onSecond.metadata, activeResponseVersionIndex: 0 },
+  });
+
+  expect(backOnFirst.memoryUsed).toBe(2);
+  expect(backOnFirst.memorySaved).toEqual([memoryNote]);
+});
+
+test("a server-finished copy brings its memory notes, and they survive the trace settling", () => {
+  const settledOnServer = runReply({
+    status: "ok",
+    content: "Finished on the server.",
+    durationMs: 2_000,
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-1", serverSettled: { activities: [] } },
+  });
+
+  const merged = preservePendingTraceState(runThread([runReply()]), runThread([settledOnServer]));
+
+  const reply = merged.messages[1];
+  expect(reply.status).toBe("ok");
+  expect(reply.metadata?.serverSettled).toBeUndefined();
+  expect(reply.memoryUsed).toBe(2);
+  expect(reply.memorySaved).toEqual([memoryNote]);
+});
+
+test("a server-finished regeneration brings the notes on the version its run wrote", () => {
+  const local = regeneratedWithNotes(1);
+  const versions = local.metadata?.responseVersions as ChatResponseVersion[];
+  const settledSecond: ChatResponseVersion = {
+    ...versions[1],
+    status: "ok",
+    content: "Second answer.",
+    durationMs: 2_000,
+    memoryUsed: 1,
+    memorySaved: [],
+    metadata: { runId: "run-1", serverSettled: { activities: [] } },
+  };
+  const server = runReply({
+    status: "ok",
+    content: "Second answer.",
+    memoryUsed: 1,
+    memorySaved: [],
+    metadata: { runId: "run-0", responseVersions: [versions[0], settledSecond], activeResponseVersionIndex: 1 },
+  });
+
+  const merged = preservePendingTraceState(runThread([local]), runThread([server]));
+
+  const reply = merged.messages[1];
+  expect(reply.content).toBe("Second answer.");
+  expect(reply.memoryUsed).toBe(1);
+  expect(reply.memorySaved).toEqual([]);
+  const stored = reply.metadata?.responseVersions as ChatResponseVersion[];
+  expect(stored[0].memoryUsed).toBe(2);
+  expect(stored[0].memorySaved).toEqual([memoryNote]);
+});

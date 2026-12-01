@@ -367,3 +367,124 @@ def test_a_malformed_waiting_time_is_not_taken_off_the_duration(waited: object) 
 
     assert messages is not None
     assert messages[1].durationMs == 30_000
+
+
+# --- memory notes --------------------------------------------------------
+
+MEMORY_NOTE = {"id": "memory-1", "kind": "preference", "content": "Prefers short summaries."}
+
+
+def _outcome_with_memory(**frame) -> object:
+    return reply_outcome(RunTranscript(text="Hello world", done=_done(**frame)), base_text="", cancelled=False)
+
+
+def test_a_server_finished_reply_carries_the_memory_notes_its_run_reported() -> None:
+    outcome = _outcome_with_memory(memory_used=2, memory_saved=[MEMORY_NOTE])
+
+    settled = settle_messages([_user(), _pending()], "run-1", outcome, completed_at=COMPLETED)
+
+    assert settled is not None
+    reply = settled[1]
+    assert reply.memoryUsed == 2
+    assert [note.model_dump() for note in reply.memorySaved] == [MEMORY_NOTE]
+
+
+def test_a_regenerated_reply_gets_the_notes_on_the_version_its_run_wrote_and_nowhere_else() -> None:
+    outcome = _outcome_with_memory(memory_used=2, memory_saved=[MEMORY_NOTE])
+
+    settled = settle_messages([_regenerated()], "run-1", outcome, completed_at=COMPLETED)
+
+    assert settled is not None
+    reply = settled[0]
+    first, second = reply.metadata["responseVersions"]
+    assert "memoryUsed" not in first and "memorySaved" not in first
+    assert second["memoryUsed"] == 2
+    assert second["memorySaved"] == [MEMORY_NOTE]
+    # The settled version is the one shown, so the message mirrors it.
+    assert reply.memoryUsed == 2
+    assert [note.model_dump() for note in reply.memorySaved] == [MEMORY_NOTE]
+
+
+def test_a_settled_version_that_is_not_shown_leaves_the_shown_notes_alone() -> None:
+    outcome = _outcome_with_memory(memory_used=2, memory_saved=[MEMORY_NOTE])
+
+    settled = settle_messages([_regenerated(active_index=0)], "run-1", outcome, completed_at=COMPLETED)
+
+    assert settled is not None
+    reply = settled[0]
+    assert reply.metadata["responseVersions"][1]["memoryUsed"] == 2
+    assert reply.memoryUsed is None
+    assert reply.memorySaved == []
+
+
+def test_a_run_that_reported_no_memory_information_records_not_reported() -> None:
+    outcome = _ok_outcome()
+
+    assert outcome.memory_used is None
+    assert outcome.memory_saved == []
+    settled = settle_messages([_pending()], "run-1", outcome, completed_at=COMPLETED)
+    assert settled is not None
+    assert settled[0].memoryUsed is None
+    assert settled[0].memorySaved == []
+
+
+def test_a_run_that_used_no_memories_records_zero_rather_than_not_reported() -> None:
+    outcome = _outcome_with_memory(memory_used=0, memory_saved=[])
+
+    assert outcome.memory_used == 0
+    assert outcome.memory_saved == []
+
+
+@pytest.mark.parametrize(
+    "transcript",
+    [
+        RunTranscript(text="Partial", error={"error": "timeout"}),
+        RunTranscript(text="", done=_done(memory_used=2, memory_saved=[MEMORY_NOTE])),
+    ],
+)
+def test_a_failed_run_records_no_memory_notes(transcript: RunTranscript) -> None:
+    outcome = reply_outcome(transcript, base_text="", cancelled=False)
+
+    assert outcome.status == "error"
+    assert outcome.memory_used is None
+    assert outcome.memory_saved == []
+
+
+def test_a_reply_paused_on_questions_keeps_the_notes_of_the_run_that_paused() -> None:
+    outcome = reply_outcome(
+        RunTranscript(questions=QUESTIONS, done=_done(citations=[], memory_used=1, memory_saved=[MEMORY_NOTE])),
+        base_text="",
+        cancelled=False,
+    )
+
+    assert outcome.clarify is not None
+    assert outcome.memory_used == 1
+    assert outcome.memory_saved == [MEMORY_NOTE]
+    settled = settle_messages([_pending(content="")], "run-1", outcome, completed_at=COMPLETED)
+    assert settled is not None
+    assert settled[0].memoryUsed == 1
+
+
+@pytest.mark.parametrize("count", [-1, True, "2", 1.5, None])
+def test_a_memory_count_that_is_not_a_whole_number_of_zero_or_more_reads_as_not_reported(count: object) -> None:
+    assert _outcome_with_memory(memory_used=count).memory_used is None
+
+
+def test_only_well_formed_saved_memories_are_kept_and_only_their_three_parts() -> None:
+    outcome = _outcome_with_memory(
+        memory_saved=[
+            {**MEMORY_NOTE, "extra": "dropped"},
+            "not a record",
+            {"id": "memory-2", "kind": "fact"},
+            {"id": 3, "kind": "fact", "content": "A number for an id."},
+        ]
+    )
+
+    assert outcome.memory_saved == [MEMORY_NOTE]
+    settled = settle_messages([_pending()], "run-1", outcome, completed_at=COMPLETED)
+    assert settled is not None
+    assert [note.model_dump() for note in settled[0].memorySaved] == [MEMORY_NOTE]
+
+
+def test_saved_memories_that_are_not_a_list_read_as_none_saved() -> None:
+    assert _outcome_with_memory(memory_saved={"id": "memory-1"}).memory_saved == []

@@ -15,7 +15,7 @@ last in-flight save after the server settled the reply.
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
@@ -39,6 +39,10 @@ class ReplyOutcome:
     activities: list[dict[str, Any]]
     # Set when the reply paused to ask the user: what it asked, waiting on answers.
     clarify: dict[str, Any] | None = None
+    # Memory notes from the run's final frame: how many memories personalised
+    # the reply (None when the run did not say) and the memories it saved.
+    memory_used: int | None = None
+    memory_saved: list[dict[str, str]] = field(default_factory=list)
 
 
 def join_segment(base: str, text: str) -> str:
@@ -56,7 +60,9 @@ def reply_outcome(transcript: RunTranscript, *, base_text: str, cancelled: bool)
     if transcript.done is not None and transcript.questions is not None:
         # The reply is written once the user answers; until then it has no text.
         waiting = {"state": "waiting", **transcript.questions}
-        return ReplyOutcome("ok", "", [], transcript.done.get("usage"), None, activities, waiting)
+        return ReplyOutcome(
+            "ok", "", [], transcript.done.get("usage"), None, activities, waiting, **_memory_notes(transcript.done)
+        )
     if transcript.done is not None and content:
         return ReplyOutcome(
             status="ok",
@@ -65,11 +71,33 @@ def reply_outcome(transcript: RunTranscript, *, base_text: str, cancelled: bool)
             usage=transcript.done.get("usage"),
             failure_notice=None,
             activities=activities,
+            **_memory_notes(transcript.done),
         )
     notice = _failure_notice(transcript, cancelled)
     if not content:
         return ReplyOutcome("error", notice, [], None, None, activities)
     return ReplyOutcome("error", content, [], None, notice, activities)
+
+
+_MEMORY_NOTE_PARTS = ("id", "kind", "content")
+
+
+def _memory_notes(done: dict[str, Any]) -> dict[str, Any]:
+    """The memory notes a final frame reported, in the shape a stored reply keeps."""
+    used = done.get("memory_used")
+    saved = done.get("memory_saved")
+    return {
+        "memory_used": used if isinstance(used, int) and not isinstance(used, bool) and used >= 0 else None,
+        "memory_saved": [
+            {part: entry[part] for part in _MEMORY_NOTE_PARTS}
+            for entry in (saved if isinstance(saved, list) else [])
+            if _is_memory_note(entry)
+        ],
+    }
+
+
+def _is_memory_note(entry: object) -> bool:
+    return isinstance(entry, dict) and all(isinstance(entry.get(part), str) for part in _MEMORY_NOTE_PARTS)
 
 
 def _failure_notice(transcript: RunTranscript, cancelled: bool) -> str:
@@ -172,6 +200,8 @@ def _settled_fields(
         "status": outcome.status,
         "citations": outcome.citations,
         "usage": outcome.usage,
+        "memoryUsed": outcome.memory_used,
+        "memorySaved": outcome.memory_saved,
         "completedAt": completed_at.isoformat(),
         "durationMs": _duration_ms(executed_at, completed_at, _waited_ms(metadata)),
         "metadata": {**kept, **notice, **paused, "serverSettled": {"activities": outcome.activities}},

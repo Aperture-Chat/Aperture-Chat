@@ -191,8 +191,10 @@ function withResponseVersions(message: ChatMessage, versions: ChatResponseVersio
     // field; those keep the message's own attachments rather than clearing.
     attachments: active.attachments ?? message.attachments,
     usage: active.usage ?? null,
-    memoryUsed: active.memoryUsed ?? message.memoryUsed,
-    memorySaved: active.memorySaved ?? message.memorySaved,
+    // Memory notes belong to the version whose run produced them: a version
+    // with none shows none, never the message's or an earlier version's.
+    memoryUsed: active.memoryUsed,
+    memorySaved: active.memorySaved,
     createdAt: active.createdAt ?? message.createdAt,
     createdAtIso: active.createdAtIso ?? message.createdAtIso,
     executedAt: active.executedAt ?? message.executedAt,
