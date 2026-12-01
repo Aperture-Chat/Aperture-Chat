@@ -956,7 +956,7 @@ function WebSearchConfigForm({
   return (
     <div className="connector-config-form" data-testid="connector-config-web">
       <label>
-        Search engine
+        <span className="connector-field-label">Search engine</span>
         <SelectControl value={engine} disabled={busy} onChange={(event) => setEngine(event.target.value)}>
           {WEB_SEARCH_ENGINES.map((option) => (
             <option key={option.value} value={option.value}>
@@ -975,8 +975,10 @@ function WebSearchConfigForm({
       <div className="connector-config-grid">
         {engine === "searxng" && (
           <label>
-            SearXNG instance URL
-            <span className="required-mark"> *</span>
+            <span className="connector-field-label">
+              SearXNG instance URL
+              <span className="required-mark"> *</span>
+            </span>
             <input
               disabled={busy}
               value={searxngBaseUrl}
@@ -989,7 +991,7 @@ function WebSearchConfigForm({
           </label>
         )}
         <label>
-          Results per search
+          <span className="connector-field-label">Results per search</span>
           <input
             type="number"
             disabled={busy}
