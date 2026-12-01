@@ -31,6 +31,17 @@ export type DraftLiveSaveState =
   | { kind: "offline"; message: string; retryInMs: number }
   | { kind: "refused"; message: string };
 
+/** Why this window can no longer save a draft someone shared with it: the
+ * owner deleted the draft, or stopped sharing it with this person. */
+export type DraftAccessLost = "deleted" | "revoked";
+
+/** What the person is told once access is lost, wherever it is said. */
+export function draftAccessLostMessage(cause: DraftAccessLost): string {
+  return cause === "deleted"
+    ? "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved."
+    : "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.";
+}
+
 function liveSaveStatus(live: DraftLiveSaveState): DraftSaveStatus {
   if (live.kind === "saving") {
     return { tone: "saving", label: "Saving…", detail: "Saving your changes for everyone sharing this draft.", action: null };
@@ -62,12 +73,17 @@ function liveSaveStatus(live: DraftLiveSaveState): DraftSaveStatus {
 
 /** An account copy that is behind outranks local edits: its warning and
  * recovery action stay visible while the user keeps typing. A shared draft
- * autosaves, so its live state replaces "Editing". */
+ * autosaves, so its live state replaces "Editing". Lost access outranks
+ * everything: nothing is saved any more, and there is nothing to retry. */
 export function draftSaveStatus(
   hasUnsavedEdits: boolean,
   server: DraftServerSaveState,
   live: DraftLiveSaveState | null = null,
+  accessLost: DraftAccessLost | null = null,
 ): DraftSaveStatus {
+  if (accessLost) {
+    return { tone: "not-stored", label: "Not saved", detail: draftAccessLostMessage(accessLost), action: null };
+  }
   if (server.kind === "not-stored") {
     return { tone: "not-stored", label: "Not saved", detail: server.message, action: { kind: "retry" } };
   }
