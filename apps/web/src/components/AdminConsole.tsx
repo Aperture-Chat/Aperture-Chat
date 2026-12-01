@@ -159,6 +159,7 @@ import {
   withMembershipChange,
   withUpdatedUser,
 } from "../lib/groupSelfMembership";
+import { startProviderSignIn, type ProviderSignInStart } from "../lib/providerSignIn";
 import { UserAvatar } from "./UserAvatar";
 import {
   EMPTY_SECTION_SCOPE,
@@ -280,26 +281,11 @@ function modelNameMatchesSearch(model: ModelConfig, searchTerm: string) {
   return !searchTerm || model.name.toLowerCase().includes(searchTerm);
 }
 
-function toolAuthorizeUrl(tool: ToolConfig): string | null {
-  const authorizationUrl = tool.oauth_authorization_url?.trim();
-  const clientId = tool.client_id?.trim();
-  if (!authorizationUrl || !clientId) return null;
-  try {
-    const url = new URL(authorizationUrl);
-    url.searchParams.set("response_type", "code");
-    url.searchParams.set("client_id", clientId);
-    url.searchParams.set(
-      "redirect_uri",
-      tool.oauth_callback_url || `http://localhost:8000/api/tools/${tool.id}/oauth/callback`,
-    );
-    url.searchParams.set("state", tool.id);
-    if (tool.scopes.length > 0) {
-      url.searchParams.set("scope", tool.scopes.join(" "));
-    }
-    return url.toString();
-  } catch {
-    return null;
-  }
+/** A chat output action can be authorized once it has both the provider's
+ * sign-in address and a client ID. The address itself always comes from the
+ * server, which signs the state its return handler accepts. */
+function toolOffersSignIn(tool: ToolConfig): boolean {
+  return Boolean(tool.oauth_authorization_url?.trim() && tool.client_id?.trim());
 }
 
 const DEFAULT_GROUP_PERMISSIONS = Object.fromEntries(
@@ -473,6 +459,8 @@ export type AdminConsoleApi = {
     enabled: boolean,
     context: AdminMutationContext & { tool: ToolConfig },
   ) => Promise<Partial<ToolConfig> | void>;
+  /** The provider sign-in address for a chat output action, with state the server signed. */
+  getToolSignInUrl?: (actorUserId: string, toolId: string) => Promise<string>;
   setSsoEnforced?: (
     actorUserId: string,
     configId: string,
@@ -2065,6 +2053,17 @@ export function AdminConsole({
     });
   }
 
+  const getToolSignInUrl = adminApi?.getToolSignInUrl;
+
+  async function authorizeTool(tool: ToolConfig) {
+    if (!getToolSignInUrl) return;
+    const pendingKey = `tool-authorize-${tool.id}`;
+    setPendingAction(pendingKey);
+    const start = await startProviderSignIn(() => getToolSignInUrl(data.me.id, tool.id));
+    setPendingAction((current) => (current === pendingKey ? null : current));
+    setActionStatus(signInStatus(tool, start));
+  }
+
   function toggleSsoEnforcement(config: SsoConfig, next: boolean) {
     const setSsoEnforced = adminApi?.setSsoEnforced;
     void runAdminMutation<Partial<SsoConfig>>({
@@ -3202,7 +3201,6 @@ export function AdminConsole({
               }
             >
               {data.tools.map((tool) => {
-                const authorizeUrl = toolAuthorizeUrl(tool);
                 return (
                   <div className="permission-row" key={tool.id}>
                     <span>
@@ -3235,16 +3233,21 @@ export function AdminConsole({
                           </button>
                         </>
                       )}
-                      {authorizeUrl && (
-                        <a
+                      {toolOffersSignIn(tool) && (
+                        <button
                           className="secondary-button compact"
-                          href={authorizeUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          data-tooltip={`Open the ${tool.name} consent screen in a new tab to grant access`}
+                          type="button"
+                          aria-label={`Authorize ${tool.name}`}
+                          data-tooltip={
+                            getToolSignInUrl
+                              ? `Open the ${tool.name} sign-in screen in a new window to grant access`
+                              : "Provider sign-in is not connected to the admin API"
+                          }
+                          disabled={!getToolSignInUrl || pendingAction === `tool-authorize-${tool.id}`}
+                          onClick={() => void authorizeTool(tool)}
                         >
                           <KeyRound size={14} /> Authorize
-                        </a>
+                        </button>
                       )}
                       <Pill tone={tool.enabled ? "success" : "warning"}>{tool.enabled ? "Enabled" : "Draft"}</Pill>
                       <Toggle
@@ -5004,7 +5007,7 @@ function GroupPermissionsSection({
 function groupUsersHint(actor: User, canJoin: boolean) {
   if (actor.role !== "TENANT_ADMIN") return "Toggle membership for users visible in this tenant.";
   const self = canJoin ? "You created this group, so you can add yourself." : "You can add yourself only to groups you created.";
-  return `Toggle membership for users visible in this tenant. Only the platform owner can add administrators to a group. ${self}`;
+  return `Toggle membership for users visible in this tenant. Only your service team can add administrators to a group. ${self}`;
 }
 
 function canModifyUser(actor: User, target: User) {
@@ -5649,6 +5652,21 @@ function errorMessage(error: unknown) {
   return "Unknown error.";
 }
 
+/** What the console says after an attempt to start a provider's sign-in. */
+function signInStatus(tool: ToolConfig, start: ProviderSignInStart): ActionStatus {
+  if (start.outcome === "started") {
+    return { tone: "info", message: `Finish signing in to ${tool.name} in the window that just opened.` };
+  }
+  if (start.outcome === "blocked") {
+    return {
+      tone: "danger",
+      message:
+        "Your browser stopped the sign-in window from opening. Allow pop-ups for this site, then choose Authorize again.",
+    };
+  }
+  return { tone: "danger", message: `Couldn't start sign-in for ${tool.name}: ${start.reason}` };
+}
+
 /**
  * Budget failures keep the backend's exact detail; a 429 rejection surfaces
  * its real Retry-After wait. Nothing here retries automatically.
@@ -6234,7 +6252,7 @@ function SsoConfigCard({
           </div>
         ))}
         {canManage && (
-          <div className="row-actions">
+          <div className="connector-config-actions">
             <button
               className="secondary-button compact"
               type="button"

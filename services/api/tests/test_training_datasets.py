@@ -268,3 +268,113 @@ def test_an_approved_example_returns_to_review_when_its_text_changes() -> None:
     pending = examples(status="pending")
     assert [item["id"] for item in pending] == [example_id]
     assert pending[0]["reviewed_by"] is None
+
+
+# --- a rating is attached to the reply version it was given on --------------
+
+FIRST_DRAFT = "First draft: responses are due within 14 days of service under the rule."
+SECOND_DRAFT = "Second draft: responses are due within 30 days of service under the rule."
+
+
+def _regenerated_reply(message_id: str = "a1", **metadata: object) -> dict:
+    versions = [
+        {"id": message_id, "label": "Version 1", "content": FIRST_DRAFT, "status": "ok", "metadata": {"sentToModelId": "gpt-4.1"}},
+        {"id": "version-2", "label": "Version 2", "content": SECOND_DRAFT, "status": "ok", "metadata": {"sentToModelId": "gpt-4o-mini"}},
+    ]
+    return {
+        **message(message_id, "assistant", SECOND_DRAFT),
+        "metadata": {"responseVersions": versions, "activeResponseVersionIndex": 1, **metadata},
+    }
+
+
+def _rate(thread_id: str, key: str, rating: str) -> None:
+    response = client.post(
+        "/api/chat/feedback",
+        headers=headers("user-jane"),
+        json={"thread_id": thread_id, "message_id": key, "rating": rating},
+    )
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("metadata", [{"activeResponseVersionId": "version-2"}, {}])
+def test_a_rating_on_a_version_that_is_not_shown_is_not_attached_to_the_shown_text(metadata: dict) -> None:
+    enable_capture()
+    question = message("u1", "user", "Draft a motion to compel discovery responses for the plaintiff.")
+    save_thread("thread-versions", [question, _regenerated_reply(**metadata)])
+
+    _rate("thread-versions", "a1", "negative")
+
+    # The thumbs-down was for the first draft, which is no longer shown: it is
+    # not a verdict on the second draft and does not mark it as rejected.
+    captured = examples()
+    assert [(item["signal"], item["correction_kind"]) for item in captured] == [("correction", "regenerate")]
+    assert captured[0]["completion"] == FIRST_DRAFT
+    assert captured[0]["revision"] == SECOND_DRAFT
+    assert captured[0]["revision_accepted"] is True
+
+    _rate("thread-versions", "a1@version-2", "positive")
+
+    positives = [item for item in examples() if item["signal"] == "positive"]
+    assert len(positives) == 1
+    assert positives[0]["completion"] == SECOND_DRAFT
+    # The model the rated version was sent to, not the chat's model.
+    assert positives[0]["model_id"] == "gpt-4o-mini"
+    assert positives[0]["message_id"] == "a1"
+    assert [item["signal"] for item in examples()].count("negative") == 0
+    correction = next(item for item in examples() if item["signal"] == "correction")
+    assert correction["model_id"] == "gpt-4o"
+
+
+def test_a_thumbs_down_on_the_shown_version_marks_the_regenerated_revision_as_not_accepted() -> None:
+    enable_capture()
+    question = message("u1", "user", "Draft a motion to compel discovery responses for the plaintiff.")
+    save_thread("thread-versions", [question, _regenerated_reply()])
+
+    _rate("thread-versions", "a1@version-2", "negative")
+
+    captured = {item["signal"]: item for item in examples()}
+    assert captured["correction"]["revision_accepted"] is False
+    assert captured["negative"]["completion"] == SECOND_DRAFT
+
+
+def test_a_reply_never_regenerated_is_still_found_by_its_message_id() -> None:
+    enable_capture()
+    question = message("u1", "user", "Draft a motion to compel discovery responses for the plaintiff.")
+    reply = {**message("a1", "assistant", FIRST_DRAFT), "metadata": {"activeResponseVersionId": ""}}
+    save_thread("thread-plain", [question, reply])
+
+    _rate("thread-plain", "a1", "negative")
+
+    captured = examples()
+    assert [item["signal"] for item in captured] == ["negative"]
+    assert captured[0]["completion"] == FIRST_DRAFT
+    assert captured[0]["model_id"] == "gpt-4o"
+
+
+def test_a_rating_recorded_without_a_model_is_captured_under_the_chats_model() -> None:
+    enable_capture()
+    # Rated before the chat reached the server, so no model could be checked.
+    _rate("thread-rated-early", "a1", "negative")
+    assert get_store().list_chat_feedback(tenant_id="tenant-example")[0].model_id == ""
+    question = message("u1", "user", "Draft a motion to compel discovery responses for the plaintiff.")
+
+    save_thread("thread-rated-early", [question, message("a1", "assistant", FIRST_DRAFT)])
+
+    captured = examples()
+    assert [item["signal"] for item in captured] == ["negative"]
+    assert captured[0]["model_id"] == "gpt-4o"
+
+
+def test_a_follow_up_revision_is_judged_by_the_rating_on_its_shown_version() -> None:
+    enable_capture()
+    chat = [*CORRECTION_CHAT[:3], _regenerated_reply("a2")]
+    save_thread("thread-follow-up", chat)
+
+    _rate("thread-follow-up", "a2", "negative")
+    follow_up = next(item for item in examples() if item["correction_kind"] == "follow_up")
+    # The thumbs-down was on the revision's first version, which is not shown.
+    assert follow_up["revision_accepted"] is True
+
+    _rate("thread-follow-up", "a2@version-2", "negative")
+    follow_up = next(item for item in examples() if item["correction_kind"] == "follow_up")
+    assert follow_up["revision_accepted"] is False

@@ -221,7 +221,7 @@ test("a streamed reply grows its own work trace", () => {
   expect(streamed.activityTrace?.map((step) => step.label)).toEqual([
     "Routed to M",
     "Searched the web · 2 results",
-    "Thought for 3s",
+    "Started writing after 3s",
     "Drafting “Plan”",
   ]);
 });
@@ -997,12 +997,71 @@ test.each([
   expect(loaded?.metadata?.serverSettled).toEqual(message.metadata?.serverSettled);
 });
 
-test("a server-finished reply's trace says how long the run took when the page never saw the first words", async () => {
+test("a server-finished reply never reports its whole run as the wait for the first words", async () => {
   const loaded = await loadedReply(
     runReply({ status: "ok", content: "Hello.", durationMs: 2_500, metadata: { runId: "run-1", serverSettled: { activities: [] } } }),
   );
 
-  expect(loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label).toBe("Thought for 3s");
+  expect(loaded?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "write:intro", "done:reply"]);
+});
+
+test("a server-finished reply shows the wait its run measured", async () => {
+  const waited = async (firstWordsMs: unknown) => {
+    vi.restoreAllMocks();
+    const loaded = await loadedReply(
+      runReply({
+        status: "ok",
+        content: "Hello.",
+        durationMs: 90_000,
+        metadata: { runId: "run-1", serverSettled: { activities: [], firstWordsMs } },
+      }),
+    );
+    return loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label;
+  };
+
+  expect(await waited(4_200)).toBe("Started writing after 4s");
+  expect(await waited(0)).toBe("Started writing after 1s");
+  for (const unmeasured of [-1, "4200", null, Number.NaN, Number.POSITIVE_INFINITY, true]) {
+    expect(await waited(unmeasured)).toBeUndefined();
+  }
+});
+
+test("a reply the page watched keeps the wait it recorded when the server finishes it", async () => {
+  const loaded = await loadedReply(
+    runReply({
+      status: "ok",
+      content: "Hello.",
+      durationMs: 90_000,
+      activityTrace: [
+        { id: "route:model", label: "Routed to GPT-4o mini" },
+        { id: "think:first-token", label: "Started writing after 2s" },
+      ],
+      metadata: { runId: "run-1", serverSettled: { activities: [] } },
+    }),
+  );
+
+  expect(loaded?.activityTrace?.find((step) => step.id === "think:first-token")?.label).toBe("Started writing after 2s");
+});
+
+test("a server-finished reply whose web search failed loads with the flag", async () => {
+  const loaded = await loadedReply(
+    runReply({
+      status: "ok",
+      content: "Hello.",
+      durationMs: 2_500,
+      activityTrace: [{ id: "route:model", label: "Routed to GPT-4o mini", detail: "With web search" }],
+      metadata: {
+        runId: "run-1",
+        serverSettled: {
+          activities: [{ kind: "web", failed: true, engine: "duckduckgo", reason: "could not be reached" }],
+        },
+      },
+    }),
+  );
+
+  expect(loaded?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "flag:web-search", "write:intro", "done:reply"]);
+  expect(loaded?.activityTrace?.[0]?.detail).toBe("Web was switched on for this reply, but its search did not succeed.");
+  expect(loaded?.activityTrace?.[1]?.detail).toBe("DuckDuckGo could not be reached. The reply has no web results behind it.");
 });
 
 test("a server-finished failure keeps its partial text's steps only when it has a notice", async () => {
@@ -1019,7 +1078,8 @@ test("a server-finished failure keeps its partial text's steps only when it has 
     runReply({ status: "error", content: "Usage budget exhausted.", metadata: { runId: "run-1", serverSettled: { activities: [] } } }),
   );
 
-  expect(withNotice?.activityTrace?.map((step) => step.id)).toContain("think:first-token");
+  expect(withNotice?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "write:intro"]);
+  expect(withNotice?.activityTrace?.at(-1)?.label).toBe("Wrote the reply");
   expect(withNotice?.metadata?.failureNotice).toBe("timeout");
   expect(withoutNotice?.activityTrace?.map((step) => step.id)).toEqual(["route:model"]);
 });
@@ -1357,4 +1417,161 @@ test("a reply that never paused has nothing to answer", async () => {
   expect(answered.status).toBe("ok");
   expect(view.result.current.answerQuestions(answered.id, { kind: "decide" })).toBe(false);
   expect(stream).toHaveBeenCalledTimes(1);
+});
+
+// --- memory notes belong to the version whose run produced them ---------
+
+const memoryNote = { id: "memory-1", kind: "preference" as const, content: "Prefers short summaries." };
+
+function regeneratedWithNotes(activeIndex: number): ChatMessage {
+  const first: ChatResponseVersion = {
+    id: "msg-reply",
+    label: "Version 1",
+    content: "First answer.",
+    status: "ok",
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-0" },
+  };
+  const second: ChatResponseVersion = {
+    id: "msg-reply-v2",
+    label: "Version 2",
+    content: "",
+    status: "pending",
+    metadata: { runId: "run-1" },
+  };
+  return runReply({
+    // The message still mirrors the first version from before Regenerate.
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-0", responseVersions: [first, second], activeResponseVersionIndex: activeIndex },
+  });
+}
+
+test("a regenerated version in flight shows no memory notes of its own, and the earlier version keeps its notes", () => {
+  const shownSecond = messageWithActiveResponseVersion(regeneratedWithNotes(1));
+  expect(shownSecond.memoryUsed).toBeUndefined();
+  expect(shownSecond.memorySaved).toBeUndefined();
+
+  const shownFirst = messageWithActiveResponseVersion(regeneratedWithNotes(0));
+  expect(shownFirst.memoryUsed).toBe(2);
+  expect(shownFirst.memorySaved).toEqual([memoryNote]);
+});
+
+test("stepping back to the earlier version shows its notes again", () => {
+  const onSecond = messageWithActiveResponseVersion(regeneratedWithNotes(1));
+
+  const backOnFirst = messageWithActiveResponseVersion({
+    ...onSecond,
+    metadata: { ...onSecond.metadata, activeResponseVersionIndex: 0 },
+  });
+
+  expect(backOnFirst.memoryUsed).toBe(2);
+  expect(backOnFirst.memorySaved).toEqual([memoryNote]);
+});
+
+test("a server-finished copy brings its memory notes, and they survive the trace settling", () => {
+  const settledOnServer = runReply({
+    status: "ok",
+    content: "Finished on the server.",
+    durationMs: 2_000,
+    memoryUsed: 2,
+    memorySaved: [memoryNote],
+    metadata: { runId: "run-1", serverSettled: { activities: [] } },
+  });
+
+  const merged = preservePendingTraceState(runThread([runReply()]), runThread([settledOnServer]));
+
+  const reply = merged.messages[1];
+  expect(reply.status).toBe("ok");
+  expect(reply.metadata?.serverSettled).toBeUndefined();
+  expect(reply.memoryUsed).toBe(2);
+  expect(reply.memorySaved).toEqual([memoryNote]);
+});
+
+test("a server-finished regeneration brings the notes on the version its run wrote", () => {
+  const local = regeneratedWithNotes(1);
+  const versions = local.metadata?.responseVersions as ChatResponseVersion[];
+  const settledSecond: ChatResponseVersion = {
+    ...versions[1],
+    status: "ok",
+    content: "Second answer.",
+    durationMs: 2_000,
+    memoryUsed: 1,
+    memorySaved: [],
+    metadata: { runId: "run-1", serverSettled: { activities: [] } },
+  };
+  const server = runReply({
+    status: "ok",
+    content: "Second answer.",
+    memoryUsed: 1,
+    memorySaved: [],
+    metadata: { runId: "run-0", responseVersions: [versions[0], settledSecond], activeResponseVersionIndex: 1 },
+  });
+
+  const merged = preservePendingTraceState(runThread([local]), runThread([server]));
+
+  const reply = merged.messages[1];
+  expect(reply.content).toBe("Second answer.");
+  expect(reply.memoryUsed).toBe(1);
+  expect(reply.memorySaved).toEqual([]);
+  const stored = reply.metadata?.responseVersions as ChatResponseVersion[];
+  expect(stored[0].memoryUsed).toBe(2);
+  expect(stored[0].memorySaved).toEqual([memoryNote]);
+});
+
+// --- saving one chat now, and the model a reply was sent to --------------
+
+test("saving a chat now reports whether the server accepted it", async () => {
+  const data = firstUseData();
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([readThread({ id: "thread-a", title: "First" })]);
+  const save = vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, saved) => saved);
+  const view = renderHook(() => useChatStore(data.me.id, data));
+  await act(async () => {});
+
+  let accepted: boolean | undefined;
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-a");
+  });
+  expect(accepted).toBe(true);
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0][1].id).toBe("thread-a");
+
+  save.mockRejectedValue(new Error("offline"));
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-a");
+  });
+  expect(accepted).toBe(false);
+
+  // A chat this browser does not hold cannot be saved.
+  save.mockClear();
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-unknown");
+  });
+  expect(accepted).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("a new reply records the model it was sent to", async () => {
+  const data = firstUseData();
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
+  vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, saved) => saved);
+  const stream = vi
+    .spyOn(api, "sendChatStream")
+    .mockResolvedValue({ content: "Done.", citations: [], memoryUsed: 0, memorySaved: [] });
+  const view = renderHook(() => useChatStore(data.me.id, data));
+  await act(async () => {});
+
+  await act(async () => {
+    view.result.current.sendMessage("Hello", []);
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+
+  const reply = view.result.current.activeThread?.messages.at(-1);
+  expect(reply?.role).toBe("assistant");
+  const sentTo = stream.mock.calls[0][1].model;
+  expect(sentTo).toBeTruthy();
+  expect(reply?.metadata?.sentToModelId).toBe(sentTo);
 });

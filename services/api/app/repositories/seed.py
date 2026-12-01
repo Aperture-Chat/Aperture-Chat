@@ -31,6 +31,7 @@ from uuid import uuid4
 from app.core import clock
 from app.core.alerting import evaluate_audit_event
 from app.core.config import get_settings
+from app.core.fallback_audit import FALLBACK_ACTION, fallback_summary
 from app.core.mfa import (
     MFA_CHALLENGE_TTL_SECONDS,
     MFA_ENROLLMENT_TTL_SECONDS,
@@ -2670,11 +2671,18 @@ class SeedStore:
                 self.user_memories.pop(memory_id, None)
             self.user_memory_settings.pop(user_id, None)
             removed["user_memories"] = len(memory_ids)
-            _release_tools_of_deleted_user(self.tool_configs.values(), user_id)
             _release_library_items_of_deleted_user(
                 [*self.prompt_templates.values(), *self.skill_files.values()], user_id
             )
+            # Last, because removing a saved sign-in saves the store.
+            self._release_tools_of_deleted_user_locked(user_id)
             return removed
+
+    def _release_tools_of_deleted_user_locked(self, user_id: str) -> None:
+        # The sign-in on an Only me connection was the deleted person's own.
+        # It must not wait for a platform owner to switch the connection back on.
+        for config in _release_tools_of_deleted_user(self.tool_configs.values(), user_id):
+            self.forget_tool_credentials(config)
 
     def _forget_group_creator_locked(self, user_id: str) -> None:
         # User ids can be reused (create_user takes any id; SSO ids derive
@@ -2706,7 +2714,7 @@ class SeedStore:
                 target=target,
                 target_type=_audit_target_type(action),
                 target_name=self._audit_target_name(target, redacted_metadata),
-                detail=_audit_detail(redacted_metadata),
+                detail=_audit_summary(action, redacted_metadata),
                 metadata=redacted_metadata,
             )
             self.application_state_repository.append_audit_with_outbox(event)
@@ -3754,7 +3762,31 @@ class SeedStore:
             current.tenant_id = tenant_id
             current.group_ids = list(group_ids)
             current.active = active
+            self._return_only_me_tools_to_admins_locked(current, updated_by)
             return advanced
+
+    def _return_only_me_tools_to_admins_locked(self, owner: User, updated_by: str | None) -> None:
+        """Open each Only me connection ``owner`` just lost the standing to keep.
+
+        The workspace's administrators can reach such a connection again, so
+        the sign-in its owner saved while it was theirs alone is removed: it
+        must not pass to them. The trail names whoever changed the account;
+        the account itself stands in when that person is not known.
+        """
+        actor = self.users.get(updated_by or "") or owner
+        for config in _open_only_me_tools_owner_cannot_keep(self.tool_configs.values(), owner):
+            self.forget_tool_credentials(config)
+            self.record_audit(
+                actor,
+                "admin.tool_config_updated",
+                config.id,
+                {
+                    "only_me": False,
+                    "owner_user_id": owner.id,
+                    "reason": ONLY_ME_OWNER_LEFT_ADMIN_REASON,
+                    TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY: True,
+                },
+            )
 
     def _assert_active_administrative_peer_locked(self, current: User) -> None:
         if current.role == Role.PLATFORM_OWNER and not any(
@@ -4778,6 +4810,21 @@ class SeedStore:
             self._configuration_secrets.pop(f"{namespace}:{record_id}", None)
             self.save_runtime_state(urgent=True)
 
+    def forget_tool_credentials(self, config: ToolConfig) -> None:
+        """Remove everything that lets ``config`` act as whoever signed it in:
+        the saved secret, the stored OAuth sign-in, and the settings that say
+        it is signed in. How to sign in (client id, addresses, scope) stays."""
+        with self._store_lock:
+            config.secret_set = False
+            config.masked_secret = None
+            config.settings = {
+                name: value
+                for name, value in config.settings.items()
+                if name not in TOOL_OAUTH_SIGNED_IN_SETTINGS
+            }
+            self.delete_configuration_secret("tool", config.id)
+            self.delete_configuration_secret("tool-oauth-token", config.id)
+
     def delete_configuration_secret_prefix(self, namespace: str, record_id_prefix: str) -> None:
         with self._store_lock:
             if namespace != "connector-user-oauth" or not record_id_prefix.endswith(":"):
@@ -5576,7 +5623,9 @@ class SeedStore:
                 limit=limit,
             )
 
-    def tenant_audit_events_newest_first(self, tenant_id: str | None, limit: int | None = None) -> list[AuditEvent]:
+    def tenant_audit_events_newest_first(
+        self, tenant_id: str | None, limit: int | None = None, offset: int = 0
+    ) -> list[AuditEvent]:
         # Tenant-scoped trail: platform-owner-only actions (key reveals, provider
         # mutations) are recorded without a tenant_id and never appear here.
         with self._store_lock:
@@ -5586,6 +5635,7 @@ class SeedStore:
                 excluded_actor_roles={str(Role.PLATFORM_OWNER)},
                 newest_first=True,
                 limit=limit,
+                offset=offset,
             )
 
     def audit_event_count(
@@ -6023,16 +6073,60 @@ _AUDIT_TARGET_TYPES = (
 )
 
 
-def _release_tools_of_deleted_user(tool_configs: Iterable[ToolConfig], user_id: str) -> None:
+# The settings a completed OAuth sign-in leaves on a connection. The browser
+# shows a connection as connected while ``oauth_token_status`` is present.
+TOOL_OAUTH_SIGNED_IN_SETTINGS = (
+    "oauth_token_status",
+    "oauth_token_type",
+    "oauth_scope",
+    "oauth_connected_at",
+    "oauth_last_callback_state",
+)
+
+
+def _release_tools_of_deleted_user(
+    tool_configs: Iterable[ToolConfig], user_id: str
+) -> list[ToolConfig]:
     """A later account may reuse a deleted account's id, and must inherit none
     of its tools. Its Only me connections turn off and lose their owner, which
-    leaves them to platform owners alone, and it stops being anyone's creator."""
+    leaves them to platform owners alone, and it stops being anyone's creator.
+    Returns those Only me connections."""
+    orphaned: list[ToolConfig] = []
     for config in tool_configs:
         if config.created_by_user_id == user_id:
             config.created_by_user_id = None
         if config.only_me and config.owner_user_id == user_id:
             config.owner_user_id = None
             config.enabled = False
+            orphaned.append(config)
+    return orphaned
+
+
+ONLY_ME_OWNER_LEFT_ADMIN_REASON = "owner_no_longer_workspace_admin"
+# Audit metadata entry: the saved secret and OAuth sign-in were removed from a
+# connection because it came within other people's reach.
+TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY = "credentials_removed"
+
+
+def _open_only_me_tools_owner_cannot_keep(
+    tool_configs: Iterable[ToolConfig], owner: User
+) -> list[ToolConfig]:
+    """Only me is for a platform owner, or an administrator of the connection's
+    own workspace. Once ``owner`` is neither, their Only me connections become
+    ordinary private ones: still theirs, and back in reach of that workspace's
+    administrators. Returns the ones that changed, for the caller to remove
+    the sign-in saved on each."""
+    opened: list[ToolConfig] = []
+    for config in tool_configs:
+        if not config.only_me or config.owner_user_id != owner.id:
+            continue
+        if owner.role == Role.PLATFORM_OWNER or (
+            owner.role == Role.TENANT_ADMIN and owner.tenant_id == config.tenant_id
+        ):
+            continue
+        config.only_me = False
+        opened.append(config)
+    return opened
 
 
 def _release_library_items_of_deleted_user(
@@ -6099,7 +6193,18 @@ def _audit_target_type(action: str) -> str:
     return "resource"
 
 
-def _audit_detail(metadata: dict[str, object], *, max_length: int = 200) -> str:
+def _clipped(detail: str, max_length: int = 200) -> str:
+    return detail if len(detail) <= max_length else f"{detail[: max_length - 3]}..."
+
+
+def _audit_summary(action: str, metadata: dict[str, object]) -> str:
+    """The row's one line: a sentence for a reply another model answered,
+    else the first few metadata fields."""
+    sentence = fallback_summary(metadata) if action == FALLBACK_ACTION else None
+    return _clipped(sentence) if sentence else _audit_detail(metadata)
+
+
+def _audit_detail(metadata: dict[str, object]) -> str:
     parts: list[str] = []
     for key, value in metadata.items():
         rendered = _render_audit_value(value)
@@ -6108,10 +6213,7 @@ def _audit_detail(metadata: dict[str, object], *, max_length: int = 200) -> str:
         parts.append(f"{key}={rendered}")
         if len(parts) >= 5:
             break
-    detail = "; ".join(parts)
-    if len(detail) > max_length:
-        detail = f"{detail[: max_length - 3]}..."
-    return detail
+    return _clipped("; ".join(parts))
 
 
 def _prompt_record_sort_key(record: UserPromptRecord) -> datetime:

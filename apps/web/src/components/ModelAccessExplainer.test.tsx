@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ModelCatalogResponse } from "../lib/types";
+import type { ModelCatalogResponse, Role } from "../lib/types";
 import { ModelAccessExplainer } from "./ModelAccessExplainer";
 
 const catalog: ModelCatalogResponse = {
@@ -94,4 +94,30 @@ test("explains the owner kill switch when browsing is disabled", async () => {
   const dialog = await screen.findByRole("dialog", { name: "Models in your organization" });
   expect(await within(dialog).findByText(/shows only the models you can already use/)).toBeInTheDocument();
   expect(within(dialog).queryByRole("button", { name: "Request access" })).not.toBeInTheDocument();
+});
+
+const offlineCatalog: ModelCatalogResponse = {
+  browsing_enabled: true,
+  entries: [
+    {
+      model: { id: "m-offline", name: "Offline", provider_id: "p1", provider_name: "Example Provider", upstream_model_id: null, platform_enabled: true, is_custom: false, visibility: "organization", context_window: null },
+      decision: { allowed: true, usable: false, reason_code: "provider_connected", reason: "The provider for this model is not connected.", gates: [], requestable: false },
+      open_request: null,
+    },
+  ],
+};
+
+test.each<[Role | undefined, string]>([
+  ["TENANT_ADMIN", "You already have access; the provider needs to be reconnected by your service team."],
+  ["USER", "You already have access; the provider needs to be reconnected by the platform owner."],
+  ["PLATFORM_OWNER", "You already have access; the provider needs to be reconnected by the platform owner."],
+  [undefined, "You already have access; the provider needs to be reconnected by the platform owner."],
+])("a %s viewer of a model whose provider is offline is told who reconnects it", async (viewerRole, tooltip) => {
+  vi.stubGlobal("fetch", vi.fn(async () => json(offlineCatalog)));
+  render(<ModelAccessExplainer userId="user-admin" viewerRole={viewerRole} onClose={vi.fn()} />);
+
+  const dialog = await screen.findByRole("dialog", { name: "Models in your organization" });
+  const button = within(dialog).getByRole("button", { name: "Request access" });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAttribute("data-tooltip", tooltip);
 });

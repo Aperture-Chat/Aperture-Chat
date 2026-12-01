@@ -133,12 +133,24 @@ type CellView = {
   note?: string;
   error?: string;
   filter?: { active: boolean };
-  validation: boolean;
   spill: boolean;
   borders?: CSSProperties;
   changed: boolean;
   found: boolean;
 };
+
+const LIST_BUTTON_SIZE = 20;
+const LIST_BUTTON_GAP = 2;
+
+/** Where the "choose from the list" button goes, in sheet pixels: just
+ * outside the cell's right edge, centred on its height. When the pane's
+ * visible part ends before the button would, it sits just inside the cell's
+ * right edge instead. */
+export function listButtonPosition(cell: { x: number; y: number; w: number; h: number }, visibleRight: number): { left: number; top: number } {
+  const outside = cell.x + cell.w + LIST_BUTTON_GAP;
+  const left = outside + LIST_BUTTON_SIZE <= visibleRight ? outside : cell.x + cell.w - LIST_BUTTON_SIZE - LIST_BUTTON_GAP;
+  return { left, top: cell.y + (cell.h - LIST_BUTTON_SIZE) / 2 };
+}
 
 function visibleSpan(offsets: Float64Array, from: number, to: number, start: number, count: number): [number, number] {
   const a = Math.max(start, indexAt(offsets, from));
@@ -262,8 +274,7 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
         const derived = cell?.f === undefined && cell?.v === undefined ? engine.derivedSource(sheet.id, anchorRow, anchorCol) : null;
         const changed = Boolean(changedCells?.has(address));
         const found = Boolean(findMatches?.has(address));
-        const validation = props.validationCells.has(address) && anchorRow === active.row && anchorCol === active.col;
-        if (value === null && !style && !decoration && !cell?.n && !merge && !changed && !found && !validation) continue;
+        if (value === null && !style && !decoration && !cell?.n && !merge && !changed && !found) continue;
         const format = style?.format ?? (derived?.kind === "pivot" ? engine.pivotCellFormat(sheet.id, anchorRow, anchorCol) : undefined);
         const formatted = formatCellValue(value, format);
         const align = style?.align ?? formatted.align;
@@ -317,7 +328,6 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
           note: cell?.n,
           error: isError(value) ? value.message ?? value.code : undefined,
           filter: decoration?.filterButton,
-          validation,
           spill: derived?.kind === "spill",
           changed,
           found,
@@ -339,7 +349,7 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
       }
     }
     return views;
-  }, [sheet, engine, geometry, decorations, zoom, changedCells, findMatches, props.validationCells, active.row, active.col]);
+  }, [sheet, engine, geometry, decorations, zoom, changedCells, findMatches]);
 
   /* ---------------------------------------------------------- pointer */
 
@@ -541,6 +551,9 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
   const selectionRect = rangeRect(geometry, selection);
   const activeMerge = mergeAt(sheet, active.row, active.col);
   const activeRect = rangeRect(geometry, activeMerge ?? { r1: active.row, c1: active.col, r2: active.row, c2: active.col });
+  // A merged cell answers for its top-left cell.
+  const activeAnchor = activeMerge ? { row: activeMerge.r1, col: activeMerge.c1 } : active;
+  const listButton = !readOnly && !editor && props.validationCells.has(cellKey(activeAnchor.row, activeAnchor.col));
   const spill = engine.spillRange(sheet.id, active.row, active.col);
   const multi = selection.r1 !== selection.r2 || selection.c1 !== selection.c2;
   const activePaneKey = active.row < geometry.freezeRows
@@ -616,17 +629,6 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
                   {view.filter.active ? <Filter size={11} /> : <ChevronDown size={12} />}
                 </button>
               )}
-              {view.validation && !readOnly && (
-                <button
-                  type="button"
-                  className="sheet-validation-button"
-                  aria-label="Choose from the list"
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => props.onValidationButton({ row: view.row, col: view.col }, event.currentTarget.getBoundingClientRect())}
-                >
-                  <ChevronDown size={13} />
-                </button>
-              )}
             </div>
           ))}
           {cells.filter((view) => view.borders).map((view) => <span key={`b-${view.key}`} className="sheet-cell-borders" style={view.borders} aria-hidden="true" />)}
@@ -638,6 +640,21 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
           {multi && <span className="sheet-selection-fill" style={rectStyle(selectionRect)} aria-hidden="true" />}
           <span className="sheet-selection" style={rectStyle(selectionRect)} aria-hidden="true" />
           <span className="sheet-active-cell" style={rectStyle(activeRect)} aria-hidden="true" />
+          {listButton && pane.key === activePaneKey && (
+            // Beside the active cell in the selection layer, not inside the
+            // cell: a cell clips its content, and the cell keeps its whole
+            // value in view while the list is open.
+            <button
+              type="button"
+              className="sheet-validation-button"
+              style={listButtonPosition(activeRect, Math.min(pane.w - pane.offsetX, totalW))}
+              aria-label="Choose from the list"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => props.onValidationButton(activeAnchor, event.currentTarget.getBoundingClientRect())}
+            >
+              <ChevronDown size={13} />
+            </button>
+          )}
           {fillTarget && <span className="sheet-fill-preview" style={rectStyle(rangeRect(geometry, fillTarget))} aria-hidden="true" />}
           {!readOnly && !editor && (
             <span

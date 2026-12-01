@@ -881,3 +881,79 @@ test("Hermes agents stay visible but locked for users without the Hermes grant",
   expect(chat).toHaveAttribute("data-tooltip", expect.stringMatching(/Can use Hermes companion/));
   expect(within(hermesCard).getByText(/Needs Hermes approval/)).toBeInTheDocument();
 });
+
+/** Duplicate the Client Update Agent, create the copy, and return what was sent. */
+async function createCopyOfClientUpdateAgent(): Promise<Record<string, unknown>> {
+  renderAgentWorkspace();
+  const card = screen.getByRole("article", { name: "Client Update Agent" });
+  openCardMenu(card, "Client Update Agent");
+  fireEvent.click(within(card).getByRole("menuitem", { name: "Duplicate" }));
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith("/api/admin/agent-profiles") && init?.method === "POST"
+      ? new Response(String(init.body), { status: 201, headers: { "Content-Type": "application/json" } })
+      : new Response("[]", { status: 200, headers: { "Content-Type": "application/json" } }));
+  fireEvent.click(screen.getByRole("button", { name: "Create agent" }));
+  await screen.findByText(/Client Update Agent \(copy\) created/);
+  const created = fetchMock.mock.calls.find(([input, init]) =>
+    String(input).endsWith("/api/admin/agent-profiles") && init?.method === "POST");
+  return JSON.parse(String(created?.[1]?.body));
+}
+
+function tabCount(name: string): string | null {
+  return screen.getByRole("tab", { name }).querySelector(".agent-tab-count")?.textContent ?? null;
+}
+
+test("a copy of an agent leaves behind the attachments its author cannot see", async () => {
+  const source = currentData.models.find((model) => model.id === "agent-client-update")!;
+  const withHidden = {
+    ...source,
+    tool_ids: [...source.tool_config_ids!, "tool-someone-elses"],
+    tool_config_ids: [...source.tool_config_ids!, "tool-someone-elses"],
+    prompt_template_ids: ["template-someone-elses", ...source.prompt_template_ids!],
+    skill_file_ids: [...source.skill_file_ids!, "skill-someone-elses"],
+  };
+  currentData = { ...currentData, models: currentData.models.map((model) => model.id === source.id ? withHidden : model) };
+
+  const sent = await createCopyOfClientUpdateAgent();
+
+  expect(sent.tool_config_ids).toEqual(source.tool_config_ids);
+  expect(sent.prompt_template_ids).toEqual(source.prompt_template_ids);
+  expect(sent.skill_file_ids).toEqual(source.skill_file_ids);
+  expect(sent.knowledge_config_ids).toEqual(source.knowledge_config_ids);
+  // Nothing on screen says that something was left out, and the original keeps it all.
+  expect(screen.queryByText(/left out|not copied|could not be copied|hidden/i)).not.toBeInTheDocument();
+  expect(currentData.models.find((model) => model.id === source.id)).toEqual(withHidden);
+});
+
+test("the copy editor counts only the attachments that will be saved", () => {
+  const source = currentData.models.find((model) => model.id === "agent-client-update")!;
+  currentData = {
+    ...currentData,
+    models: currentData.models.map((model) => model.id === source.id ? {
+      ...source,
+      tool_config_ids: ["tool-agent-workflow", "tool-someone-elses"],
+      prompt_template_ids: ["template-client-update", "template-someone-elses"],
+      skill_file_ids: ["skill-someone-elses"],
+    } : model),
+  };
+  renderAgentWorkspace();
+  const card = screen.getByRole("article", { name: "Client Update Agent" });
+  openCardMenu(card, "Client Update Agent");
+  fireEvent.click(within(card).getByRole("menuitem", { name: "Duplicate" }));
+
+  expect(tabCount("Tools")).toBe("1");
+  expect(tabCount("Prompts & Skills")).toBe("1");
+});
+
+test("a copy of an agent whose attachments are all visible carries every one", async () => {
+  const source = currentData.models.find((model) => model.id === "agent-client-update")!;
+
+  const sent = await createCopyOfClientUpdateAgent();
+
+  expect(sent.tool_config_ids).toEqual(source.tool_config_ids);
+  expect(sent.prompt_template_ids).toEqual(source.prompt_template_ids);
+  expect(sent.skill_file_ids).toEqual(source.skill_file_ids);
+  expect((sent.tool_config_ids as string[]).length).toBeGreaterThan(1);
+  expect((sent.prompt_template_ids as string[]).length).toBeGreaterThan(1);
+  expect((sent.skill_file_ids as string[]).length).toBeGreaterThan(1);
+});

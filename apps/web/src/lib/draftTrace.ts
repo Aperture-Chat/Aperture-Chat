@@ -104,23 +104,33 @@ function reported({ factRun, research = [] }: DraftTraceState): ChatActivityTrac
   return factRun ? factRun.activity : research.map((found) => found.step);
 }
 
-/** Adds what a writing call reports: the research steps it took, and that
- * another model answered when the chosen one failed. A run may make several
- * writing calls, and each numbers its steps from one, so they are numbered
- * here in the order the run took them. A run says once that another model
- * took over, however many of its calls that model answers. */
+/** What a run says once, however many of its model calls report it. */
+const SAID_ONCE = new Set<ChatStreamActivity["kind"]>(["model-fallback", "web-failed"]);
+
+/** The first step under each id. */
+function firstOfEach(steps: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
+  return steps.filter((step, index) => steps.findIndex((other) => other.id === step.id) === index);
+}
+
+/** Adds what a writing call reports: the research steps it took, that another
+ * model answered when the chosen one failed, and that its web search did not
+ * succeed. A run may make several writing calls, and each numbers its steps
+ * from one, so they are numbered here in the order the run took them. A run
+ * says once that another model took over, and once that its web search
+ * failed, however many of its calls report it. */
 export function recordResearch(trace: DraftTraceState, activities: ChatStreamActivity[]): DraftTraceState {
   const known = reported(trace);
   const taken = known.filter((step) => RESEARCH_STEP_ID.test(step.id)).length;
-  const handOff = activities
-    .filter((activity) => activity.kind === "model-fallback")
-    .flatMap((activity) => recordActivity([], activity))
-    .filter((step) => !known.some((shown) => shown.id === step.id))
-    .slice(0, 1);
+  const saidOnce = firstOfEach(
+    activities
+      .filter((activity) => SAID_ONCE.has(activity.kind))
+      .flatMap((activity) => recordActivity([], activity))
+      .filter((step) => !known.some((shown) => shown.id === step.id)),
+  );
   const researched = activities
     .filter((activity) => activity.kind === "step")
     .flatMap((activity, index) => recordActivity([], { ...activity, number: taken + index + 1 }));
-  const steps = [...handOff, ...researched];
+  const steps = [...saidOnce, ...researched];
   if (steps.length === 0) return trace;
   if (trace.factRun) {
     return { ...trace, factRun: { ...trace.factRun, activity: [...trace.factRun.activity, ...steps] } };

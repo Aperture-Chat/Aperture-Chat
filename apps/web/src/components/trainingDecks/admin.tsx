@@ -2112,7 +2112,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       { symptom: "\"The script exited with an error (code 1).\"", fix: "Read the error output under the result and fix the script." },
       { symptom: "\"Script cannot be empty. It reads input from stdin and prints its result.\"", fix: "Enter a script before saving." },
       { symptom: "A member does not see the button", fix: "Check that the action is Enabled and that one of their groups is ticked under Who can run this action." },
-      { symptom: "A sign-in page reads \"Sign-in link expired\"", fix: "Start sign-in again from the connection's Sign-in tab with Connect with provider. The Authorize shortcut on Connections does not complete sign-in today." },
+      { symptom: "A sign-in page reads \"Sign-in link expired\"", fix: "Start sign-in again. Choose Authorize on Connections, or open the connection's Sign-in tab and choose Connect with provider." },
     ],
     scenes: [
       {
@@ -2290,7 +2290,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "The Audit Trail lists PROMPT_CONCEALED for the message and POLICY_UPDATED for your change.",
     ],
     troubleshooting: [
-      { symptom: "The work trace says \"The model saw placeholders\" with Hide values from the model too off", fix: "That line is wrong in this mode: the model read the original values for that turn. The PROMPT_CONCEALED row in the Audit Trail shows what really happened, as concealed_from_model=false. The reply is still concealed before it is shown or saved." },
+      { symptom: "The work trace says only \"The saved chat hides the personal data\"", fix: "That reply was written before the trace reported what the model was given, so it makes no claim about the model. The PROMPT_CONCEALED row in the Audit Trail shows what happened, as concealed_from_model. Newer replies say whether the model was given placeholders or the real values." },
       { symptom: "A kind of personal data cannot be switched off", fix: "At least one stays selected. Switch another one on first, or switch off Conceal personal data." },
       { symptom: "Hide values from the model too is dimmed", fix: "It applies only while Conceal personal data is on." },
       { symptom: "\"Nothing detected\"", fix: "The sample has no value the selected kinds recognize. Detection checks formats and checksums, so a look-alike such as a card number that fails its check digit is left alone." },
@@ -2357,7 +2357,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         title: "The model received placeholders",
         caption: "The work trace confirms the model saw placeholders, and the reply shows locked chips.",
         narration:
-          "The model never saw the values. The work trace says so: Concealed personal data in your message. The model saw placeholders, so its reply shows locked chips where the values belong.",
+          "The model never saw the values. The work trace says so: Concealed personal data in your message. The model was given placeholders, never the real values. Its reply shows locked chips where the values belong.",
         durationSeconds: 13,
         focus: "pdpChatReply",
         calloutPlacement: "upper-right",
@@ -2394,7 +2394,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         title: "Replies are concealed too",
         caption: "Values the model writes appear as locked chips.",
         narration:
-          "With this setting off, the model reads a test phone number and email and writes them into a signature. The reply is concealed before it reaches the browser and before it is saved, so both show as chips. Ignore the trace line that says the model saw placeholders. It is wrong in this mode.",
+          "With this setting off, the model reads a test phone number and email and writes them into a signature. The reply is concealed before it reaches the browser and before it is saved, so both show as chips. The work trace says the model was given the real values for this reply, and that only the saved chat hides them.",
         durationSeconds: 20,
         focus: "pdpOutput",
       },

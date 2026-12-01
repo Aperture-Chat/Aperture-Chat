@@ -344,7 +344,7 @@ const OPENROUTER_CATALOG_SCOPE_OPTIONS = [
 const TAB_TOOLTIPS: Record<string, string> = {
   models: "Review and control which models this workspace is allowed to use",
   providers: "Register providers and manage their connections and API keys",
-  "org-settings": "Manage roles, SSO, branding, policies, budgets, and platform connectors",
+  "org-settings": "Manage search, roles, SSO, branding, policies, budgets, and Elastic analytics",
   analytics: "View runtime execution timestamps and chat feedback trends",
   audit: "Inspect governance signals and the append-only audit trail",
   alerts: "Define alert rules and review email delivery of suspicious-activity notifications",
@@ -2436,7 +2436,7 @@ export function PlatformConsole({
       <header className="console-header">
         <div>
           <h1>Platform Owner Console</h1>
-          <p>Organization-level controls for providers, model availability, secrets, SSO, connectors, and audit.</p>
+          <p>Organization-level controls for providers, model availability, secrets, SSO, and audit.</p>
         </div>
         <div className="console-actions">
           <button

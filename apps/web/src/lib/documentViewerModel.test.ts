@@ -450,9 +450,12 @@ describe("passageNote", () => {
     expect(passageNote("solid", true)).toBeNull();
   });
 
-  it("says when nothing could be marked", () => {
-    expect(passageNote("none", true)).toMatch(/could not be marked/);
-    expect(passageNote("none", false)).toMatch(/could not be marked/);
+  it("says when nothing could be marked, without naming a page", () => {
+    // A citation can run over several pages, and the note stays up while the
+    // reader turns them, so it must not speak of "this page".
+    const note = "These words could not be marked where they were cited, so they are shown here.";
+    expect(passageNote("none", true)).toBe(note);
+    expect(passageNote("none", false)).toBe(note);
   });
 
   it("is honest that no sentence was singled out", () => {
@@ -460,8 +463,16 @@ describe("passageNote", () => {
     expect(passageNote("tint", false)).toMatch(/did not single out/);
   });
 
-  it("says so when a chosen sentence could not be found on the page", () => {
-    expect(passageNote("tint", true)).toMatch(/could not be picked out/);
+  it("says so when a chosen sentence could not be found, without naming a page", () => {
+    expect(passageNote("tint", true)).toBe(
+      "The cited sentence could not be picked out on its own, so the whole passage is shaded.",
+    );
+  });
+
+  it("never speaks of this page", () => {
+    for (const level of ["none", "tint"] as const) {
+      for (const hasSentence of [true, false]) expect(passageNote(level, hasSentence)).not.toMatch(/this page/i);
+    }
   });
 });
 

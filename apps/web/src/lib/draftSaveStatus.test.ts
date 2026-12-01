@@ -1,5 +1,10 @@
 import { expect, test } from "vitest";
-import { draftSaveStatus } from "./draftSaveStatus";
+import {
+  draftAccessLostMessage,
+  draftSaveStatus,
+  type DraftLiveSaveState,
+  type DraftServerSaveState,
+} from "./draftSaveStatus";
 
 test("an account copy that is behind keeps its warning and action while the user keeps editing", () => {
   expect(draftSaveStatus(true, { kind: "local-only", message: "Server save failed (offline)." })).toEqual({
@@ -66,4 +71,56 @@ test("a shared draft the server refused to save says why and offers Retry", () =
     detail: `${message} Your changes are kept in this window.`,
     action: { kind: "retry-live" },
   });
+});
+
+const SERVER_STATES: DraftServerSaveState[] = [
+  { kind: "idle" },
+  { kind: "saving" },
+  { kind: "saved", revision: 3 },
+  { kind: "local-only", message: "Kept on this device." },
+  { kind: "not-stored", message: "Browser storage is full." },
+  { kind: "conflict", serverId: "draft-7", message: "Changed elsewhere." },
+];
+const LIVE_STATES: Array<DraftLiveSaveState | null> = [
+  null,
+  { kind: "synced", seq: 2 },
+  { kind: "saving" },
+  { kind: "offline", message: "Offline.", retryInMs: 4000 },
+  { kind: "refused", message: "Refused." },
+];
+
+test("lost access outranks every other state: Not saved, with the reason, and nothing to retry", () => {
+  for (const cause of ["revoked", "deleted"] as const) {
+    for (const server of SERVER_STATES) {
+      for (const live of LIVE_STATES) {
+        for (const unsaved of [true, false]) {
+          expect(draftSaveStatus(unsaved, server, live, cause)).toEqual({
+            tone: "not-stored",
+            label: "Not saved",
+            detail: draftAccessLostMessage(cause),
+            action: null,
+          });
+        }
+      }
+    }
+  }
+});
+
+test("with access intact every state reads as it did", () => {
+  for (const server of SERVER_STATES) {
+    for (const live of LIVE_STATES) {
+      for (const unsaved of [true, false]) {
+        expect(draftSaveStatus(unsaved, server, live, null)).toEqual(draftSaveStatus(unsaved, server, live));
+      }
+    }
+  }
+});
+
+test("each cause of lost access has its own sentence", () => {
+  expect(draftAccessLostMessage("deleted")).toBe(
+    "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved.",
+  );
+  expect(draftAccessLostMessage("revoked")).toBe(
+    "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.",
+  );
 });

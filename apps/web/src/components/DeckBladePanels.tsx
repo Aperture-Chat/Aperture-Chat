@@ -14,6 +14,7 @@ import {
 import { CircleAlert, Globe2, Image as ImageIcon, Sparkles, Trash2, Upload } from "lucide-react";
 import { DECK_PREVIEW_WIDTH_PX } from "../lib/deck/deckGeometry";
 import { pictureModelNoticeText, type PictureModelNotice } from "../lib/modelAccess";
+import { hasPictureWords } from "../lib/pictureSearch";
 import {
   DECK_LAYOUT_LABELS,
   DECK_PICTURE_LAYOUTS,
@@ -190,7 +191,10 @@ export function DeckLayoutGallery({ mode, currentLayout, renderPreview, onPick }
   );
 }
 
-export type DeckWebImageChoice = { url: string; caption: string; source: string };
+/** A freely licensed photo the server found on Wikimedia Commons: the photo
+ * itself (inline image data), its short title, the credit its licence asks
+ * for, and its page on Commons. */
+export type DeckWebImageChoice = { url: string; caption: string; credit: string; sourceUrl: string };
 
 export type DeckPictureView = {
   label: string;
@@ -283,6 +287,8 @@ export function DeckPicturePanel({
   }
 
   const busy = Boolean(working);
+  // These words are searched outside the deployment, so they must name something.
+  const canFindWeb = !busy && hasPictureWords(prompt);
   // The preview keeps the picture box's own shape, within the blade.
   const ratio = Math.max(0.4, Math.min(2.4, picture.w / Math.max(1, picture.h)));
 
@@ -339,7 +345,7 @@ export function DeckPicturePanel({
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                 event.preventDefault();
-                if (prompt.trim() && !busy) onFindWeb();
+                if (canFindWeb) onFindWeb();
               }
             }}
           />
@@ -347,8 +353,8 @@ export function DeckPicturePanel({
         <div className="deck-blade-actions">
           <button
             type="button"
-            data-tooltip="Search the web for pictures matching this description"
-            disabled={busy || !prompt.trim()}
+            data-tooltip="Search Wikimedia Commons for freely licensed photos. Needs Web on."
+            disabled={!canFindWeb}
             onClick={onFindWeb}
           >
             <Globe2 size={14} />
@@ -374,19 +380,20 @@ export function DeckPicturePanel({
           </p>
         )}
         {error && (
-          <p className="document-link-error" role="alert">
-            {error}
+          <p className="deck-blade-error" role="alert">
+            <CircleAlert size={15} aria-hidden="true" />
+            <span>{error}</span>
           </p>
         )}
         {webResults && webResults.length > 0 && (
           <div className="deck-web-results" role="group" aria-label="Web image results">
             {webResults.map((result) => (
               <button
-                key={result.url}
+                key={result.sourceUrl}
                 type="button"
                 className="deck-web-result"
                 aria-label={`Use ${result.caption}`}
-                data-tooltip={`${result.caption} · ${result.source}`}
+                data-tooltip={result.credit}
                 disabled={busy}
                 onClick={() => onPickWeb(result)}
               >

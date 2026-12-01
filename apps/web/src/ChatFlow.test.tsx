@@ -17,6 +17,13 @@ let uploadRequests: Array<{
 let cloudListRequests: string[];
 let cloudImportRequests: Array<Record<string, unknown>>;
 let feedbackRequests: Array<Record<string, unknown>>;
+/** Statuses the next rating requests are answered with; 200 once it runs out. */
+let feedbackStatuses: number[];
+/** Chat saves fail by default, as they do with no server behind the app. */
+let threadSavesSucceed = false;
+let threadSaves: Array<Record<string, unknown>>;
+/** Rating and chat-save requests in the order the app made them. */
+let ratingAndSaveCalls: string[];
 let previewRequests: string[];
 let assistantReply = CANNED;
 let chatCompletionGate: Promise<void> | null = null;
@@ -32,6 +39,10 @@ beforeEach(() => {
   cloudListRequests = [];
   cloudImportRequests = [];
   feedbackRequests = [];
+  feedbackStatuses = [];
+  threadSavesSucceed = false;
+  threadSaves = [];
+  ratingAndSaveCalls = [];
   previewRequests = [];
   assistantReply = CANNED;
   chatCompletionGate = null;
@@ -63,6 +74,14 @@ beforeEach(() => {
       if (url.includes("/api/chat/feedback")) {
         const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
         feedbackRequests.push(body);
+        ratingAndSaveCalls.push("rating");
+        const feedbackStatus = feedbackStatuses.shift() ?? 200;
+        if (feedbackStatus !== 200) {
+          return new Response(JSON.stringify({ detail: "The rating was refused." }), {
+            status: feedbackStatus,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
         return new Response(
           JSON.stringify({
             id: "feedback-server-1",
@@ -81,6 +100,15 @@ beforeEach(() => {
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
+      }
+      if (/\/api\/chat\/threads\/[^/]+$/.test(url) && init?.method === "PUT") {
+        ratingAndSaveCalls.push("save");
+        if (threadSavesSucceed) {
+          const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+          const saved = { id: decodeURIComponent(url.split("/").pop() ?? ""), owner_user_id: "user-admin", ...body };
+          threadSaves.push(saved);
+          return new Response(JSON.stringify(saved), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
       }
       if (url.includes("/api/tools/") && url.endsWith("/approve")) {
         const configId = url.split("/api/tools/")[1].split("/")[0];
@@ -1192,7 +1220,7 @@ test("a failed turn's error text is never resent as assistant history", async ()
   ).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Message"), {
-    target: { value: "write me a 1000 word story on the odyssey" },
+    target: { value: "write me a 100 word story on the odyssey" },
   });
   fireEvent.keyDown(screen.getByLabelText("Message"), { key: "Enter" });
   expect(await screen.findByText(CANNED)).toBeInTheDocument();
@@ -1550,6 +1578,205 @@ test("assistant response feedback persists into platform owner analytics", async
   if (expandButton) fireEvent.click(expandButton);
   expect(screen.getByText("Negative sentiment")).toBeInTheDocument();
   expect(screen.getByText(assistantReply)).toBeInTheDocument();
+});
+
+// --- a rating belongs to the reply version on screen ------------------------
+
+async function sendAndAwaitReply(prompt: string, reply: string) {
+  assistantReply = reply;
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  const textarea = await screen.findByLabelText("Message");
+  fireEvent.change(textarea, { target: { value: prompt } });
+  fireEvent.keyDown(textarea, { key: "Enter" });
+  expect(await screen.findByText(reply)).toBeInTheDocument();
+  return document.querySelector(".message-list") as HTMLElement;
+}
+
+async function regenerateAndAwaitReply(reply: string) {
+  assistantReply = reply;
+  const conversation = document.querySelector(".message-list") as HTMLElement;
+  // A real model takes time to answer. Hold the reply until the new version
+  // is on screen, so the store has drawn it before the reply settles.
+  let release!: () => void;
+  chatCompletionGate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  fireEvent.click(within(conversation).getByRole("button", { name: "Regenerate response" }));
+  await screen.findByRole("button", { name: "Stop this response" });
+  release();
+  chatCompletionGate = null;
+  expect(await screen.findByText(reply)).toBeInTheDocument();
+  return conversation;
+}
+
+function thumb(conversation: HTMLElement, rating: "positive" | "negative") {
+  return within(conversation).getByRole("button", { name: `Send ${rating} feedback` });
+}
+
+function noteBox(conversation: HTMLElement) {
+  return within(conversation).queryByRole("group", { name: "Feedback note" });
+}
+
+function stepVersion(conversation: HTMLElement, direction: "Previous" | "Next") {
+  fireEvent.click(within(conversation).getByRole("button", { name: `${direction} response version` }));
+}
+
+test("each version of a regenerated reply holds its own rating, and an open note does not follow the version", async () => {
+  threadSavesSucceed = true;
+  await renderApp();
+  const conversation = await sendAndAwaitReply("Draft a better answer", "Version one response.");
+
+  fireEvent.click(thumb(conversation, "positive"));
+  await waitFor(() => expect(feedbackRequests).toHaveLength(1));
+  expect(thumb(conversation, "positive")).toHaveAttribute("aria-pressed", "true");
+  // A note is started but never sent.
+  fireEvent.change(within(conversation).getByLabelText("Feedback note (optional)"), {
+    target: { value: "A half-written note." },
+  });
+
+  await regenerateAndAwaitReply("Version two response.");
+
+  // The new version starts unrated, and the note for the earlier one is gone.
+  expect(thumb(conversation, "positive")).toHaveAttribute("aria-pressed", "false");
+  expect(thumb(conversation, "negative")).toHaveAttribute("aria-pressed", "false");
+  expect(noteBox(conversation)).not.toBeInTheDocument();
+
+  fireEvent.click(thumb(conversation, "negative"));
+  await waitFor(() => expect(feedbackRequests).toHaveLength(2));
+  const [first, second] = feedbackRequests;
+  expect(second.thread_id).toBe(first.thread_id);
+  expect(second.message_id).not.toBe(first.message_id);
+  // A later version is keyed by the message and the version together.
+  expect(String(second.message_id).startsWith(`${first.message_id}@`)).toBe(true);
+  expect(first).toMatchObject({ rating: "positive", message_preview: "Version one response." });
+  expect(second).toMatchObject({ rating: "negative", message_preview: "Version two response." });
+  // Each rating names the model its own version was sent to.
+  expect(first.model_id).toBe(chatRequests[0].model);
+  expect(second.model_id).toBe(chatRequests[1].model);
+
+  // The saved chat records that model on both versions.
+  await waitFor(() => {
+    const saved = threadSaves.at(-1)?.messages as Array<{ metadata?: Record<string, unknown> }>;
+    const versions = saved?.at(-1)?.metadata?.responseVersions as Array<{ metadata?: Record<string, unknown> }>;
+    expect(versions?.map((version) => version.metadata?.sentToModelId)).toEqual([
+      chatRequests[0].model,
+      chatRequests[1].model,
+    ]);
+  });
+
+  expect(noteBox(conversation)).toBeInTheDocument();
+  stepVersion(conversation, "Previous");
+  expect(await screen.findByText("Version one response.")).toBeInTheDocument();
+  expect(thumb(conversation, "positive")).toHaveAttribute("aria-pressed", "true");
+  expect(thumb(conversation, "negative")).toHaveAttribute("aria-pressed", "false");
+  // The note box belonged to the version that was on screen.
+  expect(noteBox(conversation)).not.toBeInTheDocument();
+
+  stepVersion(conversation, "Next");
+  expect(await screen.findByText("Version two response.")).toBeInTheDocument();
+  expect(thumb(conversation, "negative")).toHaveAttribute("aria-pressed", "true");
+  expect(thumb(conversation, "positive")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("a branched reply starts unrated on every version, and rating it never reuses the source's keys", async () => {
+  await renderApp();
+  const conversation = await sendAndAwaitReply("Explain the notice period", "Version one response.");
+  fireEvent.click(thumb(conversation, "positive"));
+  await regenerateAndAwaitReply("Version two response.");
+  fireEvent.click(thumb(conversation, "positive"));
+  await waitFor(() => expect(feedbackRequests).toHaveLength(2));
+
+  fireEvent.click(within(conversation).getByRole("button", { name: "Branch response into new chat" }));
+  expect(await screen.findByRole("heading", { name: /^Branch: / })).toBeInTheDocument();
+  const branch = document.querySelector(".message-list") as HTMLElement;
+
+  expect(within(branch).getByText("Version two response.")).toBeInTheDocument();
+  expect(thumb(branch, "positive")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(thumb(branch, "negative"));
+  stepVersion(branch, "Previous");
+  expect(await within(branch).findByText("Version one response.")).toBeInTheDocument();
+  expect(thumb(branch, "positive")).toHaveAttribute("aria-pressed", "false");
+  expect(thumb(branch, "negative")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(thumb(branch, "negative"));
+  await waitFor(() => expect(feedbackRequests).toHaveLength(4));
+
+  const [sourceFirst, sourceSecond, branchSecond, branchFirst] = feedbackRequests;
+  expect(new Set(feedbackRequests.map((request) => request.message_id)).size).toBe(4);
+  expect(branchFirst.thread_id).toBe(branchSecond.thread_id);
+  expect(branchFirst.thread_id).not.toBe(sourceFirst.thread_id);
+  expect(String(sourceSecond.message_id).startsWith(`${sourceFirst.message_id}@`)).toBe(true);
+  expect(String(branchSecond.message_id).startsWith(`${branchFirst.message_id}@`)).toBe(true);
+  expect(String(branchFirst.message_id)).not.toContain("@");
+  expect(branchFirst.message_preview).toBe("Version one response.");
+  expect(branchSecond.message_preview).toBe("Version two response.");
+
+  // Back in the source chat its ratings are as they were left, and a reply
+  // that is already rated does not reopen its note box.
+  fireEvent.click(within(chatSidebar()).getByText("Explain the notice period"));
+  const source = document.querySelector(".message-list") as HTMLElement;
+  expect(await within(source).findByText("Version two response.")).toBeInTheDocument();
+  expect(thumb(source, "positive")).toHaveAttribute("aria-pressed", "true");
+  expect(thumb(source, "negative")).toHaveAttribute("aria-pressed", "false");
+  expect(noteBox(source)).not.toBeInTheDocument();
+});
+
+test("a rating the server refuses because the chat is not saved yet saves the chat and is sent once more", async () => {
+  await renderApp();
+  const conversation = await sendAndAwaitReply("Rate this response", "A reply whose chat never reached the server.");
+  // Saves had been failing; from here on the server accepts them.
+  threadSavesSucceed = true;
+  ratingAndSaveCalls = [];
+  feedbackStatuses = [409];
+
+  fireEvent.click(thumb(conversation, "positive"));
+
+  await waitFor(() => expect(ratingAndSaveCalls).toEqual(["rating", "save", "rating"]));
+  expect(feedbackRequests[1]).toEqual(feedbackRequests[0]);
+  expect(feedbackRequests[1]).toMatchObject({ rating: "positive" });
+  // The chat is never interrupted and the thumb stays as the person set it.
+  expect(thumb(conversation, "positive")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(ratingAndSaveCalls).toEqual(["rating", "save", "rating"]);
+});
+
+test("a refused rating is not sent again when the chat cannot be saved, or when it is refused twice", async () => {
+  await renderApp();
+  const conversation = await sendAndAwaitReply("Rate this response", "A reply whose chat cannot be saved.");
+  ratingAndSaveCalls = [];
+  feedbackStatuses = [409];
+
+  fireEvent.click(thumb(conversation, "positive"));
+
+  // The save fails, so the rating is not repeated.
+  await waitFor(() => expect(ratingAndSaveCalls).toEqual(["rating", "save"]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(ratingAndSaveCalls).toEqual(["rating", "save"]);
+
+  // Refused again after a save that worked: one more try and no loop.
+  threadSavesSucceed = true;
+  ratingAndSaveCalls = [];
+  feedbackStatuses = [409, 409];
+  fireEvent.click(thumb(conversation, "negative"));
+  await waitFor(() => expect(ratingAndSaveCalls).toEqual(["rating", "save", "rating"]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(ratingAndSaveCalls).toEqual(["rating", "save", "rating"]);
+  expect(thumb(conversation, "negative")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a rating that fails for any other reason is sent once and triggers no save", async () => {
+  await renderApp();
+  const conversation = await sendAndAwaitReply("Rate this response", "A reply rated while the server is down.");
+  ratingAndSaveCalls = [];
+  feedbackStatuses = [500];
+
+  fireEvent.click(thumb(conversation, "negative"));
+
+  await waitFor(() => expect(ratingAndSaveCalls).toEqual(["rating"]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(ratingAndSaveCalls).toEqual(["rating"]);
+  expect(thumb(conversation, "negative")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 test("a created chat can be pinned and unpinned from the sidebar", async () => {
@@ -3400,6 +3627,60 @@ test("ordinary chat messages never show the Drafts offer", async () => {
 
   expect(await screen.findByText(CANNED)).toBeInTheDocument();
   expect(chatRequests).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+});
+
+test("a request that states its length gets the Drafts offer, and a short email is answered in chat", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+  await screen.findByLabelText("Message");
+  sendFromComposer("Write a two-sentence email thanking the board");
+
+  expect(await screen.findByText(CANNED)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+
+  sendFromComposer("Please write a ten-page analysis of the zoning change");
+
+  const offer = await screen.findByRole("region", { name: "Write this in Drafts?" });
+  expect(within(offer).getByRole("button", { name: "Write in Drafts" })).toBeEnabled();
+  expect(within(offer).getByRole("button", { name: "Continue in chat" })).toBeEnabled();
+  // Held, not sent: only the email reached a model.
+  expect(chatRequests).toHaveLength(1);
+});
+
+test("a stated length gets no Drafts offer when a link is attached to be read", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+
+  const composer = document.querySelector(".composer") as HTMLElement;
+  fireEvent.click(within(composer).getByRole("button", { name: "Add attachment" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Web page by link/ }));
+  fireEvent.change(within(composer).getByRole("textbox", { name: "Web page address" }), {
+    target: { value: "https://example.com/page" },
+  });
+  fireEvent.click(within(composer).getByRole("button", { name: "Add link" }));
+  sendFromComposer("Please write an 8-page overview of our parental leave options");
+
+  expect(await screen.findByText(CANNED)).toBeInTheDocument();
+  expect(chatRequests).toHaveLength(1);
+  expect(chatRequests[0].fetch_urls).toEqual(["https://example.com/page"]);
+  expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
+});
+
+test("a stated length gets no Drafts offer in Agent mode", async () => {
+  await renderApp();
+  fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+
+  const composer = document.querySelector(".composer") as HTMLElement;
+  fireEvent.click(within(composer).getByRole("button", { name: "Send options" }));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Agent Let a specialized assistant answer." }));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await screen.findByLabelText("Message");
+  sendFromComposer("Please write an 8-page overview of our parental leave options");
+
+  // Agent mode goes on to its own step (the tool approval), never to the offer.
+  expect(await screen.findByText("Approve MCP tool run?")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Write this in Drafts?" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
 });
 

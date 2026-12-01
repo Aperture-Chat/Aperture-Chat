@@ -483,7 +483,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       { symptom: "\"Key saved; model sync failed: Provider model sync failed with HTTP 401.\"", fix: "The vendor rejected the key. Create a new key in the vendor's console, then use Replace on the key row." },
       { symptom: "The person sees No connected models in the Model menu.", fix: "Turn the model on in Models, and check Admin console › Model Access: the model needs a group the person belongs to, such as Default Users." },
       { symptom: "\"Invalid local credentials.\" when the person signs in.", fix: "Check the email and the temporary password. Set a new temporary password from Role Boundary if it was lost; it is shown only once." },
-      { symptom: "The first reply reads \"Web search (duckduckgo) is unavailable: … Turn off Web for this reply to continue without it.\"", fix: "Web is on by default for new chats, and the server could not reach DuckDuckGo. Turn off Web in Send options and send again, or choose another engine for Web Search in Admin console › Connections." },
+      { symptom: "The first reply's work trace shows a flag: \"Could not search the web\"", fix: "Web is on by default for new chats, and the server could not reach DuckDuckGo. The reply was written with no web results behind it. Choose another engine for Web Search in Admin console › Connections, or turn off Web in Send options." },
     ],
     scenes: [
       {

@@ -275,6 +275,16 @@ test("connectors moved to the admin console's Connections tab, out of Org Settin
 });
 
 
+test("the Org Settings tooltip and the console header say what the console holds, without connectors", () => {
+  renderPlatform(platformOwnerData(), {});
+  expect(screen.getByRole("tab", { name: "Org Settings" })).toHaveAttribute(
+    "data-tooltip",
+    "Manage search, roles, SSO, branding, policies, budgets, and Elastic analytics",
+  );
+  const header = screen.getByRole("heading", { name: "Platform Owner Console" }).closest("header")!;
+  expect(header).not.toHaveTextContent(/connector/i);
+});
+
 test("explicit model setup requests open Providers and expand its connection panel", async () => {
   const data = platformOwnerData();
   const onDataChange = vi.fn();

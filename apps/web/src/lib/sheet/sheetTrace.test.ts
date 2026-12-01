@@ -45,10 +45,11 @@ describe("sheetRunStart", () => {
 });
 
 describe("sheetRunReplied", () => {
-  it("records how long the model thought, once per reply", () => {
+  it("records how long each reply took to come back", () => {
+    const detail = "This time includes gathering and reading sources, and any reasoning the model did.";
     const first = sheetRunReplied([], 1_000, 13_400);
-    expect(first).toEqual([{ id: "think:reply", label: "Thought for 12s", detail: "Until the model's reply arrived" }]);
-    expect(sheetRunReplied(first, 20_000, 20_200)[1]).toEqual({ id: "think:reply-2", label: "Thought for 1s", detail: "Until the model's reply arrived" });
+    expect(first).toEqual([{ id: "think:reply", label: "Reply came back after 12s", detail }]);
+    expect(sheetRunReplied(first, 20_000, 20_200)[1]).toEqual({ id: "think:reply-2", label: "Reply came back after 1s", detail });
   });
 });
 

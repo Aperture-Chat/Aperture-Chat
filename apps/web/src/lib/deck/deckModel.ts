@@ -17,7 +17,7 @@ export const MAX_DECK_SLIDES = 100;
 export const MAX_DECK_CONTENT_BYTES = 8_000_000;
 export const MAX_DECK_BULLETS_PER_SLIDE = 8;
 const MAX_RUN_TEXT_CHARS = 2000;
-const MAX_NOTES_CHARS = 4000;
+export const MAX_NOTES_CHARS = 4000;
 const MAX_TITLE_CHARS = 300;
 
 export type DeckTextRun = {

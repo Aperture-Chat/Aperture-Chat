@@ -21,6 +21,7 @@ import {
   type StewardDiagramThemeId,
   type StewardHeaderColors,
 } from "./diagramThemes";
+import { placeArrowLabel, type ArrowLabel, type LabelArea } from "./diagramLabelPlacement";
 import { rasterizeSvgToPngDataUrl } from "./mermaidRender";
 import {
   parseStructuredDiagramSource,
@@ -30,7 +31,9 @@ import {
 import {
   drawEdgeRoute,
   freeEdgeSkeleton,
+  routeBottom,
   runSkeleton,
+  spreadOffset,
   type EdgeSkeleton,
   type Point,
   type RouteBox,
@@ -381,6 +384,34 @@ const CARD_RADIUS = 10;
 const SQUARE_RADIUS = 3;
 /** Dragged cards keep this clearance from the canvas edges. */
 const POSITION_INSET = 4;
+/** A row gap holding this many labelled arrows grows, by a label line for
+ * each one past the two an ordinary gap has room for. */
+const ROOMY_GAP_LABELS = 3;
+const GAP_LABEL_STEP = 18;
+/** The first and last run in a roomy gap sit this far inside it. */
+const GAP_RUN_INSET = 18;
+/** Widest an arrow label runs before it wraps. */
+const LABEL_MAX_W = 220;
+/** A label between neighbouring cards keeps this much of the gutter clear. */
+const GUTTER_LABEL_INSET = 12;
+/** Distance between arrows that join the same two cards: lines across a
+ * gutter, lines down a column, and the stems of elbows. */
+const TRACK_SPACING = 14;
+const COLUMN_SPACING = 48;
+const STEM_SPACING = 16;
+/** How far a label between neighbours may start above its row before it
+ * is hung under its arrow instead: what a two-line label over a one-line
+ * header needs. */
+const GUTTER_LABEL_RISE = 11;
+/** How far a label moved out of another's way may go above the first row:
+ * one step up from a label on that row's header line, inside the
+ * heading's clearance. */
+const LABEL_HEADROOM = 13;
+/** How far an arrow's label may hang under the lowest card before the
+ * chart grows to hold it, and the room a run under the last row needs
+ * below itself (one run and its label fit without growing the chart). */
+const BOTTOM_CLEARANCE = 22;
+const RUN_INK = 6;
 
 type EdgeStyle = { color: string; dash?: string };
 
@@ -626,10 +657,16 @@ function layoutHeading(ctx: LayoutContext): number {
   return y + (model.title || model.subtitle ? 18 : 4);
 }
 
+/** Arrows routed through one row gap, and how many of them carry a label. */
+type GapLoad = { arrows: number; labelled: number };
+
 type RowGeometry = {
   rowOf: Map<string, number>;
   columnOf: Map<string, number>;
+  /** Cards placed by dragging; their arrows run between facing sides. */
+  dragged: Set<string>;
   busyGaps: Set<number>;
+  gapLoads: Map<number, GapLoad>;
   rowGutters: number[];
 };
 
@@ -639,22 +676,30 @@ type RowGeometry = {
 function rowGeometry(model: StewardDiagramModel): RowGeometry {
   const rowOf = new Map<string, number>();
   const columnOf = new Map<string, number>();
+  const dragged = new Set<string>();
   model.rows.forEach((row, index) =>
     row.forEach((card, column) => {
       rowOf.set(card.id, index);
       columnOf.set(card.id, column);
+      if (card.position) dragged.add(card.id);
     }),
   );
-  const geometry: RowGeometry = { rowOf, columnOf, busyGaps: new Set(), rowGutters: model.rows.map(() => GUTTER) };
+  const geometry: RowGeometry = {
+    rowOf,
+    columnOf,
+    dragged,
+    busyGaps: new Set(),
+    gapLoads: new Map(),
+    rowGutters: model.rows.map(() => GUTTER),
+  };
   for (const edge of model.edges) {
-    const fromRow = rowOf.get(edge.from);
-    const toRow = rowOf.get(edge.to);
-    if (fromRow === undefined || toRow === undefined) continue;
-    if (fromRow !== toRow) geometry.busyGaps.add(Math.min(fromRow, toRow));
-    else if (skipsCards(geometry, edge)) geometry.busyGaps.add(fromRow);
+    const row = rowOf.get(edge.from);
+    if (row === undefined || !rowOf.has(edge.to)) continue;
+    const gap = gapOf(geometry, edge);
+    if (gap !== undefined) noteGapArrow(geometry, gap, edge);
     else if (edge.label) {
       const needed = Math.min(150, textWidth(edge.label, 11, false) + 26);
-      geometry.rowGutters[fromRow] = Math.max(geometry.rowGutters[fromRow]!, needed);
+      geometry.rowGutters[row] = Math.max(geometry.rowGutters[row]!, needed);
     }
   }
   return geometry;
@@ -662,7 +707,43 @@ function rowGeometry(model: StewardDiagramModel): RowGeometry {
 
 /** Same-row arrows that skip over a card run below the row instead. */
 function skipsCards(geometry: RowGeometry, edge: StewardDiagramEdge): boolean {
-  return Math.abs((geometry.columnOf.get(edge.from) ?? 0) - (geometry.columnOf.get(edge.to) ?? 0)) > 1;
+  return Math.abs(geometry.columnOf.get(edge.from)! - geometry.columnOf.get(edge.to)!) > 1;
+}
+
+/** The row gap an arrow runs through: the one under the upper of its two
+ * rows, or under its own row when it skips a card. Arrows between
+ * neighbours in one row cross the gutter and use no gap. */
+function gapOf(geometry: RowGeometry, edge: StewardDiagramEdge): number | undefined {
+  const fromRow = geometry.rowOf.get(edge.from)!;
+  const toRow = geometry.rowOf.get(edge.to)!;
+  if (fromRow !== toRow) return Math.min(fromRow, toRow);
+  return skipsCards(geometry, edge) ? fromRow : undefined;
+}
+
+/** Both cards still sit in their row slots, so the arrow is row-routed. */
+function inSlots(geometry: RowGeometry, edge: StewardDiagramEdge): boolean {
+  return !geometry.dragged.has(edge.from) && !geometry.dragged.has(edge.to);
+}
+
+function noteGapArrow(geometry: RowGeometry, gap: number, edge: StewardDiagramEdge) {
+  geometry.busyGaps.add(gap);
+  if (!inSlots(geometry, edge)) return;
+  const load = geometry.gapLoads.get(gap) ?? { arrows: 0, labelled: 0 };
+  geometry.gapLoads.set(gap, { arrows: load.arrows + 1, labelled: load.labelled + (edge.label ? 1 : 0) });
+}
+
+/** A gap's load when it holds enough labelled arrows to need extra room. */
+function roomyGapLoad(geometry: RowGeometry, gap: number): GapLoad | undefined {
+  const load = geometry.gapLoads.get(gap);
+  return load && load.labelled >= ROOMY_GAP_LABELS ? load : undefined;
+}
+
+/** Empty gaps stay tight, gaps with arrows get room for elbows and two
+ * labels, and each labelled arrow past two adds a line. */
+function rowGapHeight(geometry: RowGeometry, gap: number): number {
+  if (!geometry.busyGaps.has(gap)) return 26;
+  const roomy = roomyGapLoad(geometry, gap);
+  return roomy ? ROW_GAP + (roomy.labelled - 2) * GAP_LABEL_STEP : ROW_GAP;
 }
 
 type RowsLayout = {
@@ -689,7 +770,7 @@ function layoutRows(ctx: LayoutContext, geometry: RowGeometry, top: number): Row
   const cards = new Map<string, CardLayout>();
   const cardBoxes: StewardDiagramCardBox[] = [];
   const rowBottoms: number[] = [];
-  const rowGap = (index: number) => (geometry.busyGaps.has(index) ? ROW_GAP : 26);
+  const rowGap = (index: number) => rowGapHeight(geometry, index);
   let y = top;
   model.rows.forEach((row, rowIndex) => {
     const gutter = geometry.rowGutters[rowIndex]!;
@@ -822,77 +903,189 @@ function routeBox(layout: CardLayout): RouteBox {
   return { x: layout.x, y: layout.y, width: layout.width, height: layout.height, headerHeight: layout.headerH };
 }
 
-/** Next staggered run in a row gap, so parallel runs never overlap. */
-function staggeredRun(gapUse: Map<number, number>, gapIndex: number, rowBottoms: number[]): number {
-  const used = gapUse.get(gapIndex) ?? 0;
-  gapUse.set(gapIndex, used + 1);
-  return rowBottoms[gapIndex]! + 16 + ((used * 10) % (ROW_GAP - 30));
-}
-
 type RowRouteContext = { geometry: RowGeometry; rowBottoms: number[]; gapUse: Map<number, number> };
 
-/** Same-row arrows: straight across to a neighbor, or under the row when
- * they skip over a card. */
-function sameRowSkeleton(edge: StewardDiagramEdge, from: CardLayout, to: CardLayout, route: RowRouteContext, bend: number): EdgeSkeleton {
-  if (skipsCards(route.geometry, edge)) {
-    const row = route.geometry.rowOf.get(edge.from) ?? 0;
-    const run = staggeredRun(route.gapUse, row, route.rowBottoms) + bend;
-    return runSkeleton([from.x + from.width / 2, from.y + from.height], [to.x + to.width / 2, to.y + to.height + 4], "y", run);
-  }
+/** The next run in a row gap, so parallel runs never overlap: a tight
+ * stagger from the top, or in a roomy gap an even spread from top to
+ * bottom, both in the order of the arrows. */
+function staggeredRun(route: RowRouteContext, gap: number): number {
+  const used = route.gapUse.get(gap) ?? 0;
+  route.gapUse.set(gap, used + 1);
+  const top = route.rowBottoms[gap]!;
+  const roomy = roomyGapLoad(route.geometry, gap);
+  if (!roomy) return top + 16 + ((used * 10) % (ROW_GAP - 30));
+  const span = rowGapHeight(route.geometry, gap) - 2 * GAP_RUN_INSET;
+  return top + GAP_RUN_INSET + Math.round((used * span) / (roomy.arrows - 1));
+}
+
+/** An arrow's place among the arrows that join the same two cards. */
+type PairSlot = { slot: number; count: number };
+
+/** Groups arrows by the two cards they join, direction ignored, in the
+ * order of the arrows. (An arrow naming a missing card shares its pair with
+ * no drawn arrow, so it pushes nothing apart.) */
+function pairSlots(edges: StewardDiagramEdge[]): PairSlot[] {
+  const counts = new Map<string, number>();
+  const keyed = edges.map((edge) => {
+    const key = JSON.stringify([edge.from, edge.to].sort());
+    const slot = counts.get(key) ?? 0;
+    counts.set(key, slot + 1);
+    return { key, slot };
+  });
+  return keyed.map(({ key, slot }) => ({ slot, count: counts.get(key)! }));
+}
+
+/** `spacing`, tightened so `count` arrows fit side by side in `room`. */
+function fittedSpacing(spacing: number, room: number, count: number): number {
+  return Math.min(spacing, room / (count - 1));
+}
+
+/** One row-routed arrow: its cards, its bend, its place among the arrows
+ * joining the same pair, and the height of its label (0 without one). */
+type RowEdge = {
+  edge: StewardDiagramEdge;
+  from: CardLayout;
+  to: CardLayout;
+  bend: number;
+  pair: PairSlot;
+  labelHeight: number;
+};
+
+/** Top of a gutter label: above its line when it fits there without
+ * rising far over the row, otherwise (and for lines below the header's
+ * middle) under the line. */
+function gutterLabelTop(lineY: number, belowMiddle: boolean, labelHeight: number, rowTop: number): number {
+  const above = lineY - (2 + labelHeight);
+  return belowMiddle || above < rowTop - GUTTER_LABEL_RISE ? lineY + 3 : above;
+}
+
+/** Straight across the gutter to a neighbor. Arrows joining the same two
+ * cards each get a line of their own, centred on the header's middle. */
+function gutterSkeleton({ from, to, pair, labelHeight }: RowEdge): EdgeSkeleton {
   const [left, right] = from.x < to.x ? [from, to] : [to, from];
-  const lineY = left.y + Math.min(left.headerH, right.headerH) / 2;
+  const header = Math.min(left.headerH, right.headerH);
+  const offset = spreadOffset(pair.slot, pair.count, fittedSpacing(TRACK_SPACING, header - 12, pair.count));
+  const lineY = left.y + header / 2 + offset;
   const x1 = from.x < to.x ? left.x + left.width : right.x;
   const x2 = from.x < to.x ? right.x - 4 : left.x + left.width + 4;
-  return { points: [[x1, lineY], [x2, lineY]], label: [(x1 + x2) / 2, lineY - 16] };
+  return { points: [[x1, lineY], [x2, lineY]], label: [(x1 + x2) / 2, gutterLabelTop(lineY, offset > 0, labelHeight, left.y)] };
 }
 
-/** Arrows between rows leave the bottom (or top) and run through the gap. */
-function crossRowSkeleton(from: CardLayout, to: CardLayout, fromRow: number, toRow: number, route: RowRouteContext, bend: number): EdgeSkeleton {
-  const downward = toRow > fromRow;
-  const start: Point = [from.x + from.width / 2, downward ? from.y + from.height : from.y];
-  const end: Point = [to.x + to.width / 2, downward ? to.y - 4 : to.y + to.height + 4];
-  const run = staggeredRun(route.gapUse, downward ? fromRow : toRow, route.rowBottoms) + bend;
-  if (Math.abs(start[0] - end[0]) < 1) return { points: [start, end], label: [(start[0] + end[0]) / 2, run - 13] };
-  return runSkeleton(start, end, "y", run);
+/** A same-row arrow that skips over a card runs under the row. */
+function underRowSkeleton({ from, to }: RowEdge, run: number): EdgeSkeleton {
+  return runSkeleton([from.x + from.width / 2, from.y + from.height], [to.x + to.width / 2, to.y + to.height + 4], "y", run);
 }
 
-/** The row-aware route for arrows between cards still in their row slots. */
-function rowEdgeSkeleton(edge: StewardDiagramEdge, from: CardLayout, to: CardLayout, route: RowRouteContext, bend: number): EdgeSkeleton {
-  const fromRow = route.geometry.rowOf.get(edge.from) ?? 0;
-  const toRow = route.geometry.rowOf.get(edge.to) ?? 0;
-  return fromRow === toRow
-    ? sameRowSkeleton(edge, from, to, route, bend)
-    : crossRowSkeleton(from, to, fromRow, toRow, route, bend);
+/** Arrows between rows leave the bottom (or top) and run through the gap.
+ * Arrows joining the same two cards are drawn apart: stacked cards get
+ * parallel lines either side of their centre, with one label above its
+ * run and the next below; other pairs get their own stem at each card,
+ * nested so the elbows do not cross. */
+function crossRowSkeleton({ from, to, pair }: RowEdge, run: number): EdgeSkeleton {
+  const downward = to.y > from.y;
+  const fromX = from.x + from.width / 2;
+  const toX = to.x + to.width / 2;
+  const fromY = downward ? from.y + from.height : from.y;
+  const toY = downward ? to.y - 4 : to.y + to.height + 4;
+  const room = Math.min(from.width, to.width) - 40;
+  if (Math.abs(fromX - toX) < 1) {
+    const shift = spreadOffset(pair.slot, pair.count, fittedSpacing(COLUMN_SPACING, room, pair.count));
+    const start: Point = [fromX + shift, fromY];
+    const end: Point = [toX + shift, toY];
+    return { points: [start, end], label: [(start[0] + end[0]) / 2, shift > 0 ? run + 3 : run - 13] };
+  }
+  const towardLower = Math.sign(downward ? toX - fromX : fromX - toX);
+  const shift = -towardLower * spreadOffset(pair.slot, pair.count, fittedSpacing(STEM_SPACING, room, pair.count));
+  return runSkeleton([fromX + shift, fromY], [toX + shift, toY], "y", run);
 }
+
+/** The row-aware route for arrows between cards still in their row slots:
+ * straight across the gutter to a neighbor, otherwise through a row gap. */
+function rowEdgeSkeleton(item: RowEdge, route: RowRouteContext): EdgeSkeleton {
+  const gap = gapOf(route.geometry, item.edge);
+  if (gap === undefined) return gutterSkeleton(item);
+  const run = staggeredRun(route, gap) + item.bend;
+  return item.from.y === item.to.y ? underRowSkeleton(item, run) : crossRowSkeleton(item, run);
+}
+
+/** How wide an arrow's label may run: the gutter it sits in for a straight
+ * arrow between neighbours (a gutter is never wider than the general
+ * maximum), the general maximum everywhere else. */
+function labelWrapWidth(geometry: RowGeometry, edge: StewardDiagramEdge): number {
+  if (!inSlots(geometry, edge) || gapOf(geometry, edge) !== undefined) return LABEL_MAX_W;
+  return geometry.rowGutters[geometry.rowOf.get(edge.from)!]! - GUTTER_LABEL_INSET;
+}
+
+/** What one pass over the arrows shares: the row routes, each arrow's
+ * place in its pair, and the label boxes placed so far. */
+type EdgePass = {
+  route: RowRouteContext;
+  rows: RowsLayout;
+  pairs: PairSlot[];
+  labels: ArrowLabel[];
+  labelArea: LabelArea;
+};
 
 /** Arrows: row-aware routes while both cards sit in their rows; a dragged
- * card's arrows leave and enter through facing sides. */
-function drawEdges(ctx: LayoutContext, rows: RowsLayout, geometry: RowGeometry) {
-  const route: RowRouteContext = { geometry, rowBottoms: rows.rowBottoms, gapUse: new Map() };
-  const connector = ctx.model.connector ?? "elbow";
-  ctx.model.edges.forEach((edge, edgeIndex) => {
-    const from = rows.cards.get(edge.from);
-    const to = rows.cards.get(edge.to);
-    if (!from || !to) return;
-    const kind = edge.kind ?? "primary";
-    const style = ctx.styles[kind];
-    const bend = edge.bend ?? 0;
-    const skeleton =
-      from.card.position || to.card.position
-        ? freeEdgeSkeleton(routeBox(from), routeBox(to), bend)
-        : rowEdgeSkeleton(edge, from, to, route, bend);
-    const drawn = drawEdgeRoute(skeleton, connector, routeBox(from), routeBox(to), bend);
-    ctx.paths.push({ d: drawn.d, color: style.color, dash: style.dash, markerKind: kind, edgeIndex, handle: drawn.handle, ends: drawn.ends });
-    if (edge.label) ctx.texts.push(edgeLabel(ctx, edge.label, kind, drawn.label, edgeIndex));
-  });
+ * card's arrows leave and enter through facing sides. Returns the lowest
+ * point any arrow or label reaches, plus the room a run keeps under it. */
+function drawEdges(ctx: LayoutContext, rows: RowsLayout, geometry: RowGeometry, contentTop: number): number {
+  const pass: EdgePass = {
+    route: { geometry, rowBottoms: rows.rowBottoms, gapUse: new Map() },
+    rows,
+    pairs: pairSlots(ctx.model.edges),
+    labels: [],
+    labelArea: { width: ctx.width, margin: MARGIN, top: contentTop - LABEL_HEADROOM },
+  };
+  return Math.max(-Infinity, ...ctx.model.edges.map((edge, edgeIndex) => drawEdge(ctx, pass, edge, edgeIndex)));
+}
+
+function edgeSkeleton(pass: EdgePass, item: RowEdge): EdgeSkeleton {
+  return inSlots(pass.route.geometry, item.edge)
+    ? rowEdgeSkeleton(item, pass.route)
+    : freeEdgeSkeleton(routeBox(item.from), routeBox(item.to), item.bend);
+}
+
+/** Draws one arrow and its label; returns the lowest point they reach. */
+function drawEdge(ctx: LayoutContext, pass: EdgePass, edge: StewardDiagramEdge, edgeIndex: number): number {
+  const from = pass.rows.cards.get(edge.from);
+  const to = pass.rows.cards.get(edge.to);
+  if (!from || !to) return -Infinity;
+  const kind = edge.kind ?? "primary";
+  const style = ctx.styles[kind];
+  const bend = edge.bend ?? 0;
+  const label = edge.label ? block(edge.label, labelWrapWidth(pass.route.geometry, edge), 11, 14, false) : undefined;
+  const labelHeight = label ? blockHeight(label) : 0;
+  const skeleton = edgeSkeleton(pass, { edge, from, to, bend, pair: pass.pairs[edgeIndex]!, labelHeight });
+  const drawn = drawEdgeRoute(skeleton, ctx.model.connector ?? "elbow", routeBox(from), routeBox(to), bend);
+  ctx.paths.push({ d: drawn.d, color: style.color, dash: style.dash, markerKind: kind, edgeIndex, handle: drawn.handle, ends: drawn.ends });
+  const runBottom = routeBottom(drawn) + RUN_INK;
+  if (!label) return runBottom;
+  const placed = placedLabel(pass, label, drawn.label);
+  ctx.texts.push(edgeLabel(ctx, label, kind, [placed.centerX, placed.top], edgeIndex));
+  return Math.max(runBottom, placed.top + placed.height);
+}
+
+/** Where a label goes: its natural point, or the nearest free spot when
+ * that one is on an earlier label or on a card. */
+function placedLabel(pass: EdgePass, label: TextBlock, natural: Point): ArrowLabel {
+  const width = Math.max(...label.lines.map((line) => textWidth(line, label.size, label.bold)));
+  const placed = placeArrowLabel(
+    { centerX: natural[0], top: natural[1], width, height: blockHeight(label) },
+    pass.labels,
+    pass.rows.cardBoxes,
+    pass.labelArea,
+  );
+  pass.labels.push(placed);
+  return placed;
 }
 
 /** An arrow's label rides at its middle, haloed so it reads over lines. */
-function edgeLabel(ctx: LayoutContext, label: string, kind: StewardDiagramEdgeKind, at: Point, edgeIndex: number): StewardDiagramTextEl {
+function edgeLabel(ctx: LayoutContext, label: TextBlock, kind: StewardDiagramEdgeKind, at: Point, edgeIndex: number): StewardDiagramTextEl {
   return {
     x: at[0],
     y: at[1],
-    block: block(label, 220, 11, 14, false),
+    block: label,
     color: kind === "primary" ? ctx.palette.muted : ctx.styles[kind].color,
     anchor: "middle",
     italic: true,
@@ -953,11 +1146,13 @@ export function computeStewardDiagramLayout(
   const geometry = rowGeometry(model);
   const rows = layoutRows(ctx, geometry, contentTop);
   for (const layout of rows.cards.values()) drawCard(ctx, layout);
-  drawEdges(ctx, rows, geometry);
-  const footerLineY = drawLegend(ctx, rows.bottom);
+  // The legend, the footnote, and the chart's height start under whatever
+  // hangs lowest: a card, an arrow's label, or a run under the last row.
+  const bottom = Math.max(rows.bottom, drawEdges(ctx, rows, geometry, contentTop) - BOTTOM_CLEARANCE);
+  const footerLineY = drawLegend(ctx, bottom);
   return {
     width: ctx.width,
-    height: Math.ceil(Math.max(footerLineY + 8, rows.bottom + 22)),
+    height: Math.ceil(footerLineY + 8),
     dark,
     theme: model.theme,
     contentTop,

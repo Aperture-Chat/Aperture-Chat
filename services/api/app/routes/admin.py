@@ -46,7 +46,7 @@ from app.core.script_tools import (
 from app.core.model_discovery import DiscoveredModel, ModelDiscoveryError, discover_provider_models
 from app.core.connector_availability import ATTACHABLE_CONNECTOR_IDS
 from app.core.knowledge_walls import DOCUMENT_WALLS_SETTING, WALL_FIELDS_SETTING, wall_field_names
-from app.core.net_guard import EgressBlocked, validate_public_url
+from app.core.net_guard import EgressBlocked, require_web_address, validate_public_url
 from app.core.policy import (
     agent_profile_authored_by,
     assert_agent_authoring,
@@ -149,6 +149,7 @@ from app.repositories.deps import get_store, get_usage_budget_repository
 from app.repositories.application_state import MfaStateConflictError
 from app.repositories.seed import (
     THREAD_TITLE_LOOKUP_LIMIT,
+    TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY,
     LastActiveAdministrativeAccountError,
     SeedStore,
     SessionUserStateError,
@@ -1795,12 +1796,13 @@ def _google_oauth_authorize_url(config_id: str, actor: User, store: SeedStore) -
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Save these before connecting Google Drive: {', '.join(missing)}.",
         )
-    state = sign_oidc_state(
-        {"config_id": config.id, "actor_id": actor.id}, get_settings().secret_key
-    )
     authorization_url = (
         str(config.settings.get("authorization_url") or "").strip()
         or connector_auth.GOOGLE_AUTHORIZATION_URL
+    )
+    require_web_address(authorization_url, "The Google Drive authorization URL")
+    state = sign_oidc_state(
+        {"config_id": config.id, "actor_id": actor.id}, get_settings().secret_key
     )
     # access_type=offline + prompt=consent are required so Google re-issues a
     # refresh_token on every re-authorization, not just the first consent.
@@ -2336,6 +2338,48 @@ def _only_me_change_audit(config: ToolConfig, audience: tuple[bool, str | None, 
     return {"owner_user_id": owner, "cleared_group_ids": cleared}
 
 
+# Audit metadata entry: true when an update removed the connection's saved
+# secret and OAuth sign-in. Absent on every other update.
+CREDENTIALS_REMOVED_AUDIT_ENTRY = TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY
+
+
+def _only_me_opened_by_someone_else(
+    actor: User, config: ToolConfig, audience: tuple[bool, str | None, list[str]]
+) -> bool:
+    """Whether an update takes Only me off a connection that belongs to a
+    person other than ``actor``. ``config`` is the connection before the update."""
+    return (
+        config.only_me
+        and not audience[0]
+        and config.owner_user_id is not None
+        and config.owner_user_id != actor.id
+    )
+
+
+def _apply_tool_update(
+    actor: User,
+    store: SeedStore,
+    config: ToolConfig,
+    updates: dict[str, Any],
+    audience: tuple[bool, str | None, list[str]],
+) -> dict:
+    """Write an update's fields and the audience it leaves behind onto ``config``.
+
+    When that opens someone else's Only me connection, the saved sign-in goes:
+    it is the owner's own, not something for the people the connection is now
+    opened to. It goes after the fields are written, so settings the editor
+    sends back cannot leave the connection looking signed in. Returns the
+    audit entry for what was removed, if anything was.
+    """
+    opened_by_someone_else = _only_me_opened_by_someone_else(actor, config, audience)
+    _apply_config_updates(config, updates)
+    config.only_me, config.owner_user_id, config.allowed_group_ids = audience
+    if not opened_by_someone_else:
+        return {}
+    store.forget_tool_credentials(config)
+    return {CREDENTIALS_REMOVED_AUDIT_ENTRY: True}
+
+
 def _new_tool_owner(actor: User, only_me: bool) -> str | None:
     """Administrators' shared tools stay unowned; Only me and user tools are the actor's."""
     return actor.id if only_me or not _is_agent_profile_admin(actor) else None
@@ -2583,14 +2627,16 @@ def update_tool_config(
         _assert_valid_custom_script_settings({**config.settings, **(payload.settings or {})})
     if payload.allowed_group_ids is not None:
         _assert_group_scope(actor, payload.allowed_group_ids, store, tenant_id=config.tenant_id)
-    _apply_config_updates(config, updates)
-    config.only_me, config.owner_user_id, config.allowed_group_ids = audience
+    credentials_audit = _apply_tool_update(actor, store, config, updates, audience)
     masked_secret = _save_secret_if_present(store, "tool", config.id, payload.secret_value)
     if masked_secret is not None:
         config.secret_set = True
         config.masked_secret = masked_secret
     store.record_audit(
-        actor, "admin.tool_config_updated", config.id, _tool_audit_metadata({**updates, **audience_audit})
+        actor,
+        "admin.tool_config_updated",
+        config.id,
+        _tool_audit_metadata({**updates, **audience_audit, **credentials_audit}),
     )
     return config
 
@@ -3227,12 +3273,32 @@ def tenant_audit_events(
     # (key reveals, provider mutations) are recorded without a tenant and never
     # appear here. Owners previewing this surface see all tenant-scoped events.
     tenant_id = actor.tenant_id if actor.role != Role.PLATFORM_OWNER else None
-    events = [
-        event
-        for event in store.tenant_audit_events_newest_first(tenant_id, limit)
-        if _audit_event_visible_to(actor, store, event)
-    ]
-    return decorate_audit_events(events)
+    return decorate_audit_events(_newest_visible_audit_events(actor, store, tenant_id, limit))
+
+
+# How far back a page of the audit trail may read to replace events the viewer
+# may not see, as a multiple of the page size. A trail made mostly of hidden
+# events then costs a bounded read and gives a short page.
+AUDIT_LOOK_BACK_PAGES = 25
+
+
+def _newest_visible_audit_events(
+    actor: User, store: SeedStore, tenant_id: str | None, limit: int
+) -> list[AuditEvent]:
+    """The newest ``limit`` events of the tenant trail that ``actor`` may see.
+
+    Hidden events are skipped, not counted: the read goes further back, one
+    page at a time and only while the page is short. The store lock keeps the
+    trail still between reads, so no event is read twice or missed.
+    """
+    visible: list[AuditEvent] = []
+    with store._store_lock:
+        for offset in range(0, limit * AUDIT_LOOK_BACK_PAGES, limit):
+            page = store.tenant_audit_events_newest_first(tenant_id, limit, offset)
+            visible.extend(event for event in page if _audit_event_visible_to(actor, store, event))
+            if len(visible) >= limit or len(page) < limit:
+                break
+    return visible[:limit]
 
 
 def _audit_event_visible_to(actor: User, store: SeedStore, event: AuditEvent) -> bool:

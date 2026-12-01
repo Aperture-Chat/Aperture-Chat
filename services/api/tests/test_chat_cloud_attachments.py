@@ -484,3 +484,75 @@ def test_hidden_source_is_not_offered_even_when_configured(user_id: str) -> None
     box_config.hidden = False
     restored = client.get("/api/chat/cloud-attachments/box/items?tenant_id=tenant-example", headers=headers(user_id))
     assert restored.status_code == 428
+
+
+def _box_routes(user_id: str) -> list:
+    """Every cloud-attachment route that resolves its source for Box."""
+    return [
+        client.get("/api/chat/cloud-attachments/box/items?tenant_id=tenant-example", headers=headers(user_id)),
+        client.get(
+            "/api/chat/cloud-attachments/box/authorize-url?tenant_id=tenant-example", headers=headers(user_id)
+        ),
+        client.post(
+            "/api/chat/cloud-attachments/box/attachments",
+            headers=headers(user_id),
+            json={"tenant_id": "tenant-example", "item_ids": ["file-1"]},
+        ),
+    ]
+
+
+def _credentialed_box_record(*, enabled: bool):
+    store = get_store()
+    box_config = store.connector_configs["conncfg-box-example"]
+    box_config.enabled = enabled
+    box_config.hidden = False
+    box_config.settings.update({"auth_mode": "client-credentials", "client_id": "box-client-id"})
+    store.set_configuration_secret("connector", box_config.id, "box-client-secret")
+    store.connectors["box"].platform_enabled = True
+    store.connectors["box"].tenant_enabled = True
+    return box_config
+
+
+@pytest.mark.parametrize("user_id", ["user-admin", "user-jane"])
+def test_a_source_the_workspace_switched_off_is_refused_for_that_reason(user_id: str) -> None:
+    _credentialed_box_record(enabled=False)
+
+    for response in _box_routes(user_id):
+        assert response.status_code == 409
+        # The credentials are in place; saying they are missing would be untrue.
+        assert response.json()["detail"] == "This workspace has switched Box off."
+
+
+@pytest.mark.parametrize("user_id", ["user-admin", "user-jane"])
+def test_a_source_never_set_up_in_the_workspace_still_reads_as_not_configured(user_id: str) -> None:
+    store = get_store()
+    _credentialed_box_record(enabled=False)
+    # Another workspace's switched-off record must not change this workspace's answer.
+    other = store.connector_configs.pop("conncfg-box-example").model_copy(
+        update={"id": "conncfg-box-other", "tenant_id": "tenant-other"}
+    )
+    store.connector_configs[other.id] = other
+
+    for response in _box_routes(user_id):
+        assert response.status_code == 409
+        assert response.json()["detail"] == "Box connector credentials are not configured for this workspace."
+
+
+def test_hidden_and_closed_sources_are_refused_before_the_workspace_switch_is_read() -> None:
+    store = get_store()
+    box_config = _credentialed_box_record(enabled=False)
+
+    store.connectors["box"].platform_enabled = False
+    closed = client.get("/api/chat/cloud-attachments/box/items?tenant_id=tenant-example", headers=headers())
+    assert closed.status_code == 409
+    assert closed.json()["detail"] == "Box is not enabled for this workspace."
+
+    box_config.hidden = True
+    hidden = client.get("/api/chat/cloud-attachments/box/items?tenant_id=tenant-example", headers=headers())
+    assert hidden.status_code == 404
+    assert hidden.json()["detail"] == "Box is not available in this workspace."
+
+    unknown = client.get(
+        "/api/chat/cloud-attachments/dropbox/items?tenant_id=tenant-example", headers=headers()
+    )
+    assert unknown.status_code == 404

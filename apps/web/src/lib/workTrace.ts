@@ -106,15 +106,109 @@ function wholeSeconds(ms: number): number {
 }
 
 /* ------------------------------------------------------------------ */
+/* The wait before a reply                                             */
+/* ------------------------------------------------------------------ */
+
+const FIRST_WORDS_ID = "think:first-token";
+
+/** The wait is all that is measured. No provider reports how it divides
+ * between searching, reading, queueing, and reasoning, so the step never
+ * says the model thought for that long. */
+const WAIT_DETAIL = "This time includes gathering and reading sources, and any reasoning the model did.";
+
+function waitStep(id: string, seconds: number): ChatActivityTraceStep {
+  const label = id === FIRST_WORDS_ID ? `Started writing after ${seconds}s` : `Reply came back after ${seconds}s`;
+  return stepOf(id, label, WAIT_DETAIL);
+}
+
+/** How long a reply waited: before its first words (`think:first-token`), or,
+ * under any other id, before the whole of it came back. */
+export function waitedStep(id: string, waitedMs: number): ChatActivityTraceStep {
+  return waitStep(id, Math.max(1, Math.round(waitedMs / 1000)));
+}
+
+/** The wait step as traces saved it before it said what it measures. */
+const OLD_WAIT_LABEL = /^Thought for (\d+)s$/;
+
+function waitAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
+  const seconds = step.id.startsWith("think:") ? OLD_WAIT_LABEL.exec(step.label)?.[1] : undefined;
+  return seconds ? waitStep(step.id, Number(seconds)) : step;
+}
+
+/* ------------------------------------------------------------------ */
+/* What the privacy step claims                                        */
+/* ------------------------------------------------------------------ */
+
+const PRIVACY_ID = "privacy:prompt";
+const PRIVACY_HIDDEN = "The model was given placeholders, never the real values.";
+const PRIVACY_SHOWN = "The model was given the real values for this reply. Only the saved chat hides them.";
+const PRIVACY_UNSAID = "The saved chat hides the personal data.";
+
+/** Whether the model also saw only placeholders is a workspace switch, so the
+ * step says it only when the reply reported it. */
+function privacyStep(hiddenFromModel?: boolean): ChatActivityTraceStep {
+  const detail = hiddenFromModel === undefined ? PRIVACY_UNSAID : hiddenFromModel ? PRIVACY_HIDDEN : PRIVACY_SHOWN;
+  return stepOf(PRIVACY_ID, "Concealed personal data in your message", detail);
+}
+
+/** The detail every privacy step was saved with before the reply reported the
+ * switch: it was written whether or not the model saw placeholders. */
+const OLD_PRIVACY_DETAIL = "The model saw placeholders, not the original values.";
+
+function privacyAsRead(step: ChatActivityTraceStep): ChatActivityTraceStep {
+  return step.id === PRIVACY_ID && step.detail === OLD_PRIVACY_DETAIL ? { ...step, detail: PRIVACY_UNSAID } : step;
+}
+
+/* ------------------------------------------------------------------ */
+/* A web search that failed                                            */
+/* ------------------------------------------------------------------ */
+
+const ROUTE_ID = "route:model";
+const ROUTE_WITH = "With ";
+const WEB_OPTION = "web search";
+const WEB_FAILED_ID = "flag:web-search";
+const NO_WEB_RESULTS = "The reply has no web results behind it.";
+const WEB_DID_NOT_SUCCEED = "Web was switched on for this reply, but its search did not succeed.";
+
+/** What the route step says the reply was sent with. */
+function routeDetail(options: string[]): string | undefined {
+  return options.length ? `${ROUTE_WITH}${sentenceList(options)}` : undefined;
+}
+
+/** The options a route step's detail lists; none when it is not such a list. */
+function listedOptions(detail = ""): string[] {
+  return detail.startsWith(ROUTE_WITH) ? detail.slice(ROUTE_WITH.length).split(/, and | and |, /) : [];
+}
+
+/** The route step of a reply whose web search failed: it no longer lists web
+ * search among what the reply had, and says Web was on all the same. */
+function routeWithoutWeb(route: ChatActivityTraceStep): ChatActivityTraceStep {
+  const options = listedOptions(route.detail);
+  if (!options.includes(WEB_OPTION)) return route;
+  const rest = routeDetail(options.filter((option) => option !== WEB_OPTION));
+  return { ...route, detail: rest ? `${rest}. ${WEB_DID_NOT_SUCCEED}` : WEB_DID_NOT_SUCCEED };
+}
+
+/** A trace that flags a failed web search does not also claim, on its route
+ * step, that the reply had web search. Applying it twice changes nothing. */
+function withWebFailureNoted(trace: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
+  if (!trace.some((step) => step.id === WEB_FAILED_ID)) return trace;
+  return trace.map((step) => (step.id === ROUTE_ID ? routeWithoutWeb(step) : step));
+}
+
+/* ------------------------------------------------------------------ */
 /* Reading and merging stored steps                                    */
 /* ------------------------------------------------------------------ */
 
-/** Stored steps → typed steps (the boundary for persisted traces). */
+/** Stored steps → typed steps (the boundary for persisted traces). A step
+ * saved with wording that claimed more than was known is shown with today's
+ * wording; storage is never rewritten. */
 export function readTrace(steps: ChatActivityTraceStep[] = []): TraceStep[] {
   const read: TraceStep[] = [];
-  for (const step of steps) {
-    const kind = kindOf(step.id);
+  for (const saved of withWebFailureNoted(steps)) {
+    const kind = kindOf(saved.id);
     if (kind === null) continue;
+    const step = privacyAsRead(waitAsRead(saved));
     read.push(step.detail ? { id: step.id, kind, label: step.label, detail: step.detail } : { id: step.id, kind, label: step.label });
   }
   return read;
@@ -151,11 +245,11 @@ export type TraceStart = {
 export function startTrace(start: TraceStart): ChatActivityTraceStep[] {
   const parts = [
     start.knowledge > 0 ? plural(start.knowledge, "knowledge source") : "",
-    start.web ? "web search" : "",
+    start.web ? WEB_OPTION : "",
     start.tools > 0 ? plural(start.tools, "tool") : "",
     start.attachments > 0 ? plural(start.attachments, "attachment") : "",
   ].filter(Boolean);
-  return [stepOf("route:model", `Routed to ${start.modelLabel}`, parts.length ? `With ${sentenceList(parts)}` : undefined)];
+  return [stepOf(ROUTE_ID, `Routed to ${start.modelLabel}`, routeDetail(parts))];
 }
 
 /* ------------------------------------------------------------------ */
@@ -174,6 +268,21 @@ function webSteps(results: number, engine: string): ChatActivityTraceStep[] {
   if (results === 0) return [stepOf("web:search", "Searched the web", "No results came back.")];
   const via = engine ? `Via ${ENGINE_LABELS[engine] ?? engine}` : undefined;
   return [stepOf("web:search", `Searched the web · ${plural(results, "result")}`, via)];
+}
+
+/** The search did not succeed: who failed and why, then what that means for
+ * the reply. With no reason given, only what it means. */
+function webFailedSteps(engine: string, reason: string): ChatActivityTraceStep[] {
+  const cause = webFailureCause(engine, reason);
+  return [stepOf(WEB_FAILED_ID, "Could not search the web", `${cause ? `${cause}. ` : ""}${NO_WEB_RESULTS}`)];
+}
+
+/** Who failed to search and why, as a clause with no full stop ("DuckDuckGo
+ * took too long to answer"). Empty when the server gave no reason. */
+export function webFailureCause(engine: string, reason: string): string {
+  if (!reason) return "";
+  const name = engine ? (ENGINE_LABELS[engine] ?? engine) : "The search engine";
+  return `${name} ${reason.replace(/\.+$/, "")}`;
 }
 
 function knowledgeSteps(passages: number, sources: number): ChatActivityTraceStep[] {
@@ -289,11 +398,10 @@ const FALLBACK_CAUSE: Record<FallbackWhy, (from: string, servedBy: string, conti
 
 const ACTIVITY_STEPS: StepBuilders = {
   agent: ({ name }) => [stepOf("agent:profile", `Working as ${name}`, "Its instructions, knowledge, and tools apply.")],
-  privacy: () => [
-    stepOf("privacy:prompt", "Concealed personal data in your message", "The model saw placeholders, not the original values."),
-  ],
+  privacy: ({ hiddenFromModel }) => [privacyStep(hiddenFromModel)],
   knowledge: ({ passages, sources }) => knowledgeSteps(passages, sources),
   web: ({ results, engine }) => webSteps(results, engine),
+  "web-failed": ({ engine, reason }) => webFailedSteps(engine, reason),
   "web-provider": () => [
     stepOf("web:provider", "Handed web search to the model provider", "Its results arrive with the reply's citations."),
   ],
@@ -376,7 +484,7 @@ export function recordActivity(trace: ChatActivityTraceStep[], activity: ChatStr
     const repeatable = REPEATABLE_KINDS.has(kindOf(step.id) as TraceKind);
     next = repeatable ? [...next, { ...step, id: uniqueId(next, step.id) }] : mergeSteps(next, [step]);
   }
-  return next;
+  return withWebFailureNoted(next);
 }
 
 /* ------------------------------------------------------------------ */
@@ -585,25 +693,31 @@ function hasStep(trace: ChatActivityTraceStep[], test: (kind: TraceKind | null, 
   return trace.some((step) => test(kindOf(step.id), step.id));
 }
 
-export type TraceProgress = {
+/** How the wait for a reply's first words is known: this page's clock since
+ * the moment of sending, or the milliseconds the run itself measured (null
+ * when nobody measured it). */
+export type ReplyWait = { startedAtMs: number; nowMs: number } | { waitedMs: number | null };
+
+export type TraceProgress = ReplyWait & {
   content: string;
-  startedAtMs: number;
-  nowMs: number;
   /** The reply is complete: every discovered step settles into the past tense. */
   final: boolean;
 };
 
+function waitFor(wait: ReplyWait): number | null {
+  return "waitedMs" in wait ? wait.waitedMs : wait.nowMs - wait.startedAtMs;
+}
+
 /** Folds the streamed reply into the trace: the first words record how long
- * the model thought, then each section, code block, diagram, table, and image
- * becomes a step the moment it appears. Idempotent for the same content. */
+ * the reply waited before writing began, then each section, code block,
+ * diagram, table, and image becomes a step the moment it appears. Idempotent
+ * for the same content. */
 export function advanceTrace(trace: ChatActivityTraceStep[], progress: TraceProgress): ChatActivityTraceStep[] {
   if (!progress.content.trim()) return trace;
   let next = trace;
   const started = hasStep(trace, (kind, id) => kind === "think" || id === "screen:hold" || CONTENT_KINDS.has(kind as TraceKind));
-  if (!started) {
-    const seconds = Math.max(1, Math.round((progress.nowMs - progress.startedAtMs) / 1000));
-    next = [...next, stepOf("think:first-token", `Thought for ${seconds}s`, "Time until the first words arrived")];
-  }
+  const waited = started ? null : waitFor(progress);
+  if (waited !== null) next = [...next, waitedStep(FIRST_WORDS_ID, waited)];
   // Steps discovered from the reply always mirror it as it stands now, so a
   // step the stream outgrew (a fence that turned out to be a diagram) never
   // survives; steps the API reported stay where they happened.
@@ -732,7 +846,7 @@ function proseWords(content: string): number {
  * checks on the reply, and the delivery. Finishing twice changes nothing. */
 export function finishTrace(
   trace: ChatActivityTraceStep[],
-  finish: { content: string; citations: ChatCitation[]; startedAtMs: number; nowMs: number },
+  finish: ReplyWait & { content: string; citations: ChatCitation[] },
 ): ChatActivityTraceStep[] {
   const settled = advanceTrace(trace, { ...finish, final: true });
   const words = proseWords(finish.content);
