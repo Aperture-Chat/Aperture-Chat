@@ -56,6 +56,9 @@ export type PaletteFolderOption = {
 
 export const SEARCH_DEBOUNCE_MS = 200;
 const SEARCH_SECTION_LIMIT = 8;
+/** The kinds of result the shell has a screen for. Only these are asked
+ * for, so the list never holds a result that cannot be opened. */
+const OPENABLE_KINDS: GlobalSearchKind[] = ["chat", "knowledge", "agent", "automation", "draft"];
 
 const KIND_ICONS: Record<GlobalSearchKind, LucideIcon> = {
   chat: MessageSquare,
@@ -187,6 +190,7 @@ export function CommandPalette({
       globalSearch(userId, trimmed, SEARCH_SECTION_LIMIT, {
         signal: controller.signal,
         tenantSlug,
+        kinds: OPENABLE_KINDS,
       })
         .then((response) => {
           if (controller.signal.aborted) return;
@@ -524,6 +528,13 @@ export function CommandPalette({
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
+        {notice && (
+          // Above the list, not in it: visible without scrolling, and not
+          // announced as one of the results.
+          <p role="status" style={{ ...statusLineStyle, flex: "none", margin: "10px 14px 0" }}>
+            {notice}
+          </p>
+        )}
         <div
           id={listId}
           role="listbox"
@@ -541,7 +552,7 @@ export function CommandPalette({
                   Search every chat title and message you can access. Archived chats are included.
                 </small>
                 <small>
-                  Results can also include agents, drafts, matters, review grids, and indexed documents.
+                  Results can also include agents, automations, drafts, and indexed documents.
                 </small>
               </span>
             </div>
@@ -646,11 +657,6 @@ export function CommandPalette({
           {trimmed && resultsAreCurrent && indexState === "backfilling" && (
             <p role="status" style={statusLineStyle}>
               Indexing your workspace… results may be incomplete until it finishes.
-            </p>
-          )}
-          {notice && (
-            <p role="status" style={statusLineStyle}>
-              {notice}
             </p>
           )}
         </div>
