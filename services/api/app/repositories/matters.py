@@ -12,7 +12,9 @@ immutable, sanitized snapshot under optimistic revision control.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import RLock
 from time import sleep
@@ -42,6 +44,7 @@ from app.models.deck_document import DeckValidationError
 from app.models.sheet_document import SheetValidationError
 from app.repositories.search_index import remove_entry, write_entry
 from app.models.matters import (
+    DRAFT_CREATE_KEY_PATTERN,
     DRAFT_KINDS,
     MAX_DRAFT_LIST_LIMIT,
     MAX_DRAFT_REVISIONS,
@@ -71,6 +74,8 @@ from app.models.matters import (
 
 
 T = TypeVar("T")
+# The drafts table itself, for ``create_key``, which the ORM row leaves unmapped.
+_DRAFTS = DraftDocumentRow.__table__
 # Caller-input errors carry safe messages and map to 4xx in routes.
 _CALLER_INPUT_ERRORS = (DeckValidationError, SheetValidationError, DraftContentTooLarge)
 
@@ -1107,56 +1112,127 @@ class MatterDraftRepository:
         now: datetime | None = None,
         kind: DraftKind = "document",
     ) -> DraftSnapshot:
-        tenant_id = _required_id(tenant_id, "tenant_id")
-        owner_user_id = _required_id(owner_user_id, "owner_user_id")
-        draft_id = _required_id(draft_id or new_draft_id(), "draft_id")
-        matter_id = _optional_id(matter_id, "matter_id")
-        title = normalize_draft_title(title)
-        if kind not in DRAFT_KINDS:
-            raise ValueError("Unknown draft kind.")
-        content = canonicalize_draft_content(content, kind)
-        timestamp = _aware_utc(now or matter_now())
+        new = _new_draft(
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            title=title,
+            content=content,
+            matter_id=matter_id,
+            draft_id=draft_id,
+            now=now,
+            kind=kind,
+        )
+        try:
+            return self._run_write(lambda session: self._insert_draft(session, new))
+        except IntegrityError as exc:
+            raise DraftConflict("Draft creation could not be completed.") from exc
 
-        def operation(session: Session) -> DraftSnapshot:
-            if matter_id is not None:
-                self._matter_for_member(
-                    session,
-                    matter_id=matter_id,
-                    tenant_id=tenant_id,
-                    actor_user_id=owner_user_id,
-                )
-                self._assert_matter_not_deleting(session, matter_id)
-            document = DraftDocument(
-                id=draft_id,
-                tenant_id=tenant_id,
-                owner_user_id=owner_user_id,
-                matter_id=matter_id,
-                kind=kind,
-                title=title,
-                current_revision=1,
-                created_at=timestamp,
-                updated_at=timestamp,
-            )
-            revision = self._revision_model(
-                draft_id=draft_id,
-                tenant_id=tenant_id,
-                owner_user_id=owner_user_id,
-                revision=1,
-                title=title,
-                content=content,
-                created_at=timestamp,
-                kind=kind,
-            )
-            session.add(DraftDocumentRow.from_model(document))
-            session.add(DraftRevisionRow.from_model(revision))
-            session.flush()
-            write_entry(session, entry_for_draft(document, revision))
-            return DraftSnapshot(document=document, revision=revision)
+    def create_draft_for_key(
+        self,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        create_key: str,
+        title: str,
+        content: str,
+        matter_id: str | None = None,
+        now: datetime | None = None,
+        kind: DraftKind = "document",
+    ) -> tuple[DraftSnapshot, bool]:
+        """Make the draft for this first-save key once. Sent again (its answer
+        was lost, a Retry, a second tab), the key is answered with the draft it
+        made, as it is now, and nothing in this request is written: the second
+        value is False. Keys are looked up only among the owner's own drafts in
+        this tenant, so a key never reaches anyone else's."""
+
+        new = _new_draft(
+            tenant_id=tenant_id,
+            owner_user_id=owner_user_id,
+            title=title,
+            content=content,
+            matter_id=matter_id,
+            now=now,
+            kind=kind,
+            create_key=_create_key(create_key),
+        )
+
+        def operation(session: Session) -> tuple[DraftSnapshot, bool]:
+            made = self._draft_id_for_create_key(session, **new.key_scope())
+            if made is not None:
+                return self._draft_snapshot(session, draft_id=made, **new.owner_scope()), False
+            return self._insert_draft(session, new), True
 
         try:
             return self._run_write(operation)
         except IntegrityError as exc:
-            raise DraftConflict("Draft creation could not be completed.") from exc
+            # Another process stored this key between the look-up and the insert.
+            return self._draft_made_for_key(new, exc), False
+
+    def _draft_made_for_key(self, new: _NewDraft, error: IntegrityError) -> DraftSnapshot:
+        def operation(session: Session) -> DraftSnapshot:
+            made = self._draft_id_for_create_key(session, **new.key_scope())
+            if made is None:
+                raise DraftConflict("Draft creation could not be completed.") from error
+            return self._draft_snapshot(session, draft_id=made, **new.owner_scope())
+
+        return self._run_read(operation)
+
+    def _draft_id_for_create_key(
+        self,
+        session: Session,
+        *,
+        tenant_id: str,
+        owner_user_id: str,
+        create_key: str,
+    ) -> str | None:
+        return session.execute(
+            select(_DRAFTS.c.id).where(
+                _DRAFTS.c.tenant_id == tenant_id,
+                _DRAFTS.c.owner_user_id == owner_user_id,
+                _DRAFTS.c.create_key == create_key,
+            )
+        ).scalar_one_or_none()
+
+    def _insert_draft(self, session: Session, new: _NewDraft) -> DraftSnapshot:
+        if new.matter_id is not None:
+            self._matter_for_member(
+                session,
+                matter_id=new.matter_id,
+                tenant_id=new.tenant_id,
+                actor_user_id=new.owner_user_id,
+            )
+            self._assert_matter_not_deleting(session, new.matter_id)
+        document = DraftDocument(
+            id=new.draft_id,
+            tenant_id=new.tenant_id,
+            owner_user_id=new.owner_user_id,
+            matter_id=new.matter_id,
+            kind=new.kind,
+            title=new.title,
+            current_revision=1,
+            created_at=new.timestamp,
+            updated_at=new.timestamp,
+        )
+        revision = self._revision_model(
+            draft_id=new.draft_id,
+            tenant_id=new.tenant_id,
+            owner_user_id=new.owner_user_id,
+            revision=1,
+            title=new.title,
+            content=new.content,
+            created_at=new.timestamp,
+            kind=new.kind,
+        )
+        session.add(DraftDocumentRow.from_model(document))
+        session.add(DraftRevisionRow.from_model(revision))
+        session.flush()
+        if new.create_key is not None:
+            # The unique index on (tenant, owner, key) refuses a second draft.
+            session.execute(
+                update(_DRAFTS).where(_DRAFTS.c.id == new.draft_id).values(create_key=new.create_key)
+            )
+        write_entry(session, entry_for_draft(document, revision))
+        return DraftSnapshot(document=document, revision=revision)
 
     def get_draft(
         self,
@@ -2115,6 +2191,71 @@ def _scope(resource_id: str, tenant_id: str, actor_user_id: str) -> tuple[str, s
         _required_id(tenant_id, "tenant_id"),
         _required_id(actor_user_id, "actor_user_id"),
     )
+
+
+@dataclass(frozen=True)
+class _NewDraft:
+    """A draft about to be made, its fields already checked and canonical."""
+
+    tenant_id: str
+    owner_user_id: str
+    draft_id: str
+    matter_id: str | None
+    title: str
+    content: str
+    kind: DraftKind
+    timestamp: datetime
+    create_key: str | None
+
+    def owner_scope(self) -> dict[str, str]:
+        return {"tenant_id": self.tenant_id, "owner_user_id": self.owner_user_id}
+
+    def key_scope(self) -> dict[str, str]:
+        return {**self.owner_scope(), "create_key": self.create_key or ""}
+
+
+def _new_draft(
+    *,
+    tenant_id: str,
+    owner_user_id: str,
+    title: str,
+    content: str,
+    matter_id: str | None,
+    kind: DraftKind,
+    now: datetime | None,
+    draft_id: str | None = None,
+    create_key: str | None = None,
+) -> _NewDraft:
+    if kind not in DRAFT_KINDS:
+        raise ValueError("Unknown draft kind.")
+    return _NewDraft(
+        tenant_id=_required_id(tenant_id, "tenant_id"),
+        owner_user_id=_required_id(owner_user_id, "owner_user_id"),
+        draft_id=_required_id(draft_id or new_draft_id(), "draft_id"),
+        matter_id=_optional_id(matter_id, "matter_id"),
+        title=normalize_draft_title(title),
+        content=canonicalize_draft_content(content, kind),
+        kind=kind,
+        timestamp=_aware_utc(now or matter_now()),
+        create_key=create_key,
+    )
+
+
+def revision_stores(revision: DraftRevision, *, title: str, content: str) -> bool:
+    """Whether a save of ``title`` and ``content`` would store exactly this
+    revision: each cleaned by the account's own rules (the title rule, and
+    the sanitizer or canonical form of the revision's kind). The one place
+    that decides whether a browser's copy is the account's work."""
+
+    return normalize_draft_title(title) == revision.title and (
+        canonicalize_draft_content(content, revision.kind) == revision.content
+    )
+
+
+def _create_key(value: str) -> str:
+    if not isinstance(value, str) or re.fullmatch(DRAFT_CREATE_KEY_PATTERN, value) is None:
+        raise ValueError("create_key must be a lowercase UUID")
+    return value
 
 
 def _required_id(value: str, label: str) -> str:

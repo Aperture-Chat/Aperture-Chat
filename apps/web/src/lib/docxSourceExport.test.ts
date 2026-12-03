@@ -1,7 +1,9 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { LETTER_PAGE_SETUP, pageSetupMarkerHtml } from "./documentPageSetup";
 import { buildSourceLayoutDocx } from "./docxSourceExport";
 import { readZip } from "./ooxmlZipRead";
+import { sampleChartHtml } from "./documentChart";
+import { chartBars, decodePng } from "./__fixtures__/pngPixels";
 
 const PNG_1X1 =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
@@ -171,7 +173,7 @@ async function extents(body: string) {
     cy: Number(match[2]),
   }));
   const media = Array.from(parts.keys()).filter((name) => name.startsWith("word/media/"));
-  return { sizes, media, document, warnings };
+  return { sizes, media, document, warnings, parts };
 }
 
 // MARKER's page: 612 pt wide with 90 pt margins leaves a 432 pt column; 1008 pt tall.
@@ -228,4 +230,101 @@ test("a figure keeps every picture, and a figure in a list item is written with 
   expect(document).toContain("Listed");
   expect(document.match(/<wp:inline /g)).toHaveLength(3);
   expect(media.length).toBeGreaterThanOrEqual(2);
+});
+
+test("a chart inserted in the editor reaches the Word file as a picture of the same bars", async () => {
+  const { sizes, media, document, warnings, parts } = await extents(`<p>Before.</p>${sampleChartHtml()}<p>After.</p>`);
+
+  expect(warnings).toEqual([]);
+  // The page's header carries a 1x1 logo; the chart is the body's one picture.
+  const pictures = media.map((name) => decodePng(parts.get(name)!)).filter((picture) => picture.width > 1);
+  expect(pictures).toHaveLength(1);
+  // As in the editor, the caption stands above the bars.
+  expect(document.indexOf("Inserted chart")).toBeGreaterThan(document.indexOf("Before."));
+  expect(document.indexOf("Inserted chart")).toBeLessThan(document.indexOf("<w:drawing>"));
+  const bars = chartBars(pictures[0]);
+  expect(bars).toHaveLength(5);
+  const tallest = Math.max(...bars.map((bar) => bar.height));
+  bars.map((bar) => bar.height / tallest).forEach((ratio, index) => {
+    expect(Math.abs(ratio - [42, 70, 54, 86, 62][index] / 86)).toBeLessThan(0.02);
+  });
+  // The editor's chart is 230 px tall across the text column; here it fits the column.
+  expect(sizes).toHaveLength(1);
+  expect(sizes[0].cx).toBeLessThanOrEqual(COLUMN_EMU);
+  expect(sizes[0].cx / sizes[0].cy).toBeCloseTo(726 / 230, 1);
+});
+
+test("a chart reaches the Word file in a browser with no compression support", async () => {
+  vi.stubGlobal("CompressionStream", undefined);
+  try {
+    const { media, warnings, parts } = await extents(`<p>Before.</p>${sampleChartHtml()}`);
+
+    expect(warnings).toEqual([]);
+    expect(media.map((name) => decodePng(parts.get(name)!)).filter((picture) => picture.width > 1)).toHaveLength(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a chart that could not be drawn is named in the Word file's warning", async () => {
+  const btoa = vi.spyOn(globalThis, "btoa").mockImplementation(() => {
+    throw new RangeError("out of memory");
+  });
+  try {
+    const { warnings } = await extents(`<p>Before.</p>${sampleChartHtml()}`);
+
+    expect(warnings).toContain("1 chart could not be drawn, so it was left out of the Word file.");
+  } finally {
+    btoa.mockRestore();
+  }
+});
+
+test("a page break at the end of the header does not carry into the footer", async () => {
+  const marker = pageSetupMarkerHtml({
+    ...LETTER_PAGE_SETUP,
+    headerHtml: '<p>Header text</p><hr class="document-page-break">',
+    footerHtml: "<p>Footer text</p>",
+    firstHeaderHtml: null,
+    firstFooterHtml: null,
+  });
+
+  const { bytes } = await buildSourceLayoutDocx(`${marker}<p>Body</p>`);
+
+  const parts = await readZip(bytes);
+  const footer = Array.from(parts.keys()).find((name) => /^word\/footer\d+\.xml$/.test(name))!;
+  expect(new TextDecoder().decode(parts.get(footer))).toContain("Footer text");
+  expect(new TextDecoder().decode(parts.get(footer))).not.toContain("pageBreakBefore");
+});
+
+test("a chart's caption looks as in the editor: grey, small, and on the left", async () => {
+  const { document } = await extents(`<p>Before.</p>${sampleChartHtml()}`);
+
+  const caption = /<w:p>(?:(?!<w:p>)[\s\S])*?Inserted chart[\s\S]*?<\/w:p>/.exec(document)![0];
+  expect(caption).toContain('<w:color w:val="52677A"/>');
+  const size = (paragraph: string) => Number(/<w:sz w:val="(\d+)"\/>/.exec(paragraph)?.[1] ?? 0);
+  const before = /<w:p>(?:(?!<w:p>)[\s\S])*?Before\.[\s\S]*?<\/w:p>/.exec(document)![0];
+  expect(size(caption)).toBeGreaterThan(0);
+  expect(size(caption)).toBeLessThan(size(before));
+  expect(caption).not.toContain('<w:jc w:val="center"/>');
+});
+
+test("a chart in a header or footer reaches the Word file as a picture too", async () => {
+  const marker = pageSetupMarkerHtml({
+    ...LETTER_PAGE_SETUP,
+    headerHtml: sampleChartHtml(),
+    footerHtml: "<p>Footer text</p>",
+    firstHeaderHtml: null,
+    firstFooterHtml: null,
+  });
+
+  const { bytes, warnings } = await buildSourceLayoutDocx(`${marker}<p>Body</p>`);
+
+  expect(warnings).toEqual([]);
+  const parts = await readZip(bytes);
+  const header = Array.from(parts.keys()).find((name) => /^word\/header\d+\.xml$/.test(name))!;
+  const xml = new TextDecoder().decode(parts.get(header));
+  expect(xml).toContain("<w:drawing>");
+  expect(xml).toContain("Inserted chart");
+  const media = Array.from(parts.keys()).filter((name) => name.startsWith("word/media/"));
+  expect(media.map((name) => chartBars(decodePng(parts.get(name)!)).length)).toEqual([5]);
 });

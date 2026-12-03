@@ -12,6 +12,7 @@
  */
 
 import { buildZip, type ZipEntry } from "./ooxmlZip";
+import { withChartPictures } from "./documentChart";
 import { mediaAlign, mediaSizeRatio, type MediaAlign } from "./documentMedia";
 import { pictureDimensions, pictureFormat } from "./pictureBytes";
 
@@ -311,14 +312,24 @@ export async function readExportPicture(
   return portable ? portablePictureFromDataUrl(portable) : null;
 }
 
-/** What the person is told when pictures could not be put in a file. */
-export function picturesLeftOutWarning(count: number, file: string): string[] {
+/** "1 picture could not be read, so it was left out of the Word file." */
+function leftOutWarning(count: number, file: string, thing: string, why: string): string[] {
   if (count <= 0) return [];
   return [
     count === 1
-      ? `1 picture could not be read, so it was left out of the ${file}.`
-      : `${count} pictures could not be read, so they were left out of the ${file}.`,
+      ? `1 ${thing} ${why}, so it was left out of the ${file}.`
+      : `${count} ${thing}s ${why}, so they were left out of the ${file}.`,
   ];
+}
+
+/** What the person is told when pictures could not be put in a file. */
+export function picturesLeftOutWarning(count: number, file: string): string[] {
+  return leftOutWarning(count, file, "picture", "could not be read");
+}
+
+/** What the person is told when charts could not be drawn for a file. */
+export function chartsLeftOutWarning(count: number, file: string): string[] {
+  return leftOutWarning(count, file, "chart", "could not be drawn");
 }
 
 /* ------------------------------ block model ------------------------------ */
@@ -613,7 +624,7 @@ function collectSpecialRuns(child: HTMLElement, format: DocRunFormat, runs: DocR
   } else if (tag === "TABLE") {
     nestedTableRuns(child as HTMLTableElement, format, runs);
   } else if (tag === "IMG" || tag === "FIGURE") {
-    runs.push(...pictureRuns(child, format));
+    runs.push(...pictureRuns(child, format, runs));
   } else {
     return false;
   }
@@ -774,12 +785,21 @@ function fitPicturesToColumns(rows: { cells: DocRun[][] }[]) {
 }
 
 /** Pictures inside a line of text: an image, or every image of a figure
- * followed by the figure's caption on its own line. */
-function pictureRuns(element: HTMLElement, format: DocRunFormat): DocRun[] {
+ * followed by the figure's caption on its own line. A figure is a block, so
+ * it starts a new line unless the line (`before`) is still empty. */
+function pictureRuns(element: HTMLElement, format: DocRunFormat, before: readonly DocRun[]): DocRun[] {
   const images = element.tagName === "IMG" ? [element] : Array.from(element.querySelectorAll("img"));
   const runs: DocRun[] = images.map((image) => ({ text: "", bold: false, italic: false, picture: docPicture(image, "inline") }));
-  const caption = element.tagName === "FIGURE" ? figureCaption(element) : "";
-  return caption ? [...runs, { text: "\n", ...format }, { text: caption, ...format }] : runs;
+  if (element.tagName !== "FIGURE") return runs;
+  const caption = figureCaption(element);
+  const lines = [runs, caption ? [{ text: caption, ...format }] : []].filter((line) => line.length);
+  if (lineHasContent(before)) lines.unshift([]);
+  return lines.flatMap((line, index) => (index ? [{ text: "\n", ...format }, ...line] : line));
+}
+
+function lineHasContent(runs: readonly DocRun[]) {
+  const last = runs.at(-1);
+  return Boolean(last && last.text !== "\n");
 }
 
 function figureCaption(figure: Element) {
@@ -1335,9 +1355,14 @@ export async function buildDocxExportDocument(
     ];
     return { bytes: assembleDocx(blocks, new Map()), warnings: [] };
   }
-  const blocks = parseDocBlocks(contentHtml, documentTitle);
+  // A chart is CSS in the editor; Word gets a picture of the same bars.
+  const { html, chartsLeftOut } = await withChartPictures(contentHtml);
+  const blocks = parseDocBlocks(html, documentTitle);
   const { resources, unreadable } = await loadDocxImageResources(docPictures(blocks), readPicture);
-  return { bytes: assembleDocx(blocks, resources), warnings: picturesLeftOutWarning(unreadable, "Word file") };
+  return {
+    bytes: assembleDocx(blocks, resources),
+    warnings: [...picturesLeftOutWarning(unreadable, "Word file"), ...chartsLeftOutWarning(chartsLeftOut, "Word file")],
+  };
 }
 
 function assembleDocx(blocks: DocBlock[], images: Map<number, DocxImageResource>) {

@@ -1,6 +1,9 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { CANVAS_PNG, browserPictures, leaveBrowser } from "./__fixtures__/browserPictures";
 import { buildDocxExportDocument } from "./docxExport";
+import { sampleChartHtml } from "./documentChart";
+import { readZip } from "./ooxmlZipRead";
+import { chartBars, decodePng } from "./__fixtures__/pngPixels";
 
 const SMALL_JPEG =
   "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAADAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCvRRRX0x+Tn//Z";
@@ -492,4 +495,80 @@ test("a very tall picture is never taller than the page", async () => {
     // Shape kept to the whole pixel the editor rounds a picture's width to.
     expect(cx / cy).toBeCloseTo(100 / 5000, 2);
   });
+});
+
+test("a chart inserted in the editor reaches the Word file as a picture of the same bars", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Quarterly",
+    `<section class="document-page" data-page-number="1"><h1>Quarterly</h1>${sampleChartHtml()}<p>After the chart.</p></section>`,
+  );
+
+  const { embedded, documentXml } = wordPictures(bytes);
+  expect(warnings).toEqual([]);
+  expect(embedded).toEqual([expect.stringMatching(/\.png$/)]);
+  // As in the editor, the caption stands above the bars.
+  expect(documentXml.indexOf("Inserted chart")).toBeGreaterThan(0);
+  expect(documentXml.indexOf("Inserted chart")).toBeLessThan(documentXml.indexOf("<w:drawing>"));
+  expect(documentXml.indexOf("<w:drawing>")).toBeLessThan(documentXml.indexOf("After the chart."));
+  const parts = await readZip(bytes);
+  const chart = decodePng(parts.get(`word/${embedded[0]}`)!);
+  const bars = chartBars(chart);
+  // The editor's five bars, in order, at 42%, 70%, 54%, 86%, and 62% of the
+  // same height: each stands as tall, against the tallest, as on screen.
+  expect(bars).toHaveLength(5);
+  const tallest = Math.max(...bars.map((bar) => bar.height));
+  bars.map((bar) => bar.height / tallest).forEach((ratio, index) => {
+    expect(Math.abs(ratio - [42, 70, 54, 86, 62][index] / 86)).toBeLessThan(0.02);
+  });
+  // Shown at the editor's size: the column's width, 230 px tall.
+  const extent = /<wp:extent cx="(\d+)" cy="(\d+)"\/>/.exec(documentXml)!;
+  expect(Number(extent[1]) / Number(extent[2])).toBeCloseTo(726 / 230, 1);
+});
+
+test("a chart reaches the Word file in a browser with no compression support", async () => {
+  vi.stubGlobal("CompressionStream", undefined);
+  try {
+    const { bytes, warnings } = await buildDocxExportDocument("Quarterly", `<h1>Quarterly</h1>${sampleChartHtml()}`);
+
+    const { embedded } = wordPictures(bytes);
+    expect(warnings).toEqual([]);
+    expect(embedded).toEqual([expect.stringMatching(/\.png$/)]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a chart that could not be drawn is named in the Word file's warning", async () => {
+  // The chart's picture is made in the page; if that ever fails, the person is told.
+  const btoa = vi.spyOn(globalThis, "btoa").mockImplementation(() => {
+    throw new RangeError("out of memory");
+  });
+  try {
+    const { warnings } = await buildDocxExportDocument("Quarterly", `<h1>Quarterly</h1>${sampleChartHtml()}`);
+
+    expect(warnings).toEqual(["1 chart could not be drawn, so it was left out of the Word file."]);
+  } finally {
+    btoa.mockRestore();
+  }
+});
+
+/** What each line of a Word paragraph shows: its words, or [picture]. */
+function paragraphLines(paragraphXml: string) {
+  return paragraphXml
+    .replace(/<w:drawing>[\s\S]*?<\/w:drawing>/g, "[picture]")
+    .split("<w:br/>")
+    .map((line) => Array.from(line.matchAll(/<w:t[^>]*>([^<]*)<\/w:t>|\[picture\]/g), (match) => match[1] ?? match[0]).join(""));
+}
+
+test("a chart in a table cell or a list item keeps its caption on its own line above the bars", async () => {
+  const { bytes } = await buildDocxExportDocument(
+    "Quarterly",
+    `<table><tr><td>${sampleChartHtml()}</td></tr></table><ul><li>Overview item${sampleChartHtml()}</li></ul>`,
+  );
+
+  const { documentXml } = wordPictures(bytes);
+  const cell = /<w:tc>[\s\S]*?<\/w:tc>/.exec(documentXml)![0];
+  const item = /<w:p>(?:(?!<w:p>)[\s\S])*?Overview item[\s\S]*?<\/w:p>/.exec(documentXml)![0];
+  expect(paragraphLines(cell)).toEqual(["Inserted chart", "[picture]"]);
+  expect(paragraphLines(item)).toEqual(["• Overview item", "Inserted chart", "[picture]"]);
 });

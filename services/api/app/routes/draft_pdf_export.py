@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import tempfile
+import threading
 import zlib
-from functools import lru_cache
+from collections.abc import Iterator
+from functools import lru_cache, partial
 from pathlib import Path
+from typing import Any, BinaryIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
@@ -23,7 +27,6 @@ from app.core.draft_pdf_exports import (
     ExportLimits,
     ExportOwner,
 )
-from app.core.uploads import read_upload_within_limit
 from app.models.draft_pdf_export import DraftPdfExportJob, DraftPdfExportStatus, DraftPdfSource
 from app.models.schemas import User
 from app.repositories.deps import get_store
@@ -31,12 +34,19 @@ from app.repositories.seed import SeedStore
 from app.routes.dependencies import current_user
 
 router = APIRouter(prefix="/api/drafts/pdf-exports", tags=["drafts"])
+logger = logging.getLogger("aperture.drafts.pdf")
 
 PER_USER_ACTIVE = 2
 # How long a page following an export waits here for news before it asks
 # again; well inside the idle limits of common reverse proxies.
 FOLLOW_SECONDS = 20
 _UNREADABLE = "The document could not be read for PDF export."
+_PIECE = 1024 * 1024
+# Reading a source holds 2x its size (5x when one character lies outside
+# Unicode's first plane, as an emoji does: Python then keeps four bytes for
+# every character). Uploads arriving together are read one after another, so
+# these peaks never add up; see the export limits in config.py.
+_ONE_AT_A_TIME = threading.Lock()
 
 
 @lru_cache(maxsize=1)
@@ -53,6 +63,18 @@ async def start_draft_pdf_renderer() -> None:
 async def stop_draft_pdf_renderer() -> None:
     if get_draft_pdf_renderer.cache_info().currsize:
         await get_draft_pdf_renderer().close()
+
+
+async def stop_draft_pdf_exports() -> None:
+    """At shutdown, before the store closes: stops exports in progress and
+    lets audit records still being written land. Never raises, so the rest
+    of shutdown goes on."""
+    if not get_draft_pdf_export_service.cache_info().currsize:
+        return
+    try:
+        await get_draft_pdf_export_service().close()
+    except Exception:  # noqa: BLE001 - shutdown goes on; the operator learns of it
+        logger.exception("The PDF export service did not close cleanly")
 
 
 @lru_cache(maxsize=1)
@@ -75,23 +97,59 @@ def _owner(actor: User) -> ExportOwner:
     return ExportOwner(tenant_id=actor.tenant_id, user_id=actor.id, display_name=actor.display_name)
 
 
-def _decode_source(payload: bytes, limit: int, too_large: str) -> DraftPdfSource:
-    """Parse the upload once, here. Gzip is inflated with the same ceiling as
-    the upload itself, so a small compressed body cannot expand without bound."""
-    data = payload
-    if payload[:2] == b"\x1f\x8b":
-        inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
+def _read_source(upload: BinaryIO, limit: int, too_large: str) -> DraftPdfSource:
+    """Parse the upload once, here. It is read, and gzip inflated, a piece at
+    a time with the same ceiling on what it inflates to, so a small
+    compressed body cannot expand without bound and the upload is never held
+    whole beside what it inflates to."""
+    with _ONE_AT_A_TIME:
+        data = _inflated(upload, limit, too_large)
         try:
-            data = inflater.decompress(payload, limit + 1)
-        except zlib.error as exc:
+            return DraftPdfSource.model_validate_json(data)
+        except ValidationError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _UNREADABLE) from exc
-        if len(data) > limit or inflater.unconsumed_tail:
+
+
+def _inflated(upload: BinaryIO, limit: int, too_large: str) -> bytearray:
+    """The upload's bytes, inflated if gzip. A first pass only counts them,
+    holding one piece at a time, so an upload past the limit or not whole is
+    refused before anything large is held."""
+    packed = upload.read(2) == b"\x1f\x8b"
+    total = 0
+    for piece in _pieces(upload, packed):
+        total += len(piece)
+        if total > limit:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, too_large)
-        if not inflater.eof:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _UNREADABLE)
+    data = bytearray()
+    for piece in _pieces(upload, packed):
+        data += piece
+    return data
+
+
+def _pieces(upload: BinaryIO, packed: bool) -> Iterator[bytes]:
+    """The upload from its start, inflated if `packed`, at most _PIECE bytes
+    at a time however far a piece of gzip expands; 422 unless the gzip is whole."""
+    upload.seek(0)
+    reads = iter(partial(upload.read, _PIECE), b"")
+    yield from _inflating(reads) if packed else reads
+
+
+def _inflating(reads: Iterator[bytes]) -> Iterator[bytes]:
+    inflater = zlib.decompressobj(wbits=zlib.MAX_WBITS | 16)
+    for read in reads:
+        piece = read
+        while piece and not inflater.eof:
+            yield _inflate(inflater, piece)
+            piece = inflater.unconsumed_tail
+        if inflater.eof:
+            return
+    raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _UNREADABLE)
+
+
+def _inflate(inflater: Any, piece: bytes) -> bytes:
     try:
-        return DraftPdfSource.model_validate_json(data)
-    except ValidationError as exc:
+        return inflater.decompress(piece, _PIECE)
+    except zlib.error as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, _UNREADABLE) from exc
 
 
@@ -105,9 +163,7 @@ async def start_pdf_export(
     limit_mb = get_settings().draft_pdf_export_source_max_mb
     limit = limit_mb * 1024 * 1024
     too_large = f"This document is larger than the {limit_mb} MB PDF export limit."
-    payload = await read_upload_within_limit(source, limit, detail=too_large)
-    document = await run_in_threadpool(_decode_source, payload, limit, too_large)
-    del payload
+    document = await run_in_threadpool(_read_source, source.file, limit, too_large)
     title = document.title
 
     async def record_export(job: DraftPdfExportJob) -> None:

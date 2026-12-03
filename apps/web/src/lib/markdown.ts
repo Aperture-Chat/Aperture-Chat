@@ -8,7 +8,11 @@ import {
   convertTextDiagram,
   looksLikeDot,
   looksLikePlantUml,
+  type ConvertedDiagram,
 } from "./textDiagrams";
+import { DIAGRAM_LIMITS, DiagramTooLarge } from "./diagramLimits";
+import { replaceMarkdownTargets } from "./markdownTargets";
+import { replaceSpans, type SpanKind } from "./textRuns";
 
 export type MarkdownColumnAlign = "left" | "center" | "right" | null;
 
@@ -114,18 +118,20 @@ function walkMarkdownBlocks(source: string): { blocks: MarkdownBlock[]; tableSpa
     }
 
     // Root-relative /api/ URLs cover platform-served assets such as generated images.
-    const image = /^!\[([^\]]*)\]\((https?:\/\/[^)\s]+|\/api\/[^)\s]+)(?:\s+"([^"]+)")?\)\s*$/.exec(trimmed);
+    const image = readBlockImage(trimmed);
     if (image) {
       flushParagraph();
-      blocks.push({ kind: "image", alt: image[1].trim(), url: image[2], title: image[3]?.trim() });
+      blocks.push(image);
       index += 1;
       continue;
     }
 
-    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    // (?=(\s+))\2 takes the spaces whole, so a line that does not end as a
+    // heading is not tried again at every space.
+    const heading = /^(#{1,6})(?=(\s+))\2(.*)$/.exec(line);
     if (heading) {
       flushParagraph();
-      blocks.push({ kind: "heading", level: heading[1].length, text: heading[2].trim() });
+      blocks.push({ kind: "heading", level: heading[1].length, text: heading[3].trim() });
       index += 1;
       continue;
     }
@@ -161,11 +167,11 @@ type ListItemLine = { ordered: false; text: string } | { ordered: true; start: n
 
 /** A line that opens a list item: `- text`, `* text`, or `3. text`. */
 function readListItemLine(line: string): ListItemLine | null {
-  const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
-  if (bullet) return { ordered: false, text: bullet[1].trim() };
+  const bullet = /^\s*[-*](?=(\s+))\1(.*)$/.exec(line);
+  if (bullet) return { ordered: false, text: bullet[2].trim() };
   // Up to nine digits, as in CommonMark: a longer number is not a marker.
-  const ordered = /^\s*(\d{1,9})\.\s+(.*)$/.exec(line);
-  return ordered ? { ordered: true, start: Number(ordered[1]), text: ordered[2].trim() } : null;
+  const ordered = /^\s*(\d{1,9})\.(?=(\s+))\2(.*)$/.exec(line);
+  return ordered ? { ordered: true, start: Number(ordered[1]), text: ordered[3].trim() } : null;
 }
 
 /** Adds the item to the list it continues, or starts a new list with it. */
@@ -187,7 +193,7 @@ function sameTableData(left: MarkdownTable, right: MarkdownTable): boolean {
 /** A table cell as markdown source: pipes escaped, line breaks flattened
  * (a markdown table row is one line). */
 function tableCellSource(text: string): string {
-  return text.replace(/\s*\r?\n\s*/g, " ").replace(/\|/g, "\\|").trim();
+  return text.replace(/(?<!\s)\s*\r?\n\s*/g, " ").replace(/\|/g, "\\|").trim();
 }
 
 const ALIGN_SEPARATORS: Record<string, string> = { left: ":---", center: ":---:", right: "---:" };
@@ -220,7 +226,7 @@ export function replaceMarkdownTable(
 type FenceOpener = { marker: string; char: "`" | "~"; length: number; language: string; info: string };
 
 function readFenceOpener(trimmed: string): FenceOpener | null {
-  const match = /^(`{3,}|~{3,})(.*)$/.exec(trimmed);
+  const match = /^(?=(`{3,}|~{3,}))\1(.*)$/.exec(trimmed);
   if (!match) return null;
   const marker = match[1]!;
   const info = (match[2] ?? "").trim();
@@ -263,7 +269,7 @@ function readFenceBody(lines: string[], start: number, opener: FenceOpener) {
       const nested = readFenceOpener(trimmed);
       if (nested?.language) inner.push(nested);
     }
-    body.push(line.replace(/\s+$/g, ""));
+    body.push(line.trimEnd());
     index += 1;
   }
   return { lines: body, nextIndex: index < lines.length ? index + 1 : index };
@@ -343,7 +349,7 @@ const MERMAID_KEYWORD_PATTERN = new RegExp(
  */
 export function isMermaidBlock(language: string, text: string): boolean {
   const tag = fenceTag(language);
-  if (MERMAID_LANGUAGE_ALIASES.has(tag) || tag in MERMAID_TAG_HEADERS) return true;
+  if (MERMAID_LANGUAGE_ALIASES.has(tag) || Object.hasOwn(MERMAID_TAG_HEADERS, tag)) return true;
   if (!GENERIC_FENCE_TAGS.has(tag) && !TEXT_DIAGRAM_TAGS.has(tag)) return false;
   return MERMAID_KEYWORD_PATTERN.test(mermaidGrammarLine(mermaidDiagramSource(text, language)));
 }
@@ -387,28 +393,47 @@ export type ResolvedDiagram = {
  * it? Explicitly tagged code (```python, ```sql) is never a diagram.
  */
 export function resolveDiagramBlock(language: string, text: string): ResolvedDiagram | null {
+  const resolved = resolveDiagramFence(language, text);
+  return resolved === "too-large" ? null : resolved;
+}
+
+/** resolveDiagramBlock, but a diagram that would have to be converted
+ * (Graphviz, PlantUML, a text drawing) and is past DIAGRAM_LIMITS answers
+ * "too-large": it is not drawn, and a document says so on the page. (Chat
+ * shows such a fence as its text.) */
+export function resolveDiagramFence(language: string, text: string): ResolvedDiagram | null | "too-large" {
   const tag = fenceTag(language);
   if (tag.startsWith("hermes-")) return null;
   if (isStewardDiagramBlock(language, text)) return { kind: "structure", source: text.trim() };
-  const generic = GENERIC_FENCE_TAGS.has(tag) || TEXT_DIAGRAM_TAGS.has(tag);
-  if (DOT_TAGS.has(tag) || (generic && looksLikeDot(text))) {
-    const converted = convertDotToMermaid(text);
-    return converted
-      ? { kind: "mermaid", source: converted.source, notes: converted.notes, converted: true }
-      : { kind: "mermaid", source: text.trim() };
-  }
-  if (PLANTUML_TAGS.has(tag) || (generic && looksLikePlantUml(text))) {
-    const converted = convertPlantUmlToMermaid(text);
-    return converted
-      ? { kind: "mermaid", source: converted.source, notes: converted.notes, converted: true }
-      : { kind: "mermaid", source: text.trim() };
-  }
+  const notation = otherNotation(tag, text);
+  if (notation) return convertedFence(notation, text) ?? { kind: "mermaid", source: text.trim() };
   if (isMermaidBlock(language, text)) return { kind: "mermaid", source: mermaidDiagramSource(text, language) };
-  if (TEXT_DIAGRAM_TAGS.has(tag)) {
-    const converted = convertTextDiagram(text);
-    if (converted) return { kind: "mermaid", source: converted.source, notes: converted.notes, converted: true };
-  }
+  return TEXT_DIAGRAM_TAGS.has(tag) ? convertedFence(convertTextDiagram, text) : null;
+}
+
+/** The converter for a Graphviz or PlantUML fence (by its tag, or by its
+ * text under a tag that carries no meaning), or null. */
+function otherNotation(tag: string, text: string): ((text: string) => ConvertedDiagram | null) | null {
+  const generic = GENERIC_FENCE_TAGS.has(tag) || TEXT_DIAGRAM_TAGS.has(tag);
+  if (DOT_TAGS.has(tag) || (generic && looksLikeDot(text))) return convertDotToMermaid;
+  if (PLANTUML_TAGS.has(tag) || (generic && looksLikePlantUml(text))) return convertPlantUmlToMermaid;
   return null;
+}
+
+/** A fence converted to Mermaid within DIAGRAM_LIMITS: the source read, and
+ * what the conversion writes (it throws DiagramTooLarge past its bound). */
+function convertedFence(
+  convert: (text: string) => ConvertedDiagram | null,
+  text: string,
+): ResolvedDiagram | null | "too-large" {
+  if (text.length > DIAGRAM_LIMITS.convertedSourceChars) return "too-large";
+  try {
+    const converted = convert(text);
+    return converted ? { kind: "mermaid", source: converted.source, notes: converted.notes, converted: true } : null;
+  } catch (error) {
+    if (error instanceof DiagramTooLarge) return "too-large";
+    throw error;
+  }
 }
 
 /** Mermaid plus diagrams in other notations (Graphviz, PlantUML, text
@@ -441,16 +466,23 @@ const GENERIC_FENCE_TAGS = new Set([
  * the fallback parsers see a complete diagram. */
 export function mermaidDiagramSource(text: string, language = ""): string {
   const lines = text.split("\n");
+  const body = lines.slice(diagramBodyStart(lines)).join("\n").trim();
+  const header = tagHeader(language);
+  return header && body && !MERMAID_KEYWORD_PATTERN.test(body) ? `${header}\n${body}` : body;
+}
+
+/** The first line of the diagram itself: past blank lines and a repeated
+ * language tag. */
+function diagramBodyStart(lines: string[]): number {
   let start = 0;
-  while (start < lines.length && !(lines[start] ?? "").trim()) start += 1;
-  if (MERMAID_LANGUAGE_ALIASES.has((lines[start] ?? "").trim().toLowerCase())) start += 1;
-  let body = lines.slice(start).join("\n").trim();
+  while (start < lines.length && !lines[start]!.trim()) start += 1;
+  return MERMAID_LANGUAGE_ALIASES.has((lines[start] ?? "").trim().toLowerCase()) ? start + 1 : start;
+}
+
+/** The keyword a fence tag stands for (```timeline → `timeline`), if any. */
+function tagHeader(language: string): string | undefined {
   const tag = language.trim().toLowerCase().split(/\s+/)[0] ?? "";
-  const header = MERMAID_TAG_HEADERS[tag];
-  if (header && body && !MERMAID_KEYWORD_PATTERN.test(body)) {
-    body = `${header}\n${body}`;
-  }
-  return body;
+  return Object.hasOwn(MERMAID_TAG_HEADERS, tag) ? MERMAID_TAG_HEADERS[tag] : undefined;
 }
 
 const STEWARD_DIAGRAM_LANGUAGES = new Set([
@@ -473,6 +505,8 @@ export function isStewardDiagramBlock(language: string, text?: string): boolean 
   const tag = language.trim().toLowerCase().split(/\s+/)[0] ?? "";
   if (STEWARD_DIAGRAM_LANGUAGES.has(tag)) return true;
   if (text === undefined || !GENERIC_FENCE_TAGS.has(tag)) return false;
+  // Data past the structure chart's bound is not sniffed (it stays code).
+  if (text.length > DIAGRAM_LIMITS.structureSourceChars) return false;
   return looksLikeStewardDiagramSource(text) || looksLikeStructuredSummarySource(text);
 }
 
@@ -683,6 +717,14 @@ const HTML_NAMED_ENTITIES: Record<string, string> = {
   amp: "&", apos: "'", gt: ">", hellip: "…", ldquo: "“", lsquo: "‘", lt: "<", mdash: "—",
   nbsp: " ", ndash: "–", quot: '"', rdquo: "”", rsquo: "’",
 };
+const HTML_COMMENT: SpanKind[] = [{ open: "<!--", close: "-->", least: 0 }];
+/** `$$…$$`, `\[…\]`, and `\(…\)` (the last is inline). */
+const MATH_SPANS: SpanKind[] = [
+  { open: "$$", close: "$$", least: 1 },
+  { open: "\\[", close: "\\]", least: 1 },
+  { open: "\\(", close: "\\)", least: 1 },
+];
+const INLINE_MATH = 2;
 // Math output keeps its | bars (|x|, a | b) through the table-pipe cleanup.
 const PREVIEW_MATH_BAR = "";
 
@@ -694,26 +736,23 @@ const PREVIEW_MATH_BAR = "";
  * Use markdownToPlainText when the text must keep its honest source.
  */
 export function markdownToPreviewText(source: string): string {
-  const prose = source
-    .replace(/<!--[\s\S]*?-->/g, " ")
+  const tagless = replaceSpans(source, HTML_COMMENT, () => " ")
     .replace(HTML_BLOCK_TAG_PATTERN, " ")
     .replace(HTML_TAG_PATTERN, "")
-    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, decodeHtmlEntity)
-    .replace(
-      /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g,
-      (_match, display?: string, bracket?: string, inline?: string) => {
-        const text = texToPlainText(display ?? bracket ?? inline ?? "").replace(/\|/g, PREVIEW_MATH_BAR);
-        // Display math is its own block, so it keeps a word gap on each side.
-        return inline === undefined ? ` ${text} ` : text;
-      },
-    )
-    .replace(/!?\[([^\]]*)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g, "$1")
+    .replace(/&(#\d+|#x[0-9a-f]+|[a-z]+);/gi, decodeHtmlEntity);
+  const prose = replaceSpans(tagless, MATH_SPANS, (kind, tex) => {
+    const text = texToPlainText(tex).replace(/\|/g, PREVIEW_MATH_BAR);
+    // Display math is its own block, so it keeps a word gap on each side.
+    return kind === INLINE_MATH ? text : ` ${text} `;
+  })
+    .replace(/!?\[([^[\]]*)\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g, "$1")
     .replace(/\[(?:K[1-9][0-9]?|U[1-9])\]/g, "")
     .replace(/~~([^~]+)~~/g, "$1")
     .replace(/__([^_]+)__/g, "$1");
   return markdownToPlainText(prose)
     .replace(/(^|\s)#{1,6}(?=\s)/g, "$1")
-    .replace(/\s*\|\s*/g, " ")
+    // Spaces around a bar are folded into one by the last step.
+    .replace(/\|/g, " ")
     .replace(/(^|\s)(?::?-{3,}:?|\*{3,}|_{3,})(?=\s|$)/g, "$1")
     .replace(new RegExp(PREVIEW_MATH_BAR, "g"), "|")
     .replace(/\s+/g, " ")
@@ -726,7 +765,8 @@ function decodeHtmlEntity(entity: string, name: string) {
     const code = parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
   }
-  return HTML_NAMED_ENTITIES[name.toLowerCase()] ?? entity;
+  const key = name.toLowerCase();
+  return Object.hasOwn(HTML_NAMED_ENTITIES, key) ? HTML_NAMED_ENTITIES[key]! : entity;
 }
 
 const TEX_SYMBOLS: Record<string, string> = {
@@ -793,7 +833,7 @@ function texToPlainText(math: string): string {
   text = text
     .replace(/\^([0-9a-zA-Z+-])/g, (_match, value: string) => scriptText(value, SUPERSCRIPT_CHARS, "^"))
     .replace(/_([0-9])/g, (_match, value: string) => scriptText(value, SUBSCRIPT_CHARS, "_"))
-    .replace(/\\([a-zA-Z]+)/g, (_match, name: string) => TEX_SYMBOLS[name] ?? name)
+    .replace(/\\([a-zA-Z]+)/g, (_match, name: string) => (Object.hasOwn(TEX_SYMBOLS, name) ? TEX_SYMBOLS[name]! : name))
     .replace(/[{}]/g, "")
     .replace(/&/g, " ");
   for (const [char, placeholder] of Object.entries(TEX_ESCAPE_PLACEHOLDERS)) {
@@ -936,29 +976,34 @@ function isRuleLine(line: string) {
   return /^([-*_])(?:\s*\1){2,}$/.test(line);
 }
 
+/** A picture's or link's address: on the web, or this platform's own. */
+const MARKDOWN_ADDRESS = String.raw`(https?:\/\/[^)\s]+|\/api\/[^)\s]+)`;
+const BLOCK_IMAGE = new RegExp(
+  String.raw`^!\[([^\]]*)\]\(` + MARKDOWN_ADDRESS + String.raw`(?:\s+(?:"([^"]+)"|'([^']+)'|\(([^)]+)\)))?\)\s*$`,
+  "i",
+);
+/** A line that is only a picture, as its block, or null. */
+function readBlockImage(line: string): MarkdownBlock | null {
+  const image = BLOCK_IMAGE.exec(line);
+  if (!image) return null;
+  return { kind: "image", alt: image[1].trim(), url: image[2], title: (image[3] ?? image[4] ?? image[5])?.trim() };
+}
+
 export function inlineMarkdownToHtml(text: string) {
   const protectedLinks: string[] = [];
-  const withProtectedLinks = escapeHtml(text)
-    .replace(
-      /!\[([^\]]*)\]\((https?:\/\/[^)\s]+|\/api\/[^)\s]+)\)/g,
-      (_match, alt: string, url: string) => {
-        const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
-        protectedLinks.push(
-          `<img class="document-inline-image" src="${imageUrlWithFallback(url, alt)}" alt="${alt}">`,
-        );
-        return token;
-      },
-    )
-    .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/api\/[^)\s]+)\)/g,
-      (_match, label: string, url: string) => {
-        const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
-        protectedLinks.push(
-          `<a href="${url}" rel="noreferrer" target="_blank">${label}</a>`,
-        );
-        return token;
-      },
-    );
+  // A picture may carry a title (`![alt](url "title")`), as the revision
+  // stand-ins do; it is not shown.
+  const withProtectedPictures = replaceMarkdownTargets(escapeHtml(text), "picture", "escaped", (alt, url) => {
+    const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
+    protectedLinks.push(`<img class="document-inline-image" src="${imageUrlWithFallback(url, alt)}" alt="${alt}">`);
+    return token;
+  });
+  // A link may carry a title too (`[words](url "title")`); it is not shown.
+  const withProtectedLinks = replaceMarkdownTargets(withProtectedPictures, "link", "escaped", (label, url) => {
+    const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
+    protectedLinks.push(`<a href="${url}" rel="noreferrer" target="_blank">${label}</a>`);
+    return token;
+  });
   const rendered = withProtectedLinks
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
@@ -980,23 +1025,16 @@ function restoreProtectedLinks(text: string, protectedLinks: readonly string[]) 
 
 function stripInlineMarkdown(text: string) {
   const protectedLinks: string[] = [];
-  const withProtectedLinks = text
-    .replace(
-      /!\[([^\]]*)\]\((https?:\/\/[^)\s]+|\/api\/[^)\s]+)\)/g,
-      (_match, alt: string, url: string) => {
-        const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
-        protectedLinks.push(`[Image: ${alt || "Image"}] ${url}`);
-        return token;
-      },
-    )
-    .replace(
-      /\[([^\]]+)\]\((https?:\/\/[^)\s]+|\/api\/[^)\s]+)\)/g,
-      (_match, label: string, url: string) => {
-        const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
-        protectedLinks.push(`${label} ${url}`);
-        return token;
-      },
-    );
+  const withProtectedPictures = replaceMarkdownTargets(text, "picture", "plain", (alt, url) => {
+    const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
+    protectedLinks.push(`[Image: ${alt || "Image"}] ${url}`);
+    return token;
+  });
+  const withProtectedLinks = replaceMarkdownTargets(withProtectedPictures, "link", "plain", (label, url) => {
+    const token = `APERTUREPROTECTEDLINK${protectedLinks.length}TOKEN`;
+    protectedLinks.push(`${label} ${url}`);
+    return token;
+  });
   const stripped = withProtectedLinks
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\*\*([^*]+)\*\*/g, "$1")
@@ -1019,6 +1057,9 @@ function escapeAttribute(value: string) {
 }
 
 export function imageUrlWithFallback(url: string, alt = "") {
+  // A picture this platform serves (a generated picture, or a revision's
+  // stand-in for one) is the picture itself, never a guess from its words.
+  if (/^\/api\//i.test(url.trim())) return url;
   const fallback = imageFallbackUrl(url, alt);
   return fallback ?? url;
 }

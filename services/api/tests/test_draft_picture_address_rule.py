@@ -39,3 +39,24 @@ def test_the_shared_table_is_not_empty():
 @pytest.mark.parametrize("row", _rows(), ids=lambda row: json.dumps(row["address"]))
 def test_the_account_copy_keeps_exactly_the_addresses_the_page_expects(row):
     assert _kept_by_account_copy(str(row["address"])) is row["kept"]
+
+
+def _link_kept_by_account_copy(address: str) -> bool:
+    saved = sanitize_draft_html(f'<p><a href="{escape(address, quote=True)}">Words</a></p>')
+    return " href=" in saved
+
+
+@pytest.mark.parametrize("row", _rows(), ids=lambda row: json.dumps(row["address"]))
+def test_a_link_keeps_exactly_the_addresses_the_page_keeps(row):
+    """The page's sanitizer (apps/web/src/lib/draftRedline.ts
+    `isSafeLinkAddress`) runs the same column of the same table."""
+    assert _link_kept_by_account_copy(str(row["address"])) is row["linkKept"]
+
+
+def test_a_link_keeps_a_place_in_the_document_but_not_a_revision_stand_in():
+    saved = sanitize_draft_html(
+        '<p><a href="#section-2">Section 2</a> and <a href="/api/drafts/preserved-assets/link-1">plan</a></p>'
+    )
+    assert 'href="#section-2"' in saved
+    assert "preserved-assets" not in saved
+    assert "plan" in saved

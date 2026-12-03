@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
 import { DOCUMENT_PICTURE_BUDGET_CHARS } from "../lib/draftPictureKeep";
 import { DocumentAssistantWorkspace } from "./DocumentAssistantWorkspace";
+import { forgetDiagramPictures } from "../lib/documentDiagrams";
 
 // A picture stays with its draft. The account copy keeps a picture only as
 // PNG or JPEG data, so a picture that arrives by address (a chat reply's
@@ -143,6 +144,7 @@ function drawPictures(width: number, height: number, charsPerPx: number) {
 }
 
 beforeEach(() => {
+  forgetDiagramPictures();
   window.localStorage.clear();
   window.localStorage.setItem("aperture-ask-when-unclear-user-admin", "off");
 });
@@ -292,9 +294,12 @@ test("a draft reopened from this device with a live picture address heals its ac
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
   fireEvent.click(await screen.findByRole("button", { name: /Restore Lighthouse brief/ }));
 
+  // The pass waits 400 ms for the page to settle and the save 500 ms more,
+  // so the heal lands about a second after the restore: past waitFor's own
+  // one-second default.
   await waitFor(() => expect(api.saves().map((save) => [save.method, save.url])).toEqual([
     ["PUT", expect.stringContaining("/api/drafts/draft-7")],
-  ]));
+  ]), { timeout: 5000 });
   expect(api.saves()[0].body).toMatchObject({ expected_revision: 2, content: expect.stringContaining(`src="${JPEG_DATA}"`) });
 });
 
@@ -486,4 +491,29 @@ test("a picture that never answers holds up no other: the rest are stored and sa
 
   await waitFor(() => expect(pictureSources()).toEqual([stalled, JPEG_DATA]));
   await waitFor(() => expect(api.lastSavedContent()).toContain(`src="${JPEG_DATA}"`), { timeout: 3000 });
+});
+
+test("a pasted picture named only in srcset is pasted, kept as data, and saved", async () => {
+  const api = install();
+  transferReply("# Harbor memo\n\nPaste after this.");
+  await waitFor(() => expect(api.saves().length).toBeGreaterThan(0));
+  const textNode = documentBody().querySelector("p")!.firstChild as Text;
+  const caret = document.createRange();
+  caret.setStart(textNode, textNode.data.length);
+  caret.collapse(true);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(caret);
+  const html =
+    '<picture><source type="image/webp" srcset="https://pictures.example.test/harbor-800.webp 800w">' +
+    '<img alt="Harbor" srcset="https://pictures.example.test/harbor-800.jpg 800w, https://pictures.example.test/harbor-2400.jpg 2400w"></picture>';
+  fireEvent.paste(documentBody(), {
+    clipboardData: { getData: (type: string) => (type === "text/html" ? html : ""), files: [] },
+  });
+
+  await waitFor(() => expect(pictureSources()).toEqual([JPEG_DATA]));
+  expect(api.pictureReads().map((request) => request.url)).toEqual([
+    expect.stringContaining(`/api/assets/image-proxy?url=${encodeURIComponent("https://pictures.example.test/harbor-800.jpg")}`),
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Save version" }));
+  await waitFor(() => expect(api.lastSavedContent()).toContain(`src="${JPEG_DATA}"`));
 });

@@ -1,5 +1,9 @@
-import { expect, test } from "vitest";
+import { crc32, deflateSync } from "node:zlib";
+import { afterEach, expect, test } from "vitest";
 import { buildPptxExportDocument } from "./pptxExport";
+import { browserPictures, leaveBrowser } from "./__fixtures__/browserPictures";
+import { decodePng } from "./__fixtures__/pngPixels";
+import { boxToEmu, resolvedMediaBox } from "./deck/deckGeometry";
 import {
   deckRichText,
   blankSlideDeck,
@@ -8,8 +12,11 @@ import {
   withDeckBlockAdded,
   withDeckSlidePicture,
   withoutDeckBlock,
+  DECK_DESIGNS,
   type SlideDeck,
 } from "./deck/deckModel";
+
+afterEach(() => leaveBrowser());
 
 function zipEntryNames(zip: Uint8Array): string[] {
   const decoder = new TextDecoder();
@@ -28,25 +35,7 @@ function zipEntryNames(zip: Uint8Array): string[] {
 }
 
 function storedZipEntry(zip: Uint8Array, entryName: string) {
-  const decoder = new TextDecoder();
-  let offset = 0;
-  while (offset + 30 <= zip.length) {
-    const view = new DataView(zip.buffer, zip.byteOffset + offset);
-    if (view.getUint32(0, true) !== 0x04034b50) break;
-    const compression = view.getUint16(8, true);
-    const size = view.getUint32(18, true);
-    const nameLength = view.getUint16(26, true);
-    const extraLength = view.getUint16(28, true);
-    const nameStart = offset + 30;
-    const dataStart = nameStart + nameLength + extraLength;
-    const name = decoder.decode(zip.slice(nameStart, nameStart + nameLength));
-    if (name === entryName) {
-      expect(compression).toBe(0);
-      return decoder.decode(zip.slice(dataStart, dataStart + size));
-    }
-    offset = dataStart + size;
-  }
-  throw new Error(`Missing PPTX ZIP entry: ${entryName}`);
+  return new TextDecoder().decode(storedZipBytes(zip, entryName));
 }
 
 function expectWellFormedXml(xml: string) {
@@ -62,6 +51,57 @@ function resolveRelTarget(baseDir: string, target: string): string {
     else if (segment !== "." && segment !== "") resolved.push(segment);
   }
   return resolved.join("/");
+}
+
+/** A STORED (uncompressed) ZIP entry's own bytes. */
+function storedZipBytes(zip: Uint8Array, entryName: string): Uint8Array {
+  const decoder = new TextDecoder();
+  let offset = 0;
+  while (offset + 30 <= zip.length) {
+    const view = new DataView(zip.buffer, zip.byteOffset + offset);
+    if (view.getUint32(0, true) !== 0x04034b50) break;
+    const size = view.getUint32(18, true);
+    const nameLength = view.getUint16(26, true);
+    const dataStart = offset + 30 + nameLength + view.getUint16(28, true);
+    if (decoder.decode(zip.slice(offset + 30, offset + 30 + nameLength)) === entryName) {
+      expect(view.getUint16(8, true)).toBe(0);
+      return zip.slice(dataStart, dataStart + size);
+    }
+    offset = dataStart + size;
+  }
+  throw new Error(`Missing PPTX ZIP entry: ${entryName}`);
+}
+
+/** A real RGB PNG of the given size: white, with a dark column at each edge,
+ * the way a chart's first and last bars or a diagram's outer boxes sit. */
+function edgeMarkedPng(width: number, height: number): string {
+  const rows: number[] = [];
+  for (let y = 0; y < height; y += 1) {
+    rows.push(0);
+    for (let x = 0; x < width; x += 1) {
+      const edge = x < 2 || x >= width - 2;
+      rows.push(...(edge ? [20, 40, 60] : [255, 255, 255]));
+    }
+  }
+  const chunk = (type: string, body: Uint8Array) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(body.length, 0);
+    head.write(type, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type, "ascii"), body])) >>> 0, 0);
+    return Buffer.concat([head, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  const png = Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.from(rows))),
+    chunk("IEND", new Uint8Array()),
+  ]);
+  return `data:image/png;base64,${png.toString("base64")}`;
 }
 
 function sampleDeck(): SlideDeck {
@@ -592,4 +632,75 @@ test("blocks an author added export as their own text boxes and pictures, where 
   // Each picture shape points at its own file.
   const embeds = [...xml.matchAll(/r:embed="([^"]+)"/g)].map((match) => match[1]);
   expect(new Set(embeds).size).toBe(2);
+});
+
+test("a chart or diagram is whole on its slide in every design: its own pixels, fitted and centred in the box", async () => {
+  // A 3.2:1 chart, the shape a document's chart is drawn at.
+  const chart = edgeMarkedPng(160, 50);
+  const browser = browserPictures({ width: 160, height: 50 }, () => `data:image/jpeg;base64,${SMALL_JPEG}`);
+  for (const design of DECK_DESIGNS) {
+    const deck = blankSlideDeck("Charts");
+    deck.theme = { ...deck.theme, ...(design === "rule" ? {} : { design }) };
+    const slide = withDeckSlidePicture(createDeckSlide("image-caption", "s1"), { src: chart, alt: "Revenue by quarter" });
+    deck.slides = [slide];
+    const { bytes, warnings } = await buildPptxExportDocument(deck);
+    expect(warnings, design).toEqual([]);
+
+    // The file holds the chart itself, every pixel column, not a crop of it.
+    const media = zipEntryNames(bytes).filter((name) => name.startsWith("ppt/media/"));
+    expect(media, design).toEqual(["ppt/media/image1.png"]);
+    const picture = decodePng(storedZipBytes(bytes, "ppt/media/image1.png"));
+    expect(`${picture.width}x${picture.height}`, design).toBe("160x50");
+    expect(storedZipEntry(bytes, "[Content_Types].xml")).toContain('<Default Extension="png" ContentType="image/png"/>');
+
+    // Shown at the chart's own shape, as large as the box allows, centred in it.
+    const xml = storedZipEntry(bytes, "ppt/slides/slide1.xml");
+    expect(xml, design).not.toContain("a:srcRect");
+    expect(xml, design).toContain("<a:stretch><a:fillRect/></a:stretch>");
+    const box = resolvedMediaBox(slide, design)!;
+    const scale = Math.min(box.w / 160, box.h / 50);
+    const fitted = { w: 160 * scale, h: 50 * scale, x: 0, y: 0 };
+    fitted.x = box.x + (box.w - fitted.w) / 2;
+    fitted.y = box.y + (box.h - fitted.h) / 2;
+    const { xEmu, yEmu, wEmu, hEmu } = boxToEmu(fitted);
+    expect(xml, design).toContain(`<a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/>`);
+  }
+  // Nothing was redrawn (or cropped) on a canvas on the way.
+  expect(browser.canvases).toEqual([]);
+});
+
+test("a photo still fills its picture box, cropped to the box's shape as before", async () => {
+  const browser = browserPictures({ width: 400, height: 100 }, () => `data:image/jpeg;base64,${SMALL_JPEG}`);
+  const deck = blankSlideDeck("Photos");
+  const slide = withDeckSlidePicture(createDeckSlide("image-caption", "s1"), {
+    src: `data:image/jpeg;base64,${SMALL_JPEG}`,
+    alt: "Harbor at dawn",
+  });
+  deck.slides = [slide];
+  const { bytes } = await buildPptxExportDocument(deck);
+  const box = resolvedMediaBox(slide, "rule")!;
+  // The canvas took the middle of the 4:1 photo at the box's shape...
+  expect(browser.canvases).toHaveLength(1);
+  expect(browser.canvases[0].width / browser.canvases[0].height).toBeCloseTo(box.w / box.h, 1);
+  // ...and that crop fills the whole box.
+  const { xEmu, yEmu, wEmu, hEmu } = boxToEmu(box);
+  expect(storedZipEntry(bytes, "ppt/slides/slide1.xml")).toContain(
+    `<a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/>`,
+  );
+});
+
+test("a transparent GIF shown whole keeps its transparency in the file, as the editor shows it on the slide", async () => {
+  // A GIF is shown whole; PowerPoint cannot be handed a GIF's frames, so it is redrawn as PNG.
+  const browser = browserPictures({ width: 300, height: 100 });
+  const deck = blankSlideDeck("Logo sheet");
+  const slide = withDeckSlidePicture(createDeckSlide("image-caption", "s1"), {
+    src: "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+    alt: "Seal",
+  });
+  deck.slides = [slide];
+  const { bytes, warnings } = await buildPptxExportDocument(deck);
+  expect(warnings).toEqual([]);
+  // Drawn without a white page under it, read back as PNG, and stored as PNG.
+  expect(browser.canvases).toEqual([{ width: 300, height: 100, type: "image/png", filled: false }]);
+  expect(zipEntryNames(bytes).filter((name) => name.startsWith("ppt/media/"))).toEqual(["ppt/media/image1.png"]);
 });

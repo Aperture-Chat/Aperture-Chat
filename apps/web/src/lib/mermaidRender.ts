@@ -18,7 +18,11 @@ import { DIAGRAM_FONT_FAMILY, diagramPalette, type DiagramPalette } from "./diag
 import { isMindmapSource, renderMindmapSvg } from "./diagramMindmap";
 import { measureDiagramText } from "./diagramText";
 import { renderMermaidFallbackSvg } from "./mermaidFallback";
-import { normalizeMermaidSource, repairMermaidSyntax } from "./mermaidRepair";
+import { normalizeMermaidSource, repairMermaidSyntax, withoutSourceConfiguration } from "./mermaidRepair";
+import { DIAGRAM_LIMITS, DiagramTooLarge } from "./diagramLimits";
+import { cleanDiagramSvg } from "./diagramSvgClean";
+import { mermaidSourceAllowed } from "./mermaidGate";
+import { pngDimensions } from "./diagramPicture";
 import { isMermaidTimelineSource, renderTimelineFallbackSvg, repairMermaidTimelineSource } from "./mermaidTimeline";
 
 export const MERMAID_FONT_FAMILY = DIAGRAM_FONT_FAMILY;
@@ -263,6 +267,59 @@ function mermaidConfig(dark: boolean) {
   };
 }
 
+/** Our configuration with every configuration key Mermaid knows (and every
+ * one we set) on its `secure` list, so a source can change none of them:
+ * front matter or a directive that gets past withoutSourceConfiguration still
+ * cannot turn on HTML labels, add a style sheet, or change the fonts. */
+export function lockedMermaidConfig(mermaid: typeof import("mermaid").default, dark: boolean) {
+  const config = mermaidConfig(dark);
+  const known = Object.keys(mermaid.mermaidAPI?.getSiteConfig?.() ?? {});
+  const secure = [...new Set([...known, ...Object.keys(config), "secure", "securityLevel", "htmlLabels", "themeCSS", "fontFamily", "maxTextSize", "maxEdges"])];
+  return { ...config, secure };
+}
+
+const LOADING_ELEMENTS = new Set(["image", "img", "iframe", "object", "embed", "script", "link", "audio", "video", "source", "feimage", "foreignobject"]);
+// CSS that could fetch: url() to anything but a place in the drawing, the
+// other image functions, @import, and escapes (which can spell any of them).
+const CSS_LOADS = /url\(\s*(?!["']?\s*#)|image-set\(|\bimage\(|cross-fade\(|element\(|\bsrc\(|@import|\\/i;
+
+function elementLoadsAnything(element: Element): boolean {
+  const name = element.localName.toLowerCase();
+  if (LOADING_ELEMENTS.has(name)) return true;
+  if (name === "style" && CSS_LOADS.test(element.textContent ?? "")) return true;
+  return Array.from(element.attributes).some((attribute) => {
+    const isAddress = attribute.localName === "href" || attribute.localName === "src";
+    if (isAddress) return name !== "a" && !attribute.value.trim().startsWith("#");
+    return STYLING_ATTRIBUTES.test(attribute.localName) && CSS_LOADS.test(attribute.value);
+  });
+}
+
+/** The attributes the browser reads as style or paint (where an address can
+ * hide); words in labels and accessible names are only text. */
+const STYLING_ATTRIBUTES = /^(?:style|fill|stroke|filter|mask|clip-path|marker(?:-start|-mid|-end)?|cursor)$/i;
+
+/** True when a drawing can be put on the page without the browser fetching
+ * anything: no picture, frame, or script elements, no address but a place in
+ * the drawing (links excepted: they load nothing until followed), and no
+ * style that loads. Label text is not looked at; it is only text. */
+export function isSelfContainedSvg(svg: string): boolean {
+  if (typeof DOMParser === "undefined") return false;
+  // Read the way the page reads it: chat puts the drawing in with the HTML
+  // parser (Mermaid's own output is not always well-formed XML).
+  const parsed = new DOMParser().parseFromString(svg, "text/html");
+  return !Array.from(parsed.body.getElementsByTagName("*")).some(elementLoadsAnything);
+}
+
+/** The drawing as the page may hold it: rebuilt from what is known to be
+ * safe (diagramSvgClean.ts), and then checked once more that it loads
+ * nothing. A drawing that fails either is not drawn at all. */
+function cleanedResult(result: MermaidRenderResult): MermaidRenderResult {
+  if (!result.svg) return result;
+  const svg = cleanDiagramSvg(result.svg);
+  if (svg && isSelfContainedSvg(svg)) return { ...result, svg };
+  return { svg: null, error: "This diagram could not be drawn.", fallback: result.fallback };
+}
+
 let mermaidModule: Promise<typeof import("mermaid").default> | null = null;
 let mermaidActiveTheme: string | null = null;
 let mermaidRenderId = 0;
@@ -293,7 +350,7 @@ export function repairMermaidLabelQuotes(source: string): string {
 }
 
 export function prepareMermaidSource(source: string, dark = false): string {
-  return repairMermaidTimelineSource(repairMermaidLabelQuotes(normalizeMermaidSource(source, dark))).trim();
+  return withoutSourceConfiguration(repairMermaidTimelineSource(repairMermaidLabelQuotes(normalizeMermaidSource(source, dark)))).trim();
 }
 
 export type MermaidRenderResult = {
@@ -315,30 +372,42 @@ export async function renderMermaidSvg(rawSource: string, dark: boolean): Promis
 export async function renderMermaidSvgResult(rawSource: string, dark: boolean): Promise<MermaidRenderResult> {
   const source = prepareMermaidSource(rawSource, dark);
   if (!source) return { svg: null, error: "The diagram source is empty." };
-  // Timelines and mind maps use Aperture's own renderers: they read the
-  // outlines models actually write and stay legible at chat widths.
-  if (isMermaidTimelineSource(source)) {
-    const timeline = renderTimelineFallbackSvg(source, dark, MERMAID_FONT_FAMILY);
-    if (timeline) return { svg: timeline, error: null };
+  const drawn = cleanedResult(await drawPreparedSource(source, dark));
+  if (drawn.svg || drawn.fallback) return drawn;
+  return cleanedResult(fallbackMermaidSvg(source, dark, drawn.error ?? "Mermaid could not render this diagram."));
+}
+
+/** Mermaid, set up with the locked configuration for this theme. */
+async function lockedMermaid(dark: boolean): Promise<typeof import("mermaid").default> {
+  const mermaid = await loadMermaid();
+  const themeKey = dark ? "dark" : "light";
+  if (mermaidActiveTheme !== themeKey) {
+    mermaid.initialize(lockedMermaidConfig(mermaid, dark));
+    mermaidActiveTheme = themeKey;
   }
-  if (isMindmapSource(source)) {
-    const mindmap = renderMindmapSvg(source, dark, MERMAID_FONT_FAMILY);
-    if (mindmap) return { svg: mindmap, error: null };
+  return mermaid;
+}
+
+const TOO_LARGE_TO_DRAW = "This diagram is too large to draw.";
+
+async function drawPreparedSource(source: string, dark: boolean): Promise<MermaidRenderResult> {
+  const own = ownRendererResult(source, dark);
+  if (own) return own;
+  // Past Mermaid's own limit it draws a "Maximum text size" box instead of
+  // the diagram; such a source goes straight to Aperture's (bounded) drawing.
+  if (source.length > DIAGRAM_LIMITS.mermaidSourceChars) {
+    return fallbackMermaidSvg(source, dark, TOO_LARGE_TO_DRAW);
   }
   let mermaid: typeof import("mermaid").default;
   try {
-    mermaid = await loadMermaid();
-    const themeKey = dark ? "dark" : "light";
-    if (mermaidActiveTheme !== themeKey) {
-      mermaid.initialize(mermaidConfig(dark));
-      mermaidActiveTheme = themeKey;
-    }
+    mermaid = await lockedMermaid(dark);
   } catch (error) {
     return fallbackMermaidSvg(source, dark, mermaidErrorMessage(error));
   }
   const attempt = await renderWithMermaid(mermaid, source, dark);
   if (attempt.svg) return attempt;
-  const repaired = repairMermaidSyntax(source);
+  // A repaired copy is held to the same source rule as the first.
+  const repaired = withoutSourceConfiguration(repairMermaidSyntax(source));
   if (repaired !== source) {
     const second = await renderWithMermaid(mermaid, repaired, dark);
     if (second.svg) return second;
@@ -346,11 +415,37 @@ export async function renderMermaidSvgResult(rawSource: string, dark: boolean): 
   return fallbackMermaidSvg(source, dark, attempt.error ?? "Mermaid could not render this diagram.");
 }
 
+/** Aperture's own drawing of a timeline or mind map; one past the bound is
+ * neither drawn nor handed to Mermaid, and the figure says it is too large. */
+function ownRendererResult(source: string, dark: boolean): MermaidRenderResult | null {
+  try {
+    const own = ownRendererSvg(source, dark);
+    return own ? { svg: own, error: null } : null;
+  } catch (error) {
+    if (error instanceof DiagramTooLarge) return { svg: null, error: TOO_LARGE_TO_DRAW, fallback: true };
+    throw error;
+  }
+}
+
+/** Timelines and mind maps use Aperture's own renderers: they read the
+ * outlines models actually write and stay legible at chat widths. */
+function ownRendererSvg(source: string, dark: boolean): string | null {
+  if (source.length > DIAGRAM_LIMITS.fallbackSourceChars) return null;
+  if (isMermaidTimelineSource(source)) {
+    const timeline = renderTimelineFallbackSvg(source, dark, MERMAID_FONT_FAMILY);
+    if (timeline) return timeline;
+  }
+  return isMindmapSource(source) ? renderMindmapSvg(source, dark, MERMAID_FONT_FAMILY) : null;
+}
+
 async function renderWithMermaid(
   mermaid: typeof import("mermaid").default,
   source: string,
   dark: boolean,
 ): Promise<MermaidRenderResult> {
+  // Mermaid draws inside the live page to measure: a source the separate
+  // check refuses is never handed to it (Aperture's own drawing is used).
+  if (!mermaidSourceAllowed(source)) return { svg: null, error: "This diagram could not be drawn." };
   const renderNodeId = `aperture-diagram-${++mermaidRenderId}`;
   try {
     const rendered = await mermaid.render(renderNodeId, source);
@@ -359,11 +454,14 @@ async function renderWithMermaid(
     if (
       !rendered.svg ||
       rendered.svg.includes('aria-roledescription="error"') ||
-      rendered.svg.includes("Syntax error in text")
+      rendered.svg.includes("Syntax error in text") ||
+      /Maximum\s+text\s+size\s+in\s+diagram\s+exceeded/.test(rendered.svg)
     ) {
       return { svg: null, error: "Mermaid could not parse this diagram." };
     }
-    return { svg: polishMermaidSvg(rendered.svg, diagramPalette(dark)), error: null };
+    const polished = polishMermaidSvg(rendered.svg, diagramPalette(dark));
+    if (!isSelfContainedSvg(polished)) return { svg: null, error: "Mermaid drew something that would load from elsewhere." };
+    return { svg: polished, error: null };
   } catch (error) {
     return { svg: null, error: mermaidErrorMessage(error) };
   } finally {
@@ -532,7 +630,8 @@ function polishLines(root: Element, palette: DiagramPalette) {
 }
 
 function pathPoints(d: string) {
-  return Array.from(d.matchAll(/(-?[\d.]+)[\s,]+(-?[\d.]+)/g)).map((match) => [Number(match[1]), Number(match[2])]);
+  // (?<![\d.]) starts a number only at its head: one pass over a long run.
+  return Array.from(d.matchAll(/(-?(?<![\d.])[\d.]+)[\s,]+(-?[\d.]+)/g)).map((match) => [Number(match[1]), Number(match[2])]);
 }
 
 /** Recessive horizontal gridlines at each value tick, and hairline axes. */
@@ -711,8 +810,19 @@ function svgDimensions(svgMarkup: string) {
   return { width: 900, height: 540 };
 }
 
+/** The picture's scale: twice the design size for crisp print, made smaller
+ * so the canvas stays inside what every browser can draw (DIAGRAM_LIMITS).
+ * Below half the design size the words would not read: not drawn. */
+export function rasterScale(width: number, height: number): number {
+  const { canvasEdgePx, canvasAreaPx, minimumScale } = DIAGRAM_LIMITS;
+  const scale = Math.min(2, canvasEdgePx / width, canvasEdgePx / height, Math.sqrt(canvasAreaPx / (width * height)));
+  if (!(scale >= minimumScale)) throw new DiagramTooLarge(`${Math.round(width)} by ${Math.round(height)} points`);
+  return scale;
+}
+
 async function rasterizeSvgToCanvas(svgMarkup: string, background: string): Promise<HTMLCanvasElement> {
   const { width, height } = svgDimensions(svgMarkup);
+  const scale = rasterScale(width, height);
   // Mermaid emits width="100%" and sizes via CSS; rasterization needs explicit
   // pixel dimensions on the root element or the Image decodes at 300×150.
   const openTagEnd = svgMarkup.indexOf(">");
@@ -733,10 +843,9 @@ async function rasterizeSvgToCanvas(svgMarkup: string, background: string): Prom
       image.onerror = () => reject(new Error("Diagram rasterization failed"));
       image.src = url;
     });
-    const scale = 2;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    canvas.width = Math.max(1, Math.floor(width * scale));
+    canvas.height = Math.max(1, Math.floor(height * scale));
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Canvas unavailable");
     context.fillStyle = background;
@@ -755,13 +864,17 @@ export async function svgToPngBlob(svgMarkup: string, dark: boolean): Promise<Bl
   });
 }
 
-/** Rasterizes any SVG markup to a PNG data URL (2× scale). Shared by the
- * Mermaid and structure-diagram document pipelines. Returns null when the
- * browser cannot rasterize. */
+/** Rasterizes any SVG markup to a PNG data URL (see rasterScale). Shared by
+ * the Mermaid and structure-diagram document pipelines. Returns null when
+ * the browser cannot draw it: anything but a real PNG of the canvas's size
+ * (a browser past its limit answers `data:,` without an error) is no
+ * picture. */
 export async function rasterizeSvgToPngDataUrl(svgMarkup: string, background: string): Promise<string | null> {
   try {
     const canvas = await rasterizeSvgToCanvas(svgMarkup, background);
-    return canvas.toDataURL("image/png");
+    const dataUrl = canvas.toDataURL("image/png");
+    const size = pngDimensions(dataUrl);
+    return size && size.width === canvas.width && size.height === canvas.height ? dataUrl : null;
   } catch {
     return null;
   }

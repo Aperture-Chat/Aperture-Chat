@@ -7,6 +7,8 @@ file. A follower waits on the server until the job moves on, so the page
 learns at once when a job is ready. The renderer slots bound memory (one render at a time by default), the
 queue and per-person caps keep one account from starving the rest, every
 render has a deadline, and finished files are deleted after a short window.
+An export waiting for its turn keeps its document in its own folder, not in
+memory, so a full queue holds next to nothing.
 
 All job state belongs to the API's event loop. Every public method is called
 from async route handlers, and the jobs run as tasks on the same loop, so
@@ -48,6 +50,19 @@ logger = logging.getLogger("aperture.drafts.pdf")
 
 _ACTIVE: frozenset[DraftPdfExportStatus] = frozenset({"queued", "rendering", "finishing"})
 _GENERIC_FAILURE = "The PDF could not be built. Try again."
+# How long a finished export waits for its audit record before the person
+# gets the PDF anyway. A record that fails is logged and the PDF delivered
+# (an export is never lost to the audit store); one that takes longer is
+# treated the same way, so a slow or stuck store cannot hold an export at
+# "finishing", count it against its owner's limit, or keep it from expiring.
+# The record still lands whenever the store finishes writing it.
+_RECORD_SECONDS = 30
+# At shutdown, how long the service waits for exports to stop and for audit
+# records still being written to land before their store closes. Short, so
+# shutdown never hangs; a record not written by then is logged.
+_CLOSE_SECONDS = 5
+# A waiting export's document is written and read back this many characters at a time.
+_PIECE = 1024 * 1024
 
 Render = Callable[[str, Path], Awaitable[None]]
 Finish = Callable[[Path, Path, ArchivalMetadata], ArchivalSummary]
@@ -98,6 +113,7 @@ class _Job:
     error: str | None = None
     finished_at: float | None = None
     task: asyncio.Task[None] | None = None
+    holds_slot: bool = False  # rendering or archiving; a job writing its record holds none
     # Set, then replaced, whenever this job or the queue ahead of it moves.
     moved: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -131,6 +147,7 @@ class DraftPdfExportService:
         self._slots = asyncio.Semaphore(limits.concurrency)
         self._jobs: dict[str, _Job] = {}
         self._sequence = 0
+        self._records: dict[asyncio.Future[None], str] = {}  # audit records being written -> their export
 
     # --- public API (event loop only) ----------------------------------------
 
@@ -198,6 +215,21 @@ class DraftPdfExportService:
             job.task.cancel()
         self._forget(job)
 
+    async def close(self) -> None:
+        """At shutdown: stops every export still in progress (none can finish
+        now, so none starts a record) and waits up to _CLOSE_SECONDS for the
+        audit records still being written, so they land before their store
+        closes. Each record not written in time is logged."""
+        deadline = asyncio.get_running_loop().time() + _CLOSE_SECONDS
+        tasks = [job.task for job in self._jobs.values() if job.task is not None]
+        for task in tasks:
+            task.cancel()
+        await _within(tasks, deadline)
+        await _within(list(self._records), deadline)
+        for record, job_id in self._records.items():
+            if not record.done():
+                logger.error("Draft PDF export %s: its audit record was not written before shutdown", job_id)
+
     # --- internals -------------------------------------------------------------
 
     def _owned(self, owner: ExportOwner, job_id: str) -> _Job:
@@ -238,9 +270,9 @@ class DraftPdfExportService:
         self._announce()
 
     def _ahead_of(self, job: _Job) -> int:
+        """Exports holding a render slot, and those queued before this one."""
         return sum(
-            other.status in {"rendering", "finishing"}
-            or (other.status == "queued" and other.sequence < job.sequence)
+            other.holds_slot or (other.status == "queued" and other.sequence < job.sequence)
             for other in self._jobs.values()
         )
 
@@ -270,15 +302,21 @@ class DraftPdfExportService:
     async def _run(self, job: _Job, source: DraftPdfSource, on_ready: OnReady | None) -> None:
         lang = source.lang
         try:
+            await asyncio.to_thread(_put_away, source, job.workdir)
+            del source
             async with self._slots:
+                job.holds_slot = True
                 self._move(job, "rendering")
+                source = await asyncio.to_thread(_taken_back, job.workdir, job.title, lang)
                 document_html = print_document_html(source, self._font_css())
                 headings = heading_texts(source.body_html)
                 del source
                 rendered = job.workdir / "render.pdf"
-                async with asyncio.timeout(self._limits.timeout_seconds):
-                    await self._render(document_html, rendered)
+                # The renderer lets the document go once it has written it out.
+                rendering = self._render(document_html, rendered)
                 del document_html
+                async with asyncio.timeout(self._limits.timeout_seconds):
+                    await rendering
                 self._move(job, "finishing")
                 metadata = ArchivalMetadata(
                     title=job.title,
@@ -306,10 +344,57 @@ class DraftPdfExportService:
             logger.exception("Draft PDF export %s failed", job.id)
             self._fail(job, _GENERIC_FAILURE)
             return
+        finally:
+            job.holds_slot = False
+        if on_ready is not None:
+            await self._recorded(job, on_ready)
         job.finished_at = self._clock()
         self._move(job, "ready")
-        if on_ready is not None:
-            try:
-                await on_ready(self._view(job))
-            except Exception:  # noqa: BLE001 - the file is good; only the follow-up failed
-                logger.exception("Draft PDF export %s finished but its follow-up failed", job.id)
+
+    async def _recorded(self, job: _Job, on_ready: OnReady) -> None:
+        """The record is written before anyone hears "ready", so no one can
+        hold a PDF the audit trail does not show yet; one that takes longer
+        than _RECORD_SECONDS is logged and the PDF delivered. Once begun the
+        record runs to its end, even if the export is canceled meanwhile."""
+        record = asyncio.ensure_future(self._record(job, on_ready))
+        self._records[record] = job.id
+        record.add_done_callback(self._records.pop)
+        try:
+            async with asyncio.timeout(_RECORD_SECONDS):
+                await asyncio.shield(record)
+        except TimeoutError:
+            logger.error(
+                "Draft PDF export %s: its audit record took longer than %s s; the PDF is delivered "
+                "and the record is still being written",
+                job.id,
+                _RECORD_SECONDS,
+            )
+
+    async def _record(self, job: _Job, on_ready: OnReady) -> None:
+        try:
+            await on_ready(self._view(job).model_copy(update={"status": "ready"}))
+        except Exception:  # noqa: BLE001 - the file is good; only the record failed
+            logger.exception("Draft PDF export %s finished but its follow-up failed", job.id)
+
+
+def _put_away(source: DraftPdfSource, folder: Path) -> None:
+    """Writes a waiting export's markup and stylesheet into its own folder."""
+    for name, text in (("source.html", source.body_html), ("source.css", source.css)):
+        with (folder / name).open("w", encoding="utf-8", newline="") as file:
+            file.writelines(text[start : start + _PIECE] for start in range(0, len(text), _PIECE))
+
+
+def _taken_back(folder: Path, title: str, lang: str) -> DraftPdfSource:
+    """The document _put_away wrote, read back when its turn comes."""
+    parts = {}
+    for name in ("source.html", "source.css"):
+        with (folder / name).open(encoding="utf-8", newline="") as file:
+            parts[name] = file.read()
+        (folder / name).unlink()
+    return DraftPdfSource.model_construct(title=title, lang=lang, body_html=parts["source.html"], css=parts["source.css"])
+
+
+async def _within(tasks: list[asyncio.Future[None]], deadline: float) -> None:
+    """Waits for `tasks` until the loop's clock reaches `deadline`."""
+    if tasks:
+        await asyncio.wait(tasks, timeout=max(0.0, deadline - asyncio.get_running_loop().time()))

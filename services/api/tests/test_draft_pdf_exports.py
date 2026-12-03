@@ -98,8 +98,11 @@ def _service(
     )
 
 
+# Waits below are bounds that only end a broken test; no outcome depends on them.
+
+
 async def _settle(service: DraftPdfExportService, owner: ExportOwner, job_id: str) -> DraftPdfExportJob:
-    for _ in range(200):
+    for _ in range(3000):
         job = service.status(owner, job_id)
         if job.status not in {"queued", "rendering", "finishing"}:
             return job
@@ -108,7 +111,7 @@ async def _settle(service: DraftPdfExportService, owner: ExportOwner, job_id: st
 
 
 async def _until(predicate) -> None:  # noqa: ANN001
-    for _ in range(200):
+    for _ in range(3000):
         if predicate():
             return
         await asyncio.sleep(0.01)
@@ -230,7 +233,7 @@ def test_canceling_stops_the_render_and_removes_its_files(tmp_path: Path) -> Non
 
     async def scenario() -> None:
         job = service.submit(JORDAN, SOURCE)
-        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        await _until(lambda: bool(renderer.documents))
         workdir = tmp_path / "exports" / job.id
         assert workdir.is_dir()
 
@@ -336,6 +339,10 @@ def test_a_restarted_service_clears_files_left_by_an_earlier_process(tmp_path: P
     leftover = tmp_path / "exports" / "pdf-stale"
     leftover.mkdir(parents=True)
     (leftover / "export.pdf").write_bytes(b"%PDF-1.7 old")
+    # A renderer's private folder and a waiting export's document, left by a crash.
+    (leftover / "pages-left").mkdir()
+    (leftover / "pages-left" / "document.html").write_text("<p>Synthetic</p>")
+    (leftover / "source.html").write_text("<p>Synthetic</p>")
 
     _service(tmp_path, FakeRenderer())
 
@@ -462,20 +469,53 @@ def test_no_one_else_can_follow_an_export(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
 
-def test_an_export_freed_right_after_it_is_ready_is_still_recorded(tmp_path: Path) -> None:
-    # The page now hears "ready" at once, downloads, and frees the export,
-    # which can be before the audit write finishes.
+def test_an_export_is_ready_to_download_only_once_its_audit_record_is_written(tmp_path: Path) -> None:
+    # The page hears "ready" at once and downloads the file, so the record of
+    # the export has to exist by then: no one can hold a PDF the audit trail
+    # does not show yet.
     service = _service(tmp_path, FakeRenderer())
     audit_store = asyncio.Event()
+    writing = asyncio.Event()
     recorded: list[str] = []
 
     async def scenario() -> None:
         async def on_ready(job: DraftPdfExportJob) -> None:
+            writing.set()
             await audit_store.wait()
             recorded.append(job.id)
 
         job = service.submit(JORDAN, SOURCE, on_ready=on_ready)
-        await _until(lambda: service.status(JORDAN, job.id).status == "ready")
+        await asyncio.wait_for(writing.wait(), 30)
+        assert service.status(JORDAN, job.id).status == "finishing"
+        with pytest.raises(DraftPdfExportNotReady):
+            service.ready_file(JORDAN, job.id)
+        heard = asyncio.create_task(service.follow(JORDAN, job.id, after="finishing", ahead=None, timeout=5))
+        await asyncio.sleep(0.05)
+        assert not heard.done()
+
+        audit_store.set()
+        assert (await heard).status == "ready"
+        assert recorded == [job.id]
+
+    asyncio.run(scenario())
+
+
+def test_an_export_canceled_while_its_record_is_written_is_still_recorded(tmp_path: Path) -> None:
+    # The PDF was built for this person; once the record is being written it
+    # is finished, so the audit trail never misses a file that existed.
+    service = _service(tmp_path, FakeRenderer())
+    audit_store = asyncio.Event()
+    writing = asyncio.Event()
+    recorded: list[str] = []
+
+    async def scenario() -> None:
+        async def on_ready(job: DraftPdfExportJob) -> None:
+            writing.set()
+            await audit_store.wait()
+            recorded.append(job.id)
+
+        job = service.submit(JORDAN, SOURCE, on_ready=on_ready)
+        await asyncio.wait_for(writing.wait(), 30)
 
         service.discard(JORDAN, job.id)
         audit_store.set()
@@ -574,5 +614,227 @@ def test_a_follower_hears_each_step_from_rendering_to_finishing_to_ready(tmp_pat
         assert finishing.status == "finishing"
         assert waiting_while_finishing
         assert (ready.status, ready.page_count) == ("ready", 12)
+
+    asyncio.run(scenario())
+
+
+class FirstThenGatedRenderer(FakeRenderer):
+    """Renders the first export at once; every later one waits for the gate."""
+
+    def __init__(self) -> None:
+        super().__init__(gated=True)
+        self.calls = 0
+
+    async def __call__(self, document_html: str, destination: Path) -> None:
+        self.calls += 1
+        if self.calls == 1:
+            destination.write_bytes(b"%PDF-1.7 raw")
+            return
+        await super().__call__(document_html, destination)
+
+
+def test_an_audit_record_that_never_finishes_holds_up_no_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # A stuck audit store must not hold the PDF at "finishing" forever, keep
+    # its owner at the limit of exports in progress, or count as an export
+    # ahead of anyone else in the queue. Like a record that fails, it is
+    # logged and the person gets the PDF; the record lands if the store does.
+    import app.core.draft_pdf_exports as exports_module
+
+    monkeypatch.setattr(exports_module, "_RECORD_SECONDS", 0.2)
+    renderer = FirstThenGatedRenderer()
+    service = _service(tmp_path, renderer, concurrency=1, per_user_active=2)
+    store_stuck = asyncio.Event()
+    writing = asyncio.Event()
+    seen: dict[str, object] = {}
+    late: list[str] = []
+
+    async def scenario() -> None:
+        async def on_ready(_job: DraftPdfExportJob) -> None:
+            writing.set()
+            await store_stuck.wait()
+
+        job = service.submit(JORDAN, SOURCE, on_ready=on_ready)
+        late.append(job.id)
+        await asyncio.wait_for(writing.wait(), 30)
+        casey_rendering = service.submit(CASEY, SOURCE)
+        await _until(lambda: service.status(CASEY, casey_rendering.id).status == "rendering")
+        casey_queued = service.submit(CASEY, SOURCE)
+        seen["queue position"] = service.status(CASEY, casey_queued.id).queue_position
+
+        assert (await _settle(service, JORDAN, job.id)).status == "ready"
+        seen["file"] = service.ready_file(JORDAN, job.id)[0].read_bytes()
+        seen["Jordan may export again"] = [service.submit(JORDAN, SOURCE).status for _ in range(2)] == ["queued"] * 2
+        renderer.gate.set()
+        store_stuck.set()
+
+    with caplog.at_level("ERROR", logger="aperture.drafts.pdf"):
+        asyncio.run(scenario())
+
+    assert seen == {"queue position": 1, "file": b"%PDF-1.7 finished", "Jordan may export again": True}
+    # The operator learns which export's record was late.
+    assert [record.getMessage() for record in caplog.records if record.levelname == "ERROR"] == [
+        f"Draft PDF export {late[0]}: its audit record took longer than 0.2 s; the PDF is delivered "
+        "and the record is still being written"
+    ]
+
+
+class _Records:
+    """An audit store whose writes finish when told to, and that notes each one."""
+
+    def __init__(self) -> None:
+        self.writing = asyncio.Event()
+        self.may_finish = asyncio.Event()
+        self.written: list[str] = []
+
+    async def __call__(self, job: DraftPdfExportJob) -> None:
+        self.writing.set()
+        await self.may_finish.wait()
+        self.written.append(job.id)
+
+
+def test_closing_waits_for_an_audit_record_still_being_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The person already has the PDF (the record outlasted its bound); at
+    # shutdown the record is still waited for, so it lands before the store
+    # it writes to closes.
+    import app.core.draft_pdf_exports as exports_module
+
+    monkeypatch.setattr(exports_module, "_RECORD_SECONDS", 0.05)
+    service = _service(tmp_path, FakeRenderer())
+    records = _Records()
+    seen: dict[str, object] = {}
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE, on_ready=records)
+        assert (await _settle(service, JORDAN, job.id)).status == "ready"
+        closing = asyncio.create_task(service.close())
+        await asyncio.sleep(0.05)
+        seen["closed before the record"] = closing.done()
+        records.may_finish.set()
+        await asyncio.wait_for(closing, 5)
+        seen["written"] = records.written == [job.id]
+
+    asyncio.run(scenario())
+
+    assert seen == {"closed before the record": False, "written": True}
+
+
+def test_closing_never_waits_long_on_a_record_that_will_not_finish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import time
+
+    import app.core.draft_pdf_exports as exports_module
+
+    monkeypatch.setattr(exports_module, "_RECORD_SECONDS", 0.05)
+    monkeypatch.setattr(exports_module, "_CLOSE_SECONDS", 0.2)
+    service = _service(tmp_path, FakeRenderer())
+    records = _Records()
+    seen: dict[str, object] = {}
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE, on_ready=records)
+        seen["job"] = job.id
+        await _settle(service, JORDAN, job.id)
+        started = time.monotonic()
+        await asyncio.wait_for(service.close(), 5)
+        seen["took"] = time.monotonic() - started
+
+    with caplog.at_level("ERROR", logger="aperture.drafts.pdf"):
+        asyncio.run(scenario())
+
+    assert seen["took"] < 2
+    assert any(
+        f"Draft PDF export {seen['job']}: its audit record was not written before shutdown" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_closing_stops_exports_still_in_progress_and_writes_no_record_for_them(tmp_path: Path) -> None:
+    # The server is stopping, so an export still building cannot be finished;
+    # it is stopped at once, and no record is started for it afterwards.
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer)
+    records = _Records()
+    seen: dict[str, object] = {}
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE, on_ready=records)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        await asyncio.wait_for(service.close(), 5)
+        seen["render canceled"] = renderer.canceled
+        seen["record started"] = records.writing.is_set()
+
+    asyncio.run(scenario())
+
+    assert seen == {"render canceled": True, "record started": False}
+
+
+# --- What a waiting export holds ---------------------------------------------------
+
+
+def test_a_waiting_export_keeps_its_document_on_disk_not_in_memory(tmp_path: Path) -> None:
+    import gc
+    import weakref
+
+    renderer = FakeRenderer(gated=True)
+    finisher = FakeFinisher()
+    service = _service(tmp_path, renderer, finisher=finisher)
+
+    async def scenario() -> None:
+        first = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, first.id).status == "rendering")
+        waiting = DraftPdfSource(
+            title="Synthetic Waiting Brief",
+            lang="fr-CA",
+            body_html="<p>Waiting brief \U0001f4c4 café\r\nline two</p>",
+            css="p { margin: 0; }",
+        )
+        held = weakref.ref(waiting)
+        second = service.submit(CASEY, waiting)
+        del waiting
+        # While it waits for the render slot, the parsed document is let go.
+        await _until(lambda: gc.collect() >= 0 and held() is None)
+        assert service.status(JORDAN, first.id).status == "rendering"
+        assert service.status(CASEY, second.id).status == "queued"
+
+        renderer.gate.set()
+        assert (await _settle(service, CASEY, second.id)).status == "ready"
+        # It is printed exactly as it was sent.
+        assert "<p>Waiting brief \U0001f4c4 café\r\nline two</p>" in renderer.documents[1]
+        assert "p { margin: 0; }" in renderer.documents[1]
+        assert (finisher.metadata[1].title, finisher.metadata[1].lang) == ("Synthetic Waiting Brief", "fr-CA")
+
+    asyncio.run(scenario())
+
+
+def test_canceling_while_a_waiting_document_is_written_leaves_no_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import time
+
+    import app.core.draft_pdf_exports as exports_module
+
+    writing = threading.Event()
+    real = exports_module._put_away
+
+    def slow_put_away(source: DraftPdfSource, folder: Path) -> None:
+        writing.set()
+        time.sleep(0.3)  # the export is canceled and its folder removed meanwhile
+        real(source, folder)
+
+    monkeypatch.setattr(exports_module, "_put_away", slow_put_away)
+    renderer = FakeRenderer()
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        workdir = tmp_path / "exports" / job.id
+        await _until(writing.is_set)
+        service.discard(JORDAN, job.id)
+        await asyncio.sleep(0.6)
+        assert not workdir.exists()
+        assert renderer.documents == []
 
     asyncio.run(scenario())

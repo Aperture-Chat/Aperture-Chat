@@ -24404,9 +24404,9 @@ button.retention-tagged-title:focus-visible strong {
 /* Deck media, image dialog, and brand theme card */
 
 .deck-media-image {
+  /* object-fit comes from deckPictureFit: a chart or diagram whole, a photo filling.
+   * Square corners: a PowerPoint picture has them, and the slide shows the file. */
   position: absolute;
-  object-fit: cover;
-  border-radius: 6px;
   pointer-events: none;
 }
 

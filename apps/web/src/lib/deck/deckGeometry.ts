@@ -70,7 +70,8 @@ const ADDED_BLOCK_LABELS = { text: "Text box", list: "Bullet list", picture: "Pi
  * region's label, or the kind of an added block. */
 export function deckRegionLabel(region: string): string {
   const kind = deckAddedKind(region);
-  return kind ? ADDED_BLOCK_LABELS[kind] : DECK_REGION_LABELS[region] ?? region;
+  if (kind) return ADDED_BLOCK_LABELS[kind];
+  return Object.hasOwn(DECK_REGION_LABELS, region) ? DECK_REGION_LABELS[region]! : region;
 }
 
 /** How the editor names each region to authors and to the AI fit check. */

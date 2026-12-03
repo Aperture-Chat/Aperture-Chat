@@ -13,7 +13,19 @@ import { DIAGRAM_FONT_FAMILY } from "./diagramTheme";
 /** The web face diagrams are designed in: the head of DIAGRAM_FONT_FAMILY. */
 const DIAGRAM_WEB_FONT = DIAGRAM_FONT_FAMILY.split(",")[0]!.trim().replace(/^["']|["']$/g, "");
 
-const URL_PATTERN = /url\(\s*(['"]?)([^'")]+)\1\s*\)/g;
+/** `url(…)` with no parenthesis inside: one pass, whatever the text. */
+const URL_PATTERN = /url\(([^()]*)\)/g;
+
+/** The address in a `url(…)`'s parentheses: bare or in matching quotes, with
+ * no quote or parenthesis of its own; null otherwise. */
+function fontUrl(inner: string): string | null {
+  const text = inner.trimStart();
+  const quote = text[0] === "'" || text[0] === '"' ? text[0] : "";
+  const close = quote ? text.indexOf(quote, 1) : text.length;
+  const url = text.slice(quote ? 1 : 0, close);
+  if (!url || close < 0 || /['"]/.test(url) || text.slice(close + (quote ? 1 : 0)).trim()) return null;
+  return url;
+}
 
 type FetchFont = (url: string) => Promise<Response>;
 
@@ -21,21 +33,25 @@ type FetchFont = (url: string) => Promise<Response>;
 export function fontFaceRulesFor(css: string, family: string): string[] {
   const escaped = family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const named = new RegExp(`font-family:\\s*(['"]?)${escaped}\\1\\s*;`, "i");
-  return Array.from(css.matchAll(/@font-face\s*\{[^}]*\}/g), (match) => match[0]).filter((rule) => named.test(rule));
+  return Array.from(css.matchAll(/@font-face\s*\{[^{}]*\}/g), (match) => match[0]).filter((rule) => named.test(rule));
 }
 
 /** Joins the rules with every url() swapped for the data URL `inline`
  * returns. Weights of a variable face share one file, fetched once. */
 export async function inlineFontUrls(rules: string[], inline: (url: string) => Promise<string>): Promise<string> {
   const css = rules.join("\n");
-  const urls = [...new Set(Array.from(css.matchAll(URL_PATTERN), (match) => match[2]!))];
+  const found = Array.from(css.matchAll(URL_PATTERN), (match) => fontUrl(match[1]!)).filter((url): url is string => url !== null);
+  const urls = [...new Set(found)];
   const dataUrls = new Map(await Promise.all(urls.map(async (url) => [url, await inline(url)] as const)));
-  return css.replace(URL_PATTERN, (_match, _quote, url: string) => `url(${dataUrls.get(url)})`);
+  return css.replace(URL_PATTERN, (match, inner: string) => {
+    const url = fontUrl(inner);
+    return url === null ? match : `url(${dataUrls.get(url)})`;
+  });
 }
 
 /** Puts `css` in a <style> as the first child of the root <svg>. */
 export function withSvgFontCss(svg: string, css: string): string {
-  const root = /<svg\b[^>]*>/.exec(svg);
+  const root = /<svg\b[^<>]*>/.exec(svg);
   if (!css || !root) return svg;
   const inside = root.index + root[0].length;
   return `${svg.slice(0, inside)}<style>${css}</style>${svg.slice(inside)}`;

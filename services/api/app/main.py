@@ -121,6 +121,9 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 renderer_warmup.cancel()
                 with suppress(asyncio.CancelledError):
                     await renderer_warmup
+            # Before the store closes: exports in progress stop, and audit
+            # records still being written land (bounded; never raises).
+            await draft_pdf_export.stop_draft_pdf_exports()
             await draft_pdf_export.stop_draft_pdf_renderer()
         finally:
             try:

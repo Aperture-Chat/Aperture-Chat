@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { printMarkup, printableRules, printableStyleText, withPrintableStyles, type StyleRule } from "./draftPdfStyles";
+import { sampleChartHtml } from "./documentChart";
 
 const BODY =
   '<div id="aperture-draft-print-root" class="draft-print-root">' +
@@ -220,4 +221,27 @@ describe("printMarkup", () => {
     expect(css).toContain("quotes: auto");
     expect(css).not.toContain("hyphens");
   });
+});
+
+test("a chart's bar styles travel with a PDF export, so its bars print filled", () => {
+  const restore = readStylesApart();
+  try {
+    const chartRules =
+      ".document-chart-bars { display: grid; height: 230px; background: #f8fbfc; }\n" +
+      ".document-chart-bars span { display: block; background: linear-gradient(180deg, #0b95a0, #0d6471); }";
+    const source = {
+      title: "Quarterly",
+      lang: "en-US",
+      body_html: `<div class="draft-print-root"><p>Before.</p>${sampleChartHtml()}</div>`,
+      css: `${chartRules}\n.app-shell { display: grid; }`,
+    };
+
+    const sent = withPrintableStyles(source);
+
+    expect(sent.css).toContain(".document-chart-bars span");
+    expect(sent.css).toContain("linear-gradient");
+    expect(sent.css).not.toContain(".app-shell");
+  } finally {
+    restore();
+  }
 });

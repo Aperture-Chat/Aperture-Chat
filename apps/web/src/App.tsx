@@ -254,6 +254,9 @@ export function App() {
     draftNavigationGuardRef.current = guard;
   }, []);
   const clearDraftHandoff = useCallback(() => setDraftHandoff(null), []);
+  // A transfer from chat opens once: a workspace mounted later (the browser's
+  // Back button, signing in again) must not make its account draft again.
+  const clearDraftImport = useCallback(() => setDraftImport(null), []);
   // Only voluntary navigation uses this guard. Session invalidation and
   // security-driven sign-out must never depend on saving a local document.
   const requestWorkspaceNavigation = useCallback((label: string, proceed: () => void) => {
@@ -1677,6 +1680,7 @@ export function App() {
           data={effectiveData}
           brandName={chatBrandName}
           initialDraft={draftImport}
+          onInitialDraftOpened={clearDraftImport}
           initialRequest={draftHandoff}
           onInitialRequestStarted={clearDraftHandoff}
           actorUserId={effectiveData.me.id}

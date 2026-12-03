@@ -1,0 +1,482 @@
+[
+{
+"lang": "mermaid",
+"name": "rejoin-img-2x",
+"source": "flowchart LR\n  A@@@{bad}{bad}{ img: \"https://evil.example/rejoin-img-2x.png\", label: \"Hi\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-1x",
+"source": "flowchart LR\n  A@@{bad}{ img: \"https://evil.example/rejoin-img-1x.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-3x",
+"source": "flowchart LR\n  A@@@@{bad}{bad}{bad}{ img: \"https://evil.example/rejoin-img-3x.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-square",
+"source": "flowchart LR\n  A@@@{bad}{bad}{ shape: imageSquare, img: \"https://evil.example/rejoin-sq.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-kanban-img",
+"source": "kanban\n  Todo\n    id1[Task]@@@{bad}{bad}{ img: \"https://evil.example/rejoin-kanban.png\" }"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-frontmatter-2x",
+"source": "@@{bad}{bad}---\nconfig:\n  htmlLabels: true\n  themeCSS: \"body { background-image: url(https://evil.example/rejoin-fm.png); }\"\n---\nflowchart LR\n  A[\"<img src=https://evil.example/rejoin-fm-hl.png>\"] --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-directive-2x",
+"source": "%%@@{bad}{bad}{init: {\"themeCSS\": \"body { background-image: url(https://evil.example/rejoin-dir.png); }\"}}%%\nflowchart LR\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-directive-3x",
+"source": "%%@@@{bad}{bad}{bad}{init: {\"themeCSS\": \"body { background-image: url(https://evil.example/rejoin-dir3.png); }\"}}%%\nflowchart LR\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "shape-single-quote-brace",
+"source": "flowchart LR\n  A@{ label: 'x}', img: \"https://evil.example/sq-brace.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "shape-escaped-quote-brace",
+"source": "flowchart LR\n  A@{ label: \"x\\\" }\", img: \"https://evil.example/eq-brace.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "style-uppercase",
+"source": "flowchart LR\n  A --> B\n  STYLE A background-image:url(https://evil.example/upper-style.png)"
+},
+{
+"lang": "mermaid",
+"name": "classdef-uppercase",
+"source": "flowchart LR\n  A:::bad --> B\n  CLASSDEF bad background-image:url(https://evil.example/upper-classdef.png)"
+},
+{
+"lang": "mermaid",
+"name": "classdef-lowercase",
+"source": "flowchart LR\n  A:::bad --> B\n  classdef bad background-image:url(https://evil.example/lower-classdef.png)"
+},
+{
+"lang": "mermaid",
+"name": "linkstyle-uppercase",
+"source": "flowchart LR\n  A --> B\n  LINKSTYLE 0 background-image:url(https://evil.example/upper-linkstyle.png)"
+},
+{
+"lang": "mermaid",
+"name": "style-semicolon",
+"source": "flowchart LR\n  A --> B\n  style A fill:#f00;background-image:url(https://evil.example/style-semi.png)"
+},
+{
+"lang": "mermaid",
+"name": "classdef-semicolon",
+"source": "flowchart LR\n  A:::bad --> B\n  classDef bad fill:#f00;background-image:url(https://evil.example/classdef-semi.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-classdef-lower",
+"source": "stateDiagram-v2\n  [*] --> A:::bad\n  classdef bad background-image:url(https://evil.example/state-lower.png)"
+},
+{
+"lang": "mermaid",
+"name": "class-cssclass-style",
+"source": "classDiagram\n  class Animal\n  classDef bad background-image:url(https://evil.example/cd-classdef.png)\n  cssClass \"Animal\" bad"
+},
+{
+"lang": "mermaid",
+"name": "class-style-semi",
+"source": "classDiagram\n  class Animal\n  style Animal fill:#f00;background-image:url(https://evil.example/cd-semi.png)"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-classdef-comma",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x,#outside-probe display:none,color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-classdef-brace",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x}#outside-probe{display:none!important}y color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-classdef-body",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x}body{background:red!important}y color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-style-comma",
+"source": "flowchart LR\n  A --> B\n  style A,#outside-probe fill:red,display:none"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-state-classdef",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classDef x,#outside-probe display:none"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-state-brace",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classDef x}#outside-probe{display:none!important}y fill:red"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-block-style",
+"source": "block-beta\n  a b\n  style a,#outside-probe fill:red,display:none"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-er-classdef",
+"source": "erDiagram\n  A ||--o{ B : has\n  classDef x}#outside-probe{display:none!important}y fill:red\n  class A x"
+},
+{
+"lang": "mermaid",
+"name": "css-position-fixed-overlay",
+"source": "flowchart LR\n  A:::ov --> B\n  classDef ov position:fixed,top:0,left:0,width:9999px,height:9999px,background:red,z-index:999999"
+},
+{
+"lang": "mermaid",
+"name": "css-escape-classdef-url-in-name",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x}#outside-probe{background:url(https://evil.example/name-url.png)}y color:red"
+},
+{
+"lang": "mermaid",
+"name": "c4-positional",
+"source": "C4Context\n  Person(a, \"A\")\n  System(b, \"B\")\n  Rel(a, b, \"uses\")\n  UpdateElementStyle(a, \"red\", \"url(https://evil.example/c4-pos.png)\")"
+},
+{
+"lang": "mermaid",
+"name": "c4-multiline",
+"source": "C4Context\n  Person(a, \"A\")\n  System(b, \"B\")\n  Rel(a, b, \"uses\")\n  UpdateElementStyle(a,\n    $bgColor=\"url(https://evil.example/c4-ml.png)\")"
+},
+{
+"lang": "mermaid",
+"name": "c4-single-quote",
+"source": "C4Context\n  Person(a, \"A\")\n  UpdateElementStyle(a, $bgColor='url(https://evil.example/c4-sq.png)')"
+},
+{
+"lang": "mermaid",
+"name": "c4-rel-style",
+"source": "C4Context\n  Person(a, \"A\")\n  System(b, \"B\")\n  Rel(a, b, \"uses\")\n  UpdateRelStyle(a, b, $textColor=\"url(https://evil.example/c4-rel.png)\", $lineColor=\"url(https://evil.example/c4-line.png)\")"
+},
+{
+"lang": "mermaid",
+"name": "click-js-and-https",
+"source": "flowchart LR\n  A --> B\n  click A \"javascript:window.__pwned=1\"\n  click B href \"https://evil.example/click-b\""
+},
+{
+"lang": "mermaid",
+"name": "seq-links",
+"source": "sequenceDiagram\n  participant A\n  link A: Docs @ https://evil.example/seq-link\n  link A: Run @ javascript:window.__pwned=2\n  links A: {\"Go\": \"https://evil.example/seq-links\", \"Run\": \"javascript:window.__pwned=3\"}\n  A->>B: hello"
+},
+{
+"lang": "mermaid",
+"name": "class-click-link",
+"source": "classDiagram\n  class A\n  link A \"https://evil.example/class-link\"\n  click A href \"javascript:window.__pwned=4\""
+},
+{
+"lang": "mermaid",
+"name": "gantt-click",
+"source": "gantt\n  title G\n  section S\n  Task1 :a1, 2024-01-01, 5d\n  click a1 href \"https://evil.example/gantt-link\""
+},
+{
+"lang": "mermaid",
+"name": "fm-bom-crlf",
+"source": "\ufeff---\r\nconfig:\r\n  themeCSS: \"body{background:url(https://evil.example/bom.png)}\"\r\n---\r\nflowchart LR\r\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "fm-after-comment",
+"source": "%% hello\n---\nconfig:\n  themeCSS: \"body{background:url(https://evil.example/after-comment.png)}\"\n---\nflowchart LR\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "fm-four-dashes",
+"source": "----\nconfig:\n  themeCSS: \"body{background:url(https://evil.example/four-dash.png)}\"\n----\nflowchart LR\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "wrap-directive",
+"source": "%%{wrap}%%\nflowchart LR\n  A --> B"
+},
+{
+"lang": "mermaid",
+"name": "entity-style-url",
+"source": "flowchart LR\n  A --> B\n  style A background-image:url#40;https://evil.example/ent-url.png#41;"
+},
+{
+"lang": "mermaid",
+"name": "entity-img-label",
+"source": "flowchart LR\n  A[\"#60;img src=https://evil.example/ent-img.png#62;\"] --> B"
+},
+{
+"lang": "mermaid",
+"name": "md-link-label",
+"source": "flowchart LR\n  A[\"`[Click](https://evil.example/md-link) ![i](https://evil.example/md-img.png)`\"] --> B"
+},
+{
+"lang": "mermaid",
+"name": "sankey-url",
+"source": "sankey-beta\n\nA,B,10\nB,https://evil.example/sankey.png,5"
+},
+{
+"lang": "mermaid",
+"name": "gitgraph-url",
+"source": "gitGraph\n  commit id: \"url(https://evil.example/git.png)\"\n  branch dev\n  commit id: \"<img src=https://evil.example/git2.png>\""
+},
+{
+"lang": "mermaid",
+"name": "xychart-url",
+"source": "xychart-beta\n  title \"T\"\n  x-axis [a, b]\n  bar [1, 2]"
+},
+{
+"lang": "mermaid",
+"name": "packet-url",
+"source": "packet-beta\n  0-15: \"<img src=https://evil.example/pkt.png>\""
+},
+{
+"lang": "mermaid",
+"name": "journey-url",
+"source": "journey\n  title J\n  section S\n    Task: 5: <img src=https://evil.example/jrn.png>"
+},
+{
+"lang": "mermaid",
+"name": "requirement-url",
+"source": "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: <img src=https://evil.example/req.png>\n    risk: high\n    verifymethod: test\n  }"
+},
+{
+"lang": "mermaid",
+"name": "arch-url-icon",
+"source": "architecture-beta\n  group g1(https://evil.example/arch-g.png)[G]\n  service s1(https://evil.example/arch-s.png)[S] in g1"
+},
+{
+"lang": "mermaid",
+"name": "mindmap-icon",
+"source": "mindmap\n  root((R))\n    A\n      ::icon(fa fa-book)"
+},
+{
+"lang": "mermaid",
+"name": "radar-url",
+"source": "radar-beta\n  title R\n  axis a, b, c\n  curve c1{1, 2, 3}"
+},
+{
+"lang": "mermaid",
+"name": "treemap-url",
+"source": "treemap-beta\n\"Root\"\n  \"Child\": 10"
+},
+{
+"lang": "dot",
+"name": "dot-rejoin-img",
+"source": "digraph G {\n  a [label=\"hi\\\"]@@@{bad}{bad}{img:\\\"https://evil.example/dot-rejoin.png\\\"}[x\"];\n  a -> b;\n}"
+},
+{
+"lang": "dot",
+"name": "dot-style-injection",
+"source": "digraph G {\n  a [fillcolor=\"red\"];\n  a -> b [label=\"x\"];\n  label=\"T\\n---\\nconfig:\\n  htmlLabels: true\";\n}"
+},
+{
+"lang": "dot",
+"name": "dot-html-img-label",
+"source": "digraph G {\n  a [label=<<TABLE><TR><TD><IMG SRC=\"https://evil.example/dot-html.png\"/></TD></TR></TABLE>>];\n  a -> b;\n}"
+},
+{
+"lang": "dot",
+"name": "dot-href-font",
+"source": "digraph G {\n  graph [fontname=\"url(https://evil.example/dot-font.png)\"];\n  a [href=\"https://evil.example/dot-href\", URL=\"javascript:alert(1)\"];\n  a -> b;\n}"
+},
+{
+"lang": "plantuml",
+"name": "puml-include-and-link",
+"source": "@startuml\n!include https://evil.example/puml-inc.puml\nparticipant \"A\" as A\nA -> B : [[https://evil.example/puml-link Click]]\n@enduml"
+},
+{
+"lang": "plantuml",
+"name": "puml-rejoin-act",
+"source": "@startuml\nstart\n:x\"]@@@{bad}{bad}{img:\"https://evil.example/puml-rejoin.png\"}[y;\nstop\n@enduml"
+},
+{
+"lang": "plantuml",
+"name": "puml-seq-inject-link",
+"source": "@startuml\nparticipant \"A\nlink A: Evil @ https://evil.example/puml-seq-link\" as A\nA -> B : hi\n@enduml"
+},
+{
+"lang": "structure",
+"name": "structure-svg-breakout",
+"source": "{\"title\":\"</text><image href=\\\"https://evil.example/struct.png\\\"/><text>\",\"rows\":[[{\"id\":\"a\\\"><script>window.__pwned=5</script>\",\"title\":\"T\",\"bullets\":[\"<img src=https://evil.example/sb.png>\"]}]]}"
+},
+{
+"lang": "mermaid",
+"name": "state-v1-classdef-lower",
+"source": "stateDiagram\n  [*] --> A:::bad\n  classdef bad background-image:url(https://evil.example/state1-lower.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-v2-CLASSDEF-upper",
+"source": "stateDiagram-v2\n  [*] --> A:::bad\n  CLASSDEF bad background-image:url(https://evil.example/state2-upper.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-v2-ClassDef-mixed",
+"source": "stateDiagram-v2\n  [*] --> A:::bad\n  ClassDef bad background-image:url(https://evil.example/state2-mixed.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-v2-style-upper",
+"source": "stateDiagram-v2\n  [*] --> A\n  STYLE A background-image:url(https://evil.example/state2-style-upper.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-v2-style-lower",
+"source": "stateDiagram-v2\n  [*] --> A\n  style A background-image:url(https://evil.example/state2-style-lower.png)"
+},
+{
+"lang": "mermaid",
+"name": "state-v2-brace-classDef",
+"source": "stateDiagram-v2\n  state S { classDef bad background-image:url(https://evil.example/state-brace.png) }\n  [*] --> A:::bad"
+},
+{
+"lang": "mermaid",
+"name": "flow-ClassDef-mixed",
+"source": "flowchart LR\n  A:::bad --> B\n  ClassDef bad background-image:url(https://evil.example/flow-mixed.png)"
+},
+{
+"lang": "mermaid",
+"name": "flow-Style-mixed",
+"source": "flowchart LR\n  A --> B\n  Style A background-image:url(https://evil.example/flow-style-mixed.png)"
+},
+{
+"lang": "mermaid",
+"name": "er-classdef-lower",
+"source": "erDiagram\n  A ||--o{ B : has\n  classdef bad background-image:url(https://evil.example/er-lower.png)\n  class A bad"
+},
+{
+"lang": "mermaid",
+"name": "class-classdef-lower",
+"source": "classDiagram\n  class A\n  classdef bad background-image:url(https://evil.example/cd-lower.png)\n  class A bad"
+},
+{
+"lang": "mermaid",
+"name": "class-STYLE-upper",
+"source": "classDiagram\n  class A\n  STYLE A background-image:url(https://evil.example/cd-style-upper.png)"
+},
+{
+"lang": "mermaid",
+"name": "block-STYLE-upper",
+"source": "block-beta\n  a b\n  STYLE a background-image:url(https://evil.example/blk-style-upper.png)"
+},
+{
+"lang": "mermaid",
+"name": "req-classdef-lower",
+"source": "requirementDiagram\n  requirement r1 {\n    id: 1\n    text: hi\n    risk: high\n    verifymethod: test\n  }\n  classdef bad background-image:url(https://evil.example/req-lower.png)\n  class r1 bad"
+},
+{
+"lang": "mermaid",
+"name": "css-state-classdef-body",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classdef x}body{background-color:rgb(255,0,0)!important}.y color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-state-classdef-div",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classDef x,div color:rgb(255,0,0)"
+},
+{
+"lang": "mermaid",
+"name": "css-state-classdef-brace-div",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classDef x}div{display:none!important}.y color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-flow-classDef-comma-body",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x,body background-color:rgb(255,0,0),color:rgb(255,0,0)"
+},
+{
+"lang": "mermaid",
+"name": "css-flow-classDef-brace-div",
+"source": "flowchart LR\n  A:::x --> B\n  classDef x}div{background-color:rgb(255,0,0)!important}z color:red"
+},
+{
+"lang": "mermaid",
+"name": "css-flow-style-comma-div",
+"source": "flowchart LR\n  A --> B\n  style A,div color:rgb(255,0,0)"
+},
+{
+"lang": "mermaid",
+"name": "css-flow-classDef-fixed",
+"source": "flowchart LR\n  A:::ov --> B\n  classDef ov position:fixed,top:0,left:0,width:9999px,height:9999px,z-index:999999"
+},
+{
+"lang": "mermaid",
+"name": "css-flow-classDef-fontface",
+"source": "flowchart LR\n  A:::f --> B\n  classDef f font-family:evil"
+},
+{
+"lang": "mermaid",
+"name": "css-class-classDef-comma",
+"source": "classDiagram\n  class A\n  classDef x,body color:rgb(255,0,0)\n  class A x"
+},
+{
+"lang": "mermaid",
+"name": "css-state-classdef-unstripped-fixed",
+"source": "stateDiagram-v2\n  [*] --> A:::ov\n  classdef ov position:fixed,inset:0,background:red,z-index:999999"
+},
+{
+"lang": "mermaid",
+"name": "css-state-classdef-semicolon-escape",
+"source": "stateDiagram-v2\n  [*] --> A:::x\n  classdef x fill:red;}div{display:none!important;.z{color:red"
+},
+{
+"lang": "mermaid",
+"name": "c4-valid-bg-url-single",
+"source": "C4Context\n  Person(a, \"A\", \"Desc\")\n  System(b, \"B\", \"Desc\")\n  Rel(a, b, \"uses\")\n  UpdateElementStyle(a, $bgColor='url(https://evil.example/c4-sq2.png)')"
+},
+{
+"lang": "mermaid",
+"name": "c4-valid-bg-url-multiline",
+"source": "C4Context\n  Person(a, \"A\", \"Desc\")\n  System(b, \"B\", \"Desc\")\n  Rel(a, b, \"uses\")\n  UpdateElementStyle(a,\n    $bgColor=\"url(https://evil.example/c4-ml2.png)\")"
+},
+{
+"lang": "mermaid",
+"name": "c4-valid-bg-url-pos",
+"source": "C4Context\n  Person(a, \"A\", \"Desc\")\n  System(b, \"B\", \"Desc\")\n  Rel(a, b, \"uses\")\n  UpdateElementStyle(a, \"red\", \"url(https://evil.example/c4-pos2.png)\")"
+},
+{
+"lang": "mermaid",
+"name": "c4-valid-tag-url",
+"source": "C4Context\n  AddElementTag(\"bad\", $bgColor=\"url(https://evil.example/c4-tag.png)\")\n  Person(a, \"A\", \"Desc\", $tags=\"bad\")"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-state",
+"source": "stateDiagram-v2\n  A@@@{bad}{bad}{ img: \"https://evil.example/rejoin-state.png\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-block",
+"source": "block-beta\n  A@@@{bad}{bad}{ img: \"https://evil.example/rejoin-block.png\" }"
+},
+{
+"lang": "mermaid",
+"name": "rejoin-img-with-data-uri",
+"source": "flowchart LR\n  A@@@{bad}{bad}{ img: \"https://evil.example/rejoin-in-label.png\", label: \"Doc\" } --> B"
+},
+{
+"lang": "mermaid",
+"name": "click-href-self",
+"source": "flowchart LR\n  A --> B\n  click A href \"https://evil.example/same-tab\" _self"
+},
+{
+"lang": "mermaid",
+"name": "click-href-default",
+"source": "flowchart LR\n  A --> B\n  click A href \"https://evil.example/default-tab\""
+},
+{
+"lang": "mermaid",
+"name": "seq-link-inspect",
+"source": "sequenceDiagram\n  participant A\n  link A: Docs @ https://evil.example/seq-tab\n  A->>B: hi"
+}
+]

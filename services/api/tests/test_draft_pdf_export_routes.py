@@ -297,19 +297,23 @@ class _LifespanStore:
 
     usage_budget_repository = _Budget()
 
+    def __init__(self, events: list[str] | None = None) -> None:
+        self.events = events if events is not None else []
+
     def resume_identity_cleanup_jobs(self) -> int:
         return 0
 
     def close(self) -> None:
-        return None
+        self.events.append("store closed")
 
 
-def _run_lifespan(monkeypatch: pytest.MonkeyPatch, during=None) -> None:  # noqa: ANN001
+def _run_lifespan(monkeypatch: pytest.MonkeyPatch, during=None, events: list[str] | None = None) -> None:  # noqa: ANN001
     import asyncio
 
     import app.main as main_module
 
-    monkeypatch.setattr(main_module, "get_store", lambda: _LifespanStore())
+    store = _LifespanStore(events)
+    monkeypatch.setattr(main_module, "get_store", lambda: store)
 
     async def idle_scheduler() -> None:
         await asyncio.Event().wait()
@@ -405,3 +409,179 @@ def test_the_shared_renderer_is_warmed_and_closed_by_the_start_and_stop_hooks(mo
     asyncio.run(routes.start_draft_pdf_renderer())
     asyncio.run(routes.stop_draft_pdf_renderer())
     assert renderer.calls == ["warm", "close"]
+
+
+def test_shutdown_lets_audit_records_land_before_the_store_they_write_to_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[str] = []
+
+    async def stop_exports() -> None:
+        events.append("exports stopped")
+
+    async def stop_renderer() -> None:
+        events.append("renderer stopped")
+
+    monkeypatch.setattr(routes, "stop_draft_pdf_exports", stop_exports)
+    monkeypatch.setattr(routes, "stop_draft_pdf_renderer", stop_renderer)
+
+    _run_lifespan(monkeypatch, events=events)
+
+    assert events == ["exports stopped", "renderer stopped", "store closed"]
+
+
+def test_the_export_service_is_closed_by_the_stop_hook_only_if_it_was_made(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import asyncio
+    from functools import lru_cache
+
+    class FakeService:
+        def __init__(self, error: Exception | None = None) -> None:
+            self.closed = 0
+            self.error = error
+
+        async def close(self) -> None:
+            self.closed += 1
+            if self.error is not None:
+                raise self.error
+
+    service = FakeService()
+    made = lru_cache(maxsize=1)(lambda: service)
+    monkeypatch.setattr(routes, "get_draft_pdf_export_service", made)
+
+    asyncio.run(routes.stop_draft_pdf_exports())
+    # Stopping a service that was never made does not make one.
+    assert made.cache_info().currsize == 0
+
+    made()
+    asyncio.run(routes.stop_draft_pdf_exports())
+    assert service.closed == 1
+
+    # A close that fails is logged; the rest of shutdown goes on.
+    failing = FakeService(RuntimeError("synthetic close failure"))
+    monkeypatch.setattr(routes, "get_draft_pdf_export_service", lru_cache(maxsize=1)(lambda: failing))
+    routes.get_draft_pdf_export_service()
+    with caplog.at_level("ERROR"):
+        asyncio.run(routes.stop_draft_pdf_exports())
+    assert failing.closed == 1
+    assert any("PDF export" in record.getMessage() for record in caplog.records)
+
+
+
+def test_a_plain_source_past_the_limit_is_refused(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(draft_pdf_export_source_max_mb=1))
+
+    response = _upload(client, json.dumps({**SOURCE, "body_html": "x" * (2 * 1024 * 1024)}).encode())
+
+    assert response.status_code == 413
+    assert response.json()["detail"] == "This document is larger than the 1 MB PDF export limit."
+
+
+@pytest.mark.parametrize("packed", [True, False], ids=["gzip", "plain"])
+def test_an_upload_is_read_and_inflated_piece_by_piece(packed: bool) -> None:
+    """The upload is never held whole beside what it inflates to: reading it
+    peaks near the inflated source plus the parsed document (2x the source)."""
+    import base64
+    import os
+    import tempfile
+    import tracemalloc
+
+    body = json.dumps({**SOURCE, "body_html": base64.b64encode(os.urandom(12 * 1024 * 1024)).decode()}).encode()
+    size = len(body)
+    upload = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    upload.write(gzip.compress(body, 1) if packed else body)
+    upload.seek(0)
+    del body
+    tracemalloc.start()
+    try:
+        source = routes._read_source(upload, 64 * 1024 * 1024, "too large")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert source.title == SOURCE["title"]
+    assert peak < 2.3 * size, f"peak {peak / size:.2f}x the source"
+
+
+def test_only_one_upload_is_read_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading a source takes 2-5x its size; uploads arriving together are read
+    one after another, so their peaks never add up."""
+    import io
+
+    reading: list[int] = []
+    most: list[int] = []
+
+    def slow_inflated(upload, limit, too_large):  # noqa: ANN001, ANN202
+        reading.append(1)
+        most.append(len(reading))
+        time.sleep(0.05)
+        reading.pop()
+        return bytearray(json.dumps(SOURCE).encode())
+
+    monkeypatch.setattr(routes, "_inflated", slow_inflated)
+    threads = [threading.Thread(target=routes._read_source, args=(io.BytesIO(b""), 1024, "too large")) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert most and max(most) == 1
+
+
+@pytest.mark.parametrize("packed", [True, False], ids=["gzip", "plain"])
+def test_an_upload_past_the_limit_is_refused_before_it_is_read(packed: bool) -> None:
+    import tempfile
+    import tracemalloc
+
+    from fastapi import HTTPException
+
+    body = json.dumps({**SOURCE, "body_html": "x" * (40 * 1024 * 1024)}).encode()
+    upload = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    upload.write(gzip.compress(body, 1) if packed else body)
+    upload.seek(0)
+    del body
+    tracemalloc.start()
+    try:
+        with pytest.raises(HTTPException) as refused:
+            routes._read_source(upload, 32 * 1024 * 1024, "This document is larger than the 32 MB PDF export limit.")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert refused.value.status_code == 413
+    assert refused.value.detail == "This document is larger than the 32 MB PDF export limit."
+    # A piece or two at a time, never the 32 MB it would take to hold what is allowed.
+    assert peak < 5 * 1024 * 1024, f"{peak / 1e6:.1f} MB held to refuse it"
+
+
+def test_a_gzip_upload_that_understates_its_size_is_still_stopped_at_the_limit() -> None:
+    import tempfile
+
+    from fastapi import HTTPException
+
+    packed = bytearray(gzip.compress(json.dumps({**SOURCE, "body_html": "x" * (3 * 1024 * 1024)}).encode()))
+    packed[-4:] = (100).to_bytes(4, "little")  # gzip's own length field, which only the sender writes
+    upload = tempfile.SpooledTemporaryFile(max_size=1024 * 1024)
+    upload.write(packed)
+    upload.seek(0)
+
+    with pytest.raises(HTTPException) as refused:
+        routes._read_source(upload, 1024 * 1024, "too large")
+
+    assert refused.value.status_code == 413
+
+
+def test_any_gzip_upload_inflates_whole_however_its_pieces_fall(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import random
+
+    rng = random.Random(7)
+    for piece in (1, 7, 64, 258, 1000):
+        monkeypatch.setattr(routes, "_PIECE", piece)
+        for _ in range(40):
+            # Long repeats and random runs, so pieces end inside long matches too.
+            body = b"".join(
+                bytes([rng.randrange(256)]) * rng.randrange(1, 3000) if rng.random() < 0.5 else rng.randbytes(rng.randrange(1, 300))
+                for _ in range(rng.randrange(1, 30))
+            )
+            packed = gzip.compress(body, rng.choice((1, 6, 9)))
+            assert b"".join(routes._pieces(io.BytesIO(packed), True)) == body

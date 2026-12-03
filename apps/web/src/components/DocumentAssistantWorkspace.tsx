@@ -1,5 +1,6 @@
 import { cloudSourceOffered } from "../lib/connectors";
-import { draftHtmlForAccount, reflowSavedVersions, removeDraftPageLabels } from "../lib/draftPageLayout";
+import { draftFlowHtml, draftHtmlForAccount, reflowSavedVersions, removeDraftPageLabels } from "../lib/draftPageLayout";
+import { nextVersionNumber } from "../lib/draftVersionNumbers";
 import { applyCommandText, knowledgeCommandItems, type KnowledgeCommandItem } from "../lib/composerCommands";
 import { plainDraftCitations } from "../lib/draftCitations";
 import { fileKind } from "../lib/fileKinds";
@@ -313,12 +314,16 @@ import {
   deleteDraft,
   createDraft,
   getDraft,
+  accountDraftTitle,
+  draftRevisionMatches,
   draftTitleForAccount,
   isDraftConflictError,
+  isDraftNotFoundError,
   listDrafts,
   updateDraft,
   maxDraftContentBytes,
   MAX_DRAFT_TITLE_CHARS,
+  type DraftCreateResult,
   type DraftDocument as ServerDraftDocument,
   type DraftKind as ServerDraftKind,
 } from "../lib/api/drafts";
@@ -328,12 +333,30 @@ import {
   limitDraftCacheEntries,
   mergeServerDraftsIntoCache,
   removeLegacyDraftHistoryEntry,
-  saveScopedDraftCache,
+  contentOnlyOnAccount,
+  draftContentDigest,
   scopedDraftCacheKey,
+  serverSavePendingAfter,
+  storeScopedDraftCache,
+  createKeyAfter,
+  awaitsKeyedFirstSave,
+  draftCreateKey,
+  DOCUMENT_HISTORY_UPDATED_EVENT,
+  openDraftIds,
+  registerOpenDrafts,
+  serverIdAfter,
+  withoutSpareCopies,
+  sameWork,
+  type DraftWork,
+  timeOf,
+  uncheckedCopies,
   utf8ByteLength,
+  withCheckedCopies,
+  type CopyCheck,
   type DraftCacheScope,
   type DraftSyncFields,
 } from "../lib/draftServerSync";
+import { sameLocalWork } from "../lib/draftCopyCheck";
 import {
   DECK_LAYOUT_LABELS,
   DECK_SCHEMA_VERSION,
@@ -422,7 +445,13 @@ import {
   type DeckDecorationSpec,
   type DeckTextRegionSpec,
 } from "../lib/deck/deckGeometry";
-import { deckFromDocumentHtml, textRunsFromElement } from "../lib/deck/deckFromDocument";
+import {
+  deckFromDocumentWithDiagrams,
+  openDeckFromDocument,
+  textRunsFromElement,
+  type DeckFromDocumentResult,
+} from "../lib/deck/deckFromDocument";
+import { deckPictureObjectFit, losslessPictureWithin } from "../lib/deck/deckPictureFit";
 import { workbookFromMarkdown, type DraftTransferFormat } from "../lib/draftTransfer";
 import { measureCellText } from "./spreadsheet/SheetGrid";
 import { deckFontStack, deckRegionFit, type DeckTextFit } from "../lib/deck/deckTextFit";
@@ -479,12 +508,15 @@ import {
 import { findLicensedPictures } from "../lib/api/assets";
 import {
   createPictureKeeper,
+  loosePictureAddresses,
   pictureSaveBlocker,
   picturesNotStoredText,
   swapKeptPictures,
   swapKeptPicturesInHtml,
   type PictureKeeper,
 } from "../lib/draftPictureKeep";
+import { protectedBlockMarkdown, protectRevisionAsset, restoreRevisionAssets, type RevisionAsset } from "../lib/revisionAssets";
+import { sampleChartHtml } from "../lib/documentChart";
 import { cleanDraftSubject } from "../lib/draftSubject";
 import {
   PICTURE_DESCRIPTION_LIMIT,
@@ -511,7 +543,17 @@ import {
 } from "../lib/deck/deckPictureCredits";
 import { deckArtworkPlan, deckPictureFillReply, fillDescribedPictures } from "../lib/deck/deckPictureFill";
 import { CLOSED_WEB_IMAGE_FORM, WebImageForm, type WebImageFormState } from "./WebImageForm";
-import { hasUnrenderedDocumentDiagram, hydrateDocumentDiagramFigures } from "../lib/documentDiagrams";
+import {
+  diagramsAsFencedText,
+  diagramsLeftOutWarning,
+  drawDiagramsForFile,
+  withoutUndrawnDiagrams,
+  hasUnrenderedDocumentDiagram,
+  hydrateDocumentDiagramFigures,
+  withKnownDiagramPictures,
+} from "../lib/documentDiagrams";
+import { createLayoutHold } from "../lib/layoutHold";
+import { rememberPageSelection, restorePageSelection } from "../lib/pageSelection";
 import {
   approvedWorkspaceModels,
   isImageGenerationModel,
@@ -596,12 +638,6 @@ function isStructuredVersion(version: Pick<DraftVersion, "format" | "content">):
   );
 }
 
-type RevisionAsset = {
-  kind: "image" | "link";
-  token: string;
-  value: string;
-};
-
 type RevisionDocumentSnapshot = {
   assets: RevisionAsset[];
   markdown: string;
@@ -631,7 +667,14 @@ type DraftServerSyncSnapshot = {
   /** Decks are canonical JSON validated by the server's deck canonicalizer. */
   kind?: ServerDraftKind;
   storedLocally?: boolean;
+  /** A save no person asked for (finishWaitingFirstSaves): it stops, sending
+   * and storing nothing more, once this says its workspace has gone or its
+   * person changed. */
+  isActive?: () => boolean;
 };
+
+/** A first save as it was sent: what the account is asked about. */
+type DraftFirstSave = { title: string; content: string };
 
 type DraftServerBinding = {
   id: string | null;
@@ -639,10 +682,19 @@ type DraftServerBinding = {
   historyId: string;
   lastSnapshot?: DraftServerSyncSnapshot;
   chain?: Promise<void>;
+  /** First saves this binding sent with the draft's key, as sent. */
+  firstSaves?: DraftFirstSave[];
+  /** Saves queued on this binding that have not settled. */
+  inFlight?: number;
 };
 
-// Background saves survive workspace remounts. Share only within the exact
-// tenant/user/history scope so reopening that draft joins its existing queue.
+/** What a save sends: worked out once per save (accountPayload), so the size
+ * check, the send, and the record of what the account holds agree. */
+type DraftPayload = { title: string; content: string; kind: ServerDraftKind };
+
+// Only bindings with a save still on its way are here (exact tenant, user and
+// history id), so a workspace that reopens that draft joins its queue. Every
+// other open builds its binding from what is stored now.
 const draftServerBindings = new Map<string, DraftServerBinding>();
 // Server drafts other people shared with this person. They stay in memory
 // only: never written to this browser's draft cache, so losing access to one
@@ -1053,11 +1105,37 @@ const EMPTY_LINK_EDIT_STATE: LinkEditState = {
   hasExistingLink: false,
 };
 
-const DOCUMENT_HISTORY_UPDATED_EVENT = "aperture-document-history-updated";
 /** History ids of provider runs alive in THIS page session. Cached entries
  * marked "running" without a live run here are interrupted leftovers from a
  * previous session and must not claim that drafting continues. */
 const liveDraftRunIds = new Set<string>();
+/** Copies being compared with the account now, by cache key and id, so two
+ * workspaces never read the same one at once. */
+const accountRevisionReads = new Set<string>();
+/** A new draft is put in place only over the document it started from. When
+ * that document changed meanwhile, the person is told so in these words. */
+class DraftSourceChangedError extends Error {
+  constructor() {
+    super(
+      "The document changed while the assistant was working, so the new draft was not substituted. Submit the request again from the current version.",
+    );
+  }
+}
+/** The workspace's own history entry, updated elsewhere (another workspace
+ * or tab finished the run), to show in place of the open document; null when
+ * there is none. A run this workspace is running puts its own result in
+ * place: its record (a failed new draft has no content) never replaces the
+ * open document. Another workspace showing that run takes the record. */
+function historyItemToReopen(
+  items: DraftDocumentHistoryItem[],
+  activeId: string | null,
+  openContent: string,
+  ownRuns: ReadonlySet<string>,
+) {
+  const item = activeId ? items.find((entry) => entry.id === activeId) : undefined;
+  if (!item || item.status === "running" || item.content === openContent || ownRuns.has(item.id)) return null;
+  return item;
+}
 const DRAFT_MODEL_STORAGE_KEY = "aperture-document-draft-model-v1";
 const WORD_TEMPLATE_STORAGE_KEY = "aperture-document-word-templates-v1";
 const EMPTY_DOCUMENT_TITLE = "Untitled Draft";
@@ -2244,12 +2322,24 @@ function supportsDraftWebSearch(data: BootstrapData, modelId: string) {
   return webSearchSupportedForModel(data, data.models.find((item) => item.id === modelId));
 }
 
-export function DocumentAssistantWorkspace({
+/** The Drafts workspace for one person in one workspace. When the person
+ * signed in, or the workspace, changes, everything the open one holds (its
+ * editor, its list of drafts, its saves and checks) is let go and a new one
+ * starts from that person's own drafts, so nothing of one person's is ever
+ * shown to another or written into their copies. */
+export function DocumentAssistantWorkspace(props: Parameters<typeof DraftsWorkspaceForScope>[0]) {
+  // Each part encoded, so no ":" inside an id can make two scopes one.
+  const scopeKey = [props.data.currentTenant.id, props.actorUserId ?? props.data.me.id].map(encodeURIComponent).join(":");
+  return <DraftsWorkspaceForScope key={scopeKey} {...props} />;
+}
+
+function DraftsWorkspaceForScope({
   data,
   brandName,
   onCloseDraft,
   onNavigationGuardChange,
   initialDraft,
+  onInitialDraftOpened,
   initialRequest,
   onInitialRequestStarted,
   initialServerDraftId,
@@ -2268,6 +2358,9 @@ export function DocumentAssistantWorkspace({
   onCloseDraft?: () => void;
   onNavigationGuardChange?: (guard: DraftNavigationGuard | null) => void;
   initialDraft?: DraftImportPayload | null;
+  /** Called once the transfer has opened (and its account draft is on its
+   * way), so a workspace mounted later never opens it again. */
+  onInitialDraftOpened?: () => void;
   /** A request chat handed over: Drafts starts it as soon as it opens. */
   initialRequest?: DraftHandoffRequest | null;
   /** Called once the handed-over request has started, so it never runs twice. */
@@ -2645,6 +2738,10 @@ export function DocumentAssistantWorkspace({
   const [versions, setVersions] = useState<DraftVersion[]>(
     importedDraftState ? [importedDraftState.version] : [blankDraftVersion()],
   );
+  // The versions as they are now, for work that finishes after a wait (a
+  // deck conversion drawing its pictures) while the person saves a version.
+  const versionsRef = useRef(versions);
+  versionsRef.current = versions;
   const [events, setEvents] = useState<AssistantEvent[]>(importedDraftState?.events ?? []);
   const [draftTrace, setDraftTrace] = useState<DraftTraceState | null>(null);
   // The intake turn for the request being read, or waiting on the user's
@@ -2726,6 +2823,15 @@ export function DocumentAssistantWorkspace({
   const editorRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef(content);
   contentRef.current = content;
+  const draftKindRef = useRef(draftKind);
+  draftKindRef.current = draftKind;
+  const workspaceMountedRef = useRef(true);
+  useEffect(() => {
+    workspaceMountedRef.current = true;
+    return () => {
+      workspaceMountedRef.current = false;
+    };
+  }, []);
   const documentTitleRef = useRef(documentTitle);
   documentTitleRef.current = documentTitle;
   // What the picture pass remembers belongs to one person and one draft:
@@ -2735,6 +2841,14 @@ export function DocumentAssistantWorkspace({
   const pictureHoldRef = useRef(false);
   const pictureSaveDueRef = useRef<DraftServerBinding | null>(null);
   const revisionInFlightRef = useRef(false);
+  // Page layout changes wait while something that needs the page as it was
+  // is running (see layoutHold): each AI revision, each new draft, and an open
+  // inline AI edit hold it. A change that waited runs once nothing holds the
+  // page, after the commit that ended the last hold (see the release effect).
+  const [layoutReleases, setLayoutReleases] = useState(0);
+  const layoutHold = useMemo(() => createLayoutHold(() => setLayoutReleases((count) => count + 1)), []);
+  // History ids of the runs this workspace is running (see historyItemToReopen).
+  const ownDraftRunIdsRef = useRef(new Set<string>());
   // Server binding for the document currently in the editor. `revision` is the
   // CAS token for the next PUT; a null id means the next save creates a draft.
   const serverDraftRef = useRef<DraftServerBinding>({
@@ -2784,8 +2898,9 @@ export function DocumentAssistantWorkspace({
   const collabTarget = useMemo<CollabTarget | null>(() => {
     const binding =
       draftKind === "deck" ? deckServerRef.current : draftKind === "spreadsheet" ? spreadsheetServerRef.current : serverDraftRef.current;
-    return binding.id ? { id: binding.id, kind: draftKind } : null;
-    // collabBindingVersion changes whenever a binding gains or swaps its server id.
+    const id = knownAccountDraftId(binding);
+    return id ? { id, kind: draftKind } : null;
+    // collabBindingVersion changes whenever a binding gains or swaps its known account draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftKind, collabBindingVersion]);
   const collabTargetRef = useRef(collabTarget);
@@ -3107,8 +3222,8 @@ export function DocumentAssistantWorkspace({
     : hasUnsavedEdits || serverSaveState.kind === "not-stored";
   collabAdapterRef.current = {
     showing: () => {
-      const binding = activeServerBinding();
-      return binding.id ? { id: binding.id, kind: draftKind } : null;
+      const id = knownAccountDraftId(activeServerBinding());
+      return id ? { id, kind: draftKind } : null;
     },
     read: () => liveDocFromEditor(),
     normalize: (value) => liveNormalize(value),
@@ -3213,10 +3328,8 @@ export function DocumentAssistantWorkspace({
         ? limitDraftCacheEntries(detail.items.filter(isDraftDocumentHistoryItem))
         : loadDraftDocumentHistory(draftScope);
       setDocumentHistory(nextHistory);
-      if (!activeHistoryItemId) return;
-      const activeItem = nextHistory.find((item) => item.id === activeHistoryItemId);
-      if (!activeItem || activeItem.status === "running" || activeItem.content === content) return;
-      hydrateDocumentHistoryItem(activeItem, { fromLiveUpdate: true });
+      const activeItem = historyItemToReopen(nextHistory, activeHistoryItemId, content, ownDraftRunIdsRef.current);
+      if (activeItem) hydrateDocumentHistoryItem(activeItem, { fromLiveUpdate: true });
     }
 
     window.addEventListener(DOCUMENT_HISTORY_UPDATED_EVENT, handleHistoryUpdate);
@@ -3239,9 +3352,11 @@ export function DocumentAssistantWorkspace({
           serverDrafts,
           serverDraftHistoryStub,
         );
-        saveDraftDocumentHistory(draftScope, merged);
-        setDocumentHistory(markInterruptedDraftRuns(merged));
+        const stored = saveDraftDocumentHistory(draftScope, merged);
+        setDocumentHistory(markInterruptedDraftRuns(stored ? asStored(merged, stored) : merged));
         setServerListNotice(null);
+        finishWaitingFirstSaves(stored ?? merged, () => active);
+        void checkCopiesAgainstAccount(stored ?? merged, serverDrafts, () => active);
       })
       .catch((error) => {
         if (!active) return;
@@ -3429,14 +3544,30 @@ export function DocumentAssistantWorkspace({
     }
   }
 
+  /** Puts a layout change (pages rebalanced, diagrams drawn) on the page,
+   * unless the person changed the page meanwhile, or something that needs the
+   * page as it was is running (see layoutHold): then it waits and runs again
+   * once nothing is. A layout change is not an edit: the selection stays on
+   * the same words. A co-editor receives a drawn diagram like any change (the
+   * live copy and every file should carry it; a drawn figure is never drawn
+   * again, so two browsers cannot trade it back and forth), and never a
+   * rebalance (the live copy is compared without its pages). */
   function applyRebalancedLayout(sourceHtml: string, healedHtml: string) {
     const editor = editorRef.current;
     if (!editor || editor.innerHTML !== sourceHtml) return false;
+    if (!layoutHold.admit()) return false;
     normalizedLayoutHtmlRef.current = healedHtml;
-    setContent(healedHtml);
-    // Saved versions holding the source move in lockstep, so neither Export
-    // nor the save status demands another save after a reflow.
-    setVersions((current) => reflowSavedVersions(current, sourceHtml, healedHtml));
+    const selection = rememberPageSelection(editor);
+    editor.innerHTML = healedHtml;
+    restorePageSelection(editor, selection);
+    skipNextEditorSyncRef.current = healedHtml !== contentRef.current;
+    flushSync(() => {
+      setContent(healedHtml);
+      // Saved versions holding the source move in lockstep, so neither Export
+      // nor the save status demands another save after a reflow.
+      setVersions((current) => reflowSavedVersions(current, sourceHtml, healedHtml));
+    });
+    skipNextEditorSyncRef.current = false;
     return true;
   }
 
@@ -3453,9 +3584,6 @@ export function DocumentAssistantWorkspace({
         const measured = await repaginateOverfullDocumentPages(prepared);
         const healed = measured ?? (prepared !== sourceHtml ? prepared : null);
         if (sheetHealRunRef.current !== runId) return;
-        // An open AI edit holds a live Range into the page; swapping the page
-        // HTML now would collapse it. The heal reruns when the edit closes.
-        if (docAiOpenRef.current) return;
         if (!healed) {
           if (editorRef.current?.innerHTML === sourceHtml) {
             normalizedLayoutHtmlRef.current = sourceHtml;
@@ -3497,7 +3625,7 @@ export function DocumentAssistantWorkspace({
   // Transferred chat replies and generated drafts can carry ```mermaid
   // figures; render them once the editor has committed the new content.
   useEffect(() => {
-    if (isAutomatedTestMode() || !content.includes("data-diagram-source")) return;
+    if (isAutomatedTestMode() || !hasUnrenderedDocumentDiagram(content)) return;
     const frame = window.requestAnimationFrame(() => {
       const editorHtml = editorRef.current?.innerHTML;
       if (editorHtml) scheduleDocumentDiagramHydration(editorHtml);
@@ -3505,6 +3633,24 @@ export function DocumentAssistantWorkspace({
     return () => window.cancelAnimationFrame(frame);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [content]);
+
+  // An open inline AI edit holds a live Range into the page; swapping the
+  // page HTML would collapse it to the top of the page. Layout changes wait
+  // while it is open, however it closes.
+  const docAiOpen = docAi !== null;
+  useLayoutEffect(() => (docAiOpen ? layoutHold.hold() : undefined), [docAiOpen, layoutHold]);
+
+  // A layout change that waited (see layoutHold) runs once nothing holds the
+  // page, whether the work succeeded, failed, or was abandoned. It runs on
+  // the page as it is now, after the commit that ended the hold.
+  useEffect(() => {
+    if (!layoutReleases) return;
+    const html = editorRef.current?.innerHTML;
+    if (!html) return;
+    if (hasUnrenderedDocumentDiagram(html)) scheduleDocumentDiagramHydration(html);
+    else scheduleSheetOverflowHeal(html);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layoutReleases]);
 
   function cachedExportImageDataUrl(src: string) {
     return exportPictureCache.read(src);
@@ -3666,6 +3812,18 @@ export function DocumentAssistantWorkspace({
 
   useEffect(() => () => clearDraftTimers(), []);
 
+  useEffect(() => {
+    // Exactly the drafts open now: a deck or workbook counts while it is in
+    // the editor (kept across tab switches), not after another draft replaced
+    // it. Their browser copies keep their content when room is made, and no
+    // background save acts on them (lib/draftServerSync `openDraftIds`).
+    return registerOpenDrafts({}, () => [
+      serverDraftRef.current.historyId,
+      ...(latestDeckRef.current ? [deckServerRef.current.historyId] : []),
+      ...(latestWorkbookRef.current ? [spreadsheetServerRef.current.historyId] : []),
+    ]);
+  }, []);
+
   useEffect(
     () => () => {
       revokeRetainedExportUrl(exportObjectUrlRef.current);
@@ -3674,8 +3832,14 @@ export function DocumentAssistantWorkspace({
     [],
   );
 
+  // Opening a transfer makes a new account draft, so it happens once per
+  // transfer: React may run this effect again for the same one (Strict Mode
+  // does), and the app hands it to no later workspace once it has opened.
+  const openedTransferIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!initialDraft) return;
+    if (!initialDraft || openedTransferIdRef.current === initialDraft.id) return;
+    openedTransferIdRef.current = initialDraft.id;
+    onInitialDraftOpened?.();
     clearDraftTimers();
     if (initialDraft.format === "deck") {
       openTransferredDeck(initialDraft);
@@ -3696,7 +3860,7 @@ export function DocumentAssistantWorkspace({
     if (editorRef.current && editorRef.current.innerHTML !== nextImport.content) {
       editorRef.current.innerHTML = nextImport.content;
     }
-    setVersions([nextImport.version]);
+    replaceVersions([nextImport.version]);
     setSelectedVersionId(nextImport.version.id);
     setCodeArtifact(null);
     setShowEdits(false);
@@ -4893,7 +5057,11 @@ export function DocumentAssistantWorkspace({
     setDeckImageDialog((current) => ({ ...current, working: "upload", error: null }));
     try {
       const original = await readFileAsDataUrl(file);
-      const dataUrl = original ? await boundedSlideBackgroundDataUrl(original) : null;
+      // A screenshot or diagram stays PNG, so the slide shows it whole; a photo becomes a JPEG.
+      const dataUrl = original
+        ? ((await losslessPictureWithin(original, [1600, 1280, 1024], redrawnPictureDataUrl, MAX_SLIDE_BACKGROUND_CHARS)) ??
+          (await boundedSlideBackgroundDataUrl(original)))
+        : null;
       if (!dataUrl) {
         settle((current) => ({
           ...current,
@@ -6515,15 +6683,18 @@ export function DocumentAssistantWorkspace({
         nextDeck = parsed.deck;
         summary = revising ? `Deck revised: ${request.slice(0, 80)}` : `Deck drafted: ${request.slice(0, 80)}`;
       } else if (!revising) {
-        // Deterministic fallback: turn the prose reply into an outline deck.
-        const { deck: fallbackDeck } = deckFromDocumentHtml(
+        // Deterministic fallback: turn the prose reply into an outline deck,
+        // its diagrams drawn first; anything left out is named.
+        const { deck: fallbackDeck, warnings: leftOut } = await deckFromDocumentWithDiagrams(
           fallbackTitle,
           markdownToDocumentHtml(replyText),
         );
         nextDeck = { ...fallbackDeck, theme };
         summary = `Deck drafted from outline (validation fallback): ${request.slice(0, 60)}`;
-        fallbackNotice =
-          "The model's structured output failed validation twice, so the deck was built from its outline instead.";
+        fallbackNotice = [
+          "The model's structured output failed validation twice, so the deck was built from its outline instead.",
+          ...leftOut,
+        ].join(" ");
       } else {
         finishDraftTrace(`The revision failed validation twice: ${parsed.error}`);
         setStatus(
@@ -6658,21 +6829,37 @@ export function DocumentAssistantWorkspace({
     void copyToClipboard(markdownOutlineFromDeck(deck), "Deck outline");
   }
 
+  /** Every new version of every kind (document, deck, spreadsheet) is
+   * added here, numbered from the versions as they are now (see
+   * nextVersionNumber): two changes that finish in either order never share
+   * a number. `replace` starts the list again (a blank draft's first
+   * version). */
+  function appendVersion(fields: Omit<DraftVersion, "id" | "label">, { replace = false } = {}): DraftVersion {
+    const base = replace ? [] : versionsRef.current;
+    const number = nextVersionNumber(base);
+    const version: DraftVersion = { id: `version-${number}`, label: `Version ${number}`, ...fields };
+    versionsRef.current = [...base, version];
+    setVersions((current) => (replace ? [version] : [...current.filter((item) => item.id !== version.id), version]));
+    setSelectedVersionId(version.id);
+    return version;
+  }
+
+  /** A new version list (another draft opened, a draft restored, a new
+   * draft): the numbering reads it at once, before the page draws again. */
+  function replaceVersions(next: DraftVersion[]) {
+    versionsRef.current = next;
+    setVersions(next);
+  }
+
   function appendDeckVersion(deck: SlideDeck, summary: string) {
-    const nextVersionNumber = versions.length + 1;
     const executedAt = draftNowIso();
-    const nextVersion: DraftVersion = {
-      id: `version-${nextVersionNumber}`,
-      label: `Version ${nextVersionNumber}`,
+    return appendVersion({
       time: draftTimeLabel(executedAt),
       executedAt,
       content: serializeSlideDeck(deck),
       summary,
       format: "deck",
-    };
-    setVersions((current) => [...current, nextVersion]);
-    setSelectedVersionId(nextVersion.id);
-    return nextVersion;
+    });
   }
 
   /** Server-first save for decks, mirroring rememberDocumentSnapshot: the
@@ -6710,20 +6897,14 @@ export function DocumentAssistantWorkspace({
   }
 
   function appendSpreadsheetVersion(workbook: Workbook, summary: string) {
-    const nextVersionNumber = versions.length + 1;
     const executedAt = draftNowIso();
-    const nextVersion: DraftVersion = {
-      id: `version-${nextVersionNumber}`,
-      label: `Version ${nextVersionNumber}`,
+    return appendVersion({
       time: draftTimeLabel(executedAt),
       executedAt,
       content: serializeWorkbook(workbook),
       summary,
       format: "spreadsheet",
-    };
-    setVersions((current) => [...current, nextVersion]);
-    setSelectedVersionId(nextVersion.id);
-    return nextVersion;
+    });
   }
 
   /** Server-first save for workbooks, the same contract decks use: cached on
@@ -6775,7 +6956,7 @@ export function DocumentAssistantWorkspace({
     const pristine = versions.length === 1 && versions[0].id === "version-1" && !versions[0].content;
     let label: string;
     if (pristine) {
-      setVersions([{ ...versions[0], content: serializeWorkbook(workbook), summary, format: "spreadsheet" }]);
+      replaceVersions([{ ...versions[0], content: serializeWorkbook(workbook), summary, format: "spreadsheet" }]);
       setSelectedVersionId("version-1");
       label = versions[0].label;
     } else {
@@ -6794,15 +6975,28 @@ export function DocumentAssistantWorkspace({
   }
 
   /** A chat reply the reader sent to Drafts as a slide deck: its headings and
-   * points become slides, the way Document → Deck converts a page. */
+   * points become slides, the way Document → Deck converts a page. Its
+   * diagrams are drawn first, so each reaches a slide; the deck opens once,
+   * and only while this transfer is still the one being opened. */
   function openTransferredDeck(draft: DraftImportPayload) {
     const title = transferredTitle(draft);
+    const sameDraft = stillOnSameDraft();
+    const opened = openDeckFromDocument(
+      title,
+      documentHtmlFromMarkdown(draft.content),
+      (result) => showTransferredDeck(draft, title, result),
+      () => openedTransferIdRef.current === draft.id && sameDraft(),
+      { encode: imageUrlToJpegDataUrl, failed: reportDeckConversionFailed },
+    );
+    if (!opened) setStatus("Drawing the pictures for the slides…");
+  }
+
+  function showTransferredDeck(draft: DraftImportPayload, title: string, { deck, warnings }: DeckFromDocumentResult) {
     const summary = transferredSummary(draft);
     const executedAt = draft.createdAtIso || draftNowIso();
     setDocumentTitle(title);
     deckHistoryIdRef.current = createDraftHistoryId();
     deckServerRef.current = { id: null, revision: null, historyId: deckHistoryIdRef.current };
-    const { deck, warnings } = deckFromDocumentHtml(title, documentHtmlFromMarkdown(draft.content));
     setDeckState(deck);
     setSelectedSlideId(deck.slides[0]?.id ?? null);
     setDeckUndoStack([]);
@@ -6818,7 +7012,7 @@ export function DocumentAssistantWorkspace({
       summary,
       format: "deck",
     };
-    setVersions([version]);
+    replaceVersions([version]);
     setSelectedVersionId(version.id);
     rememberDeckSnapshot(title, version.content, summary);
     setEvents([
@@ -6918,7 +7112,7 @@ export function DocumentAssistantWorkspace({
     const pristine =
       versions.length === 1 && versions[0].id === "version-1" && !versions[0].content;
     if (pristine) {
-      setVersions([
+      replaceVersions([
         {
           ...versions[0],
           content: serializeSlideDeck(deck),
@@ -6933,24 +7127,81 @@ export function DocumentAssistantWorkspace({
     setStatus("Blank deck started. Add slides from the filmstrip.");
   }
 
+  /** The latest Convert into slides; an earlier one still drawing diagrams
+   * does not open when it finishes. */
+  const deckConversionRef = useRef(0);
+
+  /** A conversion or transfer that waits on drawing belongs to what was open
+   * when it started: the same draft of each kind, the same mode, and this
+   * workspace still on screen. Anything else opened meanwhile (another
+   * draft, a new draft or blank deck, another mode) means it is no longer
+   * wanted, and it writes nowhere. */
+  function stillOnSameDraft(): () => boolean {
+    const started = {
+      document: serverDraftRef.current,
+      deck: deckServerRef.current,
+      sheet: spreadsheetServerRef.current,
+      kind: draftKindRef.current,
+    };
+    return () =>
+      workspaceMountedRef.current &&
+      serverDraftRef.current === started.document &&
+      deckServerRef.current === started.deck &&
+      spreadsheetServerRef.current === started.sheet &&
+      draftKindRef.current === started.kind;
+  }
+
+  function reportDeckConversionFailed(error: unknown) {
+    console.warn("Convert into slides failed", error);
+    setStatus("The slides could not be made. Your document is unchanged; please try again.");
+  }
+
+  /** The page becomes slides as the person sees it: a diagram it has not
+   * drawn yet is drawn first, so it reaches its slide. */
   function convertDocumentToDeckNow() {
+    const ticket = ++deckConversionRef.current;
+    const sameDraft = stillOnSameDraft();
+    const stillWanted = () => deckConversionRef.current === ticket && sameDraft();
+    const startLabel =
+      versions.find((version) => version.id === selectedVersionId)?.label ?? "the document";
+    // The deck names the version it was made from: a page edited during the
+    // wait is named by the version saved from it, if any.
+    const labelFor = (pageHtml: string) =>
+      pageHtml === content
+        ? startLabel
+        : ([...versionsRef.current].reverse().find((version) => version.content === pageHtml)?.label ?? "the document");
+    setDeckModeDialogOpen(false);
+    // The slides show the page as it is when they open: a page edited while
+    // its pictures were drawn is converted again (its drawn pictures are
+    // remembered, so that is quick).
+    const convert = (pageHtml: string, tries: number): boolean =>
+      openDeckFromDocument(
+        documentTitleRef.current.trim() || EMPTY_DOCUMENT_TITLE,
+        pageHtml,
+        (result) => {
+          const now = contentRef.current;
+          if (now !== pageHtml && tries > 0) convert(now, tries - 1);
+          else showConvertedDeck(result, labelFor(pageHtml));
+        },
+        stillWanted,
+        { encode: imageUrlToJpegDataUrl, redraw: redrawnPictureDataUrl, failed: reportDeckConversionFailed },
+      );
+    if (!convert(content, 2)) setStatus("Drawing the pictures for the slides…");
+  }
+
+  function showConvertedDeck({ deck, warnings }: DeckFromDocumentResult, sourceLabel: string) {
     deckHistoryIdRef.current = createDraftHistoryId();
     deckServerRef.current = { id: null, revision: null, historyId: deckHistoryIdRef.current };
-    const sourceLabel =
-      versions.find((version) => version.id === selectedVersionId)?.label ?? "the document";
-    const { deck, warnings } = deckFromDocumentHtml(
-      documentTitle.trim() || EMPTY_DOCUMENT_TITLE,
-      content,
-    );
     setDeckState(deck);
     setSelectedSlideId(deck.slides[0]?.id ?? null);
     setDeckUndoStack([]);
     setDeckRedoStack([]);
     deckEditSessionUndoRef.current = null;
     setDraftKind("deck");
-    setDeckModeDialogOpen(false);
     const version = appendDeckVersion(deck, `Converted from Document · ${sourceLabel}`);
-    rememberDeckSnapshot(documentTitle, version.content, version.summary);
+    // The title as it is now: it may have been changed while the slides
+    // were drawn.
+    rememberDeckSnapshot(documentTitleRef.current, version.content, version.summary);
     if (warnings.length) {
       setEvents((current) => [
         ...current,
@@ -6962,7 +7213,7 @@ export function DocumentAssistantWorkspace({
     setStatus(
       `${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} created from ${sourceLabel}.${
         warnings.length
-          ? ` ${warnings.length} item${warnings.length === 1 ? "" : "s"} need attention — see the assistant events.`
+          ? ` ${warnings.length === 1 ? "1 item needs" : `${warnings.length} items need`} attention — see the assistant events.`
           : ""
       }`,
     );
@@ -7515,134 +7766,289 @@ export function DocumentAssistantWorkspace({
       storedLocally: snapshot.storedLocally ?? lastDraftHistoryWriteSucceededRef.current,
     };
     binding.lastSnapshot = queued;
-    draftServerBindings.set(`${scopedDraftCacheKey(draftScope)}:${binding.historyId}`, binding);
+    const key = `${scopedDraftCacheKey(draftScope)}:${binding.historyId}`;
+    binding.inFlight = (binding.inFlight ?? 0) + 1;
+    draftServerBindings.set(key, binding);
     binding.chain = (binding.chain ?? Promise.resolve())
       .then(() => syncDraftSnapshotToServer(queued, binding))
       .catch(() => {})
       .finally(() => {
-        if (binding.lastSnapshot === queued) {
-          draftServerBindings.delete(`${scopedDraftCacheKey(draftScope)}:${binding.historyId}`);
-        }
+        binding.inFlight = (binding.inFlight ?? 1) - 1;
+        if (binding.inFlight === 0 && draftServerBindings.get(key) === binding) draftServerBindings.delete(key);
       });
+  }
+
+  /** Records in the browser's copy what the account acknowledged. If another
+   * version is already queued, that newest local content is kept (still
+   * waiting) with the acknowledged revision for the next serialized PUT.
+   * `accountDigest`: what the account now holds, or null when it may differ
+   * (it dropped picture addresses, or a shared draft's live copy holds more). */
+  function recordAcknowledgedSave(
+    snapshot: DraftServerSyncSnapshot,
+    binding: DraftServerBinding,
+    saved: ServerDraftDocument,
+    accountDigest: string | null,
+  ) {
+    const latest = binding.lastSnapshot ?? snapshot;
+    const diskHistory = loadDraftDocumentHistory(draftScope);
+    if (holdsOtherPagesUnsentEdits(diskHistory, snapshot.historyId, latest)) {
+      // CAS protects the server, but localStorage is shared by browser tabs.
+      // Another tab's unsent work keeps its original revision token and copy.
+      setDocumentHistory(diskHistory);
+      return;
+    }
+    const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, {
+      id: snapshot.historyId,
+      title: latest.title,
+      content: latest.content,
+      summary: latest.summary,
+      sourceLabel: latest.sourceLabel,
+      kind: snapshot.kind ?? "document",
+      serverId: saved.id,
+      serverRevision: saved.current_revision,
+      serverContentStale: false,
+      serverSavePending: latest !== snapshot,
+      serverContentDigest: accountDigest,
+    });
+    latest.storedLocally = lastDraftHistoryWriteSucceededRef.current;
+    setDocumentHistory(nextHistory);
   }
 
   async function syncDraftSnapshotToServer(
     snapshot: DraftServerSyncSnapshot,
     binding: DraftServerBinding,
   ) {
-    // Access to this shared draft was lost: nothing more is sent toward it.
-    // The copy stays in this window and in this browser's own history.
-    if (collabRef.current.accessLost && binding.id !== null && collabTargetRef.current?.id === binding.id) return;
-    // A save owns the document binding captured when it was queued. Switching
-    // the editor must never retarget a pending PUT or adopt its response.
-    const reportSaveState = (state: DraftServerSaveState) => {
-      const owned = serverDraftRef.current === binding || deckServerRef.current === binding || spreadsheetServerRef.current === binding;
-      if (owned && binding.lastSnapshot === snapshot) {
-        setServerSaveState(state);
-      }
-    };
-    const kind: ServerDraftKind = snapshot.kind ?? "document";
-    const accountContent = kind === "document" ? draftHtmlForAccount(snapshot.content) : snapshot.content;
-    const reportUnstored = (reason: string) => reportSaveState({
-      kind: snapshot.storedLocally ? "local-only" : "not-stored",
-      message: snapshot.storedLocally
-        ? `${reason}. Your changes are kept on this device.`
-        : `${reason}, and browser storage could not keep a copy. Keep this workspace open and retry or export your changes.`,
-    });
-    // Titles made from long requests can pass the server's limit; the account
-    // copy gets a shortened title rather than a rejected save.
-    const title = draftTitleForAccount(snapshot.title) || EMPTY_DOCUMENT_TITLE;
-    if (utf8ByteLength(snapshot.content) > maxDraftContentBytes(kind)) {
-      reportUnstored(
-        kind === "deck"
-          ? "This deck exceeds the 8 MB server deck limit"
-          : kind === "spreadsheet"
-            ? "This workbook exceeds the 8 MB server spreadsheet limit"
-            : "This draft exceeds the 8 MB server draft limit",
-      );
-      return;
-    }
-    if (binding.id && binding.revision === null) {
-      // The server copy has revisions this device has not fetched; updating
-      // blind would overwrite them. Ask for an explicit reload instead.
-      reportSaveState({
-        kind: "conflict",
-        serverId: binding.id,
-        message:
-          "The server copy of this draft has revisions this device has not seen. Reload it before saving.",
-      });
+    if (!stillWanted(snapshot) || accessLostTo(binding)) return;
+    const reportSaveState = (state: DraftServerSaveState) => reportOwnSaveState(snapshot, binding, state);
+    const payload = accountPayload(snapshot);
+    const blocked = blockedSaveState(snapshot, payload, binding);
+    if (blocked) {
+      reportSaveState(blocked);
       return;
     }
     reportSaveState({ kind: "saving" });
     try {
-      // matter_id is deliberately never sent from this workspace: omitting the
-      // field preserves any existing matter assignment on the server, and only
-      // an explicit user action may ever send null to clear it.
-      const liveVersion = collabRef.current.live && binding.id !== null && collabTargetRef.current?.id === binding.id;
-      const result = liveVersion
-        ? await saveLiveVersionAfterCommit()
-        : binding.id && binding.revision !== null
-          ? await updateDraft(
-              completionUserId,
-              binding.id,
-              { expected_revision: binding.revision, title, content: accountContent },
-              { tenantSlug: draftTenantSlug },
-            )
-          : await createDraft(
-              completionUserId,
-              { title, content: accountContent, kind },
-              { tenantSlug: draftTenantSlug },
-            );
-      const previousServerId = binding.id;
-      binding.id = result.document.id;
-      binding.revision = result.document.current_revision;
-      if (previousServerId !== binding.id) bumpCollabBinding();
-      // If another version is already queued, retain that newest local content
-      // while recording the acknowledged revision for the next serialized PUT.
-      const latest = binding.lastSnapshot ?? snapshot;
-      const diskHistory = loadDraftDocumentHistory(draftScope);
-      const foreignPending = diskHistory.find((item) =>
-        item.id === snapshot.historyId && item.serverSavePending &&
-        item.cacheWriterId && item.cacheWriterId !== draftCacheWriterId,
-      );
-      if (foreignPending) {
-        // CAS protects the server, but localStorage is shared by browser tabs.
-        // Another tab's unsent work keeps its original revision token and copy.
-        setDocumentHistory(diskHistory);
-        reportSaveState({ kind: "saved", revision: result.document.current_revision });
-        return;
-      }
-      const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, {
-        id: snapshot.historyId,
-        title: latest.title,
-        content: latest.content,
-        summary: latest.summary,
-        sourceLabel: latest.sourceLabel,
-        kind,
-        serverId: result.document.id,
-        serverRevision: result.document.current_revision,
-        serverContentStale: false,
-        serverSavePending: latest !== snapshot,
-      });
-      latest.storedLocally = lastDraftHistoryWriteSucceededRef.current;
-      setDocumentHistory(nextHistory);
-      reportSaveState({ kind: "saved", revision: result.document.current_revision });
+      const liveVersion = isLiveTarget(binding);
+      const result = await sendSave(snapshot, payload, binding, liveVersion);
+      if (stillWanted(snapshot)) reportSaveState(savedState(snapshot, payload, binding, result.document, liveVersion));
     } catch (error) {
-      if (collabRef.current.live && binding.id !== null && collabTargetRef.current?.id === binding.id) {
-        reportSaveState({
-          kind: "local-only",
-          message: `This version could not be saved (${draftErrorText(error)}). Your changes are still saved for everyone; try Save version again.`,
-        });
-      } else if (isDraftConflictError(error) && binding.id) {
-        reportSaveState({
-          kind: "conflict",
-          serverId: binding.id,
-          message:
-            "This draft changed somewhere else (another tab or device) before this save. Reload the server copy to continue from it — nothing was overwritten.",
-        });
-      } else {
-        reportUnstored(`Server save failed (${draftErrorText(error)})`);
+      forgetRevisionOnConflict(error, binding);
+      if (stillWanted(snapshot)) reportSaveState(failedSaveState(error, snapshot, binding));
+    }
+  }
+
+  /** The account refused a save because the draft moved on: this window no
+   * longer knows its revision, so nothing acts on it as bound (no co-editing,
+   * no save) until the person reloads it. */
+  function forgetRevisionOnConflict(error: unknown, binding: DraftServerBinding) {
+    if (!isDraftConflictError(error) || !binding.id || binding.revision === null || isLiveTarget(binding)) return;
+    binding.revision = null;
+    bumpCollabBinding();
+  }
+
+  /** Access to this shared draft was lost: nothing more is sent toward it.
+   * The copy stays in this window and in this browser's own history. */
+  function accessLostTo(binding: DraftServerBinding) {
+    return collabRef.current.accessLost && binding.id !== null && collabTargetRef.current?.id === binding.id;
+  }
+
+  /** The draft is the shared one being edited live: a save is a version of it. */
+  function isLiveTarget(binding: DraftServerBinding) {
+    return collabRef.current.live && binding.id !== null && collabTargetRef.current?.id === binding.id;
+  }
+
+  /** A save owns the document binding captured when it was queued. Switching
+   * the editor must never retarget a pending PUT or adopt its response. */
+  function reportOwnSaveState(snapshot: DraftServerSyncSnapshot, binding: DraftServerBinding, state: DraftServerSaveState) {
+    const owned = serverDraftRef.current === binding || deckServerRef.current === binding || spreadsheetServerRef.current === binding;
+    if (owned && binding.lastSnapshot === snapshot) setServerSaveState(state);
+  }
+
+  /** What the person is told when this save cannot be sent; null when it can. */
+  function blockedSaveState(snapshot: DraftServerSyncSnapshot, payload: DraftPayload, binding: DraftServerBinding): DraftServerSaveState | null {
+    if (utf8ByteLength(payload.content) > maxDraftContentBytes(payload.kind)) return unstoredSaveState(snapshot, TOO_LARGE_FOR_ACCOUNT[payload.kind]);
+    if (binding.id && binding.revision === null) {
+      // The server copy has revisions this device has not fetched; updating
+      // blind would overwrite them. Ask for an explicit reload instead.
+      return {
+        kind: "conflict",
+        serverId: binding.id,
+        message:
+          "The server copy of this draft has revisions this device has not seen. Reload it before saving.",
+      };
+    }
+    return null;
+  }
+
+  /** Sends the save: a version of a live shared draft, the next revision of
+   * a bound draft, or a first save. matter_id is deliberately never sent from
+   * this workspace: omitting the field preserves any existing matter
+   * assignment on the server, and only an explicit user action may ever send
+   * null to clear it. */
+  async function sendSave(snapshot: DraftServerSyncSnapshot, payload: DraftPayload, binding: DraftServerBinding, liveVersion: boolean) {
+    if (liveVersion) return saveLiveVersionAfterCommit();
+    const { title, content } = payload;
+    if (binding.id && binding.revision !== null) {
+      return updateDraft(completionUserId, binding.id, { expected_revision: binding.revision, title, content }, { tenantSlug: draftTenantSlug });
+    }
+    return createDraftOnce(snapshot, binding, payload);
+  }
+
+  /** Records what the account acknowledged (the payload sent is what it
+   * holds), and says so. */
+  function savedState(snapshot: DraftServerSyncSnapshot, payload: DraftPayload, binding: DraftServerBinding, saved: ServerDraftDocument, liveVersion: boolean): DraftServerSaveState {
+    const before = knownAccountDraftId(binding);
+    binding.id = saved.id;
+    binding.revision = saved.current_revision;
+    if (before !== binding.id) bumpCollabBinding();
+    recordAcknowledgedSave(snapshot, binding, saved, liveVersion ? null : accountCopyDigest(payload.content, payload.kind));
+    return { kind: "saved", revision: saved.current_revision };
+  }
+
+  /** What the person is told when a save failed. */
+  function failedSaveState(error: unknown, snapshot: DraftServerSyncSnapshot, binding: DraftServerBinding): DraftServerSaveState {
+    if (isLiveTarget(binding)) {
+      return {
+        kind: "local-only",
+        message: `This version could not be saved (${draftErrorText(error)}). Your changes are still saved for everyone; try Save version again.`,
+      };
+    }
+    if (isDraftConflictError(error) && binding.id) {
+      return {
+        kind: "conflict",
+        serverId: binding.id,
+        message:
+          "This draft changed somewhere else (another tab or device) before this save. Reload the server copy to continue from it — nothing was overwritten.",
+      };
+    }
+    if (binding.id === null && isPermanentRefusal(error)) rememberRefusedFirstSave(snapshot);
+    return unstoredSaveState(snapshot, `Server save failed (${draftErrorText(error)})`);
+  }
+
+  /** A first save the account refused for good is not sent again by itself
+   * (finishWaitingFirstSaves) while the copy holds that same work; the next
+   * edit or Retry sends it, and clears this. */
+  function rememberRefusedFirstSave(snapshot: DraftServerSyncSnapshot) {
+    const stored = loadDraftDocumentHistory(draftScope);
+    const entry = stored.find((item) => item.id === snapshot.historyId);
+    if (!entry || entry.serverId || !sameLocalWork(entry, snapshot)) return;
+    const marked = saveDraftDocumentHistory(draftScope, stored.map((item) => (item === entry ? { ...item, firstSaveRefused: true } : item)));
+    if (marked) documentHistoryRef.current = asStored(documentHistoryRef.current, marked);
+  }
+
+  /** A draft's first save, sent with the draft's own key (draftCreateKey)
+   * so the account makes it once. When the key's draft already existed (an
+   * earlier send's answer never arrived, or another tab or workspace sent it)
+   * nothing was written, and the account, never this page, says whether this
+   * copy is that draft's work. While the draft is still at revision 1, it is
+   * bound when the account says this save stores exactly revision 1 (nothing
+   * sent), or when the account says revision 1 is exactly a first save this
+   * binding sent itself and never heard back about (this save goes on as
+   * revision 2 over this window's own text). Otherwise the copy is bound with
+   * its revision unknown: the person is told the draft changed elsewhere,
+   * nothing is sent, and nothing acts on that draft until they choose. */
+  async function createDraftOnce(snapshot: DraftServerSyncSnapshot, binding: DraftServerBinding, payload: DraftPayload) {
+    const sentBefore = binding.firstSaves ?? [];
+    binding.firstSaves = [...sentBefore, { title: payload.title, content: payload.content }];
+    const created = await createDraft(completionUserId, { ...payload, create_key: draftCreateKey(snapshot.historyId) }, { tenantSlug: draftTenantSlug });
+    if (created.created !== false || !stillWanted(snapshot)) return created;
+    return joinKeyedDraft(snapshot, binding, payload, created, sentBefore);
+  }
+
+  /** The key's draft already existed. The account said this request is
+   * exactly its revision 1: bound there, nothing more sent. It confirmed an
+   * earlier send of this window (`sentBefore`) is: this window's own lost
+   * first save, so this text is its revision 2. Anything else: the person
+   * chooses, and nothing acts on the draft as bound until then. */
+  async function joinKeyedDraft(snapshot: DraftServerSyncSnapshot, binding: DraftServerBinding, payload: DraftPayload, created: DraftCreateResult, sentBefore: DraftFirstSave[]) {
+    const doc = created.document;
+    const atFirstRevision = stillAtFirstRevision(doc, payload.kind);
+    if (atFirstRevision && created.same_as_first_revision === true) {
+      bindWaitingCopy(snapshot, doc, 1);
+      return created;
+    }
+    if (atFirstRevision && (await firstRevisionWasSentHere(doc.id, sentBefore)) && stillWanted(snapshot)) {
+      binding.id = doc.id;
+      binding.revision = 1;
+      bumpCollabBinding();
+      bindWaitingCopy(snapshot, doc, 1);
+      return updateDraft(completionUserId, doc.id, { expected_revision: 1, title: payload.title, content: payload.content }, { tenantSlug: draftTenantSlug });
+    }
+    if (!stillWanted(snapshot)) return created;
+    binding.id = doc.id;
+    binding.revision = null;
+    bindWaitingCopy(snapshot, doc, null);
+    throw new ChatRequestError("This draft changed elsewhere.", 409);
+  }
+
+  /** Whether revision 1 is exactly one of the first saves this binding sent
+   * (newest first), as the account judges it. A passing failure is thrown,
+   * so nothing is bound and Retry asks again; a refusal is a no. */
+  async function firstRevisionWasSentHere(draftId: string, sentBefore: DraftFirstSave[]) {
+    for (const sent of [...sentBefore].reverse()) {
+      try {
+        if (await draftRevisionMatches(completionUserId, draftId, 1, sent, { tenantSlug: draftTenantSlug })) return true;
+      } catch (error) {
+        if (!isPermanentRefusal(error)) throw error;
       }
+    }
+    return false;
+  }
+
+  /** The newest of this window's and the browser's copy of one entry. */
+  function freshestHistoryEntry(historyId: string) {
+    const stored = loadDraftDocumentHistory(draftScope).find((item) => item.id === historyId);
+    const inMemory = documentHistoryRef.current.find((item) => item.id === historyId);
+    if (!stored || !inMemory) return stored ?? inMemory;
+    return timeOf(inMemory.updatedAt) > timeOf(stored.updatedAt) ? inMemory : stored;
+  }
+
+  /** A copy still waiting for its first save belongs to `doc`, the draft its
+   * key made: it is bound there, still waiting, and keeps its content. Its
+   * revision is 1 only when revision 1 is certain to be what it was written
+   * from (the save sent is its own work, and the copy still holds that work);
+   * otherwise it is unknown, so any save of it is a conflict, never a blind
+   * write. */
+  function bindWaitingCopy(sent: DraftServerSyncSnapshot, doc: ServerDraftDocument, revision: 1 | null) {
+    const waiting = freshestHistoryEntry(sent.historyId);
+    if (!waiting || waiting.serverId) return;
+    const itsOwn = revision === 1 && sameLocalWork(waiting, sent);
+    const bound = persistDraftDocumentHistorySnapshot(draftScope, {
+      ...waiting,
+      serverId: doc.id,
+      serverRevision: itsOwn ? 1 : null,
+      serverContentStale: !itsOwn,
+      serverSavePending: true,
+    });
+    // The account's list may already show that draft: its card goes, unless
+    // it holds something the account lacks, or is open.
+    const tidy = withoutSpareCopies(bound, openDraftIds());
+    if (tidy.length === bound.length) {
+      setDocumentHistory(bound);
+      return;
+    }
+    const stored = saveDraftDocumentHistory(draftScope, tidy);
+    documentHistoryRef.current = stored ? asStored(tidy, stored) : tidy;
+    setDocumentHistory(documentHistoryRef.current);
+  }
+
+  /** Once the account's list is in, each copy whose keyed first save never
+   * answered (a reload mid-save) is sent again, through the same queue an
+   * editor uses. The key makes that safe: the account answers with the draft
+   * the key already made, and createDraftOnce binds the copy only when it is
+   * that draft's work. A copy open in an editor in this window, or already
+   * queued here, is left to its editor; one the account refused for good
+   * waits for the person. Nothing more is sent or stored once `isActive` says
+   * this workspace has gone or its person changed. */
+  function finishWaitingFirstSaves(history: DraftDocumentHistoryItem[], isActive: () => boolean) {
+    const open = openDraftIds();
+    for (const item of history.filter(awaitsKeyedFirstSave)) {
+      const bindingKey = `${scopedDraftCacheKey(draftScope)}:${item.id}`;
+      if (open.has(item.id) || draftServerBindings.has(bindingKey)) continue;
+      queueDraftServerSync(
+        { historyId: item.id, title: item.title, content: item.content, summary: item.summary, sourceLabel: item.sourceLabel, kind: item.kind ?? "document", storedLocally: true, isActive },
+        { id: null, revision: null, historyId: item.id },
+      );
     }
   }
 
@@ -7664,7 +8070,9 @@ export function DocumentAssistantWorkspace({
       const workbook = latestWorkbookRef.current;
       return { title, content: workbook ? serializeWorkbook(workbook) : "" };
     }
-    return { title, content: currentDocumentFlowHtml() };
+    // The account form: diagrams as their source, as liveNormalize reads the
+    // server copy, so a drawn picture is never taken for an edit.
+    return { title, content: sanitizeDocumentHtml(draftHtmlForAccount(editorRef.current?.innerHTML ?? content)) };
   }
 
   /** Server content into the same form `liveDocFromEditor` reads, so page
@@ -7728,7 +8136,9 @@ export function DocumentAssistantWorkspace({
       });
       return;
     }
-    const html = paginateTransferredDocumentHtml(sanitizeDocumentHtml(doc.content), "", { forceMarkerPages: true });
+    // Diagrams arrive as their source; those this window has drawn show at
+    // once, the rest are drawn by the usual pass.
+    const html = paginateTransferredDocumentHtml(withKnownDiagramPictures(sanitizeDocumentHtml(doc.content)), "", { forceMarkerPages: true });
     const editor = editorRef.current;
     if (editor && editor.innerHTML !== html) {
       const caret = caretTextOffset(editor);
@@ -7800,6 +8210,7 @@ export function DocumentAssistantWorkspace({
         summary: `Saved by ${version.author_name}`,
         ...(target.kind === "document" ? {} : { format: target.kind }),
       };
+      versionsRef.current = [...versionsRef.current.filter((item) => item.id !== restored.id), restored];
       setVersions((current) => [...current.filter((item) => item.id !== restored.id), restored]);
       selectVersion(restored);
       setStatus(`Version ${version.revision} is back for everyone. The draft as it was is saved as a version.`);
@@ -7821,39 +8232,92 @@ export function DocumentAssistantWorkspace({
     if (snapshot) queueDraftServerSync(snapshot, binding);
   }
 
-  function persistDraftDocumentHistorySnapshot(scope: DraftCacheScope, snapshot: DraftHistorySnapshot) {
+  /** Once the account's list is in, the account is asked about each copy an
+   * older build stored, and the answer recorded, so one the account holds can
+   * make room later. Nothing more is asked or written once `isActive` says
+   * this workspace has gone, or its person or workspace changed. */
+  async function checkCopiesAgainstAccount(
+    history: DraftDocumentHistoryItem[],
+    serverDrafts: ServerDraftDocument[],
+    isActive: () => boolean,
+  ) {
+    const checks = await olderCopyChecks(history, serverDrafts, isActive);
+    if (checks.length === 0 || !isActive()) return;
+    const stored = saveDraftDocumentHistory(draftScope, withCheckedCopies(loadDraftDocumentHistory(draftScope), checks));
+    const inMemory = withCheckedCopies(documentHistoryRef.current, checks);
+    setDocumentHistory(stored ? asStored(inMemory, stored) : inMemory);
+  }
+
+  async function olderCopyChecks(history: DraftDocumentHistoryItem[], serverDrafts: ServerDraftDocument[], isActive: () => boolean) {
+    const kinds = new Map(serverDrafts.map((doc) => [doc.id, doc.kind ?? "document"]));
+    const checks: CopyCheck[] = [];
+    for (const copy of uncheckedCopies(history, serverDrafts)) {
+      if (!isActive()) break;
+      const held = await accountHoldsOlderCopy(copy, kinds.get(copy.serverId ?? "") ?? "document");
+      if (held !== null) checks.push({ id: copy.id, title: copy.title, content: copy.content, kind: copy.kind, held });
+    }
+    return checks;
+  }
+
+  /** Asks the account whether an older build's copy is exactly the revision
+   * it was saved as, offered as that build sent it (its pages taken out, its
+   * diagrams as drawn). True: the account holds it. False: it holds more, or
+   * the account refuses to say (kept whole, not asked again). Null: no answer
+   * now (asked again next time). A copy holding a picture by an address only
+   * this browser keeps is never the account's, so it is not asked about. Two
+   * workspaces never ask about one copy at once. */
+  async function accountHoldsOlderCopy(copy: DraftDocumentHistoryItem, kind: ServerDraftKind): Promise<boolean | null> {
+    if (accountCopyDigest(copy.content, kind) === null) return false;
+    const key = `${scopedDraftCacheKey(draftScope)}:${copy.id}`;
+    if (accountRevisionReads.has(key)) return null;
+    accountRevisionReads.add(key);
+    const offered = { title: accountDraftTitle(copy.title), content: kind === "document" ? draftFlowHtml(copy.content) : copy.content };
+    try {
+      return await draftRevisionMatches(completionUserId, copy.serverId ?? "", copy.serverRevision ?? 0, offered, { tenantSlug: draftTenantSlug });
+    } catch (error) {
+      return isPermanentRefusal(error) ? false : null;
+    } finally {
+      accountRevisionReads.delete(key);
+    }
+  }
+
+  /** `held`: work the account said it holds; a copy of it is not kept again. */
+  function persistDraftDocumentHistorySnapshot(scope: DraftCacheScope, snapshot: DraftHistorySnapshot, held?: DraftWork) {
     // A save can finish after this workspace unmounts. Merge the newest disk
     // entries before writing so that response cannot erase a newer workspace's
     // drafts, while failed in-memory writes remain available for recovery.
     const merged = new Map(loadDraftDocumentHistory(scope).map((item) => [item.id, item]));
     for (const item of documentHistoryRef.current) {
       const stored = merged.get(item.id);
-      if (!stored || Date.parse(item.updatedAt) > Date.parse(stored.updatedAt)) merged.set(item.id, item);
+      if (!stored || timeOf(item.updatedAt) > timeOf(stored.updatedAt)) merged.set(item.id, item);
     }
+    snapshot = inStoredForm(snapshot);
     const previous = merged.get(snapshot.id ?? "");
-    if (snapshot.serverSavePending && previous?.serverSavePending && previous.cacheWriterId &&
-      previous.cacheWriterId !== draftCacheWriterId) {
-      // Keep a recoverable copy before this tab explicitly saves new edits
-      // over an entry another tab still owns.
+    if (previous && keepsRecoveryCopy(snapshot, previous, held)) {
       const recovery: DraftDocumentHistoryItem = {
         ...previous,
-        id: `recovery-${previous.id}-${previous.updatedAt}`,
+        id: `recovery-${crypto.randomUUID()}`,
         title: `${previous.title} (local copy)`,
-        summary: "Local edits preserved from another draft session",
+        summary: "Edits not saved to your account, kept as a copy",
         serverId: null,
         serverRevision: null,
         serverContentStale: false,
         serverSavePending: false,
+        // A copy is a draft of its own: it never shares the first-save key.
+        createKey: undefined,
       };
       merged.set(recovery.id, recovery);
     }
     if (snapshot.serverSavePending) snapshot = { ...snapshot, cacheWriterId: draftCacheWriterId };
     const nextHistory = upsertDraftDocumentHistory([...merged.values()], snapshot);
     // Retain failed writes in this mounted workspace so retries and exports
-    // still have the content even when browser storage is unavailable.
+    // still have the content even when browser storage is unavailable; a
+    // stored write is remembered as stored.
     documentHistoryRef.current = nextHistory;
-    lastDraftHistoryWriteSucceededRef.current = saveDraftDocumentHistory(scope, nextHistory);
-    return nextHistory;
+    const stored = saveDraftDocumentHistory(scope, nextHistory);
+    lastDraftHistoryWriteSucceededRef.current = stored !== null;
+    if (stored) documentHistoryRef.current = asStored(nextHistory, stored);
+    return documentHistoryRef.current;
   }
 
   /** Explicit conflict resolution: load the server copy into the editor. The
@@ -7881,6 +8345,7 @@ export function DocumentAssistantWorkspace({
         serverId: snapshot.document.id,
         serverRevision: snapshot.document.current_revision,
         serverContentStale: false,
+        serverContentDigest: draftContentDigest(snapshot.revision.content),
       };
       const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, opened);
       setDocumentHistory(nextHistory);
@@ -7905,60 +8370,19 @@ export function DocumentAssistantWorkspace({
 
   async function reloadServerDraftCopy(serverId: string) {
     const requestId = ++draftOpenRequestRef.current;
-    const reloadingDeck = draftKind === "deck";
-    const reloadingWorkbook = draftKind === "spreadsheet";
     const binding = activeServerBinding();
-    const stillBound = () => activeServerBinding() === binding;
+    const stillCurrent = () => requestId === draftOpenRequestRef.current && activeServerBinding() === binding;
     try {
       const snapshot = await getDraft(completionUserId, serverId, { tenantSlug: draftTenantSlug });
-      if (requestId !== draftOpenRequestRef.current || !stillBound()) return;
-      const localDeck = reloadingDeck ? flushDeckTextEdits() ?? deckState : null;
-      const localContent = reloadingDeck
-        ? localDeck
-          ? serializeSlideDeck(localDeck)
-          : ""
-        : reloadingWorkbook
-          ? serializedWorkbook ?? ""
-          : contentRef.current;
-      if (localContent && localContent !== snapshot.revision.content) {
-        persistDraftDocumentHistorySnapshot(draftScope, {
-          id: `${slugify(documentTitle)}-local-${Date.now()}`,
-          title: `${documentTitle.trim() || EMPTY_DOCUMENT_TITLE} (local copy)`,
-          content: localContent,
-          summary: "Local copy preserved before reloading the server draft",
-          sourceLabel: activeSourceLabel,
-          kind: reloadingDeck ? "deck" : reloadingWorkbook ? "spreadsheet" : "document",
-          serverId: null,
-          serverRevision: null,
-        });
-        if (!lastDraftHistoryWriteSucceededRef.current) {
-          setServerSaveState({
-            kind: "conflict",
-            serverId,
-            message: "The server copy was not opened because browser storage could not preserve your local edits. Export your changes before reloading.",
-          });
-          return;
-        }
-      }
-      const restoredItem: DraftDocumentHistoryItem = {
-        id: `server-${snapshot.document.id}`,
-        title: snapshot.document.title,
-        summary: "Reloaded from your account",
-        sourceLabel: "Account draft",
-        content: snapshot.revision.content,
-        updatedAt: snapshot.document.updated_at,
-        status: "complete",
-        kind: snapshot.document.kind ?? "document",
-        serverId: snapshot.document.id,
-        serverRevision: snapshot.document.current_revision,
-        serverContentStale: false,
-      };
-      const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, restoredItem);
-      setDocumentHistory(nextHistory);
-      hydrateDocumentHistoryItem(restoredItem);
-      setServerSaveState({ kind: "idle" });
+      const held = await accountHoldsEditor(snapshot);
+      if (!stillCurrent() || openAccountCopyOver(binding, snapshot, held)) return;
+      setServerSaveState({
+        kind: "conflict",
+        serverId,
+        message: "The server copy was not opened because browser storage could not preserve your local edits. Export your changes before reloading.",
+      });
     } catch (error) {
-      if (requestId !== draftOpenRequestRef.current || !stillBound()) return;
+      if (!stillCurrent()) return;
       setServerSaveState({
         kind: "conflict",
         serverId,
@@ -7967,8 +8391,87 @@ export function DocumentAssistantWorkspace({
     }
   }
 
+  /** The editor's content as its history entry stores it. */
+  function editorContentToStore() {
+    if (draftKind === "deck") {
+      const deck = flushDeckTextEdits() ?? deckState;
+      return deck ? serializeSlideDeck(deck) : "";
+    }
+    return draftKind === "spreadsheet" ? serializedWorkbook ?? "" : contentRef.current;
+  }
+
+  /** The editor's title and content as its history entry stores them. */
+  function editorWork(): DraftWork {
+    return { title: documentTitleRef.current.trim() || EMPTY_DOCUMENT_TITLE, content: editorContentToStore(), kind: draftKind };
+  }
+
+  /** Whether the account says the revision just fetched is exactly what a
+   * save of the editor stores, and the editor has not changed while it was
+   * asked. Any doubt (another kind, no answer) is a no. A picture by an
+   * address only this browser keeps is never the account's: not asked. */
+  async function accountHoldsEditor(snapshot: Awaited<ReturnType<typeof getDraft>>) {
+    const asked = editorWork();
+    if ((snapshot.document.kind ?? "document") !== asked.kind || !asked.content) return false;
+    if (accountCopyDigest(asked.content, asked.kind) === null) return false;
+    const { title, content } = accountPayload(asked);
+    const offered = { title, content };
+    try {
+      const same = await draftRevisionMatches(completionUserId, snapshot.document.id, snapshot.document.current_revision, offered, { tenantSlug: draftTenantSlug });
+      return same && sameWork(asked, editorWork());
+    } catch {
+      return false;
+    }
+  }
+
+  /** Puts the account's copy over the open draft's own history entry. The
+   * editor's edits go into that entry first, so the write over it keeps them
+   * as one "(local copy)" (persistDraftDocumentHistorySnapshot) and no copy of
+   * them stays bound to the draft. Nothing is kept when the account said it
+   * holds exactly what the editor shows (`held`). False, with the editor left
+   * as it is, when the browser could not keep them. */
+  function openAccountCopyOver(binding: DraftServerBinding, snapshot: Awaited<ReturnType<typeof getDraft>>, held: boolean) {
+    const { title, content: local } = editorWork();
+    if (local && !held) {
+      persistDraftDocumentHistorySnapshot(draftScope, {
+        id: binding.historyId,
+        title,
+        content: local,
+        summary: "Edits not saved to your account",
+        sourceLabel: activeSourceLabel,
+        kind: draftKind,
+        serverSavePending: true,
+      });
+      if (!lastDraftHistoryWriteSucceededRef.current) return false;
+    }
+    const restoredItem: DraftDocumentHistoryItem = {
+      id: binding.historyId,
+      title: snapshot.document.title,
+      summary: "Reloaded from your account",
+      sourceLabel: "Account draft",
+      content: snapshot.revision.content,
+      updatedAt: snapshot.document.updated_at,
+      status: "complete",
+      kind: snapshot.document.kind ?? "document",
+      serverId: snapshot.document.id,
+      serverRevision: snapshot.document.current_revision,
+      serverContentStale: false,
+      serverContentDigest: draftContentDigest(snapshot.revision.content),
+    };
+    const before = documentHistoryRef.current;
+    const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, restoredItem, held ? { title, content: local, kind: draftKind } : undefined);
+    if (!lastDraftHistoryWriteSucceededRef.current) {
+      documentHistoryRef.current = before;
+      setDocumentHistory(before);
+      return false;
+    }
+    setDocumentHistory(nextHistory);
+    hydrateDocumentHistoryItem(restoredItem);
+    setServerSaveState({ kind: "idle" });
+    return true;
+  }
+
   async function previewHistoryItem(item: DraftDocumentHistoryItem) {
-    const html = item.serverId && (!item.content || item.serverContentStale)
+    const html = item.serverId && opensFromAccount(item)
       ? (await getDraft(completionUserId, item.serverId, { tenantSlug: draftTenantSlug })).revision.content
       : item.content;
     if (contentLooksLikeWorkbook(html)) {
@@ -7997,17 +8500,15 @@ export function DocumentAssistantWorkspace({
       const next = remove
         ? documentHistoryRef.current.filter(entry => entry.id !== item.id && (!item.serverId || entry.serverId !== item.serverId))
         : documentHistoryRef.current.map(entry => entry.id === item.id || (item.serverId && entry.serverId === item.serverId) ? { ...entry, archived: !item.archived } : entry);
-      if (!item.serverId && !saveScopedDraftCache(draftScope, next)) {
-        fail("Browser storage could not save the history change. Please retry.");
-        return;
-      }
-      historyMutationGenerationRef.current += 1;
-      if (!saveDraftDocumentHistory(draftScope, next)) {
+      const stored = saveDraftDocumentHistory(draftScope, next);
+      // The account changed (or the browser did): a list already on its way is out of date.
+      if (stored || item.serverId) historyMutationGenerationRef.current += 1;
+      if (!stored) {
         fail(item.serverId ? "Account updated, but browser history could not be updated. Reload to refresh it." : "Browser storage could not save the history change. Please retry.");
         return;
       }
-      documentHistoryRef.current = next;
-      setDocumentHistory(next);
+      documentHistoryRef.current = asStored(next, stored);
+      setDocumentHistory(documentHistoryRef.current);
       if (remove && serverDraftRef.current.historyId === item.id) {
         serverDraftRef.current = { id: null, revision: null, historyId: createDraftHistoryId() };
         setActiveHistoryItemId(null);
@@ -8046,6 +8547,7 @@ export function DocumentAssistantWorkspace({
         serverId: snapshot.document.id,
         serverRevision: snapshot.document.current_revision,
         serverContentStale: false,
+        serverContentDigest: accountCopyDigest(item.content, "document"),
       };
       const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, imported);
       setDocumentHistory(nextHistory);
@@ -8062,10 +8564,36 @@ export function DocumentAssistantWorkspace({
     }
   }
 
+  /** The binding for an entry the editor opens: a save still on its way for
+   * it is joined; otherwise it is built from what is stored now. Unsent edits
+   * on screen are what Retry sends, and the save status says how it stands.
+   * Every kind of draft opens through here, so a reopened draft with unsent
+   * edits always says Local only. */
+  function bindOpenedEntry(item: DraftDocumentHistoryItem, kind: ServerDraftKind): DraftServerBinding {
+    const inFlight = draftServerBindings.get(`${scopedDraftCacheKey(draftScope)}:${item.id}`);
+    const binding = inFlight ?? { id: item.serverId ?? null, revision: item.serverRevision ?? null, historyId: item.id };
+    if (item.serverSavePending && !(binding.lastSnapshot && sameLocalWork(binding.lastSnapshot, { ...item, kind }))) {
+      binding.lastSnapshot = {
+        historyId: item.id,
+        title: item.title,
+        content: item.content,
+        summary: item.summary,
+        sourceLabel: item.sourceLabel,
+        kind,
+        storedLocally: true,
+      };
+    }
+    setServerSaveState(openedSaveState(item));
+    return binding;
+  }
+
   function hydrateDocumentHistoryItem(
     item: DraftDocumentHistoryItem,
     options?: { fromLiveUpdate?: boolean },
   ) {
+    // Its content is on the account only: opening it fetches it first. Shown
+    // as it is, the editor would hold an empty document bound to the draft.
+    if (contentOnlyOnAccount(item)) return;
     clearDraftTimers();
     bumpCollabBinding();
     const status = item.status ?? "complete";
@@ -8079,34 +8607,7 @@ export function DocumentAssistantWorkspace({
       }
       serverDraftRef.current = { id: null, revision: null, historyId: createDraftHistoryId() };
       spreadsheetHistoryIdRef.current = item.id;
-      const bindingKey = `${scopedDraftCacheKey(draftScope)}:${item.id}`;
-      const existingBinding = draftServerBindings.get(bindingKey);
-      spreadsheetServerRef.current = existingBinding ?? {
-        id: item.serverId ?? null,
-        revision: item.serverRevision ?? null,
-        historyId: item.id,
-      };
-      if (existingBinding && !item.serverSavePending) {
-        existingBinding.id = item.serverId ?? existingBinding.id;
-        existingBinding.revision = item.serverRevision ?? existingBinding.revision;
-      }
-      draftServerBindings.set(bindingKey, spreadsheetServerRef.current);
-      if (item.serverSavePending && !spreadsheetServerRef.current.lastSnapshot) {
-        spreadsheetServerRef.current.lastSnapshot = {
-          historyId: item.id,
-          title: item.title,
-          content: item.content,
-          summary: item.summary,
-          sourceLabel: item.sourceLabel,
-          kind: "spreadsheet",
-          storedLocally: true,
-        };
-      }
-      setServerSaveState(
-        item.serverSavePending
-          ? { kind: "local-only", message: "This version is kept on this device; its account save has not completed." }
-          : item.serverId ? { kind: "saved", revision: item.serverRevision ?? 0 } : { kind: "idle" },
-      );
+      spreadsheetServerRef.current = bindOpenedEntry(item, "spreadsheet");
       const canonical = serializeWorkbook(parsed.workbook);
       const restoredVersion: DraftVersion = {
         id: "version-1",
@@ -8127,7 +8628,7 @@ export function DocumentAssistantWorkspace({
       setWorkbookState(parsed.workbook);
       setSpreadsheetHistoryKey(`${item.id}-${Date.now()}`);
       setDraftKind("spreadsheet");
-      setVersions([restoredVersion]);
+      replaceVersions([restoredVersion]);
       setSelectedVersionId(restoredVersion.id);
       setEvents(item.events ?? []);
       setCodeArtifact(null);
@@ -8145,20 +8646,7 @@ export function DocumentAssistantWorkspace({
       }
       serverDraftRef.current = { id: null, revision: null, historyId: createDraftHistoryId() };
       deckHistoryIdRef.current = item.id;
-      const deckBindingKey = `${scopedDraftCacheKey(draftScope)}:${item.id}`;
-      const existingDeckBinding = draftServerBindings.get(deckBindingKey);
-      deckServerRef.current = existingDeckBinding ?? {
-        id: item.serverId ?? null,
-        revision: item.serverRevision ?? null,
-        historyId: item.id,
-      };
-      if (existingDeckBinding && !item.serverSavePending) {
-        existingDeckBinding.id = item.serverId ?? existingDeckBinding.id;
-        existingDeckBinding.revision = item.serverRevision ?? existingDeckBinding.revision;
-      }
-      setServerSaveState(
-        item.serverId ? { kind: "saved", revision: item.serverRevision ?? 0 } : { kind: "idle" },
-      );
+      deckServerRef.current = bindOpenedEntry(item, "deck");
       const restoredVersion: DraftVersion = {
         id: "version-1",
         label: "Version 1",
@@ -8180,7 +8668,7 @@ export function DocumentAssistantWorkspace({
       deckEditSessionUndoRef.current = null;
       setWorkbookState(null);
       setDraftKind("deck");
-      setVersions([restoredVersion]);
+      replaceVersions([restoredVersion]);
       setSelectedVersionId(restoredVersion.id);
       setEvents(item.events ?? []);
       setCodeArtifact(null);
@@ -8193,31 +8681,7 @@ export function DocumentAssistantWorkspace({
     // never reinstated through innerHTML without the same allowlist
     // sanitization the print/redline surfaces already enforce.
     const safeContent = paginateTransferredDocumentHtml(sanitizeDocumentHtml(item.content), "", { forceMarkerPages: true });
-    const bindingKey = `${scopedDraftCacheKey(draftScope)}:${item.id}`;
-    const existingBinding = draftServerBindings.get(bindingKey);
-    serverDraftRef.current = existingBinding ?? {
-      id: item.serverId ?? null,
-      revision: item.serverRevision ?? null,
-      historyId: item.id,
-    };
-    if (existingBinding && !item.serverSavePending) {
-      existingBinding.id = item.serverId ?? existingBinding.id;
-      existingBinding.revision = item.serverRevision ?? existingBinding.revision;
-    }
-    draftServerBindings.set(bindingKey, serverDraftRef.current);
-    if (item.serverSavePending && !serverDraftRef.current.lastSnapshot) {
-      serverDraftRef.current.lastSnapshot = {
-        historyId: item.id,
-        title: item.title,
-        content: item.content,
-        summary: item.summary,
-        sourceLabel: item.sourceLabel,
-        storedLocally: true,
-      };
-    }
-    setServerSaveState(item.serverSavePending
-      ? { kind: "local-only", message: "This version is kept on this device; its account save has not completed." }
-      : { kind: "idle" });
+    serverDraftRef.current = bindOpenedEntry(item, "document");
     const restoredVersion: DraftVersion = {
       id: "version-1",
       label: "Version 1",
@@ -8243,7 +8707,7 @@ export function DocumentAssistantWorkspace({
     setDeckRedoStack([]);
     deckEditSessionUndoRef.current = null;
     setWorkbookState(null);
-    setVersions([restoredVersion]);
+    replaceVersions([restoredVersion]);
     setSelectedVersionId(restoredVersion.id);
     setEvents(item.events ?? []);
     setCodeArtifact(null);
@@ -8296,29 +8760,33 @@ export function DocumentAssistantWorkspace({
   const [historyOpenNotice, setHistoryOpenNotice] = useState<string | null>(null);
   const [historyOpeningId, setHistoryOpeningId] = useState<string | null>(null);
 
+  /** Says why a draft did not load from the account. Returns true when this
+   * device has no copy to show instead. */
+  function reportHistoryOpenFailure(item: DraftDocumentHistoryItem, error: unknown) {
+    const gone = isDraftNotFoundError(error) ? `“${item.title}” is no longer in your account.` : null;
+    if (item.content) {
+      setStatus(gone ? `${gone} Showing the copy stored on this device.` : "Showing the copy stored on this device — the newer server copy could not be loaded.");
+      return false;
+    }
+    setHistoryOpenNotice(gone ?? `Could not open “${item.title}”. Your saved draft is still listed in your account. Select it again to retry. If this continues, contact your administrator to recover its saved revision.`);
+    setStatus(gone ?? `This draft is stored in your account but could not be loaded (${draftErrorText(error)}). Try again once the connection recovers.`);
+    return true;
+  }
+
   async function restoreDocumentHistoryItem(item: DraftDocumentHistoryItem) {
     setHistoryOpenNotice(null);
     setHistoryOpeningId(item.id);
     const requestId = ++draftOpenRequestRef.current;
     // Server wins at a higher revision: entries whose server copy advanced
     // (or that only exist as server stubs) fetch the recoverable HTML first.
-    if (item.serverId && !item.serverSavePending && (item.serverContentStale || !item.content)) {
+    if (item.serverId && opensFromAccount(item)) {
       try {
         const snapshot = await getDraft(completionUserId, item.serverId, {
           tenantSlug: draftTenantSlug,
         });
         if (requestId !== draftOpenRequestRef.current) return;
         setHistoryOpeningId(null);
-        const refreshed: DraftDocumentHistoryItem = {
-          ...item,
-          title: snapshot.document.title,
-          content: snapshot.revision.content,
-          updatedAt: snapshot.document.updated_at,
-          status: "complete",
-          kind: snapshot.document.kind ?? item.kind,
-          serverRevision: snapshot.document.current_revision,
-          serverContentStale: false,
-        };
+        const refreshed = refreshedFromAccount(item, snapshot);
         const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, refreshed);
         setDocumentHistory(nextHistory);
         requestDraftNavigation(`open ${refreshed.title}`, () => {
@@ -8329,16 +8797,7 @@ export function DocumentAssistantWorkspace({
       } catch (error) {
         if (requestId !== draftOpenRequestRef.current) return;
         setHistoryOpeningId(null);
-        if (!item.content) {
-          setHistoryOpenNotice(`Could not open “${item.title}”. Your saved draft is still listed in your account. Select it again to retry. If this continues, contact your administrator to recover its saved revision.`);
-          setStatus(
-            `This draft is stored in your account but could not be loaded (${draftErrorText(error)}). Try again once the connection recovers.`,
-          );
-          return;
-        }
-        setStatus(
-          "Showing the copy stored on this device — the newer server copy could not be loaded.",
-        );
+        if (reportHistoryOpenFailure(item, error)) return;
       }
     }
     setHistoryOpeningId(null);
@@ -8391,7 +8850,7 @@ export function DocumentAssistantWorkspace({
    * paragraphs rejoined, and each page break the author made kept as a
    * page-break rule (the sanitizer alone would drop the sheet boundaries). */
   function currentDocumentFlowHtml() {
-    return sanitizeDocumentHtml(draftHtmlForAccount(editorRef.current?.innerHTML ?? content));
+    return sanitizeDocumentHtml(draftFlowHtml(editorRef.current?.innerHTML ?? content));
   }
 
   /** Records a change made in the editor without a model call as its own
@@ -8407,22 +8866,15 @@ export function DocumentAssistantWorkspace({
     replaceBlankDraft?: boolean;
   }) {
     const executedAt = draftNowIso();
-    const nextVersionNumber = change.replaceBlankDraft ? 1 : versions.length + 1;
-    const nextVersion: DraftVersion = {
-      id: `version-${nextVersionNumber}`,
-      label: `Version ${nextVersionNumber}`,
-      time: draftTimeLabel(executedAt),
-      executedAt,
-      content: change.html,
-      summary: change.summary,
-    };
     const title = change.title ?? documentTitle;
     setDocumentTitle(title);
     // Undo reaches back past a local change, including one on a blank canvas.
     recordUndoSnapshot();
     setContent(change.html);
-    setVersions((current) => (change.replaceBlankDraft ? [nextVersion] : [...current, nextVersion]));
-    setSelectedVersionId(nextVersion.id);
+    appendVersion(
+      { time: draftTimeLabel(executedAt), executedAt, content: change.html, summary: change.summary },
+      { replace: change.replaceBlankDraft },
+    );
     setCodeArtifact(null);
     setShowEdits(!change.replaceBlankDraft);
     setStatus(change.status);
@@ -8647,6 +9099,7 @@ export function DocumentAssistantWorkspace({
     // "drafting" state it cannot honestly resume. The current document keeps
     // its server binding until the new draft has passed every response check.
     liveDraftRunIds.add(historyItemId);
+    ownDraftRunIdsRef.current.add(historyItemId);
     const runningHistory = persistDraftDocumentHistorySnapshot(draftScope, {
       id: historyItemId,
       title: nextTitle,
@@ -8685,6 +9138,10 @@ export function DocumentAssistantWorkspace({
     });
     pageScrollRef.current?.scrollTo?.({ top: 0, behavior: "auto" });
 
+    // Nothing has waited since the source was read: a layout change landing
+    // from here on would make this draft refuse its own result, so it waits
+    // until the draft ends, however it ends (see layoutHold).
+    const endLayoutHold = layoutHold.hold();
     try {
       advanceDraftTrace("context");
       setStatus(
@@ -8720,9 +9177,7 @@ export function DocumentAssistantWorkspace({
       advanceDraftTrace("generate");
       const markdownWithSources = appendWebCitationList(plainDraftCitations(reply.content, reply.citations), reply.citations);
       if (contentRef.current !== sourceHtmlBeforeDraft) {
-        throw new Error(
-          "The document changed while the assistant was working, so the new draft was not substituted. Submit the request again from the current version.",
-        );
+        throw new DraftSourceChangedError();
       }
       let draftBodyHtml = formatMlaDocument(
         documentHtmlFromMarkdown(isolatePictureSpots(markdownWithSources)),
@@ -8739,9 +9194,7 @@ export function DocumentAssistantWorkspace({
         draftBodyHtml = filled.html;
         pictureNote = [" ", pictureReportMessage(filled.report), pictureSearchNote(search)].join(" ").trimEnd().replace(/^ +/, " ");
         if (contentRef.current !== sourceHtmlBeforeDraft) {
-          throw new Error(
-            "The document changed while the assistant was working, so the new draft was not substituted. Submit the request again from the current version.",
-          );
+          throw new DraftSourceChangedError();
         }
       }
       // The draft is set in its page format: a layout the request describes,
@@ -8788,6 +9241,8 @@ export function DocumentAssistantWorkspace({
         updatedAt: completedAt,
         request: requestText,
         events: [userEvent, assistantCompletionEvent],
+        // Saved below; until the account answers, this copy waits for it.
+        serverSavePending: true,
       });
       // Establish the new identity before enqueuing; older saves retain their
       // own binding even if they finish after this replacement is displayed.
@@ -8806,7 +9261,7 @@ export function DocumentAssistantWorkspace({
       setSavedDocumentTitle(nextTitle);
       clearEditHistory();
       setContent(nextContentHtml);
-      setVersions([finalVersion]);
+      replaceVersions([finalVersion]);
       setSelectedVersionId(finalVersion.id);
       setPageCount(Math.max(1, countDocumentPages(nextContentHtml) || pageTotal));
       setCurrentPage(1);
@@ -8821,7 +9276,7 @@ export function DocumentAssistantWorkspace({
       }, 0);
     } catch (error) {
       const message =
-        error instanceof ChatRequestError
+        error instanceof ChatRequestError || error instanceof DraftSourceChangedError
           ? error.message
           : liveWebSearch
             ? "The provider web-search request failed before a draft was returned."
@@ -8832,7 +9287,8 @@ export function DocumentAssistantWorkspace({
         executedAt: requestStartedAt,
         durationMs: timestampDifferenceMs(requestStartedAt, failedAt),
       });
-      liveDraftRunIds.delete(historyItemId);
+      // Still this workspace's own run while its failed record is written,
+      // so the page keeps the document it had (see historyItemToReopen).
       const failedHistory = persistDraftDocumentHistorySnapshot(draftScope, {
         id: historyItemId,
         title: nextTitle,
@@ -8846,11 +9302,15 @@ export function DocumentAssistantWorkspace({
         request: requestText,
         events: [userEvent, failureEvent],
       });
+      liveDraftRunIds.delete(historyItemId);
       setStatus(`${liveWebSearch ? "Provider web search" : "Provider drafting"} could not complete: ${message}`);
       setDocumentHistory(failedHistory);
       setActiveHistoryItemId(null);
       setEvents([userEvent, failureEvent]);
       setDraftTrace(null);
+    } finally {
+      ownDraftRunIdsRef.current.delete(historyItemId);
+      endLayoutHold();
     }
   }
 
@@ -8887,21 +9347,29 @@ export function DocumentAssistantWorkspace({
       setStatus("Current version already matches the editor.");
       return null;
     }
-    const nextVersionNumber = versions.length + 1;
     const executedAt = draftNowIso();
-    const nextVersion: DraftVersion = {
-      id: `version-${nextVersionNumber}`,
-      label: `Version ${nextVersionNumber}`,
+    const nextVersion = appendVersion({
       time: draftTimeLabel(executedAt),
       executedAt,
       content,
       summary: "Manual edit snapshot",
-    };
-    setVersions((current) => [...current, nextVersion]);
-    setSelectedVersionId(nextVersion.id);
+    });
     setStatus(`${nextVersion.label} saved from manual edits.`);
     rememberDocumentSnapshot(documentTitle, content, nextVersion.summary);
     return nextVersion;
+  }
+
+  /** What a run that applied nothing leaves in its history entry: the editor
+   * as it is now while it still shows that draft (edits no saved version has
+   * wait for the account), else what the entry holds. An entry without
+   * content (only on the account now) falls back to what the run started
+   * from, never to an empty document. */
+  function unappliedRunCopy(binding: DraftServerBinding, sourceHtml: string, title: string) {
+    if (serverDraftRef.current === binding) {
+      return { title: documentTitleRef.current, content: contentRef.current, serverSavePending: hasUnsavedEditsRef.current };
+    }
+    const entry = documentHistoryRef.current.find((item) => item.id === binding.historyId);
+    return { title: entry?.title ?? title, content: entry?.content || sourceHtml };
   }
 
   /** One change to the open document through the model, start to finish: the
@@ -8926,6 +9394,7 @@ export function DocumentAssistantWorkspace({
     setStatus(change.workingStatus);
     setEvents(runningEvents);
     liveDraftRunIds.add(historyItemId);
+    ownDraftRunIdsRef.current.add(historyItemId);
     const runningHistory = persistDraftDocumentHistorySnapshot(draftScope, {
       id: historyItemId,
       title: documentTitle,
@@ -8937,6 +9406,8 @@ export function DocumentAssistantWorkspace({
       updatedAt: requestStartedAt,
       request,
       events: runningEvents,
+      // The copy holds the editor as it is: edits no saved version has wait for the account.
+      serverSavePending: hasUnsavedEditsRef.current,
     });
     setDocumentHistory(runningHistory);
     const ensureUnchanged = () => {
@@ -8946,6 +9417,10 @@ export function DocumentAssistantWorkspace({
         );
       }
     };
+    // The page is compared with sourceHtml when the result comes back, so a
+    // layout change waits until this run ends, however it ends (see layoutHold).
+    // Nothing has waited since sourceHtml was read.
+    const endLayoutHold = layoutHold.hold();
     try {
       const outcome = await change.produce({ sourceHtml, requestStartedAt, ensureUnchanged });
       const completedAt = draftNowIso();
@@ -8957,19 +9432,15 @@ export function DocumentAssistantWorkspace({
       });
       const completedEvents = [...priorEvents, userEvent, completionEvent];
       const resultHtml = outcome.html ?? sourceHtml;
-      const nextVersionNumber = versions.length + 1;
-      const nextVersion: DraftVersion = {
-        id: `version-${nextVersionNumber}`,
-        label: `Version ${nextVersionNumber}`,
-        time: draftTimeLabel(completedAt),
-        executedAt: completedAt,
-        content: resultHtml,
-        summary: outcome.versionSummary,
-      };
+      let versionLabel = `Version ${nextVersionNumber(versionsRef.current)}`;
+      // A change is a new version, saved like one; a run that changed nothing
+      // leaves the copy as it stands, and whether it waits for the account.
+      const savedCopy = outcome.html !== null
+        ? { title: documentTitleRef.current, content: resultHtml, serverSavePending: true }
+        : unappliedRunCopy(revisionBinding, sourceHtml, documentTitle);
       const completedHistory = persistDraftDocumentHistorySnapshot(draftScope, {
         id: historyItemId,
-        title: documentTitle,
-        content: resultHtml,
+        ...savedCopy,
         summary: outcome.versionSummary,
         sourceLabel: activeSourceLabel,
         status: "complete",
@@ -8980,29 +9451,32 @@ export function DocumentAssistantWorkspace({
         events: completedEvents,
         serverId: revisionBinding.id,
         serverRevision: revisionBinding.revision,
-        serverSavePending: outcome.html !== null,
       });
       if (outcome.html !== null) {
         queueDraftServerSync({
           historyId: historyItemId,
-          title: documentTitle,
+          title: savedCopy.title,
           content: resultHtml,
           summary: outcome.versionSummary,
           sourceLabel: activeSourceLabel,
         }, revisionBinding);
         recordUndoSnapshot();
-        setSavedDocumentTitle(documentTitle);
+        setSavedDocumentTitle(savedCopy.title);
         setContent(resultHtml);
         setCodeArtifact(null);
-        setVersions((current) => [...current, nextVersion]);
-        setSelectedVersionId(nextVersion.id);
+        versionLabel = appendVersion({
+          time: draftTimeLabel(completedAt),
+          executedAt: completedAt,
+          content: resultHtml,
+          summary: outcome.versionSummary,
+        }).label;
         setShowEdits(true);
         // Spread across a document, a passing glow would be gone before the
         // writer scrolled to most of it. The trail keeps every change lit and
         // lists each one to jump to, until they close it.
         if (outcome.reviewEdits) setAiTrailOpen(true);
       }
-      setStatus(outcome.status(nextVersion.label));
+      setStatus(outcome.status(versionLabel));
       setDocumentHistory(completedHistory);
       setEvents(completedEvents);
       finishDraftTrace();
@@ -9026,10 +9500,7 @@ export function DocumentAssistantWorkspace({
       const failedEvents = [...priorEvents, userEvent, failureEvent];
       const failedHistory = persistDraftDocumentHistorySnapshot(draftScope, {
         id: historyItemId,
-        title: documentTitle,
-        content: serverDraftRef.current === revisionBinding
-          ? contentRef.current
-          : documentHistoryRef.current.find((item) => item.id === historyItemId)?.content ?? sourceHtml,
+        ...unappliedRunCopy(revisionBinding, sourceHtml, documentTitle),
         summary: message,
         sourceLabel: activeSourceLabel,
         status: "failed",
@@ -9045,7 +9516,9 @@ export function DocumentAssistantWorkspace({
       setDraftTrace(null);
     } finally {
       liveDraftRunIds.delete(historyItemId);
+      ownDraftRunIdsRef.current.delete(historyItemId);
       revisionInFlightRef.current = false;
+      endLayoutHold();
     }
   }
 
@@ -9145,11 +9618,12 @@ export function DocumentAssistantWorkspace({
         ensureUnchanged();
         advanceDraftTrace("protect");
         const revisedMarkdown = appendWebCitationList(plainDraftCitations(reply.content, reply.citations), reply.citations);
-        const missingAssets = missingProtectedRevisionAssets(
+        const restoredRevision = restoreRevisionAssets(
+          documentHtmlFromMarkdown(revisedMarkdown),
           revisionSnapshot.assets,
-          revisedMarkdown,
           request,
         );
+        const missingAssets = restoredRevision.missing;
         if (missingAssets.length > 0) {
           throw new Error(
             `The drafting agent removed ${missingAssets.length} protected image or hyperlink reference${
@@ -9165,10 +9639,7 @@ export function DocumentAssistantWorkspace({
         if (preservationIssue) {
           throw new Error(`${preservationIssue} The current document was left unchanged.`);
         }
-        const restoredRevisionHtml = restoreRevisionAssetsInHtml(
-          documentHtmlFromMarkdown(revisedMarkdown),
-          revisionSnapshot.assets,
-        );
+        const restoredRevisionHtml = restoredRevision.html;
         // A revised document keeps its page setup, headers, and footers (from
         // Word, PDF, a template, or a layout request); only the text comes back
         // from the model, and the returned blocks are set in the document's
@@ -9425,11 +9896,15 @@ export function DocumentAssistantWorkspace({
     setDraftIntakeState(intake);
   }
 
-  /** Forgets the intake turn without acting on it. */
+  /** Forgets the intake turn without acting on it. Its trace ends with it
+   * (a trace another run has started since is kept): a trace left open would
+   * read as the assistant still working, with Send off, for good. */
   function endDraftIntake() {
+    const intakeId = draftIntakeRef.current?.id;
     draftIntakeAbortRef.current?.abort();
     draftIntakeAbortRef.current = null;
     setDraftIntake(null);
+    setDraftTrace((trace) => (intakeId && trace?.factRun?.requestEventId === intakeId ? null : trace));
   }
 
   /** What the draft holds now, in plain words, for the intake turn to judge the request against. */
@@ -9630,12 +10105,18 @@ export function DocumentAssistantWorkspace({
     setPrintNotice(null);
     setStatus("Preparing the print view of the saved version...");
     try {
+      // Made like a PDF: a diagram the page has not drawn yet is drawn, the
+      // pages are fitted, and a diagram that cannot be drawn is left out.
+      const prepared = await prepareDocumentFileHtml(printHtml);
       const outcome = await printSavedDraftVersion({
         title: documentTitle.trim() || "Draft",
-        contentHtml: printHtml,
+        contentHtml: prepared.html,
       });
       if (outcome.ok) {
-        const text = "Print dialog opened with the saved version.";
+        const text = [
+          "Print dialog opened with the saved version.",
+          ...diagramsLeftOutWarning(prepared.diagramsLeftOut, "printout"),
+        ].join(" ");
         setPrintNotice({ kind: "status", text });
         setStatus(text);
       } else {
@@ -9720,7 +10201,7 @@ export function DocumentAssistantWorkspace({
       ? markdownOutlineFromDeck(exportDeck)
       : exportWorkbook
         ? workbookPlainText(exportWorkbook, computeWorkbook(exportWorkbook), 200_000)
-        : exportDocumentBody(content.includes("document-mla-text") ? "" : documentTitle, documentHtmlToText(content));
+        : exportDocumentBody(content.includes("document-mla-text") ? "" : documentTitle, documentHtmlToText(diagramsAsFencedText(content)));
     const normalizedTitle = documentTitle.trim() || "Draft";
     const descriptor = exportFileDescriptor(format, { codeArtifact, normalizedTitle });
     if (!descriptor) {
@@ -9728,23 +10209,28 @@ export function DocumentAssistantWorkspace({
       return;
     }
     const preferredDelivery = delivery ?? (canUseFileSavePicker() ? exportDelivery : "download");
+    const noteExportWarnings = (exportWarnings: string[]) => {
+      if (!exportWarnings.length) return;
+      // Shown on the export receipt too, where the person is looking.
+      exportDetail = exportReceiptDetail(exportDetail, exportWarnings);
+      setEvents((current) => [
+        ...current,
+        ...exportWarnings.map((warning) =>
+          draftEvent("system", "deck-export-warning", `Export note: ${warning}`),
+        ),
+      ]);
+    };
     const buildCurrentExport = async () => {
       let exportHtml = content;
-      if (
-        (format === "word" || format === "pdf") &&
-        !isAutomatedTestMode() &&
-        countDocumentPages(content) &&
-        normalizedLayoutHtmlRef.current !== content
-      ) {
-        const rebalanced = await repaginateOverfullDocumentPages(content);
-        if (rebalanced) {
-          exportHtml = rebalanced;
-          applyRebalancedLayout(content, rebalanced);
-        } else {
-          normalizedLayoutHtmlRef.current = content;
-        }
+      let diagramsLeftOut = 0;
+      // Cancel is offered from the start, while diagrams are still drawn.
+      if (format === "pdf") beginPdfExport();
+      if (format === "word" || format === "pdf") {
+        const prepared = await prepareDocumentFileHtml(content);
+        exportHtml = prepared.html;
+        diagramsLeftOut = prepared.diagramsLeftOut;
       }
-      return buildExportBlob(format, {
+      const blob = await buildExportBlob(format, {
         codeArtifact,
         contentHtml: exportHtml,
         normalizedTitle,
@@ -9757,17 +10243,10 @@ export function DocumentAssistantWorkspace({
         onExportDetail: (detail) => {
           exportDetail = detail;
         },
-        onExportWarnings: (exportWarnings) => {
-          // Shown on the export receipt too, where the person is looking.
-          exportDetail = exportReceiptDetail(exportDetail, exportWarnings);
-          setEvents((current) => [
-            ...current,
-            ...exportWarnings.map((warning) =>
-              draftEvent("system", "deck-export-warning", `Export note: ${warning}`),
-            ),
-          ]);
-        },
+        onExportWarnings: noteExportWarnings,
       });
+      noteExportWarnings(diagramsLeftOutWarning(diagramsLeftOut, format === "pdf" ? "PDF" : "Word file"));
+      return blob;
     };
 
     let exportDetail: string | undefined;
@@ -9866,12 +10345,37 @@ export function DocumentAssistantWorkspace({
     }
   }
 
-  /** Builds a real PDF of the saved version on the server: the same pages
-   * Print lays out, finished as an archival PDF/A file. */
-  async function buildPdfExport(contentHtml: string): Promise<DraftPdfResult & { warnings: string[] }> {
+  /** The page as a Word or PDF file needs it: every diagram drawn (one still
+   * waiting to be drawn is drawn now) and the pages rebalanced to real
+   * measurements. The page itself gets the same change (see
+   * applyRebalancedLayout). A diagram that could not be drawn is left out of
+   * the file, never its on-page notice; `diagramsLeftOut` counts them. */
+  async function prepareDocumentFileHtml(sourceHtml: string) {
+    const drawn = await drawDiagramsForFile(sourceHtml);
+    let html = drawn.html;
+    const measure = html !== sourceHtml || normalizedLayoutHtmlRef.current !== sourceHtml;
+    if (measure && !isAutomatedTestMode() && countDocumentPages(html)) {
+      const rebalanced = await repaginateOverfullDocumentPages(html);
+      if (rebalanced) html = rebalanced;
+      else if (html === sourceHtml) normalizedLayoutHtmlRef.current = sourceHtml;
+    }
+    if (html !== sourceHtml) applyRebalancedLayout(sourceHtml, html);
+    return { html: withoutUndrawnDiagrams(html), diagramsLeftOut: drawn.leftOut };
+  }
+
+  /** A PDF export can be canceled from the moment it starts. */
+  function beginPdfExport() {
     const controller = new AbortController();
     pdfExportAbortRef.current = controller;
     setPdfProgress({ stage: "preparing" });
+    return controller;
+  }
+
+  /** Builds a real PDF of the saved version on the server: the same pages
+   * Print lays out, finished as an archival PDF/A file. */
+  async function buildPdfExport(contentHtml: string): Promise<DraftPdfResult & { warnings: string[] }> {
+    const controller = pdfExportAbortRef.current ?? beginPdfExport();
+    if (controller.signal.aborted) throw new DOMException("The PDF export was canceled.", "AbortError");
     const { source, warnings } = await buildDraftPdfSource({
       title: documentTitle.trim() || "Draft",
       contentHtml,
@@ -10159,7 +10663,7 @@ export function DocumentAssistantWorkspace({
     setDocumentTitle(title);
     clearEditHistory();
     setContent(nextContentHtml);
-    setVersions([version]);
+    replaceVersions([version]);
     setSelectedVersionId(version.id);
     setPageCount(Math.max(1, countDocumentPages(nextContentHtml)));
     setCurrentPage(1);
@@ -10310,19 +10814,10 @@ export function DocumentAssistantWorkspace({
     const nextTitle = hasCurrentDraft
       ? `${documentTitle.trim() || "Draft"} - ${uploadedTemplate.title}`
       : uploadedTemplate.title;
-    const nextVersionNumber = hasCurrentDraft ? versions.length + 1 : 1;
     const nextSummary = hasCurrentDraft
       ? `${uploadedTemplate.filename} uploaded template applied to current draft`
       : `${uploadedTemplate.filename} uploaded template added to canvas`;
     const executedAt = draftNowIso();
-    const nextVersion: DraftVersion = {
-      id: `version-${nextVersionNumber}`,
-      label: `Version ${nextVersionNumber}`,
-      time: draftTimeLabel(executedAt),
-      executedAt,
-      content: nextContentHtml,
-      summary: nextSummary,
-    };
 
     if (selectedUploadedTemplateId) {
       setSelectedTemplateId(selectedUploadedTemplateId);
@@ -10336,8 +10831,10 @@ export function DocumentAssistantWorkspace({
       clearEditHistory();
     }
     setContent(nextContentHtml);
-    setVersions((current) => (hasCurrentDraft ? [...current, nextVersion] : [nextVersion]));
-    setSelectedVersionId(nextVersion.id);
+    const nextVersion = appendVersion(
+      { time: draftTimeLabel(executedAt), executedAt, content: nextContentHtml, summary: nextSummary },
+      { replace: !hasCurrentDraft },
+    );
     setRequireCitations(false);
     setCodeArtifact(null);
     setShowEdits(hasCurrentDraft);
@@ -11541,7 +12038,11 @@ export function DocumentAssistantWorkspace({
     const range = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
     const source = await readFileAsDataUrl(file);
     if (!editor || !source) return;
-    const image = (await imageUrlToJpegDataUrl(source, 1400)) ?? source;
+    // A pasted screenshot stays PNG, so a deck made from this page shows it whole.
+    const image =
+      (await losslessPictureWithin(source, [1400], redrawnPictureDataUrl, 900_000)) ??
+      (await imageUrlToJpegDataUrl(source, 1400)) ??
+      source;
     if (image.length > 900_000) {
       setStatus("That picture is too large to paste. Use a smaller image or a screenshot of part of it.");
       return;
@@ -11732,8 +12233,8 @@ export function DocumentAssistantWorkspace({
     clearPaint(DOCUMENT_AI_TARGET_PAINT);
     inlineEditRangeRef.current = null;
     setInlineAiSelectionOffer(null);
-    // The page rebalance skipped while the edit was open runs on the page's
-    // next blur, so it never moves the caret the writer just got back.
+    // A layout change that waited while the edit was open runs once it
+    // closes (see layoutHold), keeping the selection on the same words.
     docAiOpenRef.current = false;
     setDocAi(null);
   }
@@ -13756,7 +14257,7 @@ export function DocumentAssistantWorkspace({
                   sharing={accessLostMessage ? null : collab.sharing}
                   waitingMessage={
                     accessLostMessage ??
-                    (!collabTarget && (serverSaveState.kind === "local-only" || serverSaveState.kind === "not-stored")
+                    (!collabTarget && (serverSaveState.kind === "local-only" || serverSaveState.kind === "not-stored" || serverSaveState.kind === "conflict")
                       ? `This draft could not be saved to your account yet. ${serverSaveState.message}`
                       : null)
                   }
@@ -17178,31 +17679,65 @@ function documentInlineChildrenToRevisionMarkdown(
     .trim();
 }
 
+const REVISION_INLINE_MARKS: Record<string, string> = { strong: "**", b: "**", em: "*", i: "*" };
+
 function documentInlineNodeToRevisionMarkdown(node: Node, assets: RevisionAsset[]): string {
   if (node.nodeType === Node.TEXT_NODE) return (node.textContent ?? "").replace(/\s+/g, " ");
   if (!(node instanceof HTMLElement)) return "";
+  const whole = documentInlineItemToRevisionMarkdown(node, assets);
+  if (whole !== null) return whole;
+  const tag = node.tagName.toLowerCase();
+  const content = Array.from(node.childNodes)
+    .map((child) => documentInlineNodeToRevisionMarkdown(child, assets))
+    .join("");
+  const mark = REVISION_INLINE_MARKS[tag];
+  if (mark) return `${mark}${content}${mark}`;
+  if (tag === "code") return `\`${content.replace(/`/g, "'")}\``;
+  return content;
+}
+
+/** An element the model sees as one item rather than as its words, or null. */
+function documentInlineItemToRevisionMarkdown(node: HTMLElement, assets: RevisionAsset[]): string | null {
   const tag = node.tagName.toLowerCase();
   if (tag === "br") return "\n";
   // A ruled line is blank text; the model needs to see that a fill-in rule is
   // there, and the underscores it reads back become a rule again on the way in.
   if (node.classList.contains(SIGNATURE_LINE_CLASS)) return "__________";
   if (tag === "img") return documentImageToRevisionMarkdown(node as HTMLImageElement, assets);
-  if (tag === "a") {
-    const href = node.getAttribute("href")?.trim();
-    const label = normalizeDocumentText(node.textContent ?? "Link").replace(/[\[\]]/g, "");
-    if (!href) return label;
-    return `[${label || "Link"}](${protectRevisionAsset("link", href, assets)})`;
+  // A chart or a picture frame inside a list item or a table cell.
+  if (tag === "figure") return documentFigureToRevisionMarkdown(node, assets);
+  if (tag === "a") return documentLinkToRevisionMarkdown(node, assets);
+  return null;
+}
+
+/** A link, whose words (or pictures: a linked picture) the model sees, and
+ * whose address it sees as a stand-in. */
+function documentLinkToRevisionMarkdown(link: HTMLElement, assets: RevisionAsset[]) {
+  const href = link.getAttribute("href")?.trim();
+  const label = link.querySelector("img[src]")
+    ? documentInlineChildrenToRevisionMarkdown(withoutBrackets(link), assets)
+    : normalizeDocumentText(link.textContent ?? "Link").replace(/[\[\]]/g, "");
+  if (!href) return label;
+  return `[${label || "Link"}](${protectRevisionAsset("link", href, assets)})`;
+}
+
+/** A copy of the link whose words hold no square brackets: inside `[...]`
+ * one would end the label early and the model's answer would not read back. */
+function withoutBrackets(link: HTMLElement): HTMLElement {
+  const copy = link.cloneNode(true) as HTMLElement;
+  const walker = copy.ownerDocument.createTreeWalker(copy, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    node.textContent = (node.textContent ?? "").replace(/[[\]]/g, "");
   }
-  const content = Array.from(node.childNodes)
-    .map((child) => documentInlineNodeToRevisionMarkdown(child, assets))
-    .join("");
-  if (tag === "strong" || tag === "b") return `**${content}**`;
-  if (tag === "em" || tag === "i") return `*${content}*`;
-  if (tag === "code") return `\`${content.replace(/`/g, "'")}\``;
-  return content;
+  return copy;
 }
 
 function documentFigureToRevisionMarkdown(figure: HTMLElement, assets: RevisionAsset[]) {
+  // A chart, a frame of several pictures under one caption, or a linked
+  // picture with its caption comes back whole.
+  if (figure.matches(".document-chart-block") || figure.querySelectorAll("img[src]").length > 1 || figure.querySelector("a img[src]")) {
+    return protectedBlockMarkdown(figure, assets);
+  }
   const image = figure.querySelector<HTMLImageElement>("img[src]");
   if (!image) return normalizeDocumentText(figure.textContent ?? "");
   const caption = normalizeDocumentText(
@@ -17224,51 +17759,6 @@ function documentImageToRevisionMarkdown(
     .replace(/"/g, "'");
   const token = protectRevisionAsset("image", source, assets);
   return `![${alt}](${token}${title ? ` "${title}"` : ""})`;
-}
-
-function protectRevisionAsset(
-  kind: RevisionAsset["kind"],
-  value: string,
-  assets: RevisionAsset[],
-) {
-  const token = `/api/drafts/preserved-assets/${kind}-${assets.length + 1}`;
-  assets.push({ kind, token, value });
-  return token;
-}
-
-function missingProtectedRevisionAssets(
-  assets: RevisionAsset[],
-  revisedMarkdown: string,
-  request: string,
-) {
-  return assets.filter(
-    (asset) =>
-      !revisionRequestAllowsAssetRemoval(request, asset.kind) &&
-      !revisedMarkdown.includes(asset.token),
-  );
-}
-
-function revisionRequestAllowsAssetRemoval(request: string, kind: RevisionAsset["kind"]) {
-  const normalized = request.toLowerCase().replace(/\s+/g, " ");
-  const target = kind === "image" ? "(?:images?|pictures?|photos?|graphics?)" : "(?:links?|hyperlinks?|urls?)";
-  const action = "(?:remove|delete|strip|drop|omit|unlink)";
-  return new RegExp(
-    `\\b${action}\\b.{0,60}\\b${target}\\b|\\b${target}\\b.{0,60}\\b${action}\\b`,
-  ).test(normalized);
-}
-
-function restoreRevisionAssetsInHtml(html: string, assets: RevisionAsset[]) {
-  if (typeof document === "undefined" || assets.length === 0) return html;
-  const template = document.createElement("template");
-  template.innerHTML = html;
-  const byToken = new Map(assets.map((asset) => [asset.token, asset]));
-  template.content.querySelectorAll<HTMLElement>("img[src], a[href]").forEach((element) => {
-    const attribute = element instanceof HTMLImageElement ? "src" : "href";
-    const token = element.getAttribute(attribute) ?? "";
-    const asset = byToken.get(token);
-    if (asset) element.setAttribute(attribute, asset.value);
-  });
-  return template.innerHTML;
 }
 
 function documentTableToMarkdown(table: HTMLTableElement, assets: RevisionAsset[]): string {
@@ -18630,22 +19120,179 @@ function loadDraftDocumentHistory(scope: DraftCacheScope): DraftDocumentHistoryI
   return loadScopedDraftCache(scope, isDraftDocumentHistoryItem);
 }
 
+/** The one writer of the history cache: drafts shared with this person stay
+ * off it, older entries record their kind, and drafts open in any workspace
+ * keep their content. Returns the history as stored (copies that made room
+ * are empty), which open workspaces are told about, or null when the browser
+ * refused it and nothing changed. */
 function saveDraftDocumentHistory(scope: DraftCacheScope, items: DraftDocumentHistoryItem[]) {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined") return null;
   const nextItems = limitDraftCacheEntries(
-    items.filter((item) => !item.serverId || !sharedWithMeServerIds.has(item.serverId)),
+    items.filter((item) => !item.serverId || !sharedWithMeServerIds.has(item.serverId)).map(withKnownKind),
   );
-  const stored = saveScopedDraftCache(scope, nextItems);
+  const stored = storeScopedDraftCache(scope, nextItems, { keepIds: openDraftIds() });
+  if (!stored) return null;
   try {
     window.dispatchEvent(
       new CustomEvent<{ scope: DraftCacheScope; items: DraftDocumentHistoryItem[] }>(DOCUMENT_HISTORY_UPDATED_EVENT, {
-        detail: { scope, items: nextItems },
+        detail: { scope, items: stored },
       }),
     );
   } catch {
     // History is a convenience layer; editing should continue if storage is unavailable.
   }
   return stored;
+}
+
+/** `items` with each entry as it was stored, so this window's history says
+ * what the browser holds; entries kept off the cache stay as they are. */
+function asStored(items: DraftDocumentHistoryItem[], stored: DraftDocumentHistoryItem[]) {
+  const byId = new Map(stored.map((item) => [item.id, item]));
+  return items.map((item) => byId.get(item.id) ?? item);
+}
+
+/** The fingerprint of the copy the account now holds after saving `content`,
+ * or null when the account keeps less: it drops picture addresses it cannot
+ * keep (see draftPictureKeep), so this copy is then the only one with them. */
+function accountCopyDigest(content: string, kind: ServerDraftKind) {
+  return kind === "document" && loosePictureAddresses(content).length > 0 ? null : draftContentDigest(content);
+}
+
+const TOO_LARGE_FOR_ACCOUNT: Record<ServerDraftKind, string> = {
+  document: "This draft exceeds the 8 MB server draft limit",
+  deck: "This deck exceeds the 8 MB server deck limit",
+  spreadsheet: "This workbook exceeds the 8 MB server spreadsheet limit",
+};
+
+/** A save that did not reach the account, said as where the work is kept. */
+function unstoredSaveState(snapshot: DraftServerSyncSnapshot, reason: string): DraftServerSaveState {
+  return {
+    kind: snapshot.storedLocally ? "local-only" : "not-stored",
+    message: snapshot.storedLocally
+      ? `${reason}. Your changes are kept on this device.`
+      : `${reason}, and browser storage could not keep a copy. Keep this workspace open and retry or export your changes.`,
+  };
+}
+
+/** What the browser keeps of a draft: a document as the account stores it
+ * (no page layout; a drawn diagram as its source, which the page draws again
+ * on open), anything else as it is. Copies are compared in this form. */
+function storedWork<T extends { content: string; kind?: ServerDraftKind }>(work: T): T & { kind: ServerDraftKind } {
+  const kind = work.kind ?? "document";
+  return { ...work, kind, content: kind === "document" ? draftHtmlForAccount(work.content) : work.content };
+}
+
+/** The account draft a binding may act on: one bound at a known revision.
+ * A copy bound with its revision unknown holds work that differs from that
+ * draft, and until the person chooses, nothing joins it live, saves it, or
+ * shows that draft's versions as this text. */
+function knownAccountDraftId(binding: DraftServerBinding): string | null {
+  return binding.id !== null && binding.revision !== null ? binding.id : null;
+}
+
+/** What a save of `work` sends: the title as the account takes it (a long
+ * title shortened rather than refused), and a document as the page keeps it
+ * (draftHtmlForAccount). */
+function accountPayload(work: { title: string; content: string; kind?: ServerDraftKind }): DraftPayload {
+  const kind: ServerDraftKind = work.kind ?? "document";
+  return {
+    kind,
+    title: accountDraftTitle(work.title),
+    content: kind === "document" ? draftHtmlForAccount(work.content) : work.content,
+  };
+}
+
+/** An account draft's card opens (and previews) the account's copy only when
+ * it holds no work of its own: nothing waiting to be saved, and its content
+ * missing or behind the account's. */
+function opensFromAccount(item: DraftDocumentHistoryItem) {
+  return !item.serverSavePending && (item.serverContentStale || !item.content);
+}
+
+/** `snapshot` as the browser keeps it. A fingerprint of the content written
+ * becomes the fingerprint of the content kept: the account holds both alike. */
+function inStoredForm(snapshot: DraftHistorySnapshot): DraftHistorySnapshot {
+  if ((snapshot.kind ?? "document") !== "document") return snapshot;
+  const stored = storedWork(snapshot);
+  if (stored.content === snapshot.content) return snapshot;
+  const digestOfIt = snapshot.serverContentDigest === draftContentDigest(snapshot.content);
+  return { ...snapshot, content: stored.content, ...(digestOfIt ? { serverContentDigest: draftContentDigest(stored.content) } : {}) };
+}
+
+/** Entries from before `kind` was stored say what they are while they still
+ * hold content, so one that gives its content up keeps its icon. */
+/** A save is still wanted unless it was queued by no person and its
+ * workspace has gone since (see DraftServerSyncSnapshot.isActive). */
+function stillWanted(snapshot: DraftServerSyncSnapshot) {
+  return !snapshot.isActive || snapshot.isActive();
+}
+
+/** The account will refuse this the same way every time it is sent: it is
+ * malformed, too large, not allowed, or not a draft it accepts. A dropped
+ * connection, a busy account, or an ended sign-in may pass next time. */
+function isPermanentRefusal(error: unknown) {
+  return error instanceof ChatRequestError && [400, 403, 404, 413, 422].includes(error.status ?? 0);
+}
+
+/** Another page's unsent edits to `historyId` that a save of `sent` did not
+ * carry (its title, content, or kind differ). A page reloaded since leaves
+ * edits that the save did carry: those are saved, whichever page wrote them. */
+function holdsOtherPagesUnsentEdits(history: DraftDocumentHistoryItem[], historyId: string, sent: DraftServerSyncSnapshot) {
+  const stored = history.find((item) => item.id === historyId);
+  return Boolean(stored?.serverSavePending && stored.cacheWriterId && stored.cacheWriterId !== draftCacheWriterId &&
+    !sameLocalWork(stored, sent));
+}
+
+/** A write that would replace edits the account has not received, so a copy
+ * of them is kept first: new edits from this tab over another tab's unsent
+ * edits, or the account's copy fetched over unsent edits. A write of the very
+ * same work (title, content, kind) replaces nothing. */
+function replacesUnsentWork(snapshot: DraftHistorySnapshot, previous: DraftDocumentHistoryItem) {
+  if (!previous.serverSavePending) return false;
+  const accountCopyOver = snapshot.serverContentDigest !== undefined && !snapshot.serverSavePending;
+  const otherPagesEdits = Boolean(snapshot.serverSavePending && previous.cacheWriterId && previous.cacheWriterId !== draftCacheWriterId);
+  // Compared last: a document compared in full is read twice over.
+  return (accountCopyOver || otherPagesEdits) && !sameLocalWork(previous, { ...snapshot, kind: snapshot.kind ?? previous.kind });
+}
+
+/** A copy of `previous` is kept before this write: it replaces unsent
+ * edits, unless they are work the account said it holds (`held`). */
+function keepsRecoveryCopy(snapshot: DraftHistorySnapshot, previous: DraftDocumentHistoryItem, held: DraftWork | undefined) {
+  return replacesUnsentWork(snapshot, previous) && !(held && sameLocalWork(previous, held));
+}
+
+/** The draft is still at its first revision, of this kind. */
+function stillAtFirstRevision(doc: ServerDraftDocument, kind: ServerDraftKind) {
+  return doc.current_revision === 1 && (doc.kind ?? "document") === kind;
+}
+
+/** An account draft's entry as the account's copy just fetched. */
+function refreshedFromAccount(item: DraftDocumentHistoryItem, snapshot: Awaited<ReturnType<typeof getDraft>>): DraftDocumentHistoryItem {
+  return {
+    ...item,
+    title: snapshot.document.title,
+    content: snapshot.revision.content,
+    updatedAt: snapshot.document.updated_at,
+    status: "complete",
+    kind: snapshot.document.kind ?? item.kind,
+    serverRevision: snapshot.document.current_revision,
+    serverContentStale: false,
+    serverContentDigest: draftContentDigest(snapshot.revision.content),
+  };
+}
+
+/** How an entry the editor opens stands with the account. */
+function openedSaveState(item: DraftDocumentHistoryItem): DraftServerSaveState {
+  if (item.serverSavePending) {
+    return { kind: "local-only", message: "This version is kept on this device; its account save has not completed." };
+  }
+  return item.serverId ? { kind: "saved", revision: item.serverRevision ?? 0 } : { kind: "idle" };
+}
+
+function withKnownKind(item: DraftDocumentHistoryItem): DraftDocumentHistoryItem {
+  if (item.kind || !item.content) return item;
+  const kind = contentLooksLikeWorkbook(item.content) ? "spreadsheet" : contentLooksLikeDeck(item.content) ? "deck" : "document";
+  return { ...item, kind };
 }
 
 /** Cached entries still marked "running" after a reload are interrupted — no
@@ -18785,35 +19432,22 @@ function upsertDraftDocumentHistory(
   current: DraftDocumentHistoryItem[],
   snapshot: DraftHistorySnapshot,
 ) {
-  const title = snapshot.title.trim() || "Untitled Draft";
   const id = snapshot.id ?? createDraftHistoryId();
-  const updatedAt = snapshot.updatedAt ?? new Date().toISOString();
-  const existing = current.find((item) => item.id === id);
+  const existing: Partial<DraftDocumentHistoryItem> = current.find((item) => item.id === id) ?? {};
   const nextItem: DraftDocumentHistoryItem = {
     id,
-    title,
-    archived: existing?.archived ?? false,
+    title: snapshot.title.trim() || "Untitled Draft",
+    archived: existing.archived ?? false,
     summary: snapshot.summary,
     sourceLabel: snapshot.sourceLabel,
     content: snapshot.content,
-    updatedAt,
+    updatedAt: snapshot.updatedAt ?? new Date().toISOString(),
     status: snapshot.status ?? "complete",
     createdAt: snapshot.createdAt,
     completedAt: snapshot.completedAt,
     request: snapshot.request,
     events: snapshot.events,
-    // Server-sync bookkeeping survives snapshots that do not mention it, so a
-    // provider revision never silently unbinds a draft from its server copy.
-    serverId: snapshot.serverId !== undefined ? snapshot.serverId : existing?.serverId,
-    serverRevision:
-      snapshot.serverRevision !== undefined ? snapshot.serverRevision : existing?.serverRevision,
-    serverContentStale:
-      snapshot.serverContentStale !== undefined
-        ? snapshot.serverContentStale
-        : existing?.serverContentStale,
-    serverSavePending: snapshot.serverSavePending ?? existing?.serverSavePending,
-    cacheWriterId: snapshot.cacheWriterId ?? existing?.cacheWriterId,
-    kind: snapshot.kind ?? existing?.kind,
+    ...carriedSyncFields(snapshot, existing, id),
   };
   return limitDraftCacheEntries([
     nextItem,
@@ -18821,12 +19455,40 @@ function upsertDraftDocumentHistory(
   ]);
 }
 
+/** Server-sync bookkeeping survives snapshots that do not mention it, so a
+ * provider revision never silently unbinds a draft from its server copy, and
+ * a known account id is never replaced by none (serverIdAfter): a window that
+ * does not know it writes its revision as unknown instead, so its next save
+ * is a conflict, never a blind write. Unsent work stays unsent until the
+ * account answers (serverSavePendingAfter). The content digest only counts
+ * while the content still matches, so carrying it is always safe. A refused
+ * first save is remembered only until the next write of the copy. */
+function carriedSyncFields(snapshot: DraftSyncFields, existing: DraftSyncFields, id: string): DraftSyncFields {
+  return {
+    serverId: serverIdAfter(snapshot, existing),
+    serverRevision: stated(snapshot.serverRevision, existing.serverRevision),
+    serverContentStale: stated(snapshot.serverContentStale, existing.serverContentStale),
+    serverSavePending: serverSavePendingAfter(snapshot, existing),
+    serverContentDigest: stated(snapshot.serverContentDigest, existing.serverContentDigest),
+    cacheWriterId: snapshot.cacheWriterId ?? existing.cacheWriterId,
+    kind: snapshot.kind ?? existing.kind,
+    createKey: createKeyAfter(snapshot, existing, id),
+    firstSaveRefused: snapshot.firstSaveRefused,
+  };
+}
+
+function stated<T>(value: T | undefined, otherwise: T | undefined): T | undefined {
+  return value !== undefined ? value : otherwise;
+}
+
 function createDraftHistoryId() {
   return `draft-${crypto.randomUUID()}`;
 }
 
+/** A run's id is random like every draft's: its first-save key is made from
+ * it, so two runs must never share one. */
 function createDraftHistoryRunId(title: string, startedAt: string) {
-  return `draft-run-${slugify(title) || "untitled"}-${Date.parse(startedAt) || Date.now()}`;
+  return `draft-run-${slugify(title) || "untitled"}-${Date.parse(startedAt) || Date.now()}-${crypto.randomUUID()}`;
 }
 
 /** "Saved" is reserved for entries with a confirmed server copy; cache-only
@@ -20175,10 +20837,6 @@ function deckPictureContextAlt(slide: DeckSlide): string {
   return "";
 }
 
-function sampleChartHtml() {
-  return `<figure class="document-chart-block" contenteditable="false"><figcaption>Inserted chart</figcaption><div class="document-chart-bars"><span style="height: 42%"></span><span style="height: 70%"></span><span style="height: 54%"></span><span style="height: 86%"></span><span style="height: 62%"></span></div></figure>`;
-}
-
 /** A blank table with a header row, ready to type into. */
 function emptyTableHtml(rows: number, columns: number) {
   const cells = (tag: "th" | "td") =>
@@ -21515,7 +22173,13 @@ function DeckSlideMedia({ slide, theme }: { slide: DeckSlide; theme: DeckTheme }
             className="deck-media-image"
             src={picture.src}
             alt={picture.alt}
-            style={{ left: mediaBox.x, top: mediaBox.y, width: mediaBox.w, height: mediaBox.h }}
+            style={{
+              left: mediaBox.x,
+              top: mediaBox.y,
+              width: mediaBox.w,
+              height: mediaBox.h,
+              objectFit: deckPictureObjectFit(picture.src),
+            }}
           />
         );
       })}
@@ -22215,6 +22879,12 @@ function extractGeneratedImageUrl(markdown: string): string | null {
 /** Loads an image URL and re-encodes it as a bounded JPEG data URL so slide
  * images persist inside the deck instead of expiring with signed links. */
 function imageUrlToJpegDataUrl(src: string, maxDimension = 1280): Promise<string | null> {
+  return redrawnPictureDataUrl(src, maxDimension, "image/jpeg");
+}
+
+/** Loads an image URL and redraws it no larger than `maxDimension` as a PNG
+ * (transparency kept) or a JPEG (on white); null when it cannot be. */
+function redrawnPictureDataUrl(src: string, maxDimension: number, type: "image/png" | "image/jpeg"): Promise<string | null> {
   if (typeof Image === "undefined" || typeof document === "undefined") {
     return Promise.resolve(null);
   }
@@ -22223,27 +22893,7 @@ function imageUrlToJpegDataUrl(src: string, maxDimension = 1280): Promise<string
     const timer = window.setTimeout(() => resolve(null), 15000);
     element.onload = () => {
       window.clearTimeout(timer);
-      try {
-        const scale = Math.min(
-          1,
-          maxDimension / Math.max(element.naturalWidth, element.naturalHeight, 1),
-        );
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(element.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(element.naturalHeight * scale));
-        const context = canvas.getContext("2d");
-        if (!context) {
-          resolve(null);
-          return;
-        }
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(element, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-        resolve(dataUrl.startsWith("data:image/jpeg") ? dataUrl : null);
-      } catch {
-        resolve(null);
-      }
+      resolve(drawnPictureDataUrl(element, maxDimension, type));
     };
     element.onerror = () => {
       window.clearTimeout(timer);
@@ -22251,6 +22901,26 @@ function imageUrlToJpegDataUrl(src: string, maxDimension = 1280): Promise<string
     };
     element.src = src;
   });
+}
+
+function drawnPictureDataUrl(element: HTMLImageElement, maxDimension: number, type: "image/png" | "image/jpeg"): string | null {
+  try {
+    const scale = Math.min(1, maxDimension / Math.max(element.naturalWidth, element.naturalHeight, 1));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(element.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(element.naturalHeight * scale));
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+    if (type === "image/jpeg") {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(element, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL(type, 0.85);
+    return dataUrl.startsWith(`data:${type}`) ? dataUrl : null;
+  } catch {
+    return null;
+  }
 }
 
 /* ------------------------------ deck assistant ------------------------------ */

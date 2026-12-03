@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Response, status
 
 from app.models.deck_document import DeckValidationError
 from app.models.sheet_document import SheetValidationError
@@ -20,9 +20,12 @@ from app.models.matters import (
     DraftContentTooLarge,
     DraftDocument,
     DraftCreateRequest,
+    DraftCreateResult,
     DraftKind,
     DraftPutRequest,
     DraftRevisionCapacity,
+    DraftRevisionMatch,
+    DraftRevisionMatchRequest,
     DraftSnapshot,
     Matter,
     MatterCreateRequest,
@@ -51,6 +54,7 @@ from app.repositories.matters import (
     MatterPersistenceUnavailable,
     MatterRepositoryError,
     PrivateResourceNotFound,
+    revision_stores,
 )
 from app.repositories.seed import SeedStore
 from app.routes.dependencies import current_user
@@ -693,21 +697,74 @@ def get_draft(
 @router.post("/api/drafts", status_code=status.HTTP_201_CREATED)
 def create_draft(
     payload: DraftCreateRequest,
+    response: Response,
     scope: MatterActorScope = Depends(current_matter_scope),
     repository: MatterDraftRepository = Depends(get_matter_draft_repository),
-) -> DraftSnapshot:
-    """Create a private draft with a non-caller-controlled identifier."""
+) -> DraftCreateResult | DraftSnapshot:
+    """Create a private draft with a non-caller-controlled identifier. With a
+    ``create_key`` the draft is made once: the same key from the same person
+    is answered (200, ``created`` false) with the draft it already made."""
 
     _require_draft_content_bound(payload.content, payload.kind)
+    fields = {
+        "tenant_id": scope.tenant_id,
+        "owner_user_id": scope.actor.id,
+        "title": payload.title,
+        "content": payload.content,
+        "matter_id": payload.matter_id,
+        "kind": payload.kind,
+    }
     with _repository_errors():
-        return repository.create_draft(
-            tenant_id=scope.tenant_id,
-            owner_user_id=scope.actor.id,
-            title=payload.title,
-            content=payload.content,
-            matter_id=payload.matter_id,
-            kind=payload.kind,
+        if payload.create_key is None:
+            # A client that sends no key gets the answer it always got.
+            return repository.create_draft(**fields)
+        snapshot, created = repository.create_draft_for_key(create_key=payload.create_key, **fields)
+        if not created:
+            response.status_code = status.HTTP_200_OK
+        return DraftCreateResult(
+            document=snapshot.document,
+            revision=snapshot.revision,
+            created=created,
+            same_as_first_revision=created or _first_revision_is(snapshot, payload),
         )
+    raise AssertionError("unreachable")
+
+
+def _first_revision_is(snapshot: DraftSnapshot, payload: DraftCreateRequest) -> bool:
+    """A key's draft that already existed is this request's work only while
+    it is still at revision 1 and that revision is exactly what this request
+    stores, of the same kind (checked first: another kind is never cleaned
+    by this request's rules)."""
+
+    document = snapshot.document
+    return (
+        document.kind == payload.kind
+        and document.current_revision == 1
+        and revision_stores(snapshot.revision, title=payload.title, content=payload.content)
+    )
+
+
+@router.post("/api/drafts/{draft_id}/versions/{revision}/match")
+def match_draft_version(
+    draft_id: str,
+    payload: DraftRevisionMatchRequest,
+    revision: int = Path(ge=1),
+    scope: MatterActorScope = Depends(current_matter_scope),
+    repository: DraftCollaborationRepository = Depends(get_matter_draft_repository),
+) -> DraftRevisionMatch:
+    """Whether a save of this title and content would store exactly that
+    revision, by the account's own cleaning. Reads only, with the access and
+    answers of reading that revision (GET .../versions/{revision}), so a
+    draft or revision the caller cannot read looks the same as one that does
+    not exist; content is bounded and refused as a save's is."""
+
+    _require_draft_content_bound(payload.content, "deck")
+    with _repository_errors():
+        access = resolve_draft_access(scope, repository, draft_id)
+        stored, _author = repository.get_version(
+            draft_id, revision, tenant_id=scope.tenant_id, owner_user_id=access.owner_user_id
+        )
+        return DraftRevisionMatch(same=revision_stores(stored, title=payload.title, content=payload.content))
     raise AssertionError("unreachable")
 
 

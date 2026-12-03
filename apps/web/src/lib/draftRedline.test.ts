@@ -1,8 +1,14 @@
 import { expect, test } from "vitest";
+import accountDiagramAttributes from "./__fixtures__/accountDiagramAttributes.json";
+import accountDiagramLimits from "./__fixtures__/accountDiagramLimits.json";
+import accountPictureAddresses from "./__fixtures__/accountPictureAddresses.json";
 import {
+  DIAGRAM_ATTRIBUTE_LIMITS,
   REDLINE_LIMITS,
   computeDraftRedline,
   extractRedlineBlocks,
+  isSafeLinkAddress,
+  isSafePictureAddress,
   sanitizeDocumentHtml,
   sanitizeStyleAttribute,
 } from "./draftRedline";
@@ -208,4 +214,151 @@ test("borders re-serialized by the browser without a color stay intact", () => {
   );
   expect(sanitizeStyleAttribute("border-top: solid")).toBe("border-top: solid");
   expect(sanitizeStyleAttribute("border-top: 1px wavy red")).toBe("");
+});
+
+test("a revision stand-in left in a saved draft is not kept as a broken picture or a dead link", () => {
+  const sanitized = sanitizeDocumentHtml(
+    '<figure class="document-image-figure"><img src="/api/drafts/preserved-assets/image-3" alt="Harbor"><figcaption>Harbor</figcaption></figure>' +
+      '<p>See the <a href="/API/Drafts/Preserved-Assets/link-4">harbor plan</a>.</p>' +
+      '<p><img src="/api/chat/generated-images/0123456789abcdef0123456789abcdef.jpg?token=v1.x" alt="Kept"></p>',
+  );
+
+  const holder = document.createElement("div");
+  holder.innerHTML = sanitized;
+  expect(sanitized).not.toMatch(/preserved-assets/i);
+  expect(holder.textContent).toContain("See the harbor plan.");
+  expect(sanitized).toContain('src="/api/chat/generated-images/0123456789abcdef0123456789abcdef.jpg?token=v1.x"');
+});
+
+test("a picture whose stand-in is cleaned away takes its empty frame with it, and a dead link keeps only its words", () => {
+  const sanitized = sanitizeDocumentHtml(
+    '<figure class="document-image-figure"><img src="/api/drafts/preserved-assets/image-3"><figcaption>Harbor at dawn</figcaption></figure>' +
+      '<p>See the <a href="/api/drafts/preserved-assets/link-1">harbor plan</a>.</p>' +
+      '<p><a href="/api/drafts/preserved-assets/link-2"><img src="/api/drafts/preserved-assets/image-4"></a>Map</p>',
+  );
+
+  expect(sanitized).toBe("<p>See the harbor plan.</p><p>Map</p>");
+});
+
+test("a frame keeps its caption while it still holds a picture, and a diagram waiting to be drawn stays", () => {
+  const kept =
+    '<figure class="document-image-figure"><img src="https://e.test/a.jpg"><figcaption>Two views</figcaption></figure>' +
+    '<figure class="document-media-block document-diagram-figure" data-diagram-source="flowchart"><figcaption>Flow</figcaption></figure>';
+  expect(sanitizeDocumentHtml(kept)).toBe(kept);
+  expect(
+    sanitizeDocumentHtml('<figure class="document-image-figure"><img src="#"><img src="https://e.test/b.jpg"><figcaption>Two views</figcaption></figure>'),
+  ).toBe('<figure class="document-image-figure"><img src="https://e.test/b.jpg"><figcaption>Two views</figcaption></figure>');
+});
+
+test("# is a place in the document for a link, never a picture", () => {
+  expect(sanitizeDocumentHtml('<p><img src="#" alt="x"><img src="#figure-1" alt="y"><a href="#section-2">Section 2</a></p>')).toBe(
+    '<p><a href="#section-2" rel="noreferrer">Section 2</a></p>',
+  );
+  expect(isSafePictureAddress("#")).toBe(false);
+});
+
+test("a stand-in hidden behind a NUL character is still a stand-in, as the server reads it", () => {
+  // The server removes NUL before it reads an address; so does the page.
+  expect(isSafePictureAddress("/api/drafts/\u0000preserved-assets/image-1")).toBe(false);
+  expect(isSafePictureAddress("/api/chat/generated-images/\u0000a.jpg")).toBe(true);
+});
+
+test.each(accountPictureAddresses.map((row) => [JSON.stringify(row.address), row.address, row.linkKept] as const))(
+  "%s as a link's address: the page keeps it exactly when the server does",
+  (_label, address, kept) => {
+    expect(isSafeLinkAddress(address)).toBe(kept);
+  },
+);
+
+test("an e-mail link stays a link, as the server and the Word file keep it", () => {
+  const html = '<p>Write to <a href="mailto:counsel@firm.example">counsel@firm.example</a>.</p>';
+  expect(sanitizeDocumentHtml(html)).toBe(
+    '<p>Write to <a href="mailto:counsel@firm.example" rel="noreferrer">counsel@firm.example</a>.</p>',
+  );
+});
+
+test("a picture the account copy has not stored yet keeps its frame, caption, and place", () => {
+  // The server keeps a picture only as data; until the page has stored one,
+  // the account copy holds the picture without an address.
+  const stored =
+    '<figure class="document-image-figure"><img alt="Exhibit A"><figcaption>Exhibit A: Site Survey</figcaption></figure>' +
+    '<p>See <img alt="Harbor"> above.</p>';
+  expect(sanitizeDocumentHtml(stored)).toBe(stored);
+});
+
+test("a frame whose only picture is unsafe goes, whatever follows the picture", () => {
+  const bare = '<figure class="document-image-figure"><img src="#"><figcaption>Cap</figcaption></figure>';
+  const withScript =
+    '<figure class="document-image-figure"><img src="#"><script>alert(1)</script><figcaption>Cap</figcaption></figure>';
+  expect(sanitizeDocumentHtml(bare)).toBe("");
+  expect(sanitizeDocumentHtml(withScript)).toBe("");
+});
+
+test("a link left holding nothing once its picture is removed goes too, wrappers and all", () => {
+  expect(sanitizeDocumentHtml('<p><a href="https://example.test"><span><img src="#"></span></a>Map</p>')).toBe("<p>Map</p>");
+  expect(sanitizeDocumentHtml('<p><a href="https://example.test"><span class="document-signature-line"></span><img src="#"></a></p>')).toBe(
+    '<p><a href="https://example.test" rel="noreferrer"><span class="document-signature-line"></span></a></p>',
+  );
+});
+
+test("a chart's class names stay only on the parts of a chart they name, as on the server", () => {
+  expect(
+    sanitizeDocumentHtml('<div class="document-chart-block keep">A</div><p class="document-chart-bars">B</p><span class="document-chart-block">C</span>'),
+  ).toBe('<div class="keep">A</div><p>B</p><span>C</span>');
+});
+
+// A diagram figure keeps its source, notes, kind, state, and fence language
+// exactly as the account copy keeps them (services/api/app/models/matters.py;
+// tests/test_draft_diagram_attribute_rule.py runs the same table). A source
+// the account copy dropped could never be drawn again.
+type DiagramRow = { attribute: string; value?: string; html?: string; repeat?: number; kept: string | null };
+// A row gives the attribute's value (set on the figure, as the page does) or
+// the figure's raw HTML (NUL in the markup, repeated attributes, quotes).
+const diagramFigureHtml = (row: DiagramRow) => {
+  if (row.html !== undefined) return row.html;
+  const figure = document.createElement("figure");
+  figure.className = "document-diagram-figure";
+  figure.setAttribute(row.attribute, (row.value ?? "").repeat(row.repeat ?? 1));
+  figure.textContent = "x";
+  return figure.outerHTML;
+};
+const diagramRows = (accountDiagramAttributes as DiagramRow[]).map((row) => {
+  const shown = row.html ?? (row.value ?? "").repeat(row.repeat ?? 1);
+  const kept = row.kept === "same" ? (row.value ?? "").repeat(row.repeat ?? 1) : row.kept;
+  return [`${row.attribute}=${JSON.stringify(shown.slice(0, 60))}x${shown.length}`, row, kept] as const;
+});
+test.each(diagramRows)("%s: the page keeps a diagram attribute exactly when the account copy does", (_label, row, kept) => {
+  const saved = document.createElement("template");
+  saved.innerHTML = sanitizeDocumentHtml(diagramFigureHtml(row));
+  const savedFigure = saved.content.querySelector("figure");
+  expect(savedFigure?.getAttribute(row.attribute) ?? null).toBe(kept);
+  expect(sanitizeDocumentHtml(saved.innerHTML)).toBe(saved.innerHTML);
+});
+
+// A diagram is its source: the copy the account keeps waits to be drawn,
+// and the page shows it drawn. Comparing the two is no change; changing the
+// source is one.
+const SAMPLE_PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEUlEQVR42mP8z8DwnwEJMAIAKAYB/2bsWJMAAAAASUVORK5CYII=";
+const undrawnDiagram = (source: string) =>
+  `<p>Memo.</p><figure class="document-diagram-figure" data-diagram-source="${encodeURIComponent(source)}"><div class="document-diagram-pending">Diagram will render on this page.</div></figure>`;
+const drawnDiagram = (source: string) =>
+  `<p>Memo.</p><figure class="document-diagram-figure" data-diagram-rendered="true" data-diagram-source="${encodeURIComponent(source)}"><img class="document-diagram-image" src="${SAMPLE_PNG}" alt="Flowchart"></figure>`;
+
+test("a diagram waiting to be drawn and the same diagram drawn compare as unchanged", () => {
+  const diff = computeDraftRedline(undrawnDiagram("flowchart LR\nA-->B"), drawnDiagram("flowchart LR\nA-->B"));
+  expect(diff.stats.removed).toBe(0);
+  expect(diff.stats.inserted).toBe(0);
+});
+
+test("a diagram whose source changed compares as changed, drawn or not", () => {
+  const diff = computeDraftRedline(drawnDiagram("flowchart LR\nA-->B"), undrawnDiagram("flowchart LR\nA-->C"));
+  expect(diff.stats.removed + diff.stats.inserted).toBeGreaterThan(0);
+});
+
+test("the page keeps diagram sources and notes to the account copy's limits", () => {
+  expect(DIAGRAM_ATTRIBUTE_LIMITS).toEqual({
+    sourceChars: accountDiagramLimits.sourceChars,
+    notesChars: accountDiagramLimits.notesChars,
+  });
 });

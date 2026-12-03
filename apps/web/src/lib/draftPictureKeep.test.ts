@@ -1,6 +1,10 @@
 import { describe, expect, test, vi } from "vitest";
 import accountPictureAddresses from "./__fixtures__/accountPictureAddresses.json";
 import { mergeDraftHtml } from "./draftMerge";
+import { REVISION_ASSET_PREFIX } from "./revisionAssets";
+
+/** A place in the page, or a revision's stand-in: nothing to read. */
+const namesNoPicture = (src: string) => /^[#]/.test(src.trim()) || src.trim().toLowerCase().startsWith(REVISION_ASSET_PREFIX);
 import {
   DOCUMENT_PICTURE_BUDGET_CHARS,
   KEPT_PICTURES_AT_ONCE,
@@ -14,6 +18,7 @@ import {
   pictureAllowance,
   pictureSaveBlocker,
   picturesNotStoredText,
+  serverAttributeValue,
   swapKeptPictures,
   swapKeptPicturesInHtml,
   type PictureSaveState,
@@ -263,7 +268,7 @@ describe("the account copy's rule for picture addresses", () => {
     },
   );
 
-  test("only an address the account copy drops, and that names something, is read", () => {
+  test("only an address the account copy drops, and that names a picture, is read", () => {
     // A browser's HTML parser turns NUL into U+FFFD, so an address holding
     // NUL never reaches the page's own HTML; those rows are the server's alone.
     const rows = accountPictureAddresses.filter((row) => row.address.trim() !== "" && !row.address.includes("\0"));
@@ -277,7 +282,9 @@ describe("the account copy's rule for picture addresses", () => {
     parsed.innerHTML = root.innerHTML;
     const seen = Array.from(parsed.querySelectorAll("img"), (image) => image.getAttribute("src") ?? "");
     const loose = loosePictureAddresses(root.innerHTML);
-    rows.forEach((row, index) => expect(loose.includes(seen[index]), JSON.stringify(row.address)).toBe(!row.kept));
+    rows.forEach((row, index) =>
+      expect(loose.includes(seen[index]), JSON.stringify(row.address)).toBe(!row.kept && !namesNoPicture(seen[index])),
+    );
   });
 
   test("a picture tag in capitals is found, and an in-page #anchor is not read", () => {
@@ -637,4 +644,11 @@ test("pictures that together fill the budget to the last character are all put i
   const kept = new Map([GENERATED, other].map((src) => [src, dataFor(src)] as const));
   expect(swapKeptPictures(root, kept, budget)).toBe(2);
   expect(root.innerHTML.length).toBe(budget);
+});
+
+test("a value with long runs of spaces is read at once (the trim pattern grew with the square of a run)", () => {
+  const value = `${" ".repeat(500_000)}x${" ".repeat(500_000)}y${"　".repeat(500_000)}`;
+  const started = performance.now();
+  expect(serverAttributeValue(value)).toBe(`x${" ".repeat(500_000)}y`);
+  expect(performance.now() - started).toBeLessThan(1_000);
 });

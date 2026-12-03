@@ -1,4 +1,5 @@
 import type { DraftServerSaveState } from "./draftSaveStatus";
+import { isRevisionStandIn } from "./revisionAssets";
 import { isCompletePicture, pictureDimensions, pictureFormat } from "./pictureBytes";
 
 /**
@@ -42,22 +43,52 @@ export type PictureKeep = { kind: "kept"; dataUrl: string } | { kind: "unread" }
 // space there, U+FEFF is not). The shared table in
 // __fixtures__/accountPictureAddresses.json runs through both.
 const SERVER_SPACE = "\\t\\n\\v\\f\\r\\x1c-\\x20\\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000";
-const SERVER_TRIM = new RegExp(`^[${SERVER_SPACE}]+|[${SERVER_SPACE}]+$`, "g");
+const SERVER_SPACE_CHARACTER = new RegExp(`[${SERVER_SPACE}]`);
 const SPACE_OR_CONTROL = new RegExp(`[${SERVER_SPACE}\\x00-\\x1f]`);
-const KEPT_PREFIXES = ["/api/drafts/preserved-assets/", "#", "data:image/png;base64,", "data:image/jpeg;base64,"];
+const KEPT_PREFIXES = ["data:image/png;base64,", "data:image/jpeg;base64,"];
+
+/** `value` trimmed the way Python's str.strip() trims (a pattern for the
+ * trailing spaces read them again from every space: its cost grew with the
+ * square of a run of spaces). */
+function serverTrim(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && SERVER_SPACE_CHARACTER.test(value[start]!)) start += 1;
+  while (end > start && SERVER_SPACE_CHARACTER.test(value[end - 1]!)) end -= 1;
+  return value.slice(start, end);
+}
+
+/** Any other attribute's value as the server reads it: NUL characters
+ * removed (before the HTML is parsed), then trimmed the way Python's
+ * str.strip() trims. */
+export function serverAttributeValue(value: string): string {
+  return serverTrim(value.replace(/\0/g, ""));
+}
 
 /** The address as the server reads it: NUL characters removed (before the
  * HTML is parsed), then trimmed. */
 function serverAddress(src: string): string {
-  return src.replace(/\0/g, "").replace(SERVER_TRIM, "");
+  return serverTrim(src.replace(/\0/g, ""));
+}
+
+/** The address as the server reads it, or null when it refuses it outright
+ * (empty, or holding a space or a control character). */
+function readableAddress(value: string): string | null {
+  const address = serverAddress(value);
+  return !address || SPACE_OR_CONTROL.test(address) ? null : address;
 }
 
 /** True when the account copy keeps this `img src` (the server's verdict). */
 export function accountKeepsPictureAddress(src: string): boolean {
-  const value = serverAddress(src);
-  if (!value || SPACE_OR_CONTROL.test(value)) return false;
-  const lowered = value.toLowerCase();
+  const lowered = readableAddress(src)?.toLowerCase() ?? "";
   return KEPT_PREFIXES.some((prefix) => lowered.startsWith(prefix));
+}
+
+/** True when the account copy keeps this `a href` (the server's verdict): a
+ * place in the document, or a web or e-mail address. The shared table's
+ * `linkKept` column runs through both. */
+export function accountKeepsLinkAddress(href: string): boolean {
+  return /^(?:#|(?:https?|mailto):)/i.test(readableAddress(href) ?? "");
 }
 
 /** A document's HTML parsed where nothing loads (no picture is fetched). */
@@ -67,6 +98,13 @@ function inertHolder(html: string): HTMLElement {
   return holder;
 }
 
+/** True for an address that names no picture to read: a place in the page
+ * (`#...`) or a revision's stand-in. */
+function namesNoPicture(src: string): boolean {
+  const value = serverAddress(src);
+  return !value || value.startsWith("#") || isRevisionStandIn(value);
+}
+
 /** Every picture address the account copy would lose, with how many times it
  * appears in the document. */
 export function loosePictureCounts(html: string): Map<string, number> {
@@ -74,7 +112,7 @@ export function loosePictureCounts(html: string): Map<string, number> {
   if (!/<img\b/i.test(html) || typeof document === "undefined") return counts;
   inertHolder(html).querySelectorAll("img[src]").forEach((image) => {
     const src = image.getAttribute("src") || "";
-    if (serverAddress(src) && !accountKeepsPictureAddress(src)) counts.set(src, (counts.get(src) || 0) + 1);
+    if (!namesNoPicture(src) && !accountKeepsPictureAddress(src)) counts.set(src, (counts.get(src) || 0) + 1);
   });
   return counts;
 }

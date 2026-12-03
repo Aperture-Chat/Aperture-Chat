@@ -17,6 +17,7 @@ import {
   escapeXml,
   mergeSplitContinuationBlocks,
   normalizeWordColor,
+  chartsLeftOutWarning,
   picturesLeftOutWarning,
   readExportPicture,
   safeDocumentAnchor,
@@ -35,6 +36,7 @@ import {
   type DocumentPageSetup,
 } from "./documentPageSetup";
 import { buildZip, type ZipEntry } from "./ooxmlZip";
+import { drawChartsAsPictures } from "./documentChart";
 
 export type SourceDocxResult = { bytes: Uint8Array; warnings: string[] };
 
@@ -802,19 +804,7 @@ async function blocksXml(writer: Writer, nodes: Node[], scope: BlockScope): Prom
       continue;
     }
     if (tag === "FIGURE") {
-      for (const image of Array.from(node.querySelectorAll("img"))) {
-        const holder = document.createElement("p");
-        holder.setAttribute("style", "text-align: center");
-        holder.appendChild(image.cloneNode(true));
-        out.push(await paragraphXml(writer, holder, scope));
-      }
-      const caption = node.querySelector("figcaption")?.textContent?.trim();
-      if (caption) {
-        const holder = document.createElement("p");
-        holder.setAttribute("style", "text-align: center");
-        holder.textContent = caption;
-        out.push(await paragraphXml(writer, holder, scope));
-      }
+      out.push(...(await figureXml(writer, node, scope)));
       continue;
     }
     if (tag === "PRE") {
@@ -913,14 +903,32 @@ function createMeasurer() {
   };
 }
 
-/** Builds the .docx for a document that carries a source page setup. */
-export async function buildSourceLayoutDocx(
-  contentHtml: string,
-  imageProxy?: ExportImageProxy,
-): Promise<SourceDocxResult> {
-  const { setup, bodyHtml } = splitPageSetup(contentHtml);
-  if (!setup) throw new Error("This document has no source page setup.");
-  pictureCounter = 0;
+/** A figure: each picture centred on a line of its own, then its caption.
+ * A caption with a look of its own (a chart's) keeps it; others are centred. */
+async function figureXml(writer: Writer, figure: Element, scope: BlockScope): Promise<string[]> {
+  const lines: HTMLElement[] = Array.from(figure.querySelectorAll("img"), (image) => {
+    const holder = document.createElement("p");
+    holder.setAttribute("style", "text-align: center");
+    holder.appendChild(image.cloneNode(true));
+    return holder;
+  });
+  const figcaption = figure.querySelector("figcaption");
+  const caption = figcaption?.textContent?.trim();
+  if (caption) {
+    const holder = document.createElement("p");
+    holder.setAttribute("style", figcaption?.getAttribute("style") || "text-align: center");
+    holder.textContent = caption;
+    lines.push(holder);
+  }
+  const out: string[] = [];
+  for (const line of lines) out.push(await paragraphXml(writer, line, scope));
+  return out;
+}
+
+/** The document body as the Word file gets it: no page labels or setup,
+ * the editor's sheets unwrapped (an author's page break stays a break), and
+ * each chart, which is CSS in the editor, drawn as a picture of its bars. */
+async function exportBody(bodyHtml: string): Promise<{ body: DocumentFragment; chartsLeftOut: number }> {
   const template = document.createElement("template");
   template.innerHTML = bodyHtml;
   template.content.querySelectorAll(".document-page-label, .document-page-setup").forEach((node) => node.remove());
@@ -934,6 +942,64 @@ export async function buildSourceLayoutDocx(
     }
     page.replaceWith(...Array.from(page.childNodes));
   });
+  const chartsLeftOut = await drawChartsAsPictures(template.content);
+  return { body: template.content, chartsLeftOut };
+}
+
+type ChromePart = { name: string; type: "header" | "footer"; xml: string; rels: string; relId: string; reference: "default" | "first" };
+
+/** The header and footer parts the page setup asks for. Each part starts
+ * its own scope: a page break pending at the end of one never reaches the next.
+ * A chart in one is drawn as a picture, as in the body; `charts` counts those
+ * that could not be. */
+async function chromeParts(
+  setup: Writer["setup"],
+  writerFor: (part: PartWriter) => Writer,
+  media: MediaStore,
+  scopeFor: () => BlockScope,
+  charts: { leftOut: number },
+): Promise<ChromePart[]> {
+  const extraParts: ChromePart[] = [];
+  const chromeSources: Array<{ html: string | null; type: "header" | "footer"; reference: "default" | "first" }> = [
+    { html: setup.headerHtml, type: "header", reference: "default" },
+    { html: setup.footerHtml, type: "footer", reference: "default" },
+    { html: setup.firstHeaderHtml, type: "header", reference: "first" },
+    { html: setup.firstFooterHtml, type: "footer", reference: "first" },
+  ];
+  for (const source of chromeSources) {
+    if (source.html === null) continue;
+    // An empty first-page variant still needs a part: it blanks page one.
+    if (!source.html.trim() && source.reference === "default") continue;
+    const part = new PartWriter(source.type, media);
+    const holder = document.createElement("template");
+    holder.innerHTML = source.html;
+    charts.leftOut += await drawChartsAsPictures(holder.content);
+    const blocks = (await blocksXml(writerFor(part), Array.from(holder.content.childNodes), scopeFor())) || "<w:p/>";
+    const root = source.type === "header" ? "w:hdr" : "w:ftr";
+    const index = extraParts.length + 1;
+    const name = `${source.type}${index}.xml`;
+    extraParts.push({
+      name,
+      type: source.type,
+      xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<${root} ${W_NAMESPACES}>${blocks.endsWith("</w:tbl>") ? `${blocks}${TRAILING_PARAGRAPH}` : blocks}</${root}>`,
+      rels: part.relsXml(),
+      relId: `rIdPart${index}`,
+      reference: source.reference,
+    });
+  }
+  return extraParts;
+}
+
+/** Builds the .docx for a document that carries a source page setup. */
+export async function buildSourceLayoutDocx(
+  contentHtml: string,
+  imageProxy?: ExportImageProxy,
+): Promise<SourceDocxResult> {
+  const { setup, bodyHtml } = splitPageSetup(contentHtml);
+  if (!setup) throw new Error("This document has no source page setup.");
+  pictureCounter = 0;
+  const { body, chartsLeftOut } = await exportBody(bodyHtml);
+  const charts = { leftOut: chartsLeftOut };
 
   const warnings = new Set<string>();
   const picturesLeftOut = { count: 0 };
@@ -960,7 +1026,7 @@ export async function buildSourceLayoutDocx(
 
   const documentPart = new PartWriter("document", media);
   const documentWriter: Writer = { part: documentPart, setup, warnings, picturesLeftOut, imageProxy, measure };
-  let bodyXml = await blocksXml(documentWriter, Array.from(template.content.childNodes), scopeFor());
+  let bodyXml = await blocksXml(documentWriter, Array.from(body.childNodes), scopeFor());
   // Word requires a paragraph after a final table, and an empty body still
   // needs one paragraph.
   // Word needs a paragraph after a closing table (a signature block); a
@@ -968,38 +1034,13 @@ export async function buildSourceLayoutDocx(
   if (!bodyXml) bodyXml = "<w:p/>";
   else if (bodyXml.endsWith("</w:tbl>")) bodyXml += TRAILING_PARAGRAPH;
 
-  const extraParts: Array<{ name: string; type: "header" | "footer"; xml: string; rels: string; relId: string; reference: "default" | "first" }> = [];
-  const chromeSources: Array<{ html: string | null; type: "header" | "footer"; reference: "default" | "first" }> = [
-    { html: setup.headerHtml, type: "header", reference: "default" },
-    { html: setup.footerHtml, type: "footer", reference: "default" },
-    { html: setup.firstHeaderHtml, type: "header", reference: "first" },
-    { html: setup.firstFooterHtml, type: "footer", reference: "first" },
-  ];
-  for (const source of chromeSources) {
-    if (source.html === null) continue;
-    // An empty first-page variant still needs a part: it blanks page one.
-    if (!source.html.trim() && source.reference === "default") continue;
-    const part = new PartWriter(source.type, media);
-    const holder = document.createElement("template");
-    holder.innerHTML = source.html;
-    const writer: Writer = { part, setup, warnings, picturesLeftOut, imageProxy, measure };
-    const blocks = (await blocksXml(writer, Array.from(holder.content.childNodes), {
-      ...scopeFor(),
-      defaultBeforePx: 0,
-      defaultAfterPx: 0,
-    })) || "<w:p/>";
-    const root = source.type === "header" ? "w:hdr" : "w:ftr";
-    const index = extraParts.length + 1;
-    const name = `${source.type}${index}.xml`;
-    extraParts.push({
-      name,
-      type: source.type,
-      xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<${root} ${W_NAMESPACES}>${blocks.endsWith("</w:tbl>") ? `${blocks}${TRAILING_PARAGRAPH}` : blocks}</${root}>`,
-      rels: part.relsXml(),
-      relId: `rIdPart${index}`,
-      reference: source.reference,
-    });
-  }
+  const extraParts = await chromeParts(
+    setup,
+    (part) => ({ part, setup, warnings, picturesLeftOut, imageProxy, measure }),
+    media,
+    () => ({ ...scopeFor(), defaultBeforePx: 0, defaultAfterPx: 0 }),
+    charts,
+  );
 
   const twips = (pt: number) => Math.round(pt * 20);
   const references = [
@@ -1044,6 +1085,10 @@ export async function buildSourceLayoutDocx(
   ];
   return {
     bytes: buildZip(entries),
-    warnings: [...Array.from(warnings), ...picturesLeftOutWarning(picturesLeftOut.count, "Word file")],
+    warnings: [
+      ...Array.from(warnings),
+      ...picturesLeftOutWarning(picturesLeftOut.count, "Word file"),
+      ...chartsLeftOutWarning(charts.leftOut, "Word file"),
+    ],
   };
 }
