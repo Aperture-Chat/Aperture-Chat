@@ -236,6 +236,98 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.31
+
+This release fixes Drafts exports (PDF letters, PDF speed, missing
+pictures), keeps diagrams and charts in every exported file, saves a new
+draft once, guards the PDF renderer against documents that hang it or
+outgrow the server's memory, and lets every chat diagram be edited as a
+list. There is one database migration.
+
+- **PDF text reads in plain letters.** A PDF made from Drafts printed
+  English in squared alternate letters that looked like another alphabet.
+  The page asked for a font feature that the web fonts ignore and the font
+  bundled in the API image honours. The PDF stylesheet now turns font
+  features off. The text layer was always correct, so search and copy were
+  not affected.
+- **PDF export is fast.** Every export used to start a new browser and
+  carry the fonts and the whole app stylesheet in the page. One warm
+  renderer now serves every export (each in its own private context), fonts
+  and pictures are answered from memory, the page carries a print-only
+  stylesheet, and the browser waits on one held request instead of polling.
+  On the development server a five-page document went from about 1.4
+  seconds of rendering to about 0.15, and five pages with six photographs
+  take about 0.6 seconds. The first export after the API starts takes about
+  1.5 seconds longer.
+- **Pictures stay in Word and PDF files.** Pictures on the same site, pasted
+  pictures, and pictures inside a paragraph, a list, or a table were left
+  out. The editor now stores a bounded copy of each picture in the draft
+  when it arrives (JPEG or PNG, at most 900,000 characters a picture and
+  3,000,000 a document, stepped down in size until it fits), and both
+  exports read pictures directly. When a picture cannot be included, the
+  export says so. A picture whose signed link had already expired before
+  this release cannot be recovered.
+- **Diagrams and charts reach every file.** An export draws any diagram the
+  page has not drawn yet before it makes the file, and names a diagram it
+  had to leave out. Charts go into Word as pictures. A slide shows a chart
+  or a diagram whole instead of cropping it to fill the box, and a large
+  one is made smaller as a PNG so it stays whole. Converting a page into
+  slides draws its diagrams and charts first.
+- **Diagrams are stored as their source.** The account keeps a diagram as
+  its source at any length, and the page draws it on open, so a stored
+  picture cannot go stale or fill the draft. The 60,000-character and
+  8,000-character limits on stored diagram source are gone. A diagram that
+  could not be drawn is tried again the next time the draft is opened.
+- **Diagram text cannot load outside addresses.** Diagram source is cleaned
+  against a list of allowed constructs before it is drawn, checked a second
+  time by separate code, and the finished drawing is cleaned as well.
+  Before this, crafted diagram text in a chat reply could make the page
+  request an outside address. Drawing work is bounded: a diagram past the
+  bound says it is too large to draw instead of freezing the page.
+- **A new draft is saved once.** The first save of a draft carries a key,
+  and the account makes one draft per key. A first save that is sent twice
+  (a retry, a second tab, a slow connection) joins the first draft instead
+  of making a second one. The account, not the browser, decides whether two
+  copies are the same (`POST /api/drafts/{id}/versions/{revision}/match`).
+  Draft saves and chat saves now share one write lock on SQLite, which stops
+  the "database is locked" failures seen in testing when both wrote at once.
+- **The PDF renderer is watched.** An export that makes no progress for 60
+  seconds is ended and reported, and the next export gets a working
+  renderer. Pages are loaded from private temporary files instead of one
+  large message, which cut the memory used for a 100 MB document from about
+  5 GB to about 130 MB. One export's renderer may use at most a quarter of
+  the server's memory, and never less than 1 GB; an export that needs more
+  ends with a sentence asking for the document in parts or with smaller
+  pictures. On an 8 GB server that refuses a document of about 6,700 pages,
+  which used to be accepted and could take the server down.
+- **Every chat diagram edits as a list.** **Edit** on a diagram opened a
+  list only for flowcharts and structure charts. Timelines, mind maps, pie
+  charts, Gantt charts, journeys, and the other kinds now open as a list of
+  their parts that can be renamed, moved, added to, and removed from. The
+  source is still one click away.
+- **For operators.**
+  - Database migration `20261203_0030` adds a first-save key to drafts. It
+    runs when the API starts and changes no existing row. To go back to
+    v0.5.31, first downgrade to `20261103_0029` with this release's code
+    (it drops only the new column), or restore a backup: v0.5.31 does not
+    start on the upgraded database. A draft saved by this release with a
+    diagram source over 60,000 characters cannot be opened by v0.5.31.
+  - The API image installs `tini` and runs it as process 1, so finished
+    browser processes are collected. There is no new environment variable,
+    Compose service, or Python or npm dependency.
+  - The default of `APERTURE_DRAFT_PDF_EXPORT_SOURCE_MAX_MB` is 150, down
+    from 200.
+  - Update the API before the web container, or both together: the new web
+    code sends the first-save key and asks the new route.
+- **Not shown or tried yet.** The training lessons, guide PDFs, and README
+  pictures do not show this release. A very tall organisation chart still
+  goes onto one slide picture. A diagram's notes are not in the Markdown
+  export. Word files were opened in LibreOffice, not Microsoft Word. The
+  last pass on draft saving and on renderer memory was tested but not read
+  by a second reviewer, unlike the rest. The renderer checks ran on the
+  development server's Linux container; exports there were made by
+  scripts, not by a signed-in person.
+
 ## New Since v0.5.30
 
 This release runs Python from a code block's **Preview**, offers Drafts for
