@@ -782,7 +782,7 @@ function MermaidDiagram({
             <button
               className="md-code-action"
               type="button"
-              data-tooltip="Edit the boxes and text in this diagram"
+              data-tooltip="Rename, move, add, or remove parts of this diagram"
               onClick={() => setEditing(true)}
             >
               <Pencil size={14} />
