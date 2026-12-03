@@ -15,11 +15,10 @@
 import {
   cssDeclaration,
   escapeXml,
-  isAutomatedTestMode,
-  loadExportImage,
   mergeSplitContinuationBlocks,
   normalizeWordColor,
-  rasterizeExportImage,
+  picturesLeftOutWarning,
+  readExportPicture,
   safeDocumentAnchor,
   safeExternalRelationshipTarget,
   type ExportImageProxy,
@@ -114,13 +113,6 @@ class PartWriter {
     return id;
   }
 
-  externalImage(target: string) {
-    this.media.count += 1;
-    const id = `rIdImg${this.media.count}`;
-    this.rels.push({ id, type: "image", target, external: true });
-    return id;
-  }
-
   relsXml(extra: Relationship[] = []) {
     const rows = [...extra, ...this.rels]
       .map(
@@ -129,19 +121,6 @@ class PartWriter {
       )
       .join("");
     return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rows}</Relationships>`;
-  }
-}
-
-function decodeDataImage(src: string): { bytes: Uint8Array; extension: "png" | "jpeg" } | null {
-  const match = /^data:image\/(png|jpe?g);base64,([a-z0-9+/=\s]+)$/i.exec(src);
-  if (!match) return null;
-  try {
-    const binary = atob(match[2].replace(/\s+/g, ""));
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    return { bytes, extension: match[1].toLowerCase() === "png" ? "png" : "jpeg" };
-  } catch {
-    return null;
   }
 }
 
@@ -169,6 +148,8 @@ type Writer = {
   part: PartWriter;
   setup: DocumentPageSetup;
   warnings: Set<string>;
+  /** Pictures that could not be read, across every part of the file. */
+  picturesLeftOut: { count: number };
   imageProxy?: ExportImageProxy;
   measure: (text: string, format: RunFormat) => number;
 };
@@ -292,7 +273,10 @@ function collectPieces(node: Node, format: RunFormat, pieces: RunPiece[]) {
       pieces.push({ kind: "image", format, element: child as HTMLImageElement });
       return;
     }
-    if (tag === "TABLE" || tag === "FIGURE") return;
+    if (tag === "TABLE") return;
+    // A figure inside a line of text (a list item) keeps every picture; its
+    // caption goes on the next line.
+    if (tag === "FIGCAPTION") pieces.push({ kind: "break", format });
     collectPieces(child, formatForElement(child, format), pieces);
   });
 }
@@ -361,47 +345,48 @@ function tabStops(pieces: RunPiece[], writer: Writer, paragraph: ParagraphContex
     .join("")}</w:tabs>`;
 }
 
-async function imageRunXml(writer: Writer, element: HTMLImageElement, format: RunFormat, index: number) {
-  const src = element.getAttribute("src") ?? "";
+type PixelSize = { width: number; height: number };
+
+/** The size a picture is written at, in preview pixels: the size the
+ * document gives it, where a side it leaves out (or gives as zero or less)
+ * follows the picture's own proportions, then made smaller, keeping its
+ * shape, until it fits the room it has (its column, and the page height). */
+export function fittedPictureSize(declared: { width: number | null; height: number | null }, natural: PixelSize, room: PixelSize): PixelSize {
+  const given = (value: number | null) => (value !== null && value > 0 ? value : null);
+  const width = given(declared.width);
+  const height = given(declared.height);
+  const wide = width ?? (height !== null ? (height * natural.width) / natural.height : natural.width);
+  const tall = height ?? (width !== null ? (width * natural.height) / natural.width : natural.height);
+  const scale = Math.min(1, room.width / wide, room.height / tall);
+  return { width: wide * scale, height: tall * scale };
+}
+
+function declaredPictureSize(element: HTMLImageElement, format: RunFormat) {
   const style = styleOf(element);
-  let widthPx = lengthPx(cssDeclaration(style, "width"), format.sizePx) ?? (Number(element.getAttribute("width")) || 0);
-  let heightPx = lengthPx(cssDeclaration(style, "height"), format.sizePx) ?? (Number(element.getAttribute("height")) || 0);
-  let relId: string | null = null;
-  const decoded = decodeDataImage(src);
-  if (decoded) {
-    relId = writer.part.image(decoded.bytes, decoded.extension);
-  } else if (!isAutomatedTestMode()) {
-    const loaded = await loadExportImage(src, writer.imageProxy);
-    const bytes = loaded ? rasterizeExportImage(loaded) : null;
-    if (loaded && (!widthPx || !heightPx)) {
-      widthPx = widthPx || loaded.width;
-      heightPx = heightPx || loaded.height;
-    }
-    if (bytes) relId = writer.part.image(bytes, "jpeg");
-  }
-  if (!relId) {
-    const external = safeExternalRelationshipTarget(src);
-    if (external) relId = writer.part.externalImage(external);
-  }
-  if (!relId) {
-    writer.warnings.add("A picture could not be read and was left out of the Word file.");
+  const side = (name: "width" | "height") =>
+    lengthPx(cssDeclaration(style, name), format.sizePx) ?? (Number(element.getAttribute(name)) || null);
+  return { width: side("width"), height: side("height") };
+}
+
+async function imageRunXml(writer: Writer, element: HTMLImageElement, format: RunFormat, index: number, room: PixelSize) {
+  const src = element.getAttribute("src") ?? "";
+  const picture = await readExportPicture(src.trim(), writer.imageProxy);
+  if (!picture) {
+    writer.picturesLeftOut.count += 1;
     return "";
   }
-  if (!widthPx || !heightPx) {
-    widthPx = widthPx || 300;
-    heightPx = heightPx || 200;
-  }
-  const cx = Math.round(ptFromPx(widthPx) * EMU_PER_PT);
-  const cy = Math.round(ptFromPx(heightPx) * EMU_PER_PT);
+  const relId = writer.part.image(picture.bytes, picture.extension);
+  const size = fittedPictureSize(declaredPictureSize(element, format), picture, room);
+  const cx = Math.max(1, Math.round(ptFromPx(size.width) * EMU_PER_PT));
+  const cy = Math.max(1, Math.round(ptFromPx(size.height) * EMU_PER_PT));
   const alt = escapeXml(element.getAttribute("alt") ?? "");
   const id = 2000 + index;
-  const external = writer.part.rels.find((rel) => rel.id === relId)?.external;
   return (
     `<w:r>${runPropertiesXml(format)}<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">` +
     `<wp:extent cx="${cx}" cy="${cy}"/><wp:docPr id="${id}" name="Picture ${id}" descr="${alt}"/>` +
     `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic>` +
     `<pic:nvPicPr><pic:cNvPr id="${id}" name="Picture ${id}"/><pic:cNvPicPr/></pic:nvPicPr>` +
-    `<pic:blipFill><a:blip ${external ? "r:link" : "r:embed"}="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
+    `<pic:blipFill><a:blip r:embed="${relId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
     `<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>` +
     `</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`
   );
@@ -409,7 +394,7 @@ async function imageRunXml(writer: Writer, element: HTMLImageElement, format: Ru
 
 let pictureCounter = 0;
 
-async function runsXml(writer: Writer, pieces: RunPiece[]) {
+async function runsXml(writer: Writer, pieces: RunPiece[], room: PixelSize) {
   const out: string[] = [];
   let index = 0;
   while (index < pieces.length) {
@@ -449,7 +434,7 @@ async function runsXml(writer: Writer, pieces: RunPiece[]) {
         group.push(`<w:r>${runPropertiesXml(current.format)}<w:br/></w:r>`);
       } else {
         pictureCounter += 1;
-        group.push(await imageRunXml(writer, current.element, current.format, pictureCounter));
+        group.push(await imageRunXml(writer, current.element, current.format, pictureCounter, room));
       }
     }
     const body = group.join("");
@@ -471,9 +456,17 @@ type BlockScope = {
   /** Paragraph spacing the CSS gives blocks without their own margins. */
   defaultBeforePx: number;
   defaultAfterPx: number;
+  /** Width a picture may fill: the page's text column, or a table cell's. */
+  columnPx: number;
   format: RunFormat;
   pendingPageBreak: { value: boolean };
 };
+
+/** Room a picture has: its column's width and the page's text height. */
+function pictureRoom(writer: Writer, scope: BlockScope): PixelSize {
+  const { heightPt, marginTopPt, marginBottomPt } = writer.setup;
+  return { width: scope.columnPx, height: (heightPt - marginTopPt - marginBottomPt) * PREVIEW_PX_PER_PT };
+}
 
 function borderXml(side: string, value: string | null) {
   if (!value) return "";
@@ -568,7 +561,7 @@ async function paragraphXml(
   }
   const outline = HEADING_TAGS.has(element.tagName) ? `<w:outlineLvl w:val="${Number(element.tagName.slice(1)) - 1}"/>` : "";
   props.push(outline);
-  return `<w:p><w:pPr>${props.join("")}</w:pPr>${await runsXml(writer, pieces)}</w:p>`;
+  return `<w:p><w:pPr>${props.join("")}</w:pPr>${await runsXml(writer, pieces, pictureRoom(writer, scope))}</w:p>`;
 }
 
 /* ------------------------------ lists ------------------------------ */
@@ -744,7 +737,9 @@ async function tableXml(writer: Writer, table: HTMLTableElement, scope: BlockSco
       let content = "<w:p/>";
       if (own) {
         const cellFormat = formatForElement(cell.element, scope.format);
-        const inner = await blocksXml(writer, Array.from(cell.element.childNodes), { ...cellScope, format: cellFormat });
+        const cellPx = grid.slice(column, column + cell.span).reduce((sum, value) => sum + value, 0);
+        const columnPx = Math.max(1, cellPx - side("left") - side("right"));
+        const inner = await blocksXml(writer, Array.from(cell.element.childNodes), { ...cellScope, format: cellFormat, columnPx });
         if (inner) content = inner;
       }
       cells.push(`<w:tc><w:tcPr>${tcPr.join("")}</w:tcPr>${content}</w:tc>`);
@@ -807,8 +802,7 @@ async function blocksXml(writer: Writer, nodes: Node[], scope: BlockScope): Prom
       continue;
     }
     if (tag === "FIGURE") {
-      const image = node.querySelector("img");
-      if (image) {
+      for (const image of Array.from(node.querySelectorAll("img"))) {
         const holder = document.createElement("p");
         holder.setAttribute("style", "text-align: center");
         holder.appendChild(image.cloneNode(true));
@@ -942,6 +936,7 @@ export async function buildSourceLayoutDocx(
   });
 
   const warnings = new Set<string>();
+  const picturesLeftOut = { count: 0 };
   const media: MediaStore = { entries: [], count: 0, extensions: new Set() };
   const measure = createMeasurer();
   const baseFormat: RunFormat = {
@@ -958,12 +953,13 @@ export async function buildSourceLayoutDocx(
   const scopeFor = (): BlockScope => ({
     defaultBeforePx: setup.paragraphBeforePx,
     defaultAfterPx: setup.paragraphAfterPx,
+    columnPx: (setup.widthPt - setup.marginLeftPt - setup.marginRightPt) * PREVIEW_PX_PER_PT,
     format: baseFormat,
     pendingPageBreak: { value: false },
   });
 
   const documentPart = new PartWriter("document", media);
-  const documentWriter: Writer = { part: documentPart, setup, warnings, imageProxy, measure };
+  const documentWriter: Writer = { part: documentPart, setup, warnings, picturesLeftOut, imageProxy, measure };
   let bodyXml = await blocksXml(documentWriter, Array.from(template.content.childNodes), scopeFor());
   // Word requires a paragraph after a final table, and an empty body still
   // needs one paragraph.
@@ -986,7 +982,7 @@ export async function buildSourceLayoutDocx(
     const part = new PartWriter(source.type, media);
     const holder = document.createElement("template");
     holder.innerHTML = source.html;
-    const writer: Writer = { part, setup, warnings, imageProxy, measure };
+    const writer: Writer = { part, setup, warnings, picturesLeftOut, imageProxy, measure };
     const blocks = (await blocksXml(writer, Array.from(holder.content.childNodes), {
       ...scopeFor(),
       defaultBeforePx: 0,
@@ -1046,5 +1042,8 @@ export async function buildSourceLayoutDocx(
     ]),
     ...media.entries,
   ];
-  return { bytes: buildZip(entries), warnings: Array.from(warnings) };
+  return {
+    bytes: buildZip(entries),
+    warnings: [...Array.from(warnings), ...picturesLeftOutWarning(picturesLeftOut.count, "Word file")],
+  };
 }

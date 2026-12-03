@@ -7,12 +7,13 @@ import zlib
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
+from app.core.draft_pdf_render import ChromiumRenderer
 from app.core.draft_pdf_exports import (
     DraftPdfExportBusy,
     DraftPdfExportLimit,
@@ -23,7 +24,7 @@ from app.core.draft_pdf_exports import (
     ExportOwner,
 )
 from app.core.uploads import read_upload_within_limit
-from app.models.draft_pdf_export import DraftPdfExportJob, DraftPdfSource
+from app.models.draft_pdf_export import DraftPdfExportJob, DraftPdfExportStatus, DraftPdfSource
 from app.models.schemas import User
 from app.repositories.deps import get_store
 from app.repositories.seed import SeedStore
@@ -32,7 +33,26 @@ from app.routes.dependencies import current_user
 router = APIRouter(prefix="/api/drafts/pdf-exports", tags=["drafts"])
 
 PER_USER_ACTIVE = 2
+# How long a page following an export waits here for news before it asks
+# again; well inside the idle limits of common reverse proxies.
+FOLLOW_SECONDS = 20
 _UNREADABLE = "The document could not be read for PDF export."
+
+
+@lru_cache(maxsize=1)
+def get_draft_pdf_renderer() -> ChromiumRenderer:
+    """The browser every export in this process prints with."""
+    return ChromiumRenderer()
+
+
+async def start_draft_pdf_renderer() -> None:
+    """Starts the browser ahead of the first export."""
+    await get_draft_pdf_renderer().warm()
+
+
+async def stop_draft_pdf_renderer() -> None:
+    if get_draft_pdf_renderer.cache_info().currsize:
+        await get_draft_pdf_renderer().close()
 
 
 @lru_cache(maxsize=1)
@@ -47,6 +67,7 @@ def get_draft_pdf_export_service() -> DraftPdfExportService:
             timeout_seconds=settings.draft_pdf_export_timeout_seconds,
             retention_seconds=settings.draft_pdf_export_retention_minutes * 60,
         ),
+        render=get_draft_pdf_renderer().render,
     )
 
 
@@ -122,11 +143,18 @@ async def start_pdf_export(
 @router.get("/{job_id}")
 async def get_pdf_export(
     job_id: str,
+    after: DraftPdfExportStatus | None = None,
+    ahead: int | None = Query(default=None, ge=0),
     actor: User = Depends(current_user),
     service: DraftPdfExportService = Depends(get_draft_pdf_export_service),
 ) -> DraftPdfExportJob:
+    """The export as it is now; or, given what the page last saw (`after`,
+    and `ahead` while queued), as soon as it moves on."""
+    owner = _owner(actor)
     try:
-        return service.status(_owner(actor), job_id)
+        if after is None:
+            return service.status(owner, job_id)
+        return await service.follow(owner, job_id, after=after, ahead=ahead, timeout=FOLLOW_SECONDS)
     except DraftPdfExportNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "PDF export not found.") from exc
 

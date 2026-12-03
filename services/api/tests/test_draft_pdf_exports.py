@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 
 import pytest
@@ -353,3 +354,225 @@ def test_a_service_can_start_in_a_folder_that_does_not_exist_yet(tmp_path: Path)
     )
 
     assert root.is_dir()
+
+
+# --- Following an export as it moves ---------------------------------------------
+
+
+def test_a_follower_hears_the_moment_its_export_moves_on(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        follower = asyncio.create_task(service.follow(JORDAN, job.id, after="rendering", ahead=None, timeout=30))
+        await asyncio.sleep(0.05)
+        assert not follower.done()
+
+        renderer.gate.set()
+        moved = await asyncio.wait_for(follower, 1)
+
+        assert moved.status in {"finishing", "ready"}
+
+    asyncio.run(scenario())
+
+
+def test_a_follower_already_behind_hears_at_once(tmp_path: Path) -> None:
+    service = _service(tmp_path, FakeRenderer())
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _settle(service, JORDAN, job.id)
+
+        current = await asyncio.wait_for(service.follow(JORDAN, job.id, after="queued", ahead=0, timeout=30), 1)
+
+        assert current.status == "ready"
+        assert current.page_count == 12
+
+    asyncio.run(scenario())
+
+
+def test_a_follower_with_no_news_hears_back_when_its_wait_ends(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+
+        current = await service.follow(JORDAN, job.id, after="rendering", ahead=None, timeout=0.05)
+
+        assert current.status == "rendering"
+        renderer.gate.set()
+
+    asyncio.run(scenario())
+
+
+def test_a_queued_follower_hears_when_its_place_in_line_moves(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer, per_user_active=3)
+
+    async def scenario() -> None:
+        first = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, first.id).status == "rendering")
+        second = service.submit(JORDAN, SOURCE)
+        third = service.submit(JORDAN, SOURCE)
+        assert service.status(JORDAN, third.id).queue_position == 2
+        follower = asyncio.create_task(service.follow(JORDAN, third.id, after="queued", ahead=2, timeout=30))
+        await asyncio.sleep(0.05)
+        assert not follower.done()
+
+        service.discard(JORDAN, second.id)
+        moved = await asyncio.wait_for(follower, 1)
+
+        assert (moved.status, moved.queue_position) == ("queued", 1)
+        renderer.gate.set()
+
+    asyncio.run(scenario())
+
+
+def test_a_follower_of_a_canceled_export_is_told_it_is_gone(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        follower = asyncio.create_task(service.follow(JORDAN, job.id, after="rendering", ahead=None, timeout=30))
+        await asyncio.sleep(0.05)
+
+        service.discard(JORDAN, job.id)
+
+        with pytest.raises(DraftPdfExportNotFound):
+            await asyncio.wait_for(follower, 1)
+
+    asyncio.run(scenario())
+
+
+def test_no_one_else_can_follow_an_export(tmp_path: Path) -> None:
+    service = _service(tmp_path, FakeRenderer())
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        for stranger in (CASEY, OTHER_TENANT_JORDAN):
+            with pytest.raises(DraftPdfExportNotFound):
+                await service.follow(stranger, job.id, after="queued", ahead=0, timeout=0.05)
+
+    asyncio.run(scenario())
+
+
+def test_an_export_freed_right_after_it_is_ready_is_still_recorded(tmp_path: Path) -> None:
+    # The page now hears "ready" at once, downloads, and frees the export,
+    # which can be before the audit write finishes.
+    service = _service(tmp_path, FakeRenderer())
+    audit_store = asyncio.Event()
+    recorded: list[str] = []
+
+    async def scenario() -> None:
+        async def on_ready(job: DraftPdfExportJob) -> None:
+            await audit_store.wait()
+            recorded.append(job.id)
+
+        job = service.submit(JORDAN, SOURCE, on_ready=on_ready)
+        await _until(lambda: service.status(JORDAN, job.id).status == "ready")
+
+        service.discard(JORDAN, job.id)
+        audit_store.set()
+        await _until(lambda: recorded == [job.id])
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("renderer", "finished"),
+    [(FakeRenderer(), "ready"), (FakeRenderer(error=PdfRenderError("The PDF renderer stopped.")), "failed")],
+)
+def test_a_follower_of_a_finished_export_hears_at_once(tmp_path: Path, renderer: FakeRenderer, finished: str) -> None:
+    # A finished export never changes again, so there is nothing to wait for.
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        assert (await _settle(service, JORDAN, job.id)).status == finished
+
+        current = await asyncio.wait_for(service.follow(JORDAN, job.id, after=finished, ahead=None, timeout=30), 1)
+
+        assert current.status == finished
+
+    asyncio.run(scenario())
+
+
+def test_a_follower_hears_the_moment_its_export_fails(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True, error=PdfRenderError("The PDF renderer stopped while laying out pages."))
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        follower = asyncio.create_task(service.follow(JORDAN, job.id, after="rendering", ahead=None, timeout=30))
+        await asyncio.sleep(0.05)
+        assert not follower.done()
+
+        renderer.gate.set()
+        moved = await asyncio.wait_for(follower, 1)
+
+        assert moved.status == "failed"
+        assert moved.error == "The PDF renderer stopped while laying out pages."
+
+    asyncio.run(scenario())
+
+
+def test_a_queued_follower_hears_the_moment_its_render_starts(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    service = _service(tmp_path, renderer)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        assert (job.status, job.queue_position) == ("queued", 0)
+
+        moved = await asyncio.wait_for(service.follow(JORDAN, job.id, after="queued", ahead=0, timeout=30), 1)
+
+        assert moved.status == "rendering"
+        renderer.gate.set()
+
+    asyncio.run(scenario())
+
+
+class GatedFinisher(FakeFinisher):
+    """Holds the archival step until the test lets it go."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.gate = threading.Event()
+
+    def __call__(self, source: Path, destination: Path, metadata: ArchivalMetadata) -> ArchivalSummary:
+        self.gate.wait(5)
+        return super().__call__(source, destination, metadata)
+
+
+def test_a_follower_hears_each_step_from_rendering_to_finishing_to_ready(tmp_path: Path) -> None:
+    renderer = FakeRenderer(gated=True)
+    finisher = GatedFinisher()
+    service = _service(tmp_path, renderer, finisher=finisher)
+
+    async def scenario() -> None:
+        job = service.submit(JORDAN, SOURCE)
+        await _until(lambda: service.status(JORDAN, job.id).status == "rendering")
+        follower = asyncio.create_task(service.follow(JORDAN, job.id, after="rendering", ahead=None, timeout=30))
+        await asyncio.sleep(0.05)
+        assert not follower.done()
+
+        renderer.gate.set()
+        finishing = await asyncio.wait_for(follower, 1)
+        follower = asyncio.create_task(service.follow(JORDAN, job.id, after="finishing", ahead=None, timeout=30))
+        await asyncio.sleep(0.05)
+        waiting_while_finishing = not follower.done()
+        finisher.gate.set()
+        ready = await asyncio.wait_for(follower, 1)
+
+        assert finishing.status == "finishing"
+        assert waiting_while_finishing
+        assert (ready.status, ready.page_count) == ("ready", 12)
+
+    asyncio.run(scenario())

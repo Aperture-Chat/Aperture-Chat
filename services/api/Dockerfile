@@ -101,5 +101,15 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BA
 # signing secret all live here.
 RUN mkdir -p data
 
+# The PDF renderer's Chromium leaves helper processes behind when a browser
+# is closed or replaced. They are handed to process 1, and uvicorn never
+# collects them, so each stayed as a dead entry until the container restarted.
+# tini runs as process 1, collects them, and passes signals on to uvicorn.
+# Installed in its own late layer so the heavy layers above stay cached.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+
 EXPOSE 8000
+ENTRYPOINT ["tini", "--"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

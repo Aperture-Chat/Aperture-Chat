@@ -126,3 +126,106 @@ test("signature lines, kept-together blocks, and Word compatibility settings", a
   expect(document).toMatch(/<\/w:tbl><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"\/>/);
   expect(text("word/settings.xml")).toContain("<w:doNotExpandShiftReturn/><w:doNotUseHTMLParagraphAutoSpacing/>");
 });
+
+test("an imported document's pictures from this site are held inside the Word file", async () => {
+  const generated = "/api/chat/generated-images/0123456789abcdef0123456789abcdef.png?token=v1.signed";
+  const { bytes, warnings } = await buildSourceLayoutDocx(
+    `${MARKER}<section class="document-page"><p>Signed <img src="${generated}" alt="Seal" style="width: 40px; height: 40px"></p></section>`,
+    async (src) => (src === generated ? PNG_1X1 : null),
+  );
+  const parts = await readZip(bytes);
+  const rels = new TextDecoder().decode(parts.get("word/_rels/document.xml.rels"));
+
+  expect(warnings).toEqual([]);
+  const imageRel = /Type="[^"]+\/image" Target="([^"]+)"(?! TargetMode)/.exec(rels);
+  expect(imageRel).not.toBeNull();
+  expect(parts.has(`word/${imageRel![1]}`)).toBe(true);
+});
+
+test("an imported document's unreadable pictures are counted, never linked to the web", async () => {
+  const { bytes, warnings } = await buildSourceLayoutDocx(
+    `${MARKER}<section class="document-page"><p><img src="https://images.example.test/a.png" alt="A"></p><p><img src="/api/chat/generated-images/b.png?token=v1.old" alt="B"></p></section>`,
+    async () => null,
+  );
+  const parts = await readZip(bytes);
+  const rels = new TextDecoder().decode(parts.get("word/_rels/document.xml.rels"));
+
+  expect(rels).not.toContain("images.example.test");
+  expect(warnings).toEqual(["2 pictures could not be read, so they were left out of the Word file."]);
+});
+
+/** A PNG header of the given pixel size: enough for the export to size it. */
+function pngOfSize(width: number, height: number) {
+  const be = (value: number) => [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255];
+  const header = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...be(width), ...be(height), 8, 2, 0, 0, 0];
+  return `data:image/png;base64,${btoa(String.fromCharCode(...header))}`;
+}
+
+/** Each picture's written size in EMU, in document order. */
+async function extents(body: string) {
+  const { bytes, warnings } = await buildSourceLayoutDocx(`${MARKER}<section class="document-page">${body}</section>`);
+  const parts = await readZip(bytes);
+  const document = new TextDecoder().decode(parts.get("word/document.xml"));
+  const sizes = Array.from(document.matchAll(/<wp:extent cx="(-?\d+)" cy="(-?\d+)"\/>/g), (match) => ({
+    cx: Number(match[1]),
+    cy: Number(match[2]),
+  }));
+  const media = Array.from(parts.keys()).filter((name) => name.startsWith("word/media/"));
+  return { sizes, media, document, warnings };
+}
+
+// MARKER's page: 612 pt wide with 90 pt margins leaves a 432 pt column; 1008 pt tall.
+const COLUMN_EMU = 432 * 12700;
+
+test("a large picture with no size of its own fits the column, keeping its shape", async () => {
+  const { sizes } = await extents(`<p><img src="${pngOfSize(2400, 1800)}" alt="Site plan"></p>`);
+  expect(sizes).toHaveLength(1);
+  expect(sizes[0].cx).toBeLessThanOrEqual(COLUMN_EMU);
+  expect(sizes[0].cx).toBeGreaterThan(COLUMN_EMU * 0.99);
+  expect(sizes[0].cy / sizes[0].cx).toBeCloseTo(0.75, 3);
+});
+
+test("a picture given only its width keeps its shape", async () => {
+  const { sizes } = await extents(`<p><img src="${pngOfSize(2000, 1000)}" alt="Wide" style="width: 200px"></p>`);
+  expect(sizes[0].cy / sizes[0].cx).toBeCloseTo(0.5, 3);
+});
+
+test("a size of zero or less is ignored, never written", async () => {
+  const { sizes } = await extents(
+    `<p><img src="${pngOfSize(400, 200)}" alt="Bad width" style="width: -50px; height: 40px"></p>` +
+      `<p><img src="${pngOfSize(400, 200)}" alt="Zero" width="0" height="0"></p>`,
+  );
+  expect(sizes).toHaveLength(2);
+  sizes.forEach((size) => expect(size.cx > 0 && size.cy > 0).toBe(true));
+  expect(sizes[0].cx / sizes[0].cy).toBeCloseTo(2, 3);
+  expect(sizes[1].cx / sizes[1].cy).toBeCloseTo(2, 3);
+});
+
+test("a tall picture is never taller than the page", async () => {
+  const { sizes } = await extents(`<p><img src="${pngOfSize(300, 9000)}" alt="Tall"></p>`);
+  const pageEmu = (1008 - 72 - 72) * 12700;
+  expect(sizes[0].cy).toBeLessThanOrEqual(pageEmu);
+  expect(sizes[0].cx / sizes[0].cy).toBeCloseTo(300 / 9000, 3);
+});
+
+test("a picture in a table cell fits its cell", async () => {
+  const { sizes } = await extents(
+    `<table style="width: 576px"><colgroup><col style="width: 288px"><col style="width: 288px"></colgroup><tbody><tr><td>Name</td><td><img src="${pngOfSize(1600, 800)}" alt="Cell"></td></tr></tbody></table>`,
+  );
+  // 288 px column less the cell's default padding, in points, in EMU.
+  expect(sizes[0].cx).toBeLessThanOrEqual(Math.round(((288 - 2 * 7.96) / (728 / 493.9)) * 12700));
+});
+
+test("a figure keeps every picture, and a figure in a list item is written with its caption", async () => {
+  const { media, document, warnings } = await extents(
+    `<figure><img src="${PNG_1X1}" alt="First"><img src="${pngOfSize(20, 10)}" alt="Second"><figcaption>Both</figcaption></figure>` +
+      `<ul><li>Item <figure><img src="${PNG_1X1}" alt="InList"><figcaption>Listed</figcaption></figure></li></ul>`,
+  );
+  expect(warnings).toEqual([]);
+  expect(document).toContain('descr="First"');
+  expect(document).toContain('descr="Second"');
+  expect(document).toContain('descr="InList"');
+  expect(document).toContain("Listed");
+  expect(document.match(/<wp:inline /g)).toHaveLength(3);
+  expect(media.length).toBeGreaterThanOrEqual(2);
+});

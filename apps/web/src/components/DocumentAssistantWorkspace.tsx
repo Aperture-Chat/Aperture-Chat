@@ -293,12 +293,14 @@ import {
   describePdfProgress,
   describePdfResult,
   draftPdfExportApi,
-  draftPdfImageDataUrl,
+  exportReceiptDetail,
   packDraftPdfSource,
   runDraftPdfExport,
   type DraftPdfProgress,
   type DraftPdfResult,
 } from "../lib/draftPdfExport";
+import { withPrintableStyles } from "../lib/draftPdfStyles";
+import { createExportPictureCache } from "../lib/exportPictureCache";
 import { splitFillInBlanks } from "../lib/fillInBlanks";
 import {
   computeDraftRedline,
@@ -475,6 +477,14 @@ import {
   type PicturePlacement,
 } from "../lib/documentPictures";
 import { findLicensedPictures } from "../lib/api/assets";
+import {
+  createPictureKeeper,
+  pictureSaveBlocker,
+  picturesNotStoredText,
+  swapKeptPictures,
+  swapKeptPicturesInHtml,
+  type PictureKeeper,
+} from "../lib/draftPictureKeep";
 import { cleanDraftSubject } from "../lib/draftSubject";
 import {
   PICTURE_DESCRIPTION_LIMIT,
@@ -2716,6 +2726,14 @@ export function DocumentAssistantWorkspace({
   const editorRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef(content);
   contentRef.current = content;
+  const documentTitleRef = useRef(documentTitle);
+  documentTitleRef.current = documentTitle;
+  // What the picture pass remembers belongs to one person and one draft:
+  // another person signed in, or another draft opened, starts with nothing.
+  const pictureKeepers = useMemo(() => new WeakMap<DraftServerBinding, PictureKeeper>(), [completionUserId]);
+  const picturePassRef = useRef(0);
+  const pictureHoldRef = useRef(false);
+  const pictureSaveDueRef = useRef<DraftServerBinding | null>(null);
   const revisionInFlightRef = useRef(false);
   // Server binding for the document currently in the editor. `revision` is the
   // CAS token for the next PUT; a null id means the next save creates a draft.
@@ -2805,7 +2823,12 @@ export function DocumentAssistantWorkspace({
   const exportObjectUrlRef = useRef<string | null>(null);
   const exportInFlightRef = useRef(false);
   const pdfExportAbortRef = useRef<AbortController | null>(null);
-  const exportImageCacheRef = useRef(new Map<string, Promise<string | null>>());
+  // Pictures read by address, kept per signed-in person: a different person
+  // starts with an empty cache and never reuses another's reads.
+  const exportPictureCache = useMemo(
+    () => createExportPictureCache((src) => fetchExportImageDataUrl(completionUserId, src)),
+    [completionUserId],
+  );
   const normalizedLayoutHtmlRef = useRef<string | null>(null);
   const draftTimersRef = useRef<number[]>([]);
   const skipNextEditorSyncRef = useRef(false);
@@ -3312,18 +3335,99 @@ export function DocumentAssistantWorkspace({
     }
   }, [content]);
 
-  // Warm the authenticated image cache after the document settles. Export can
-  // then package already-fetched pictures instead of making the user wait for
-  // the first network request after clicking Download.
+  // A picture that arrives by address (a chat reply's generated picture, a
+  // pasted, imported, or AI-placed one, one in a reopened draft) is read once
+  // after the document settles and kept in the draft as bounded JPEG or PNG
+  // data, so the account copy, other devices, and every download carry it.
+  // The reads go through the export cache, so a download meanwhile reuses them.
+  // The pass holds while an AI revision or a new draft is being written (they
+  // must find the document as they left it) and while an older version from
+  // Document history is on screen, and runs again once that ends.
+  const onLatestVersion = selectedVersionId === latestSavedVersion?.id;
+  const holdPictures = draftKind !== "document" || assistantWorking || !onLatestVersion;
+  pictureHoldRef.current = holdPictures;
   useEffect(() => {
-    if (isAutomatedTestMode() || !content.includes("<img")) return;
-    const timer = window.setTimeout(() => {
-      documentImageSources(content).forEach((src) => {
-        void cachedExportImageDataUrl(src);
-      });
-    }, 400);
+    picturePassRef.current += 1;
+    if (holdPictures || !/<img\b/i.test(content)) return;
+    const timer = window.setTimeout(() => void keepDocumentPictures(content), 400);
     return () => window.clearTimeout(timer);
-  }, [content, completionUserId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [content, pictureKeepers, holdPictures]);
+
+  // Pictures stored in a draft that held no other unsaved change are saved to
+  // the account copy once saving is safe (see pictureSaveBlocker).
+  useEffect(() => {
+    if (!pictureSaveDueRef.current) return;
+    const timer = window.setTimeout(saveKeptPictures, 500);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [content, holdPictures, collab.sharing, collab.live, collab.accessLost, serverSaveState.kind]);
+
+  function pictureKeeperFor(binding: DraftServerBinding): PictureKeeper {
+    const known = pictureKeepers.get(binding);
+    if (known) return known;
+    const keeper = createPictureKeeper();
+    pictureKeepers.set(binding, keeper);
+    return keeper;
+  }
+
+  /** Keeps the document's loose pictures, putting each in place as soon as
+   * it is kept, while this pass is still the newest for this draft. */
+  async function keepDocumentPictures(sourceHtml: string) {
+    const binding = serverDraftRef.current;
+    const keeper = pictureKeeperFor(binding);
+    const passId = picturePassRef.current;
+    const current = () =>
+      picturePassRef.current === passId && serverDraftRef.current === binding && !pictureHoldRef.current && !revisionInFlightRef.current;
+    const deps = { read: cachedExportImageDataUrl, encode: imageUrlToJpegDataUrl };
+    const pass = await keeper.keepAll(sourceHtml, deps, (src, dataUrl) => {
+      if (current()) putKeptPictures(new Map([[src, dataUrl]]), binding);
+    });
+    const untold = current() ? keeper.takeUnreported(pass.tooLarge) : 0;
+    if (untold > 0) setStatus(picturesNotStoredText(untold));
+  }
+
+  /** Puts kept pictures in place on the page's own elements, so typing, the
+   * caret, and an open AI edit are untouched; saved versions and undo steps
+   * get the same pictures. When the page held no unsaved edits, the account
+   * copy is due to be saved again with the pictures in it. */
+  function putKeptPictures(kept: ReadonlyMap<string, string>, binding: DraftServerBinding) {
+    const editor = editorRef.current;
+    if (!editor) return;
+    const before = editor.innerHTML;
+    if (!swapKeptPictures(editor, kept)) return;
+    const after = editor.innerHTML;
+    if (contentRef.current === before && !hasUnsavedEditsRef.current) pictureSaveDueRef.current = binding;
+    if (normalizedLayoutHtmlRef.current === before) normalizedLayoutHtmlRef.current = after;
+    skipNextEditorSyncRef.current = true;
+    setContent(after);
+    setVersions((current) => reflowSavedVersions(current, before, after));
+    const withKept = (steps: string[]) => steps.map((html) => swapKeptPicturesInHtml(html, kept));
+    setUndoStack(withKept);
+    setRedoStack(withKept);
+  }
+
+  /** Saves the stored pictures to the account copy, or waits (an older
+   * version on screen, sharing not known yet, an AI run) or lets it go (the
+   * person's own save will carry them, or saving is not this pass's to do). */
+  function saveKeptPictures() {
+    const binding = pictureSaveDueRef.current;
+    if (!binding) return;
+    const blocker = pictureSaveBlocker({
+      latestVersion: onLatestVersion,
+      unsavedEdits: hasUnsavedEditsRef.current,
+      live: collabRef.current.live,
+      accessLost: collabRef.current.accessLost !== null,
+      sharingKnown: !binding.id || collabRef.current.sharing?.draft_id === binding.id,
+      saveState: serverSaveState.kind,
+    });
+    const sameDraft = binding === serverDraftRef.current;
+    if (sameDraft && (blocker === "history" || blocker === "sharing-unknown" || pictureHoldRef.current)) return;
+    pictureSaveDueRef.current = null;
+    if (sameDraft && !blocker) {
+      rememberDocumentSnapshot(documentTitleRef.current, contentRef.current, "Pictures stored with the draft");
+    }
+  }
 
   function applyRebalancedLayout(sourceHtml: string, healedHtml: string) {
     const editor = editorRef.current;
@@ -3403,16 +3507,7 @@ export function DocumentAssistantWorkspace({
   }, [content]);
 
   function cachedExportImageDataUrl(src: string) {
-    const existing = exportImageCacheRef.current.get(src);
-    if (existing) return existing;
-    const pending = fetchExportImageDataUrl(completionUserId, src)
-      .catch(() => null)
-      .then((result) => {
-        if (!result) exportImageCacheRef.current.delete(src);
-        return result;
-      });
-    exportImageCacheRef.current.set(src, pending);
-    return pending;
+    return exportPictureCache.read(src);
   }
 
   useEffect(() => {
@@ -9662,13 +9757,16 @@ export function DocumentAssistantWorkspace({
         onExportDetail: (detail) => {
           exportDetail = detail;
         },
-        onExportWarnings: (exportWarnings) =>
+        onExportWarnings: (exportWarnings) => {
+          // Shown on the export receipt too, where the person is looking.
+          exportDetail = exportReceiptDetail(exportDetail, exportWarnings);
           setEvents((current) => [
             ...current,
             ...exportWarnings.map((warning) =>
               draftEvent("system", "deck-export-warning", `Export note: ${warning}`),
             ),
-          ]),
+          ]);
+        },
       });
     };
 
@@ -9779,12 +9877,13 @@ export function DocumentAssistantWorkspace({
       contentHtml,
       lang: document.documentElement.lang || "en",
       styleText: collectDocumentStyleText(document),
-      imageDataUrl: (src) => draftPdfImageDataUrl(src, cachedExportImageDataUrl),
+      imageDataUrl: cachedExportImageDataUrl,
+      signal: controller.signal,
     });
     if (controller.signal.aborted) throw new DOMException("The PDF export was canceled.", "AbortError");
     const result = await runDraftPdfExport({
       api: draftPdfExportApi(completionUserId),
-      source: await packDraftPdfSource(source),
+      source: await packDraftPdfSource(withPrintableStyles(source)),
       signal: controller.signal,
       onProgress: setPdfProgress,
     });
@@ -19093,15 +19192,6 @@ function documentHtmlFromMarkdown(markdown: string) {
   return applyDocumentSignatureLines(markdownToDocumentHtml(markdown));
 }
 
-function documentImageSources(contentHtml: string) {
-  if (typeof document === "undefined") return [];
-  const template = document.createElement("template");
-  template.innerHTML = contentHtml;
-  return Array.from(template.content.querySelectorAll<HTMLImageElement>("img[src]"))
-    .map((image) => image.getAttribute("src")?.trim() ?? "")
-    .filter((src, index, sources) => Boolean(src) && sources.indexOf(src) === index);
-}
-
 /** Formatting the document surface can actually render, so the model is told
  * what it may return instead of guessing and falling back to markdown syntax
  * that would land in the page as literal characters. */
@@ -20554,7 +20644,8 @@ async function buildExportBlob(
     // A real OOXML .docx: Word for macOS opens the previous HTML/MHTML
     // ".doc" approach as an empty document, so only genuine OOXML is honest.
     const docx = await buildDocxExportDocument(normalizedTitle, contentHtml, imageProxy);
-    return new Blob([docx.slice().buffer], { type: DOCX_MIME_TYPE });
+    if (docx.warnings.length) onExportWarnings?.(docx.warnings);
+    return new Blob([docx.bytes.slice().buffer], { type: DOCX_MIME_TYPE });
   }
   if (deck) {
     // The deck outline already opens with the deck title.

@@ -964,10 +964,17 @@ export function inlineMarkdownToHtml(text: string) {
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/\*([^*]+)\*/g, "<em>$1</em>")
     .replace(/_([^_]+)_/g, "<em>$1</em>");
-  return protectedLinks.reduce(
-    (value, link, index) =>
-      value.replace(`APERTUREPROTECTEDLINK${index}TOKEN`, link),
-    rendered,
+  return restoreProtectedLinks(rendered, protectedLinks);
+}
+
+/** Puts protected links and pictures back in place of their tokens. A
+ * linked picture `[![alt](img)](url)` is a link whose label holds the
+ * picture's token, so the later tokens go back first: the link brings the
+ * picture's token with it, and that token is then filled in turn. */
+function restoreProtectedLinks(text: string, protectedLinks: readonly string[]) {
+  return protectedLinks.reduceRight(
+    (value, link, index) => value.replace(`APERTUREPROTECTEDLINK${index}TOKEN`, () => link),
+    text,
   );
 }
 
@@ -996,11 +1003,7 @@ function stripInlineMarkdown(text: string) {
     .replace(/\*([^*]+)\*/g, "$1")
     .replace(/_([^_]+)_/g, "$1")
     .trim();
-  return protectedLinks.reduce(
-    (value, link, index) =>
-      value.replace(`APERTUREPROTECTEDLINK${index}TOKEN`, link),
-    stripped,
-  );
+  return restoreProtectedLinks(stripped, protectedLinks);
 }
 
 function escapeHtml(value: string) {

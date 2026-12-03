@@ -3,7 +3,8 @@
 A thousand-page export takes from seconds to a few minutes and up to a few
 GB of renderer memory, so it runs as a job instead of inside one request: the
 browser uploads the print surface, polls the job, and downloads the finished
-file. The renderer slots bound memory (one render at a time by default), the
+file. A follower waits on the server until the job moves on, so the page
+learns at once when a job is ready. The renderer slots bound memory (one render at a time by default), the
 queue and per-person caps keep one account from starving the rest, every
 render has a deadline, and finished files are deleted after a short window.
 
@@ -22,7 +23,8 @@ import shutil
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -96,6 +98,8 @@ class _Job:
     error: str | None = None
     finished_at: float | None = None
     task: asyncio.Task[None] | None = None
+    # Set, then replaced, whenever this job or the queue ahead of it moves.
+    moved: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 def export_filename(title: str) -> str:
@@ -160,6 +164,26 @@ class DraftPdfExportService:
     def status(self, owner: ExportOwner, job_id: str) -> DraftPdfExportJob:
         return self._view(self._owned(owner, job_id))
 
+    async def follow(
+        self,
+        owner: ExportOwner,
+        job_id: str,
+        *,
+        after: DraftPdfExportStatus,
+        ahead: int | None,
+        timeout: float,
+    ) -> DraftPdfExportJob:
+        """The export once it differs from what the caller last saw (`after`,
+        and `ahead` while queued), or as it is when `timeout` runs out."""
+        job = self._owned(owner, job_id)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                while self._jobs.get(job.id) is job and self._looks_the_same(job, after, ahead):
+                    await job.moved.wait()
+        if self._jobs.get(job.id) is not job:
+            raise DraftPdfExportNotFound
+        return self._view(job)
+
     def ready_file(self, owner: ExportOwner, job_id: str) -> tuple[Path, str]:
         job = self._owned(owner, job_id)
         if job.status != "ready":
@@ -167,9 +191,10 @@ class DraftPdfExportService:
         return job.workdir / "export.pdf", export_filename(job.title)
 
     def discard(self, owner: ExportOwner, job_id: str) -> None:
-        """Cancel a running export or free a finished one."""
+        """Cancel a running export or free a finished one. A finished export's
+        audit record, still being written, is left to finish."""
         job = self._owned(owner, job_id)
-        if job.task is not None and not job.task.done():
+        if job.task is not None and job.status in _ACTIVE:
             job.task.cancel()
         self._forget(job)
 
@@ -195,6 +220,23 @@ class DraftPdfExportService:
             error=job.error,
         )
 
+    def _looks_the_same(self, job: _Job, status: DraftPdfExportStatus, ahead: int | None) -> bool:
+        """Whether a follower who last saw `status` has nothing new to hear.
+        A finished export never changes again, so it is never worth a wait."""
+        if job.status != status or status not in _ACTIVE:
+            return False
+        return status != "queued" or self._ahead_of(job) == ahead
+
+    def _announce(self) -> None:
+        """Wakes every follower; each checks whether its own export moved."""
+        for job in self._jobs.values():
+            job.moved.set()
+            job.moved = asyncio.Event()
+
+    def _move(self, job: _Job, status: DraftPdfExportStatus) -> None:
+        job.status = status
+        self._announce()
+
     def _ahead_of(self, job: _Job) -> int:
         return sum(
             other.status in {"rendering", "finishing"}
@@ -205,6 +247,8 @@ class DraftPdfExportService:
     def _forget(self, job: _Job) -> None:
         self._jobs.pop(job.id, None)
         shutil.rmtree(job.workdir, ignore_errors=True)
+        job.moved.set()
+        self._announce()
 
     def _sweep(self) -> None:
         cutoff = self._clock() - self._limits.retention_seconds
@@ -217,9 +261,9 @@ class DraftPdfExportService:
             self._forget(job)
 
     def _fail(self, job: _Job, message: str) -> None:
-        job.status = "failed"
         job.error = message
         job.finished_at = self._clock()
+        self._move(job, "failed")
         for leftover in job.workdir.glob("*.pdf"):
             leftover.unlink(missing_ok=True)
 
@@ -227,7 +271,7 @@ class DraftPdfExportService:
         lang = source.lang
         try:
             async with self._slots:
-                job.status = "rendering"
+                self._move(job, "rendering")
                 document_html = print_document_html(source, self._font_css())
                 headings = heading_texts(source.body_html)
                 del source
@@ -235,7 +279,7 @@ class DraftPdfExportService:
                 async with asyncio.timeout(self._limits.timeout_seconds):
                     await self._render(document_html, rendered)
                 del document_html
-                job.status = "finishing"
+                self._move(job, "finishing")
                 metadata = ArchivalMetadata(
                     title=job.title,
                     author=job.owner.display_name,
@@ -262,8 +306,8 @@ class DraftPdfExportService:
             logger.exception("Draft PDF export %s failed", job.id)
             self._fail(job, _GENERIC_FAILURE)
             return
-        job.status = "ready"
         job.finished_at = self._clock()
+        self._move(job, "ready")
         if on_ready is not None:
             try:
                 await on_ready(self._view(job))

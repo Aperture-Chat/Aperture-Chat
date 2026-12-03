@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -87,6 +87,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     has its own dedicated tests.
     """
     task: asyncio.Task[None] | None = None
+    renderer_warmup: asyncio.Task[None] | None = None
     _restrict_data_directory_permissions()
     store = get_store()
     try:
@@ -101,6 +102,10 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         store.resume_identity_cleanup_jobs()
         if get_settings().scheduler_enabled and not os.environ.get("PYTEST_CURRENT_TEST"):
             task = asyncio.create_task(scheduler_loop())
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            # The Drafts PDF export prints in one browser kept running; start
+            # it now so the first export does not wait for it.
+            renderer_warmup = asyncio.create_task(draft_pdf_export.start_draft_pdf_renderer())
         yield
     finally:
         try:
@@ -110,6 +115,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                     await task
                 except asyncio.CancelledError:
                     pass
+            if renderer_warmup is not None:
+                # Stop the browser only once its start has ended, so nothing
+                # the start was still bringing up is left running.
+                renderer_warmup.cancel()
+                with suppress(asyncio.CancelledError):
+                    await renderer_warmup
+            await draft_pdf_export.stop_draft_pdf_renderer()
         finally:
             try:
                 # Review workers can still record SQL usage/audit activity, so

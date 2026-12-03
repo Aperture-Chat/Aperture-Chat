@@ -145,7 +145,6 @@ body {
   background: var(--bg);
   color: var(--text);
   font-size: 13px;
-  font-feature-settings: "cv01", "ss01";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

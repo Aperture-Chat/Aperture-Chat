@@ -360,3 +360,20 @@ test("a number too long to be a list marker stays ordinary text", () => {
     { kind: "paragraph", lines: ["12345678901. Not a list"] },
   ]);
 });
+
+test("a picture that is also a link arrives in a draft as the picture inside its link", () => {
+  const html = markdownToDocumentHtml("[![Linked chart](/api/chat/generated-images/c.jpg?token=v1.x)](https://example.test/report)");
+  expect(html).not.toContain("APERTUREPROTECTEDLINK");
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const image = template.content.querySelector("a[href='https://example.test/report'] img");
+  expect(image?.getAttribute("src")).toContain("/api/chat/generated-images/c.jpg?token=v1.x");
+  expect(image?.getAttribute("alt")).toBe("Linked chart");
+});
+
+test("a picture that is also a link keeps both in plain text", () => {
+  const text = markdownToPlainText("Intro [![Chart](https://example.test/c.png)](https://example.test/report)");
+  expect(text).not.toContain("APERTUREPROTECTEDLINK");
+  expect(text).toContain("[Image: Chart] https://example.test/c.png");
+  expect(text).toContain("https://example.test/report");
+});

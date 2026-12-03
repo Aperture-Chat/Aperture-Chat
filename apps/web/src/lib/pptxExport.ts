@@ -16,8 +16,8 @@
 
 import { buildZip, type ZipEntry } from "./ooxmlZip";
 import {
-  embeddedJpegFromDataUrl,
   loadExportImage,
+  portablePictureFromDataUrl,
   rasterizeExportImage,
   type ExportImageProxy,
 } from "./docxExport";
@@ -120,8 +120,8 @@ async function loadPptxImageResource(
   }
   // Direct JPEG data-URL decode keeps working where canvas is unavailable
   // (test runtimes) — no cover-crop in that path.
-  const embedded = embeddedJpegFromDataUrl(src);
-  if (embedded) {
+  const embedded = portablePictureFromDataUrl(src);
+  if (embedded?.extension === "jpeg") {
     return { name, bytes: embedded.bytes, widthPx: embedded.width, heightPx: embedded.height };
   }
   return null;

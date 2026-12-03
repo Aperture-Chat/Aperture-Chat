@@ -13,6 +13,7 @@
 
 import { buildZip, type ZipEntry } from "./ooxmlZip";
 import { mediaAlign, mediaSizeRatio, type MediaAlign } from "./documentMedia";
+import { pictureDimensions, pictureFormat } from "./pictureBytes";
 
 /** Preview canvas geometry the exports mirror (styles.css .document-canvas):
  * 860px page, ~66px side padding, so 728px of content. Media-block images
@@ -27,13 +28,18 @@ const PREVIEW_DIAGRAM_IMAGE_MAX_HEIGHT_PX = 600;
  * of the diagram rendering chunk). */
 const DIAGRAM_RASTER_SCALE = 2;
 const EXPORT_IMAGE_LOAD_TIMEOUT_MS = 6000;
-const EXPORT_IMAGE_RASTER_MAX_WIDTH_PX = 1400;
+/** Longest edge a picture is redrawn at. Browsers refuse a canvas past
+ * their size limit (Chromium answers `data:,`), so both edges are capped. */
+const EXPORT_IMAGE_RASTER_MAX_EDGE_PX = 1400;
 
 /** Word page metrics: 8.5in wide with 0.82in side margins leaves 6.86in
  * (493.9pt) of printed content, mirroring the 728px preview column. */
 const WORD_CONTENT_WIDTH_PT = 493.9;
 const WORD_PT_PER_PREVIEW_PX = WORD_CONTENT_WIDTH_PT / PREVIEW_CONTENT_WIDTH_PX;
 const CONTENT_WIDTH_TWIPS = 9878; // 6.86in * 1440
+/** Text height of the tighter page this export writes (MLA: 11in less two
+ * 1in margins); a picture never stands taller than this. */
+const WORD_CONTENT_HEIGHT_PT = 648;
 const EMU_PER_PT = 12700;
 
 /** Resolves a remote image to a canvas-safe data URL (the API image proxy). */
@@ -77,6 +83,7 @@ function exportImageDisplaySize(
   width: number,
   height: number,
   sizeRatio: number | null = null,
+  fitRatio = 1,
 ) {
   const naturalWidth = width || PREVIEW_CONTENT_WIDTH_PX;
   const naturalHeight = height || Math.round(PREVIEW_CONTENT_WIDTH_PX * 0.6);
@@ -122,7 +129,7 @@ function exportImageDisplaySize(
       crop: null,
     };
   }
-  const fitScale = Math.min(1, PREVIEW_CONTENT_WIDTH_PX / naturalWidth);
+  const fitScale = Math.min(1, (PREVIEW_CONTENT_WIDTH_PX * fitRatio) / naturalWidth);
   return {
     width: Math.max(1, Math.round(naturalWidth * fitScale)),
     height: Math.max(1, Math.round(naturalHeight * fitScale)),
@@ -136,12 +143,9 @@ function loadImageElement(src: string, useCors: boolean): Promise<LoadedExportIm
     const timer = window.setTimeout(() => resolve(null), EXPORT_IMAGE_LOAD_TIMEOUT_MS);
     element.onload = () => {
       window.clearTimeout(timer);
-      resolve({
-        element,
-        width: element.naturalWidth || PREVIEW_CONTENT_WIDTH_PX,
-        height: element.naturalHeight || Math.round(PREVIEW_CONTENT_WIDTH_PX * 0.6),
-        canvasSafe: useCors || src.startsWith("data:"),
-      });
+      // A picture of no size has nothing to draw: unreadable, not a blank box.
+      const { naturalWidth: width, naturalHeight: height } = element;
+      resolve(width > 0 && height > 0 ? { element, width, height, canvasSafe: useCors || src.startsWith("data:") } : null);
     };
     element.onerror = () => {
       window.clearTimeout(timer);
@@ -152,102 +156,60 @@ function loadImageElement(src: string, useCors: boolean): Promise<LoadedExportIm
   });
 }
 
-/** Last-resort image fetch: some hosts reject CORS image loads but allow a
- * fetch; converting to a data URL keeps the canvas readable so the picture
- * still embeds in the export instead of silently dropping. */
-export async function fetchImageAsDataUrl(src: string): Promise<string | null> {
-  if (src.startsWith("data:") || typeof fetch !== "function") return null;
-  try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), EXPORT_IMAGE_LOAD_TIMEOUT_MS);
-    const response = await fetch(src, { signal: controller.signal });
-    window.clearTimeout(timer);
-    if (!response.ok) return null;
-    const blob = await response.blob();
-    if (!blob.type.startsWith("image/")) return null;
-    return await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return null;
-  }
-}
-
+/** A picture loaded for drawing (PowerPoint redraws every picture as JPEG).
+ * A picture held as data loads as it is; any other is read through
+ * `readPicture`, which decides where a picture may be read from, and a
+ * refusal there is final. Only with no reader does the browser load the
+ * address itself, where the site allows it. */
 export async function loadExportImage(
   src: string,
-  imageProxy?: ExportImageProxy,
+  readPicture?: ExportImageProxy,
 ): Promise<LoadedExportImage | null> {
   if (typeof Image === "undefined" || isAutomatedTestMode()) return null;
-  // Start the normal CORS load and the authenticated image-proxy load at the
-  // same time. Web-search hosts frequently reject CORS, and waiting for that
-  // failure before starting the proxy used to add the full timeout to every
-  // picture in a Word export.
-  const candidates: Array<Promise<LoadedExportImage | null>> = [
-    loadImageElement(src, true),
-  ];
-  if (imageProxy) {
-    candidates.push(
-      imageProxy(src).then((proxied) =>
-        proxied ? loadImageElement(proxied, true) : Promise.resolve(null),
-      ),
-    );
-  }
-  const firstReadable = await firstSuccessfulImage(candidates);
-  if (firstReadable) return firstReadable;
-  // Fetch fallback rescues hosts that block CORS image loads but allow fetch.
-  const fetched = await fetchImageAsDataUrl(src);
-  if (fetched) {
-    const viaData = await loadImageElement(fetched, true);
-    if (viaData) return viaData;
-  }
-  // Plain load still lets us measure real dimensions for stable sizing.
-  return loadImageElement(src, false);
-}
-
-function firstSuccessfulImage(candidates: Array<Promise<LoadedExportImage | null>>) {
-  return new Promise<LoadedExportImage | null>((resolve) => {
-    let remaining = candidates.length;
-    let settled = false;
-    candidates.forEach((candidate) => {
-      candidate
-        .then((loaded) => {
-          if (settled) return;
-          if (loaded) {
-            settled = true;
-            resolve(loaded);
-            return;
-          }
-          remaining -= 1;
-          if (remaining === 0) resolve(null);
-        })
-        .catch(() => {
-          if (settled) return;
-          remaining -= 1;
-          if (remaining === 0) resolve(null);
-        });
-    });
-  });
+  if (isDataPicture(src)) return loadImageElement(src, true);
+  if (!readPicture) return loadImageElement(src, true);
+  const read = await readPicture(src).catch(() => null);
+  return read ? loadImageElement(read, true) : null;
 }
 
 export function rasterizeExportImage(
   loaded: LoadedExportImage,
   crop: { sx: number; sy: number; sw: number; sh: number } | null = null,
 ): Uint8Array | null {
+  const canvas = drawExportImage(loaded, crop, true);
+  if (!canvas) return null;
+  try {
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+    if (!dataUrl.startsWith("data:image/jpeg")) return null;
+    return base64Bytes(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  } catch {
+    // Tainted canvas or an unsupported source; the caller reports it.
+    return null;
+  }
+}
+
+/** Draws the picture no larger than the raster limit on either edge. A JPEG
+ * has no transparency, so it gets a white page under it; a PNG keeps its
+ * transparent parts. */
+function drawExportImage(
+  loaded: LoadedExportImage,
+  crop: { sx: number; sy: number; sw: number; sh: number } | null,
+  whiteBackground: boolean,
+): HTMLCanvasElement | null {
   if (!loaded.canvasSafe) return null;
   try {
     const sourceWidth = crop ? crop.sw : loaded.width;
     const sourceHeight = crop ? crop.sh : loaded.height;
     const canvas = document.createElement("canvas");
-    const scale = Math.min(1, EXPORT_IMAGE_RASTER_MAX_WIDTH_PX / sourceWidth);
+    const scale = Math.min(1, EXPORT_IMAGE_RASTER_MAX_EDGE_PX / sourceWidth, EXPORT_IMAGE_RASTER_MAX_EDGE_PX / sourceHeight);
     canvas.width = Math.max(1, Math.round(sourceWidth * scale));
     canvas.height = Math.max(1, Math.round(sourceHeight * scale));
     const context = canvas.getContext("2d");
     if (!context) return null;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    if (whiteBackground) {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
     if (crop) {
       context.drawImage(
         loaded.element,
@@ -263,73 +225,100 @@ export function rasterizeExportImage(
     } else {
       context.drawImage(loaded.element, 0, 0, canvas.width, canvas.height);
     }
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
-    if (!dataUrl.startsWith("data:image/jpeg")) return null;
-    const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-    const binary = atob(base64);
+    return canvas;
+  } catch {
+    return null;
+  }
+}
+
+function base64Bytes(base64: string): Uint8Array | null {
+  try {
+    const binary = atob(base64.replace(/\s+/g, ""));
     const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
     return bytes;
   } catch {
-    // Tainted canvas or an unsupported source; the caller links the original.
     return null;
   }
 }
 
-/** Pasted/imported drafts can already contain a JPEG data URL. Decode it
- * directly when the browser image/canvas path is unavailable (including the
- * test runtime) so an offline-safe picture is still embedded in the DOCX. */
-export function embeddedJpegFromDataUrl(src: string) {
-  const match = /^data:image\/(?:jpeg|jpg);base64,([a-z0-9+/=\s]+)$/i.exec(src);
-  if (!match) return null;
+/** A picture's bytes in a format both Word and PDF hold, with its pixel size. */
+export type PortablePicture = { bytes: Uint8Array; extension: "jpeg" | "png"; width: number; height: number };
+
+const PORTABLE_DATA_IMAGE = /^data:image\/(png|jpe?g);base64,([a-z0-9+/=\s]+)$/i;
+
+/** True for a picture held in the draft as data (any letter case). */
+function isDataPicture(src: string) {
+  return /^data:image\//i.test(src);
+}
+
+/** Decodes PNG or JPEG data, judged by its bytes (a real PNG header with a
+ * size, or a JPEG start marker), not by its label; null for anything else,
+ * including text or markup labelled as a picture. Word and PDF both use it. */
+export function portablePictureFromDataUrl(src: string): PortablePicture | null {
+  const match = PORTABLE_DATA_IMAGE.exec(src);
+  const bytes = match ? base64Bytes(match[2]) : null;
+  const format = bytes ? pictureFormat(bytes) : null;
+  if (!bytes || (format !== "png" && format !== "jpeg")) return null;
+  return { bytes, extension: format, ...pictureSize(bytes, format) };
+}
+
+/** Pixel size from the picture's header, or the preview's default box. */
+function pictureSize(bytes: Uint8Array, extension: PortablePicture["extension"]) {
+  const size = pictureDimensions(bytes, extension);
+  return size ?? { width: PREVIEW_CONTENT_WIDTH_PX, height: Math.round(PREVIEW_CONTENT_WIDTH_PX * 0.6) };
+}
+
+/** Redraws a picture the browser can show (webp, gif, svg, avif, or data
+ * whose label is wrong) as PNG; null when it cannot be drawn or the canvas
+ * cannot be read back. */
+async function redrawAsPng(dataUrl: string): Promise<string | null> {
+  if (typeof Image === "undefined" || isAutomatedTestMode()) return null;
+  const loaded = await loadImageElement(dataUrl, true);
+  const canvas = loaded ? drawExportImage(loaded, null, false) : null;
   try {
-    const binary = atob(match[1].replace(/\s+/g, ""));
-    const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index += 1) {
-      bytes[index] = binary.charCodeAt(index);
-    }
-    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return null;
-    const dimensions = jpegDimensions(bytes);
-    return {
-      bytes,
-      width: dimensions?.width ?? PREVIEW_CONTENT_WIDTH_PX,
-      height: dimensions?.height ?? Math.round(PREVIEW_CONTENT_WIDTH_PX * 0.6),
-    };
+    const png = canvas?.toDataURL("image/png") ?? null;
+    return png && portablePictureFromDataUrl(png) ? png : null;
   } catch {
     return null;
   }
 }
 
-function jpegDimensions(bytes: Uint8Array) {
-  let offset = 2;
-  while (offset + 8 < bytes.length) {
-    if (bytes[offset] !== 0xff) {
-      offset += 1;
-      continue;
-    }
-    const marker = bytes[offset + 1];
-    if (marker === 0xd8 || marker === 0xd9) {
-      offset += 2;
-      continue;
-    }
-    if (offset + 4 > bytes.length) return null;
-    const segmentLength = (bytes[offset + 2] << 8) | bytes[offset + 3];
-    if (segmentLength < 2 || offset + 2 + segmentLength > bytes.length) return null;
-    const isStartOfFrame =
-      (marker >= 0xc0 && marker <= 0xc3) ||
-      (marker >= 0xc5 && marker <= 0xc7) ||
-      (marker >= 0xc9 && marker <= 0xcb) ||
-      (marker >= 0xcd && marker <= 0xcf);
-    if (isStartOfFrame && segmentLength >= 7) {
-      const height = (bytes[offset + 5] << 8) | bytes[offset + 6];
-      const width = (bytes[offset + 7] << 8) | bytes[offset + 8];
-      if (width > 0 && height > 0) return { width, height };
-    }
-    offset += 2 + segmentLength;
-  }
-  return null;
+/** A picture as a PNG or JPEG data URL labelled with what its bytes are.
+ * Formats Word cannot show are redrawn as PNG; null when it cannot be. */
+export async function portablePictureDataUrl(dataUrl: string): Promise<string | null> {
+  const portable = portablePictureFromDataUrl(dataUrl);
+  if (portable) return dataUrl.replace(/^data:image\/[^;,]+/i, `data:image/${portable.extension}`);
+  return isDataPicture(dataUrl) ? redrawAsPng(dataUrl) : null;
+}
+
+/** One picture as a PNG or JPEG data URL for Word or PDF. A picture held in
+ * the draft is used as it is; any other is read through `readPicture`, which
+ * alone decides where a picture may be read from (this site directly with
+ * the person's session, other sites through the image proxy): a refusal
+ * there is final. Null when it cannot be read or drawn. */
+export async function exportPictureDataUrl(src: string, readPicture?: ExportImageProxy): Promise<string | null> {
+  const held = isDataPicture(src) ? src : ((src && (await readPicture?.(src).catch(() => null))) || null);
+  return held ? portablePictureDataUrl(held) : null;
+}
+
+/** One picture's bytes for a Word file, or null when it cannot be read. */
+export async function readExportPicture(
+  src: string,
+  readPicture?: ExportImageProxy,
+): Promise<PortablePicture | null> {
+  const portable = await exportPictureDataUrl(src, readPicture);
+  return portable ? portablePictureFromDataUrl(portable) : null;
+}
+
+/** What the person is told when pictures could not be put in a file. */
+export function picturesLeftOutWarning(count: number, file: string): string[] {
+  if (count <= 0) return [];
+  return [
+    count === 1
+      ? `1 picture could not be read, so it was left out of the ${file}.`
+      : `${count} pictures could not be read, so they were left out of the ${file}.`,
+  ];
 }
 
 /* ------------------------------ block model ------------------------------ */
@@ -355,6 +344,20 @@ type DocRun = {
   subscript?: boolean;
   href?: string;
   anchor?: string;
+  /** A picture drawn in the line of text (inside a paragraph, list item,
+   * heading, quote, or table cell). */
+  picture?: DocPicture;
+};
+/** One picture in the draft. `index` numbers pictures in document order. */
+type DocPicture = {
+  index: number;
+  src: string;
+  alt: string;
+  layout: ExportImageLayout;
+  /** Share of the text column the writer sized the picture to. */
+  sizeRatio?: number | null;
+  /** Share of the text column the picture may fill at most (a table cell). */
+  fitRatio?: number;
 };
 type DocBlockAlignment = "center" | "right" | "justify";
 type DocBlock =
@@ -364,17 +367,7 @@ type DocBlock =
   | { kind: "quote"; runs: DocRun[]; align?: DocBlockAlignment }
   | { kind: "code"; text: string }
   | { kind: "caption"; runs: DocRun[] }
-  | {
-      kind: "image";
-      index: number;
-      src: string;
-      alt: string;
-      layout: ExportImageLayout;
-      caption: string;
-      /** Share of the text column the writer sized the picture to. */
-      sizeRatio?: number | null;
-      align?: MediaAlign;
-    }
+  | ({ kind: "image"; caption: string; align?: MediaAlign } & DocPicture)
   | {
       kind: "table";
       rows: { header: boolean; cells: DocRun[][]; aligns?: (DocBlockAlignment | undefined)[] }[];
@@ -434,7 +427,6 @@ function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] 
   template.content.querySelectorAll(".document-page-label").forEach((node) => node.remove());
   mergeSplitContinuationBlocks(template.content);
   const blocks: DocBlock[] = [];
-  const imageCounter = { value: 0 };
   const hasPages = Boolean(template.content.querySelector("section.document-page"));
   if (hasPages) {
     // Walk top level in document order: sheet boundaries become page breaks,
@@ -445,13 +437,13 @@ function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] 
       if (node instanceof HTMLElement && node.matches("section.document-page")) {
         if (pageIndex > 0) blocks.push({ kind: "page-break" });
         pageIndex += 1;
-        node.childNodes.forEach((child) => collectDocBlocks(child, blocks, imageCounter));
+        node.childNodes.forEach((child) => collectDocBlocks(child, blocks));
         return;
       }
-      collectDocBlocks(node, blocks, imageCounter);
+      collectDocBlocks(node, blocks);
     });
   } else {
-    template.content.childNodes.forEach((node) => collectDocBlocks(node, blocks, imageCounter));
+    template.content.childNodes.forEach((node) => collectDocBlocks(node, blocks));
   }
   // A boundary can be marked twice in legacy drafts (section edge plus an
   // explicit break marker); duplicate breaks would render as blank pages.
@@ -473,10 +465,13 @@ function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] 
       runs: [{ text: documentTitle, bold: true, italic: false }],
     });
   }
+  docPictures(collapsed).forEach((picture, position) => {
+    picture.index = position + 1;
+  });
   return collapsed;
 }
 
-function collectDocBlocks(node: Node, blocks: DocBlock[], imageCounter: { value: number }) {
+function collectDocBlocks(node: Node, blocks: DocBlock[]) {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = (node.textContent ?? "").replace(/\s+/g, " ").trim();
     if (text) blocks.push({ kind: "paragraph", runs: [{ text, bold: false, italic: false }] });
@@ -511,37 +506,23 @@ function collectDocBlocks(node: Node, blocks: DocBlock[], imageCounter: { value:
     return;
   }
   if (tag === "img") {
-    imageCounter.value += 1;
-    blocks.push({
-      kind: "image",
-      index: imageCounter.value,
-      src: node.getAttribute("src") ?? "",
-      alt: node.getAttribute("alt") ?? "",
-      layout: "inline",
-      caption: "",
-    });
+    blocks.push({ kind: "image", ...docPicture(node, "inline"), caption: "" });
     return;
   }
   if (tag === "figure") {
-    const image = node.querySelector("img");
-    const caption = (node.querySelector("figcaption")?.textContent ?? "").replace(/\s+/g, " ").trim();
-    if (image) {
-      imageCounter.value += 1;
+    const images = Array.from(node.querySelectorAll("img"));
+    const caption = figureCaption(node);
+    images.forEach((image, position) => {
       blocks.push({
         kind: "image",
-        index: imageCounter.value,
-        src: image.getAttribute("src") ?? "",
-        alt: image.getAttribute("alt") ?? "",
-        layout: node.classList.contains("document-diagram-figure")
-          ? "diagram"
-          : node.classList.contains("document-image-figure")
-            ? "figure"
-            : "media",
-        caption,
+        ...docPicture(image, exportImageLayout(image)),
+        // One caption, under the figure's last picture.
+        caption: position === images.length - 1 ? caption : "",
         sizeRatio: mediaSizeRatio(node),
         align: mediaAlign(node),
       });
-    } else if (caption) {
+    });
+    if (!images.length && caption) {
       blocks.push({ kind: "caption", runs: [{ text: caption, bold: false, italic: false }] });
     }
     return;
@@ -574,17 +555,18 @@ function collectDocBlocks(node: Node, blocks: DocBlock[], imageCounter: { value:
     return;
   }
   if (tag === "table") {
-    const rows = Array.from(node.querySelectorAll("tr"))
+    // This table's own rows and cells only: a table inside a cell belongs
+    // to that cell (see nestedTableRuns), never to this table a second time.
+    const rows = Array.from((node as HTMLTableElement).rows)
       .map((row) => ({
-        header: row.querySelector("th") !== null || row.closest("thead") !== null,
-        cells: Array.from(row.querySelectorAll("th,td")).map((cell) => collectDocRuns(cell)),
+        header: Array.from(row.cells).some((cell) => cell.tagName === "TH") || row.parentElement?.tagName === "THEAD",
+        cells: Array.from(row.cells).map((cell) => collectDocRuns(cell)),
         // Numeric columns carry their alignment from the markdown separator
         // row through to Word, where a right-aligned total still reads as one.
-        aligns: Array.from(row.querySelectorAll("th,td")).map((cell) =>
-          blockAlignment(cell as HTMLElement),
-        ),
+        aligns: Array.from(row.cells).map((cell) => blockAlignment(cell)),
       }))
       .filter((row) => row.cells.length > 0);
+    fitPicturesToColumns(rows);
     if (rows.length) blocks.push({ kind: "table", rows });
     return;
   }
@@ -595,7 +577,7 @@ function collectDocBlocks(node: Node, blocks: DocBlock[], imageCounter: { value:
     }
     return;
   }
-  node.childNodes.forEach((child) => collectDocBlocks(child, blocks, imageCounter));
+  node.childNodes.forEach((child) => collectDocBlocks(child, blocks));
 }
 
 type DocRunFormat = Omit<DocRun, "text">;
@@ -612,27 +594,30 @@ function collectDocRuns(
       if (text) runs.push({ text, ...format });
       return;
     }
-    if (!(child instanceof HTMLElement)) return;
-    if (child.matches(".document-page-label")) return;
-    if (child.classList.contains(DOCX_SIGNATURE_LINE_CLASS)) {
-      // Emitted whole so the rule keeps its length: the text-node path
-      // collapses runs of whitespace, and non-breaking spaces are whitespace.
-      runs.push({
-        text: DOCX_SIGNATURE_LINE_FILL,
-        rule: true,
-        ...runFormatForElement(child, format),
-      });
-      return;
-    }
-    const tag = child.tagName;
-    if (tag === "BR") {
-      runs.push({ text: "\n", ...format });
-      return;
-    }
-    if (tag === "IMG" || tag === "FIGURE" || tag === "TABLE") return;
-    collectDocRuns(child, format, runs);
+    if (!(child instanceof HTMLElement) || child.matches(".document-page-label")) return;
+    if (!collectSpecialRuns(child, format, runs)) collectDocRuns(child, format, runs);
   });
   return runs;
+}
+
+/** Runs for an element that is not plain formatted text (a signature line,
+ * a line break, a table, a picture); false for any other element. */
+function collectSpecialRuns(child: HTMLElement, format: DocRunFormat, runs: DocRun[]): boolean {
+  const tag = child.tagName;
+  if (child.classList.contains(DOCX_SIGNATURE_LINE_CLASS)) {
+    // Emitted whole so the rule keeps its length: the text-node path
+    // collapses runs of whitespace, and non-breaking spaces are whitespace.
+    runs.push({ text: DOCX_SIGNATURE_LINE_FILL, rule: true, ...runFormatForElement(child, format) });
+  } else if (tag === "BR") {
+    runs.push({ text: "\n", ...format });
+  } else if (tag === "TABLE") {
+    nestedTableRuns(child as HTMLTableElement, format, runs);
+  } else if (tag === "IMG" || tag === "FIGURE") {
+    runs.push(...pictureRuns(child, format));
+  } else {
+    return false;
+  }
+  return true;
 }
 
 function runFormatForElement(element: HTMLElement, inherited: DocRunFormat): DocRunFormat {
@@ -774,80 +759,115 @@ export function safeDocumentAnchor(value: string | null) {
 }
 
 function docRunsHaveText(runs: DocRun[]) {
-  return runs.some((run) => run.rule || run.text.trim().length > 0);
+  return runs.some((run) => run.rule || run.picture || run.text.trim().length > 0);
+}
+
+/** Word lays a table out in equal columns; a picture in a cell fits its
+ * column, less the cell's padding. */
+function fitPicturesToColumns(rows: { cells: DocRun[][] }[]) {
+  const columns = Math.max(1, ...rows.map((row) => row.cells.length));
+  rows.forEach((row) =>
+    row.cells.flat().forEach((run) => {
+      if (run.picture) run.picture.fitRatio = 0.95 / columns;
+    }),
+  );
+}
+
+/** Pictures inside a line of text: an image, or every image of a figure
+ * followed by the figure's caption on its own line. */
+function pictureRuns(element: HTMLElement, format: DocRunFormat): DocRun[] {
+  const images = element.tagName === "IMG" ? [element] : Array.from(element.querySelectorAll("img"));
+  const runs: DocRun[] = images.map((image) => ({ text: "", bold: false, italic: false, picture: docPicture(image, "inline") }));
+  const caption = element.tagName === "FIGURE" ? figureCaption(element) : "";
+  return caption ? [...runs, { text: "\n", ...format }, { text: caption, ...format }] : runs;
+}
+
+function figureCaption(figure: Element) {
+  return (figure.querySelector("figcaption")?.textContent ?? "").replace(/\s+/g, " ").trim();
+}
+
+/** A table inside a table cell or a list item, written into that line of
+ * text row by row: Word tables here are one level deep, and the inner
+ * table's words and pictures must reach the file once. */
+function nestedTableRuns(table: HTMLTableElement, format: DocRunFormat, runs: DocRun[]) {
+  Array.from(table.rows).forEach((row) => {
+    if (runs.length) runs.push({ text: "\n", ...format });
+    Array.from(row.cells).forEach((cell, index) => {
+      if (index) runs.push({ text: " ", ...format });
+      collectDocRuns(cell, format, runs);
+    });
+  });
+}
+
+/** A picture as the parser found it; numbered once parsing is done. */
+function docPicture(image: Element, layout: ExportImageLayout): DocPicture {
+  return { index: 0, src: image.getAttribute("src")?.trim() ?? "", alt: image.getAttribute("alt") ?? "", layout };
+}
+
+/** Every run of text the document draws, in document order. */
+function docRunsOf(blocks: DocBlock[]): DocRun[] {
+  return blocks.flatMap((block) => {
+    if (block.kind === "table") return block.rows.flatMap((row) => row.cells.flat());
+    return "runs" in block ? block.runs : [];
+  });
+}
+
+/** Every picture in the document: picture blocks and pictures in lines of
+ * text. Ordered by block, which is document order within each block. */
+function docPictures(blocks: DocBlock[]): DocPicture[] {
+  return blocks.flatMap((block) => {
+    if (block.kind === "image") return [block];
+    return docRunsOf([block]).flatMap((run) => (run.picture ? [run.picture] : []));
+  });
 }
 
 /* ------------------------------ images ------------------------------ */
 
 type DocxImageResource = {
   relId: string;
-  external: boolean;
   target: string;
-  bytes: Uint8Array | null;
+  bytes: Uint8Array;
   widthEmu: number;
   heightEmu: number;
 };
 
-async function loadDocxImageResources(blocks: DocBlock[], imageProxy?: ExportImageProxy) {
+/** Reads every picture once per address, all at the same time, so a long
+ * report takes about as long as its slowest picture. A picture that cannot
+ * be read is counted, never linked: a linked picture needs a connection to
+ * the site to open. */
+async function loadDocxImageResources(pictures: DocPicture[], readPicture?: ExportImageProxy) {
+  const reads = new Map<string, Promise<PortablePicture | null>>();
+  const read = (src: string) => {
+    if (!reads.has(src)) reads.set(src, readExportPicture(src, readPicture));
+    return reads.get(src)!;
+  };
+  const loaded = await Promise.all(pictures.map(async (picture) => ({ picture, data: await read(picture.src) })));
   const resources = new Map<number, DocxImageResource>();
-  const imageBlocks = blocks.filter(
-    (block): block is Extract<DocBlock, { kind: "image" }> => block.kind === "image" && Boolean(block.src),
-  );
-  // Reuse one in-flight load for repeated pictures and resolve all distinct
-  // images concurrently. A 25-page report should take roughly the time of its
-  // slowest image, not the sum of every image timeout.
-  const loadsBySource = new Map<string, Promise<LoadedExportImage | null>>();
-  const loadedImages = await Promise.all(
-    imageBlocks.map(async (block) => {
-      let pending = loadsBySource.get(block.src);
-      if (!pending) {
-        pending = loadExportImage(block.src, imageProxy);
-        loadsBySource.set(block.src, pending);
-      }
-      return { block, loaded: await pending };
-    }),
-  );
-  let mediaCount = 0;
-  for (const { block, loaded } of loadedImages) {
-    const relId = `rIdImg${block.index}`;
-    const embeddedJpeg = loaded ? null : embeddedJpegFromDataUrl(block.src);
-    const display = exportImageDisplaySize(
-      block.layout,
-      loaded?.width ?? embeddedJpeg?.width ?? 0,
-      loaded?.height ?? embeddedJpeg?.height ?? 0,
-      block.sizeRatio ?? null,
-    );
-    const rasterizedBytes = loaded ? rasterizeExportImage(loaded, display.crop) : null;
-    const bytes = rasterizedBytes ?? embeddedJpeg?.bytes ?? null;
-    const widthPt = display.width * WORD_PT_PER_PREVIEW_PX;
-    const heightPt = display.height * WORD_PT_PER_PREVIEW_PX;
-    if (bytes) {
-      mediaCount += 1;
-      resources.set(block.index, {
-        relId,
-        external: false,
-        target: `media/image${mediaCount}.jpeg`,
-        bytes,
-        widthEmu: Math.round(widthPt * EMU_PER_PT),
-        heightEmu: Math.round(heightPt * EMU_PER_PT),
-      });
-    } else {
-      const externalTarget = safeExternalRelationshipTarget(block.src);
-      if (!externalTarget) continue;
-      // No readable pixels (offline, test runtime, or a host the proxy could
-      // not reach): reference the picture externally so Word can fetch it
-      // rather than silently dropping the figure.
-      resources.set(block.index, {
-        relId,
-        external: true,
-        target: externalTarget,
-        bytes: null,
-        widthEmu: Math.round(widthPt * EMU_PER_PT),
-        heightEmu: Math.round(heightPt * EMU_PER_PT),
-      });
+  let unreadable = 0;
+  for (const { picture, data } of loaded) {
+    if (!data) {
+      unreadable += 1;
+      continue;
     }
+    const display = withinPageHeight(
+      exportImageDisplaySize(picture.layout, data.width, data.height, picture.sizeRatio ?? null, picture.fitRatio),
+    );
+    resources.set(picture.index, {
+      relId: `rIdImg${picture.index}`,
+      target: `media/image${picture.index}.${data.extension}`,
+      bytes: data.bytes,
+      widthEmu: Math.round(display.width * WORD_PT_PER_PREVIEW_PX * EMU_PER_PT),
+      heightEmu: Math.round(display.height * WORD_PT_PER_PREVIEW_PX * EMU_PER_PT),
+    });
   }
-  return resources;
+  return { resources, unreadable };
+}
+
+/** A picture no taller than the page's text, keeping its shape: a taller
+ * one would run off the page in Word. */
+function withinPageHeight(size: { width: number; height: number }) {
+  const scale = Math.min(1, WORD_CONTENT_HEIGHT_PT / WORD_PT_PER_PREVIEW_PX / size.height);
+  return { width: Math.max(1, size.width * scale), height: Math.max(1, size.height * scale) };
 }
 
 /* ------------------------------ XML helpers ------------------------------ */
@@ -889,9 +909,11 @@ function runsXml(
   runs: DocRun[],
   style: RunStyle = {},
   hyperlinks: Map<string, string> = new Map(),
+  images: Map<number, DocxImageResource> = new Map(),
 ) {
   return runs
     .map((run) => {
+      if (run.picture) return pictureRunXml(run.picture, images);
       const props: string[] = [];
       const hyperlinkId = run.href ? hyperlinks.get(run.href) : undefined;
       const hyperlinkAnchor = run.anchor;
@@ -984,10 +1006,19 @@ function paragraphXml(content: string, options: ParagraphOptions = {}) {
   return `<w:p><w:pPr>${props.join("")}</w:pPr>${content}</w:p>`;
 }
 
+/** A picture in a line of text, or the words saying it is missing. */
+function pictureRunXml(picture: DocPicture, images: Map<number, DocxImageResource>): string {
+  const resource = images.get(picture.index);
+  if (!resource) return runsXml([unavailablePictureRun(picture.alt)]);
+  return `<w:r>${imageDrawingXml(resource, picture.index, picture.alt)}</w:r>`;
+}
+
+function unavailablePictureRun(alt: string): DocRun {
+  return { text: `[Image unavailable: ${alt || "figure"}]`, bold: false, italic: true };
+}
+
 function imageDrawingXml(resource: DocxImageResource, index: number, alt: string) {
-  const blip = resource.external
-    ? `<a:blip r:link="${resource.relId}"/>`
-    : `<a:blip r:embed="${resource.relId}"/>`;
+  const blip = `<a:blip r:embed="${resource.relId}"/>`;
   return (
     `<w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0">` +
     `<wp:extent cx="${resource.widthEmu}" cy="${resource.heightEmu}"/>` +
@@ -1006,6 +1037,7 @@ function imageDrawingXml(resource: DocxImageResource, index: number, alt: string
 function tableXml(
   rows: { header: boolean; cells: DocRun[][]; aligns?: (DocBlockAlignment | undefined)[] }[],
   hyperlinks: Map<string, string>,
+  images: Map<number, DocxImageResource>,
 ) {
   const columnCount = Math.max(1, ...rows.map((row) => row.cells.length));
   const columnWidth = Math.floor(CONTENT_WIDTH_TWIPS / columnCount);
@@ -1027,6 +1059,7 @@ function tableXml(
             color: row.header ? "173247" : "242424",
           },
           hyperlinks,
+          images,
         );
         const align = row.aligns?.[column];
         const jc = align ? `<w:jc w:val="${align === "justify" ? "both" : align}"/>` : "";
@@ -1079,6 +1112,7 @@ function renderDocBlocks(
                 block.level === 3 ? "242424" : block.level === 2 ? "222222" : "151F28",
             },
             hyperlinks,
+            images,
           ),
           {
             spacingAfterTwips: after,
@@ -1091,7 +1125,7 @@ function renderDocBlocks(
         break;
       }
       case "paragraph": {
-        paragraph(runsXml(block.runs, {}, hyperlinks), {
+        paragraph(runsXml(block.runs, {}, hyperlinks, images), {
           spacingAfterTwips: block.mla ? 0 : twips(20),
           lineTwips: block.mla ? 480 : undefined,
           firstLineTwips: block.mla === "body" ? 720 : undefined,
@@ -1107,7 +1141,7 @@ function renderDocBlocks(
             [{ text: `${block.marker} `, bold: false, italic: false }],
             {},
             hyperlinks,
-          )}${runsXml(block.runs, {}, hyperlinks)}`,
+          )}${runsXml(block.runs, {}, hyperlinks, images)}`,
           {
             spacingAfterTwips: twips(5),
             indentLeftTwips: twips(28),
@@ -1118,7 +1152,7 @@ function renderDocBlocks(
         break;
       }
       case "quote": {
-        paragraph(runsXml(block.runs, { color: "38464F" }, hyperlinks), {
+        paragraph(runsXml(block.runs, { color: "38464F" }, hyperlinks, images), {
           spacingAfterTwips: twips(22),
           indentLeftTwips: twips(18),
           borders: `<w:left w:val="single" w:sz="18" w:space="8" w:color="0AA4B5"/>`,
@@ -1153,6 +1187,7 @@ function renderDocBlocks(
             block.runs,
             { sizeHalfPt: halfPoints(12.5), color: "52677A" },
             hyperlinks,
+            images,
           ),
           { spacingAfterTwips: twips(10) },
         );
@@ -1172,7 +1207,7 @@ function renderDocBlocks(
         if (!resource) {
           paragraph(
             runsXml(
-              [{ text: `[Image unavailable: ${block.alt || "figure"}]`, bold: false, italic: true }],
+              [unavailablePictureRun(block.alt)],
               { sizeHalfPt: halfPoints(12.5), color: "52677A" },
               hyperlinks,
             ),
@@ -1209,7 +1244,7 @@ function renderDocBlocks(
         if (pageBreakPending) {
           paragraph("", { spacingAfterTwips: 0 });
         }
-        parts.push(tableXml(block.rows, hyperlinks));
+        parts.push(tableXml(block.rows, hyperlinks, images));
         break;
       }
     }
@@ -1221,7 +1256,7 @@ function renderDocBlocks(
 /* ------------------------------ OOXML package ------------------------------ */
 
 const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
 
 const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
@@ -1244,25 +1279,9 @@ function documentXml(bodyXml: string, mla = false) {
 
 function collectHyperlinkRelationships(blocks: DocBlock[]) {
   const relationships = new Map<string, string>();
-  const addRuns = (runs: DocRun[]) => {
-    runs.forEach((run) => {
-      if (run.href && !relationships.has(run.href)) {
-        relationships.set(run.href, `rIdLink${relationships.size + 1}`);
-      }
-    });
-  };
-
-  blocks.forEach((block) => {
-    if (
-      block.kind === "heading" ||
-      block.kind === "paragraph" ||
-      block.kind === "list-item" ||
-      block.kind === "quote" ||
-      block.kind === "caption"
-    ) {
-      addRuns(block.runs);
-    } else if (block.kind === "table") {
-      block.rows.forEach((row) => row.cells.forEach(addRuns));
+  docRunsOf(blocks).forEach((run) => {
+    if (run.href && !relationships.has(run.href)) {
+      relationships.set(run.href, `rIdLink${relationships.size + 1}`);
     }
   });
   return relationships;
@@ -1273,10 +1292,10 @@ function documentRelsXml(
   hyperlinks: Map<string, string>,
 ) {
   const imageRels = Array.from(images.values())
-    .map((resource) => {
-      const mode = resource.external ? ` TargetMode="External"` : "";
-      return `<Relationship Id="${resource.relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${escapeXml(resource.target)}"${mode}/>`;
-    })
+    .map(
+      (resource) =>
+        `<Relationship Id="${resource.relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${escapeXml(resource.target)}"/>`,
+    )
     .join("");
   const hyperlinkRels = Array.from(hyperlinks.entries())
     .map(
@@ -1299,25 +1318,26 @@ function documentRelsXml(
 export const DOCX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-/** Builds a genuine .docx for the draft: real OOXML, images embedded as media
- * parts with their full aspect ratio, and page breaks at preview
- * sheet boundaries or explicit document-page-break markers. */
+/** Builds a genuine .docx for the draft: real OOXML, pictures held inside the
+ * file as media parts with their full aspect ratio, and page breaks at
+ * preview sheet boundaries or explicit document-page-break markers. The
+ * warnings say how many pictures could not be read and were left out. */
 export async function buildDocxExportDocument(
   documentTitle: string,
   contentHtml: string,
-  imageProxy?: ExportImageProxy,
-): Promise<Uint8Array> {
+  readPicture?: ExportImageProxy,
+): Promise<{ bytes: Uint8Array; warnings: string[] }> {
   if (typeof document === "undefined") {
     const text = contentHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     const blocks: DocBlock[] = [
       { kind: "heading", level: 1, runs: [{ text: documentTitle, bold: true, italic: false }] },
       { kind: "paragraph", runs: [{ text, bold: false, italic: false }] },
     ];
-    return assembleDocx(blocks, new Map());
+    return { bytes: assembleDocx(blocks, new Map()), warnings: [] };
   }
   const blocks = parseDocBlocks(contentHtml, documentTitle);
-  const images = await loadDocxImageResources(blocks, imageProxy);
-  return assembleDocx(blocks, images);
+  const { resources, unreadable } = await loadDocxImageResources(docPictures(blocks), readPicture);
+  return { bytes: assembleDocx(blocks, resources), warnings: picturesLeftOutWarning(unreadable, "Word file") };
 }
 
 function assembleDocx(blocks: DocBlock[], images: Map<number, DocxImageResource>) {
@@ -1335,9 +1355,7 @@ function assembleDocx(blocks: DocBlock[], images: Map<number, DocxImageResource>
     { name: "word/styles.xml", bytes: encoder.encode(STYLES_XML) },
   ];
   for (const resource of images.values()) {
-    if (!resource.external && resource.bytes) {
-      entries.push({ name: `word/${resource.target}`, bytes: resource.bytes });
-    }
+    entries.push({ name: `word/${resource.target}`, bytes: resource.bytes });
   }
   return buildZip(entries);
 }

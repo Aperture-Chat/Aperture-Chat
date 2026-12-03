@@ -1,4 +1,5 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import { CANVAS_PNG, browserPictures, leaveBrowser } from "./__fixtures__/browserPictures";
 import { buildDocxExportDocument } from "./docxExport";
 
 const SMALL_JPEG =
@@ -33,7 +34,7 @@ function expectWellFormedXml(xml: string) {
 }
 
 test("builds a well-formed Word package with rich inline formatting and hard breaks", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Fidelity Draft",
     `<section class="document-page" data-page-number="1">
       <h1>Fidelity Draft</h1>
@@ -79,7 +80,7 @@ test("builds a well-formed Word package with rich inline formatting and hard bre
 });
 
 test("exports toolbar formatting: strike, subscript, highlight, size, and alignment", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Formatting Draft",
     `<section class="document-page" data-page-number="1">
       <h1>Formatting Draft</h1>
@@ -110,7 +111,7 @@ test("exports toolbar formatting: strike, subscript, highlight, size, and alignm
 });
 
 test("diagram figures embed their rasterized image instead of dropping to a caption", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Diagram Draft",
     `<section class="document-page" data-page-number="1">
       <h1>Diagram Draft</h1>
@@ -129,7 +130,7 @@ test("diagram figures embed their rasterized image instead of dropping to a capt
 });
 
 test("document figures preserve the complete image aspect ratio", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Uncropped Figure",
     `<section class="document-page" data-page-number="1">
       <figure class="document-image-figure">
@@ -148,7 +149,7 @@ test("document figures preserve the complete image aspect ratio", async () => {
 });
 
 test("a picture sized and aligned in the editor keeps that size and alignment in Word", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Sized Picture",
     `<section class="document-page" data-page-number="1">
       <figure class="document-media-block document-media-size-md document-media-align-right" contenteditable="false">
@@ -169,7 +170,7 @@ test("a picture sized and aligned in the editor keeps that size and alignment in
 });
 
 test("re-joins paginator-split paragraphs so Word gets one flowing paragraph", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Split Draft",
     `<section class="document-page" data-page-number="1">
       <h1>Split Draft</h1>
@@ -193,7 +194,7 @@ test("re-joins paginator-split paragraphs so Word gets one flowing paragraph", a
 });
 
 test("exports a signature rule as an underlined run Word can sign on", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "Engagement Letter",
     `<section class="document-page" data-page-number="1">
       <h1>Engagement Letter</h1>
@@ -212,7 +213,7 @@ test("exports a signature rule as an underlined run Word can sign on", async () 
 });
 
 test("a right-aligned amounts column exports right aligned to Word", async () => {
-  const bytes = await buildDocxExportDocument(
+  const { bytes } = await buildDocxExportDocument(
     "March Invoice",
     `<section class="document-page" data-page-number="1">
       <h1>Invoice 1042</h1>
@@ -234,7 +235,7 @@ test("a right-aligned amounts column exports right aligned to Word", async () =>
 test('MLA Word export starts with the student and preserves double spacing and indents', async () => {
   const { formatMlaDocument } = await import('./draftMla');
   const html = formatMlaDocument('<p>[Student Name]</p><p>Teacher</p><p>History</p><p>[Date]</p><h2>Crossing the River</h2><p>Body (Fischer 42).</p><h2>Works Cited</h2><p>Fischer. Washington’s Crossing. Oxford, 2004.</p>', 'MLA');
-  const xml = storedZipEntry(await buildDocxExportDocument('Internal draft filename', html), 'word/document.xml');
+  const xml = storedZipEntry((await buildDocxExportDocument('Internal draft filename', html)).bytes, 'word/document.xml');
   expectWellFormedXml(xml);
   expect(xml).not.toContain('Internal draft filename');
   expect(xml).toContain('w:line="480"');
@@ -243,4 +244,252 @@ test('MLA Word export starts with the student and preserves double spacing and i
   expect(xml).toContain('w:firstLine="720"');
   expect(xml).toContain('w:hanging="720"');
   expect(xml).toContain('w:top="1440"');
+});
+
+const SMALL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAADCAIAAAA7ljmRAAAAEklEQVR4nGP4z8DAwMDAwMDAAAANAAH/Kd3wAAAAAElFTkSuQmCC";
+const GENERATED = "/api/chat/generated-images/0123456789abcdef0123456789abcdef.jpg?token=v1.signed";
+
+/** Every picture the Word body draws, with whether its bytes are in the file. */
+function wordPictures(bytes: Uint8Array) {
+  const documentXml = storedZipEntry(bytes, "word/document.xml");
+  const relationshipsXml = storedZipEntry(bytes, "word/_rels/document.xml.rels");
+  const targets = new Map(
+    Array.from(relationshipsXml.matchAll(/Id="([^"]+)"[^>]*Target="([^"]+)"/g)).map((match) => [match[1], match[2]]),
+  );
+  const embedded = Array.from(documentXml.matchAll(/r:embed="([^"]+)"/g)).map((match) => {
+    const target = targets.get(match[1]) ?? "";
+    expect(() => storedZipEntry(bytes, `word/${target}`)).not.toThrow();
+    return target;
+  });
+  return { embedded, linked: Array.from(documentXml.matchAll(/r:link="/g)).length, documentXml };
+}
+
+test("every kind of picture a draft holds is a picture part inside the Word file", async () => {
+  const readPicture = vi.fn(async (src: string) =>
+    src === GENERATED ? `data:image/jpeg;base64,${SMALL_JPEG}` : null,
+  );
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Pictures",
+    `<h1>Pictures</h1>
+     <figure class="document-media-block document-picture"><img src="${GENERATED}" alt="AI-generated illustration"><figcaption>Generated.</figcaption></figure>
+     <figure class="document-image-figure"><img src="data:image/jpeg;base64,${SMALL_JPEG}" alt="Web photo"><figcaption>Web.</figcaption></figure>
+     <figure class="document-media-block document-diagram-figure"><img src="data:image/png;base64,${SMALL_PNG}" alt="Diagram"></figure>
+     <p>Text before <img class="document-inline-image" src="${GENERATED}" alt="inline"> and after.</p>
+     <ul><li>An item <img class="document-inline-image" src="data:image/jpeg;base64,${SMALL_JPEG}" alt="in a list"></li></ul>
+     <table><tbody><tr><td>Cell</td><td><img src="data:image/png;base64,${SMALL_PNG}" alt="in a table"></td></tr></tbody></table>`,
+    readPicture,
+  );
+
+  const { embedded, linked, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(6);
+  expect(embedded.filter((target) => target.endsWith(".png"))).toHaveLength(2);
+  expect(linked).toBe(0);
+  expect(warnings).toEqual([]);
+  expect(documentXml).toContain("Text before");
+  expect(documentXml.indexOf("Text before")).toBeLessThan(documentXml.indexOf('descr="inline"'));
+  expect(documentXml.indexOf('descr="inline"')).toBeLessThan(documentXml.indexOf("and after."));
+  expect(storedZipEntry(bytes, "[Content_Types].xml")).toContain('Extension="png" ContentType="image/png"');
+});
+
+test("a picture that cannot be read is left out and the person is told how many", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Pictures",
+    `<h1>Pictures</h1>
+     <figure class="document-media-block"><img src="/api/chat/generated-images/expired.jpg?token=v1.old" alt="Expired"></figure>
+     <p>Inline <img src="https://images.example.test/gone.jpg" alt="Gone"></p>
+     <figure class="document-image-figure"><img alt="Stripped"><figcaption>Stripped.</figcaption></figure>`,
+    async () => null,
+  );
+
+  const { embedded, linked, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(0);
+  // A linked picture needs a connection to the site to open; never use one.
+  expect(linked).toBe(0);
+  expect(warnings).toEqual(["3 pictures could not be read, so they were left out of the Word file."]);
+  expect(documentXml).toContain("[Image unavailable: Expired]");
+  expect(documentXml).toContain("[Image unavailable: Gone]");
+});
+
+test("one picture that cannot be read is reported in the singular", async () => {
+  const { warnings } = await buildDocxExportDocument(
+    "Pictures",
+    `<figure class="document-media-block"><img src="/api/chat/generated-images/a.jpg?token=v1.old" alt="A"></figure>`,
+    async () => null,
+  );
+  expect(warnings).toEqual(["1 picture could not be read, so it was left out of the Word file."]);
+});
+
+test("a picture in a table cell fits inside its column", async () => {
+  // A 1000 x 500 PNG header is enough for the size; the bytes are carried as they are.
+  const wide = `data:image/png;base64,${btoa(
+    String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0x03, 0xe8, 0, 0, 0x01, 0xf4, 8, 2, 0, 0, 0),
+  )}`;
+  const { bytes } = await buildDocxExportDocument(
+    "Table",
+    `<table><tbody><tr><td>Cell</td><td><img src="${wide}" alt="wide"></td></tr></tbody></table>`,
+  );
+  const documentXml = storedZipEntry(bytes, "word/document.xml");
+  const extent = /<wp:extent cx="(\d+)"/.exec(documentXml);
+  const columnEmu = (9878 / 2 / 1440) * 72 * 12700;
+  expect(Number(extent?.[1])).toBeLessThanOrEqual(columnEmu);
+});
+
+test("a figure holding two pictures keeps both, captioned once", async () => {
+  const { bytes } = await buildDocxExportDocument(
+    "Pair",
+    `<figure class="document-image-figure"><img src="data:image/jpeg;base64,${SMALL_JPEG}" alt="first"><img src="data:image/jpeg;base64,${SMALL_JPEG}" alt="second"><figcaption>Before and after.</figcaption></figure>`,
+  );
+  const { embedded, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(2);
+  expect(documentXml.match(/Before and after\./g)).toHaveLength(1);
+  expect(documentXml.indexOf('descr="second"')).toBeLessThan(documentXml.indexOf("Before and after."));
+});
+
+afterEach(() => leaveBrowser());
+
+test("a picture the reader refuses stays out of the file; the browser never fetches it another way", async () => {
+  const seen = browserPictures({ width: 10, height: 10 });
+  const fetchSpy = vi.fn(async () => new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { "Content-Type": "image/jpeg" } }));
+  vi.stubGlobal("fetch", fetchSpy);
+  const refused = "http://127.0.0.1:9/internal-cors.png";
+  const readPicture = vi.fn(async () => null);
+
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Refused",
+    `<figure class="document-media-block"><img src="${refused}" alt="Internal"></figure>`,
+    readPicture,
+  );
+
+  expect(wordPictures(bytes).embedded).toHaveLength(0);
+  expect(warnings).toEqual(["1 picture could not be read, so it was left out of the Word file."]);
+  expect(readPicture).toHaveBeenCalledTimes(1);
+  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(seen.loads).not.toContain(refused);
+});
+
+test("PNG or JPEG data that is not really a picture is left out and counted, never written as a broken box", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Corrupt",
+    `<p><img src="data:image/png;base64,${btoa("NOT_A_PNG_AT_ALL")}" alt="text"></p>
+     <p><img src="data:image/jpeg;base64,${btoa("<html>Not a JPEG</html>")}" alt="markup"></p>
+     <p><img src="data:image/png;base64,iVBORw0KGgo=" alt="bare signature"></p>
+     <p><img src="data:image/png;base64,${SMALL_PNG}" alt="good"></p>`,
+  );
+  expect(wordPictures(bytes).embedded).toEqual(["media/image4.png"]);
+  expect(warnings).toEqual(["3 pictures could not be read, so they were left out of the Word file."]);
+});
+
+test("a JPEG labelled as PNG is written as the JPEG it is", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Mislabelled",
+    `<p><img src="data:image/png;base64,${SMALL_JPEG}" alt="photo"></p>`,
+  );
+  expect(wordPictures(bytes).embedded).toEqual(["media/image1.jpeg"]);
+  expect(warnings).toEqual([]);
+});
+
+test("an upper-case data address is still a picture held in the draft", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Upper",
+    `<p><img src="DATA:IMAGE/PNG;BASE64,${SMALL_PNG}" alt="shouting"></p>`,
+    async () => null,
+  );
+  expect(wordPictures(bytes).embedded).toEqual(["media/image1.png"]);
+  expect(warnings).toEqual([]);
+});
+
+test("a very tall drawing is redrawn within the size limit on both edges", async () => {
+  const seen = browserPictures({ width: 1400, height: 70_000 }, ({ height }) => (height > 32_767 ? "data:," : CANVAS_PNG));
+  const tall = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="70000"/>')}`;
+
+  const { bytes, warnings } = await buildDocxExportDocument("Tall", `<p><img src="${tall}" alt="tall"></p>`);
+
+  expect(warnings).toEqual([]);
+  expect(wordPictures(bytes).embedded).toEqual(["media/image1.png"]);
+  expect(seen.canvases.every((canvas) => canvas.width <= 1400 && canvas.height <= 1400)).toBe(true);
+});
+
+test("a canvas the browser cannot read back is a missing picture, reported", async () => {
+  browserPictures({ width: 300, height: 200 }, () => "data:,");
+  const gif = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  const { bytes, warnings } = await buildDocxExportDocument("Unreadable", `<p><img src="${gif}" alt="gif"></p>`);
+  expect(wordPictures(bytes).embedded).toHaveLength(0);
+  expect(warnings).toEqual(["1 picture could not be read, so it was left out of the Word file."]);
+});
+
+test("a picture of no size is unreadable, not a blank box", async () => {
+  const seen = browserPictures({ width: 0, height: 0 });
+  const empty = `data:image/svg+xml;base64,${btoa('<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0"/>')}`;
+  const { bytes, warnings } = await buildDocxExportDocument("Empty", `<p><img src="${empty}" alt="nothing"></p>`);
+  expect(wordPictures(bytes).embedded).toHaveLength(0);
+  expect(warnings).toEqual(["1 picture could not be read, so it was left out of the Word file."]);
+  expect(seen.canvases).toEqual([]);
+});
+
+test("a transparent picture redrawn as PNG keeps its transparency", async () => {
+  const seen = browserPictures({ width: 40, height: 40 });
+  const webp = "data:image/webp;base64,UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==";
+  await buildDocxExportDocument("Clear", `<p><img src="${webp}" alt="clear"></p>`);
+  expect(seen.canvases).toEqual([{ width: 40, height: 40, type: "image/png", filled: false }]);
+});
+
+test("a figure inside a table cell or a list item keeps every picture and its caption", async () => {
+  const figure = (name: string) =>
+    `<figure><img src="data:image/jpeg;base64,${SMALL_JPEG}" alt="${name} a"><img src="data:image/png;base64,${SMALL_PNG}" alt="${name} b"><figcaption>${name} caption</figcaption></figure>`;
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Nested figures",
+    `<table><tbody><tr><td>${figure("Cell")}</td></tr></tbody></table><ul><li>Item ${figure("Item")}</li></ul>`,
+  );
+  const { embedded, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(4);
+  expect(warnings).toEqual([]);
+  for (const name of ["Cell", "Item"]) {
+    expect(documentXml).toContain(`descr="${name} b"`);
+    expect(documentXml).toContain(`${name} caption`);
+    expect(documentXml.indexOf(`descr="${name} b"`)).toBeLessThan(documentXml.indexOf(`${name} caption`));
+  }
+});
+
+test("a picture in a table inside a table is written once", async () => {
+  const unreadable = "/api/chat/generated-images/gone.jpg?token=v1.old";
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Nested table",
+    `<table><tbody><tr><td>Outer <table><tbody><tr><td><img src="data:image/png;base64,${SMALL_PNG}" alt="inner"></td><td><img src="${unreadable}" alt="gone"></td></tr></tbody></table></td></tr></tbody></table>`,
+    async () => null,
+  );
+  const { embedded, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(1);
+  expect(documentXml.match(/descr="inner"/g)).toHaveLength(1);
+  expect(warnings).toEqual(["1 picture could not be read, so it was left out of the Word file."]);
+});
+
+test("a picture in a quote or inside a link is in the file", async () => {
+  const { bytes, warnings } = await buildDocxExportDocument(
+    "Quoted",
+    `<blockquote><img src="data:image/jpeg;base64,${SMALL_JPEG}" alt="quoted"></blockquote>
+     <p><a href="https://example.test/report"><img src="data:image/png;base64,${SMALL_PNG}" alt="linked"></a></p>`,
+  );
+  const { embedded, documentXml } = wordPictures(bytes);
+  expect(embedded).toHaveLength(2);
+  expect(documentXml).toContain('descr="quoted"');
+  expect(documentXml).toContain('descr="linked"');
+  expect(warnings).toEqual([]);
+});
+
+test("a very tall picture is never taller than the page", async () => {
+  // A 100 x 5000 PNG header: as tall as many pages at its natural size.
+  const tall = `data:image/png;base64,${btoa(
+    String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 100, 0, 0, 0x13, 0x88, 8, 2, 0, 0, 0),
+  )}`;
+  const { bytes } = await buildDocxExportDocument("Tall", `<p><img src="${tall}" alt="tall"></p><figure class="document-media-block document-media-size-large"><img src="${tall}" alt="sized"></figure>`);
+  const documentXml = storedZipEntry(bytes, "word/document.xml");
+  const extents = Array.from(documentXml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g), (match) => [Number(match[1]), Number(match[2])]);
+  // The tighter page (MLA, 1in margins) leaves 9in of text height.
+  expect(extents).toHaveLength(2);
+  extents.forEach(([cx, cy]) => {
+    expect(cy).toBeLessThanOrEqual(9 * 914400);
+    // Shape kept to the whole pixel the editor rounds a picture's width to.
+    expect(cx / cy).toBeCloseTo(100 / 5000, 2);
+  });
 });

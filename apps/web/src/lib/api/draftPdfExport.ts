@@ -84,10 +84,43 @@ export async function startDraftPdfExport(userId: string, source: Blob, signal?:
   return parseDraftPdfJob(await response.json());
 }
 
-export async function getDraftPdfExport(userId: string, jobId: string, signal?: AbortSignal): Promise<DraftPdfJob> {
-  return parseDraftPdfJob(
-    await apiRequest<unknown>(userId, `${PDF_EXPORTS_PATH}/${encodeURIComponent(jobId)}`, { signal }),
-  );
+/** The job's state. Given the state the page last saw, the server answers
+ * once the job has moved on (or after a while with no news). A dropped
+ * connection, or a proxy in front of the API failing, is marked `resumable`:
+ * asking again can work. */
+export async function getDraftPdfExport(
+  userId: string,
+  jobId: string,
+  signal?: AbortSignal,
+  seen?: DraftPdfJob,
+): Promise<DraftPdfJob> {
+  let answer: unknown;
+  try {
+    answer = await apiRequest<unknown>(userId, `${PDF_EXPORTS_PATH}/${encodeURIComponent(jobId)}${followQuery(seen)}`, {
+      signal,
+    });
+  } catch (error) {
+    throw signal?.aborted ? error : markedIfPassing(error);
+  }
+  return parseDraftPdfJob(answer);
+}
+
+/** Gateway errors a reverse proxy answers with while the API restarts or an
+ * idle connection is cut; the API itself never sends these. */
+const PASSING_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+function markedIfPassing(error: unknown): unknown {
+  if (!(error instanceof ChatRequestError)) return error;
+  // The app's client reports a request that never got an answer without a status.
+  const passing = error.status === undefined || PASSING_STATUSES.has(error.status);
+  return passing ? new ChatRequestError(error.message, error.status, undefined, true) : error;
+}
+
+function followQuery(seen?: DraftPdfJob): string {
+  if (!seen) return "";
+  const query = new URLSearchParams({ after: seen.status });
+  if (seen.status === "queued" && seen.queue_position !== null) query.set("ahead", String(seen.queue_position));
+  return `?${query}`;
 }
 
 async function fetchPdfFile(userId: string, jobId: string, signal?: AbortSignal): Promise<Response> {
