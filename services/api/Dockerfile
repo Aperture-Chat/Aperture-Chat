@@ -36,8 +36,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Chromium's headless shell for the PDF export, in its own layer so code
-# changes do not download it again. Keep the version at or above the
-# playwright floor in pyproject.toml; pip then leaves it in place below.
+# changes do not download it again. Keep the version inside the playwright
+# range in pyproject.toml; pip then leaves it in place below.
 ARG PLAYWRIGHT_VERSION=1.64.1
 RUN pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSION}" \
     && python -m playwright install --with-deps --only-shell chromium \

@@ -317,6 +317,9 @@ list. There is one database migration.
     Compose service, or Python or npm dependency.
   - The default of `APERTURE_DRAFT_PDF_EXPORT_SOURCE_MAX_MB` is 150, down
     from 200.
+  - The API's Playwright dependency is held below 1.65. The image already
+    installs 1.64.1; the PDF renderer's watch on Playwright's driver process
+    relies on that version, and 1.65 moved the handle it uses.
   - Update the API before the web container, or both together: the new web
     code sends the first-save key and asks the new route.
 - **Not shown or tried yet.** The training lessons, guide PDFs, and README
