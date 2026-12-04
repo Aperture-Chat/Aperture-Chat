@@ -1,0 +1,599 @@
+{
+  "why": "Documents both cleanings read the same way: what stays (keeps), what goes (drops), and number attributes. The page's sanitizeDocumentHtml (apps/web/src/lib/draftRedline.ts) and the account copy's sanitize_draft_html (services/api/app/models/matters.py) both run every row.",
+  "rows": [
+    {
+      "name": "form with an input",
+      "html": "<p>Before</p><form><input value=\"v\">Form text</form><p>After the form</p>",
+      "keeps": [
+        "Before",
+        "After the form"
+      ],
+      "drops": [
+        "Form text"
+      ]
+    },
+    {
+      "name": "drawing with a picture",
+      "html": "<svg><image href=\"x\"><text>Label</text></svg><p>After the drawing</p>",
+      "keeps": [
+        "After the drawing"
+      ],
+      "drops": [
+        "Label"
+      ]
+    },
+    {
+      "name": "drawing with a closed picture",
+      "html": "<svg><image href=\"x\"/><text>Label</text></svg><p>After the drawing</p>",
+      "keeps": [
+        "After the drawing"
+      ],
+      "drops": [
+        "Label"
+      ]
+    },
+    {
+      "name": "form holding <area>",
+      "html": "<form><area>Inside form</form><p>After area in a form</p>",
+      "keeps": [
+        "After area in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <area>",
+      "html": "<svg><area>Inside drawing</svg><p>After area in a drawing</p>",
+      "keeps": [
+        "After area in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <base>",
+      "html": "<form><base>Inside form</form><p>After base in a form</p>",
+      "keeps": [
+        "After base in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <base>",
+      "html": "<svg><base>Inside drawing</svg><p>After base in a drawing</p>",
+      "keeps": [
+        "After base in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <br>",
+      "html": "<form><br>Inside form</form><p>After br in a form</p>",
+      "keeps": [
+        "After br in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <br>",
+      "html": "<svg><br>Inside drawing</svg><p>After br in a drawing</p>",
+      "keeps": [
+        "After br in a drawing",
+        "Inside drawing"
+      ],
+      "drops": []
+    },
+    {
+      "name": "form holding <col>",
+      "html": "<form><col>Inside form</form><p>After col in a form</p>",
+      "keeps": [
+        "After col in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <col>",
+      "html": "<svg><col>Inside drawing</svg><p>After col in a drawing</p>",
+      "keeps": [
+        "After col in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <embed>",
+      "html": "<form><embed>Inside form</form><p>After embed in a form</p>",
+      "keeps": [
+        "After embed in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <embed>",
+      "html": "<svg><embed>Inside drawing</svg><p>After embed in a drawing</p>",
+      "keeps": [
+        "After embed in a drawing",
+        "Inside drawing"
+      ],
+      "drops": []
+    },
+    {
+      "name": "form holding <hr>",
+      "html": "<form><hr>Inside form</form><p>After hr in a form</p>",
+      "keeps": [
+        "After hr in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <hr>",
+      "html": "<svg><hr>Inside drawing</svg><p>After hr in a drawing</p>",
+      "keeps": [
+        "After hr in a drawing",
+        "Inside drawing"
+      ],
+      "drops": []
+    },
+    {
+      "name": "form holding <img>",
+      "html": "<form><img>Inside form</form><p>After img in a form</p>",
+      "keeps": [
+        "After img in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <img>",
+      "html": "<svg><img>Inside drawing</svg><p>After img in a drawing</p>",
+      "keeps": [
+        "After img in a drawing",
+        "Inside drawing"
+      ],
+      "drops": []
+    },
+    {
+      "name": "form holding <input>",
+      "html": "<form><input>Inside form</form><p>After input in a form</p>",
+      "keeps": [
+        "After input in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <input>",
+      "html": "<svg><input>Inside drawing</svg><p>After input in a drawing</p>",
+      "keeps": [
+        "After input in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <keygen>",
+      "html": "<form><keygen>Inside form</form><p>After keygen in a form</p>",
+      "keeps": [
+        "After keygen in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <keygen>",
+      "html": "<svg><keygen>Inside drawing</svg><p>After keygen in a drawing</p>",
+      "keeps": [
+        "After keygen in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <link>",
+      "html": "<form><link>Inside form</form><p>After link in a form</p>",
+      "keeps": [
+        "After link in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <link>",
+      "html": "<svg><link>Inside drawing</svg><p>After link in a drawing</p>",
+      "keeps": [
+        "After link in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <meta>",
+      "html": "<form><meta>Inside form</form><p>After meta in a form</p>",
+      "keeps": [
+        "After meta in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <meta>",
+      "html": "<svg><meta>Inside drawing</svg><p>After meta in a drawing</p>",
+      "keeps": [
+        "After meta in a drawing",
+        "Inside drawing"
+      ],
+      "drops": []
+    },
+    {
+      "name": "form holding <param>",
+      "html": "<form><param>Inside form</form><p>After param in a form</p>",
+      "keeps": [
+        "After param in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <param>",
+      "html": "<svg><param>Inside drawing</svg><p>After param in a drawing</p>",
+      "keeps": [
+        "After param in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <source>",
+      "html": "<form><source>Inside form</form><p>After source in a form</p>",
+      "keeps": [
+        "After source in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <source>",
+      "html": "<svg><source>Inside drawing</svg><p>After source in a drawing</p>",
+      "keeps": [
+        "After source in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <track>",
+      "html": "<form><track>Inside form</form><p>After track in a form</p>",
+      "keeps": [
+        "After track in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <track>",
+      "html": "<svg><track>Inside drawing</svg><p>After track in a drawing</p>",
+      "keeps": [
+        "After track in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "form holding <wbr>",
+      "html": "<form><wbr>Inside form</form><p>After wbr in a form</p>",
+      "keeps": [
+        "After wbr in a form"
+      ],
+      "drops": [
+        "Inside form"
+      ]
+    },
+    {
+      "name": "drawing holding <wbr>",
+      "html": "<svg><wbr>Inside drawing</svg><p>After wbr in a drawing</p>",
+      "keeps": [
+        "After wbr in a drawing"
+      ],
+      "drops": [
+        "Inside drawing"
+      ]
+    },
+    {
+      "name": "list box",
+      "html": "<select><option>Choice A<option>Choice B</select><p>After the list box</p>",
+      "keeps": [
+        "After the list box"
+      ],
+      "drops": [
+        "Choice A",
+        "Choice B"
+      ]
+    },
+    {
+      "name": "form closed by its holder",
+      "html": "<div><form>Form text</div><p>After the holder</p>",
+      "keeps": [
+        "After the holder"
+      ],
+      "drops": [
+        "Form text"
+      ]
+    },
+    {
+      "name": "paragraph inside a drawing ends it",
+      "html": "<svg><g><p>Shown paragraph</p></g></svg><p>Next</p>",
+      "keeps": [
+        "Shown paragraph",
+        "Next"
+      ],
+      "drops": []
+    },
+    {
+      "name": "page inside a drawing stays in it",
+      "html": "<svg><foreignObject><p>Inside the drawing</p></foreignObject></svg><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "Inside the drawing"
+      ]
+    },
+    {
+      "name": "self-closed form still holds what follows",
+      "html": "<form/>Inside form<p>More</p></form><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "Inside form",
+        "More"
+      ]
+    },
+    {
+      "name": "self-closed paragraph",
+      "html": "<p/>After a closed paragraph",
+      "keeps": [
+        "After a closed paragraph"
+      ],
+      "drops": []
+    },
+    {
+      "name": "template",
+      "html": "<p>Keep</p><template><p>Never shown</p></template><p>After</p>",
+      "keeps": [
+        "Keep",
+        "After"
+      ],
+      "drops": [
+        "Never shown"
+      ]
+    },
+    {
+      "name": "noscript",
+      "html": "<noscript><p>Fallback</p></noscript><p>Main</p>",
+      "keeps": [
+        "Main"
+      ],
+      "drops": [
+        "Fallback"
+      ]
+    },
+    {
+      "name": "video fallback",
+      "html": "<video><source src=\"x\">No video</video><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "No video"
+      ]
+    },
+    {
+      "name": "audio fallback",
+      "html": "<audio>No sound</audio><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "No sound"
+      ]
+    },
+    {
+      "name": "canvas fallback",
+      "html": "<canvas>No canvas</canvas><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "No canvas"
+      ]
+    },
+    {
+      "name": "dialog",
+      "html": "<dialog><p>Closed dialog</p></dialog><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "Closed dialog"
+      ]
+    },
+    {
+      "name": "slot",
+      "html": "<slot>Slot text</slot><p>After</p>",
+      "keeps": [
+        "After"
+      ],
+      "drops": [
+        "Slot text"
+      ]
+    },
+    {
+      "name": "number with a raised digit",
+      "html": "<ol start=\"²\"><li>Item</li></ol>",
+      "keeps": [
+        "Item"
+      ],
+      "drops": [],
+      "noAttribute": "start"
+    },
+    {
+      "name": "number in another script",
+      "html": "<ol start=\"٢\"><li>Item</li></ol>",
+      "keeps": [
+        "Item"
+      ],
+      "drops": [],
+      "noAttribute": "start"
+    },
+    {
+      "name": "number with spaces",
+      "html": "<ol start=\" 3 \"><li>Item</li></ol>",
+      "keeps": [
+        "Item"
+      ],
+      "drops": [],
+      "attribute": [
+        "start",
+        "3"
+      ]
+    },
+    {
+      "name": "number zero",
+      "html": "<ol start=\"0\"><li>Item</li></ol>",
+      "keeps": [
+        "Item"
+      ],
+      "drops": [],
+      "noAttribute": "start"
+    },
+    {
+      "name": "number too large",
+      "html": "<table><tr><td colspan=\"10001\">Cell</td></tr></table>",
+      "keeps": [
+        "Cell"
+      ],
+      "drops": [],
+      "noAttribute": "colspan"
+    },
+    {
+      "name": "largest number",
+      "html": "<table><tr><td colspan=\"10000\">Cell</td></tr></table>",
+      "keeps": [
+        "Cell"
+      ],
+      "drops": [],
+      "attribute": [
+        "colspan",
+        "10000"
+      ]
+    },
+    {
+      "name": "list box closed by another list box",
+      "html": "<select><option>Choice A<select><p>After the second box</p>",
+      "keeps": [
+        "After the second box"
+      ],
+      "drops": [
+        "Choice A"
+      ]
+    },
+    {
+      "name": "list box closed by an input",
+      "html": "<select><option>Choice A<input><p>After the input</p>",
+      "keeps": [
+        "After the input"
+      ],
+      "drops": [
+        "Choice A"
+      ]
+    },
+    {
+      "name": "form directly inside a table",
+      "html": "<table><tr><td>Cell</td></tr><form><tr><td>Row in form</td></tr></form></table>",
+      "keeps": [
+        "Cell",
+        "Row in form"
+      ],
+      "drops": []
+    },
+    {
+      "name": "unknown holder closes removed content",
+      "html": "<x-box><video>No video</x-box><p>After the box</p>",
+      "keeps": [
+        "After the box"
+      ],
+      "drops": [
+        "No video"
+      ]
+    },
+    {
+      "name": "noscript is read as text",
+      "html": "<p>Lead</p><noscript></p><p>Hidden</noscript><p>After</p>",
+      "keeps": [
+        "Lead",
+        "After"
+      ],
+      "drops": [
+        "Hidden"
+      ]
+    },
+    {
+      "name": "self-closed title still holds its text",
+      "html": "<title/>Title words</title><p>After</p>",
+      "keeps": [
+        "Title words",
+        "After"
+      ],
+      "drops": []
+    },
+    {
+      "name": "template end closes what it holds",
+      "html": "<template><form></template><p>After the template</p>",
+      "keeps": [
+        "After the template"
+      ],
+      "drops": []
+    },
+    {
+      "name": "a block closes the paragraph and what it holds",
+      "html": "<p>Lead<video>Hidden<div>Shown block</div>",
+      "keeps": [
+        "Lead",
+        "Shown block"
+      ],
+      "drops": [
+        "Hidden"
+      ]
+    }
+  ]
+}

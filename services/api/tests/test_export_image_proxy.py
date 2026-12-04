@@ -46,6 +46,21 @@ def test_image_proxy_rejects_non_http_schemes() -> None:
     assert response.status_code == 400
 
 
+def test_image_proxy_refuses_same_site_addresses_the_browser_reads_itself() -> None:
+    """A draft's own pictures (signed generated-image links) are read by the
+    browser with the person's session; the proxy fetches public pictures only
+    and never turns into a way to reach this server's own routes."""
+    for address in (
+        "/api/chat/generated-images/0123456789abcdef0123456789abcdef.jpg?token=v1.signed",
+        "//127.0.0.1:8000/api/chat/generated-images/x.jpg",
+        "blob:https://app.example/7d7f1c52",
+    ):
+        response = client.get(
+            "/api/assets/image-proxy", params={"url": address}, headers=headers("user-owner")
+        )
+        assert response.status_code == 400, address
+
+
 def test_image_proxy_blocks_metadata_addresses_in_every_environment() -> None:
     response = client.get(
         "/api/assets/image-proxy",

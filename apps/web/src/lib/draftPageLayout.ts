@@ -1,3 +1,4 @@
+import { undrawSourcedDiagrams } from "./diagramFigureForm";
 import { mergeSplitContinuationBlocks } from "./docxExport";
 
 /** Page numbers belong to editor chrome, never editable or exported body text. */
@@ -39,8 +40,22 @@ export function removeDraftPageLabels(html: string): string {
   return template.innerHTML;
 }
 
-/** Persist authored content and manual breaks; reconstruct automatic pages on open. */
+/** The document as one flow: page sections unwrapped, paragraphs split only
+ * by automatic layout rejoined, and each page break the author made kept as
+ * a page-break rule. Pictures stay as the page shows them. */
+export function draftFlowHtml(html: string): string {
+  return flowTemplate(html).innerHTML;
+}
+
+/** Persist authored content and manual breaks; reconstruct automatic pages
+ * on open. Diagrams are kept as their source (undrawSourcedDiagrams). */
 export function draftHtmlForAccount(html: string): string {
+  const template = flowTemplate(html);
+  undrawSourcedDiagrams(template.content);
+  return template.innerHTML;
+}
+
+function flowTemplate(html: string): HTMLTemplateElement {
   const template = document.createElement("template");
   template.innerHTML = removeDraftPageLabels(html);
   mergeSplitContinuationBlocks(template.content);
@@ -52,7 +67,7 @@ export function draftHtmlForAccount(html: string): string {
     }
     page.replaceWith(...Array.from(page.childNodes));
   });
-  return template.innerHTML;
+  return template;
 }
 
 /** A page reflow is a layout normalization, not a user edit. Every saved

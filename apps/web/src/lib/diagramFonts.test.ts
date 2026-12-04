@@ -125,7 +125,9 @@ test("rasterized diagrams carry the diagram face inside the SVG the browser draw
     fillRect: () => {},
     drawImage: () => {},
   } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue("data:image/png;base64,UE5H");
+  // An 80 by 40 PNG: the 40 by 20 drawing at twice its size, as the canvas is.
+  const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAFAAAAAoCAIAAADmAupWAAAAR0lEQVR4nO3PAQ0AIAzAsPs3DS5OMloF25zPzOuAbYbrDNcZrjNcZ7jOcJ3hOsN1husM1xmuM1xnuM5wneE6w3WG6wzXGa67T4NcrOV+4nwAAAAASUVORK5CYII=";
+  vi.spyOn(HTMLCanvasElement.prototype, "toDataURL").mockReturnValue(picture);
 
   const { rasterizeSvgToPngDataUrl } = await import("./mermaidRender");
   const png = await rasterizeSvgToPngDataUrl(
@@ -133,7 +135,7 @@ test("rasterized diagrams carry the diagram face inside the SVG the browser draw
     "#ffffff",
   );
 
-  expect(png).toBe("data:image/png;base64,UE5H");
+  expect(png).toBe(picture);
   const svg = await new Promise<string>((resolve) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));

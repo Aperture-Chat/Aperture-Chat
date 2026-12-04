@@ -132,6 +132,7 @@ def test_m9_fresh_upgrade_has_exact_tables_links_and_metadata_parity(tmp_path: P
                 "current_revision",
                 "created_at",
                 "updated_at",
+                "create_key",
             },
             "draft_revisions": {
                 "draft_id",
@@ -164,6 +165,7 @@ def test_m9_fresh_upgrade_has_exact_tables_links_and_metadata_parity(tmp_path: P
             "ix_draft_documents_tenant_matter_owner_updated",
             "ix_draft_documents_tenant_owner_kind_updated",
             "ix_draft_documents_tenant_owner_updated",
+            "ux_draft_documents_tenant_owner_create_key",
         }
         assert {index["name"] for index in inspector.get_indexes("matter_deletion_jobs")} == {
             "ix_matter_deletion_jobs_status_lease",

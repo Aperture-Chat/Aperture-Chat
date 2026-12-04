@@ -13,6 +13,7 @@ import {
 } from "react";
 import { CircleAlert, Globe2, Image as ImageIcon, Sparkles, Trash2, Upload } from "lucide-react";
 import { DECK_PREVIEW_WIDTH_PX } from "../lib/deck/deckGeometry";
+import { deckPictureObjectFit } from "../lib/deck/deckPictureFit";
 import { pictureModelNoticeText, type PictureModelNotice } from "../lib/modelAccess";
 import { hasPictureWords } from "../lib/pictureSearch";
 import {
@@ -313,7 +314,7 @@ export function DeckPicturePanel({
         onDrop={handleDrop}
       >
         {picture.src ? (
-          <img src={picture.src} alt={picture.alt} />
+          <img src={picture.src} alt={picture.alt} style={{ objectFit: deckPictureObjectFit(picture.src) }} />
         ) : (
           <span className="deck-picture-drop-empty">
             <ImageIcon size={22} aria-hidden="true" />

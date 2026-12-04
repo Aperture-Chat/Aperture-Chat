@@ -647,3 +647,104 @@ def test_a_stream_that_fell_behind_sends_one_resync(api, monkeypatch) -> None:
 
     events = asyncio.run(scenario())
     assert [name for name, _ in events].count("resync") == 1
+
+
+# Is this what the account stored? ---------------------------------------
+# A browser copy written by an older build carries no proof that the account
+# holds it. The page asks the account, which cleans the offered title and
+# content by its own rules and answers only yes or no. Reading only.
+
+MATCH_MEMO = '<p class="lead" style="text-align: center">Terms agreed.</p>'
+
+
+def _match(client: TestClient, draft_id: str, revision: int, title: str, content: str):
+    return client.post(f"/api/drafts/{draft_id}/versions/{revision}/match", json={"title": title, "content": content})
+
+
+def _every_row(repository: DraftCollaborationRepository) -> dict[str, list[tuple]]:
+    from sqlalchemy import MetaData, select
+
+    metadata = MetaData()
+    metadata.reflect(bind=repository.engine)
+    with repository.engine.connect() as connection:
+        return {name: sorted(map(tuple, connection.execute(select(table)))) for name, table in metadata.tables.items()}
+
+
+@pytest.mark.parametrize(
+    ("title", "content", "same"),
+    [
+        ("Memo", MATCH_MEMO, True),
+        ("  Memo ", MATCH_MEMO.replace('class="lead" style="text-align: center"', 'style="text-align:center" class="lead"'), True),
+        ("Memo", MATCH_MEMO.replace("<p ", '<p contenteditable="true" '), True),
+        ("Memo", MATCH_MEMO.replace("agreed", "rejected"), False),
+        ("Memo, renamed", MATCH_MEMO, False),
+    ],
+)
+def test_the_account_says_whether_a_copy_is_exactly_a_revision(api, title, content, same) -> None:
+    as_user, _directory, _repository = api
+    client = as_user("ana")
+    draft_id = client.post("/api/drafts", json={"title": "Memo", "content": MATCH_MEMO}).json()["document"]["id"]
+    client.put(f"/api/drafts/{draft_id}", json={"expected_revision": 1, "content": "<p>Later work.</p>"})
+
+    answer = _match(client, draft_id, 1, title, content)
+    assert answer.status_code == 200 and answer.json() == {"same": same}
+    assert _match(client, draft_id, 2, title, content).json() == {"same": False}
+
+
+def test_a_deck_revision_is_compared_as_a_deck(api) -> None:
+    as_user, _directory, _repository = api
+    client = as_user("ana")
+    deck = {"schema": "aperture-deck-v1", "title": "Board", "theme": {}, "slides": [{"id": "s1", "layout": "title", "title": "Board"}]}
+    made = client.post("/api/drafts", json={"title": "Board", "content": json.dumps(deck), "kind": "deck"}).json()
+
+    spaced = json.dumps(deck, indent=2)
+    assert _match(client, made["document"]["id"], 1, "Board", spaced).json() == {"same": True}
+    assert _match(client, made["document"]["id"], 1, "Board", "<p>Not a deck.</p>").status_code == 422
+
+
+def test_asking_needs_what_reading_that_revision_needs_and_learns_nothing_else(api) -> None:
+    as_user, _directory, _repository = api
+    draft_id = _create_memo(as_user("ana"))
+    _share(as_user("ana"), draft_id, people=["ben"])
+
+    assert _match(as_user("ben"), draft_id, 1, "Memo", "<p>First.</p>").json() == {"same": True}
+    for user_id, target, revision in (("dee", draft_id, 1), ("ana", "draft-unknown", 1), ("ana", draft_id, 9)):
+        client = as_user(user_id)
+        read = client.get(f"/api/drafts/{target}/versions/{revision}")
+        asked = _match(client, target, revision, "Memo", "<p>First.</p>")
+        assert (asked.status_code, asked.json()) == (read.status_code, read.json())
+        assert asked.status_code == 404
+    other_workspace = as_user("far")
+    assert _match(other_workspace, draft_id, 1, "Memo", "<p>First.</p>").status_code == 404
+
+
+def test_asking_refuses_what_a_save_refuses(api) -> None:
+    as_user, _directory, _repository = api
+    client = as_user("ana")
+    draft_id = _create_memo(client)
+
+    assert _match(client, draft_id, 1, "Memo", "<p>" + "x" * (8 * 1024 * 1024) + "</p>").status_code == 413
+    assert _match(client, draft_id, 1, "", "<p>First.</p>").status_code == 422
+    assert _match(client, draft_id, 0, "Memo", "<p>First.</p>").status_code == 422
+
+
+def test_asking_writes_nothing(api) -> None:
+    as_user, _directory, repository = api
+    client = as_user("ana")
+    draft_id = _create_memo(client)
+    before = _every_row(repository)
+
+    for content in ("<p>First.</p>", "<p>Other.</p>"):
+        _match(client, draft_id, 1, "Memo", content)
+    _match(as_user("dee"), draft_id, 1, "Memo", "<p>First.</p>")
+    assert _every_row(repository) == before
+
+
+def test_asking_is_rate_limited_as_reading_a_revision_is() -> None:
+    from app.core.config import Settings
+    from app.core.rate_limit import classify_endpoint
+
+    settings = Settings()
+    read = classify_endpoint("GET", "/api/drafts/draft-1/versions/1", settings)
+    asked = classify_endpoint("POST", "/api/drafts/draft-1/versions/1/match", settings)
+    assert asked == read
