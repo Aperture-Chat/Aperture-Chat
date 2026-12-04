@@ -12,6 +12,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Column,
     Date,
     DateTime,
     ForeignKey,
@@ -2542,6 +2543,14 @@ class DraftDocumentRow(Base):
             "kind",
             "updated_at",
         ),
+        # One draft per first-save key and owner (NULL keys never collide).
+        Index(
+            "ux_draft_documents_tenant_owner_create_key",
+            "tenant_id",
+            "owner_user_id",
+            "create_key",
+            unique=True,
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -2564,6 +2573,11 @@ class DraftDocumentRow(Base):
     current_revision: Mapped[int] = mapped_column(BigInteger, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    # ``create_key`` (the browser's key for the first save that made this
+    # draft) is on the table, not mapped: only the keyed create reads or
+    # writes it, so reading a draft or making one with no key never names it.
+    __mapper_args__ = {"exclude_properties": ["create_key"]}
+    create_key = Column(String(36), nullable=True)
 
     @classmethod
     def from_model(cls, document: DraftDocument) -> DraftDocumentRow:
@@ -2643,7 +2657,7 @@ class DraftRevisionRow(Base):
         return cls(**revision.model_dump(mode="python"))
 
     def to_model(self) -> DraftRevision:
-        return DraftRevision(
+        return DraftRevision.from_stored(
             draft_id=self.draft_id,
             tenant_id=self.tenant_id,
             owner_user_id=self.owner_user_id,

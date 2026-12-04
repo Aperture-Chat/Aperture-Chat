@@ -3158,10 +3158,11 @@ The mission is a bridge between Apollo-era exploration and sustained lunar opera
       });
     });
     const wordXml = await readBlobAsText(downloadSpy.downloads[0].blob);
-    // jsdom cannot rasterize the remote photo, so the picture is referenced
-    // as an external image relationship instead of being dropped.
-    expect(wordXml).toContain("Artemis%202%20Crew%20Portrait.jpg");
-    expect(wordXml).toContain('TargetMode="External"');
+    // The photo cannot be read here (no network), so it is left out and
+    // named in its place; a Word file never links a picture to the web.
+    expect(wordXml).toContain("[Image unavailable: Artemis II crew portrait]");
+    expect(wordXml).not.toContain('TargetMode="External"');
+    expect(wordXml).not.toContain("Artemis%202%20Crew%20Portrait.jpg");
     // The short provider result is not stretched into a fake second sheet.
     expect(wordXml.match(/<w:pageBreakBefore\/>/g) ?? []).toHaveLength(0);
   } finally {

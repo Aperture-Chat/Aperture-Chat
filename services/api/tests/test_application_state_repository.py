@@ -13,6 +13,7 @@ import app.repositories.application_state as application_state_module
 from app.db.engine import (
     APPLICATION_STATE_IMPORT_REVISION,
     create_application_engine,
+    engine_write_lock,
     upgrade_database,
 )
 from app.db.orm import AuditEventRow, RuntimeStateImportRow
@@ -268,3 +269,46 @@ def test_notification_sequence_preserves_equal_timestamp_insertion_order() -> No
         assert list(repository.alert_notifications) == [second.id]
     finally:
         repository.close()
+
+
+def test_chat_saves_and_draft_saves_on_one_database_share_its_write_lock(tmp_path) -> None:
+    """SQLite refuses a stale reader's write at once (database is locked),
+    whatever its busy timeout, so every repository writing through one engine
+    must take that engine's one write lock. A chat saved while a first draft
+    save runs used to fail in under a millisecond."""
+
+    from app.models.schemas import ChatMessage, ChatThread
+    from app.repositories.matters import MatterDraftRepository
+
+    engine = create_application_engine(f"sqlite:///{tmp_path / 'shared-lock.sqlite3'}")
+    upgrade_database(engine)
+    chats = ApplicationStateRepository(engine)
+    drafts = MatterDraftRepository(engine)
+    thread = ChatThread(
+        id="local-shared-lock", tenant_id="tenant-1", owner_user_id="user-1", title="Chat",
+        model_id="stub-model", group_id="group-1", updated_at="Just now",
+        messages=[ChatMessage(id="m-1", role="user", content="Write a memo", createdAt="12:00 PM")],
+    )
+    chats.upsert_chat_thread(thread)
+    assert chats._engine_state.lock is drafts._lock is engine_write_lock(engine)
+
+    def save_chats(_worker: int) -> int:
+        for n in range(60):
+            chats.upsert_chat_thread(thread.model_copy(update={"title": f"Chat {n}"}))
+        return 60
+
+    def save_drafts(worker: int) -> int:
+        for n in range(60):
+            drafts.create_draft_for_key(
+                tenant_id="tenant-1", owner_user_id="user-1", create_key=f"22222222-2222-4222-8{worker:03d}-{n:012d}",
+                title=f"Draft {worker}-{n}", content="<p>Hello.</p>",
+            )
+        return 60
+
+    try:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            done = [pool.submit(save_chats, 0), pool.submit(save_drafts, 1), pool.submit(save_drafts, 2)]
+            assert [future.result(timeout=120) for future in done] == [60, 60, 60]
+    finally:
+        chats.close()
+        engine.dispose()

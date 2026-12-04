@@ -47,6 +47,7 @@ from app.models.matters import (
     matter_now,
     normalize_draft_title,
     sanitizer_version_for_kind,
+    stored_content_under_current_rule,
 )
 from app.repositories.matters import (
     DraftConflict,
@@ -363,14 +364,18 @@ class DraftCollaborationRepository(MatterDraftRepository):
                 updated_at=document.updated_at,
                 updated_by_user_id=self._author_of(session, draft_id, revision.revision, owner_user_id),
             )
+        # A live copy saved under an earlier rule is served under today's.
+        content, digest = stored_content_under_current_rule(
+            row.sanitizer_version, row.content, row.content_sha256
+        )
         return DraftLiveState(
             draft_id=draft_id,
             kind=document.kind,
             seq=row.seq,
             current_revision=document.current_revision,
             title=row.title,
-            content=row.content,
-            content_sha256=row.content_sha256,
+            content=content,
+            content_sha256=digest,
             updated_at=_aware_utc(row.updated_at),
             updated_by_user_id=row.updated_by_user_id,
             updated_by_client=row.updated_by_client,

@@ -10,6 +10,7 @@
  * honest: every card field is a form input, no source parsing heuristics.
  */
 
+import { DIAGRAM_LIMITS } from "./diagramLimits";
 import { DIAGRAM_FONT_FAMILY, type DiagramPalette } from "./diagramTheme";
 import { escapeXml, measureDiagramText, wrapDiagramText } from "./diagramText";
 import {
@@ -230,6 +231,25 @@ function records(value: unknown): RawRecord[] {
  * when the text is not yet valid (mid-stream) or structurally unusable.
  * Unknown fields are dropped; edges pointing at unknown cards are dropped. */
 export function parseStewardDiagram(text: string): StewardDiagramModel | null {
+  const parsed = parseStewardDiagramWithinLimits(text);
+  return parsed === "too-large" ? null : parsed;
+}
+
+/** True when a chart is within DIAGRAM_LIMITS (cards and arrows). */
+function chartWithinLimits(model: StewardDiagramModel): boolean {
+  const cards = model.rows.reduce((total, row) => total + row.length, 0);
+  return cards <= DIAGRAM_LIMITS.structureCards && model.edges.length <= DIAGRAM_LIMITS.structureEdges;
+}
+
+/** The chart, null when the text is not one, or "too-large" past
+ * DIAGRAM_LIMITS: such a chart is not drawn, in part or as anything else. */
+function parseStewardDiagramWithinLimits(text: string): StewardDiagramModel | null | "too-large" {
+  if (text.length > DIAGRAM_LIMITS.structureSourceChars) return "too-large";
+  const model = parseStewardDiagramModel(text);
+  return model && !chartWithinLimits(model) ? "too-large" : model;
+}
+
+function parseStewardDiagramModel(text: string): StewardDiagramModel | null {
   const data = asRecord(parseStructuredDiagramSource(text));
   if (!data || !Array.isArray(data.rows)) return null;
   const { rows, ids, edgeCandidates } = parseRows(data.rows);
@@ -355,8 +375,10 @@ function closeOpenStructures(text: string): string | null {
  * recovery, not as the complete chart. */
 export function parseStewardDiagramTruncated(text: string): StewardDiagramModel | null {
   let candidate = text.trim();
-  if (!candidate.startsWith("{")) return null;
-  for (let attempts = 0; attempts < 60 && candidate.length > 2; attempts++) {
+  if (!candidate.startsWith("{") || candidate.length > DIAGRAM_LIMITS.structureSourceChars) return null;
+  // A reply cut off mid-chart parses after its last few cuts; text broken
+  // further back is not a cut-off chart (each try reads the whole text).
+  for (let attempts = 0; attempts < DIAGRAM_LIMITS.structureRecoveryTries && candidate.length > 2; attempts++) {
     const closed = closeOpenStructures(candidate);
     if (closed !== null) {
       const model = parseStewardDiagram(closed);
@@ -1351,10 +1373,9 @@ export function removeStewardCard(model: StewardDiagramModel, cardId: string): S
  * their salvageable portion — the transfer should carry whatever the reader
  * saw in chat. Returns null when nothing renders. */
 export async function renderStewardDiagramPngDataUrl(source: string): Promise<string | null> {
-  const model =
-    parseStewardDiagram(source) ??
-    parseStructuredSummaryDiagram(source) ??
-    parseStewardDiagramTruncated(source);
-  if (!model) return null;
+  const parsed = parseStewardDiagramWithinLimits(source);
+  if (parsed === "too-large") return null;
+  const model = parsed ?? parseStructuredSummaryDiagram(source) ?? parseStewardDiagramTruncated(source);
+  if (!model || !chartWithinLimits(model)) return null;
   return rasterizeSvgToPngDataUrl(renderStewardDiagramSvg(model, false), stewardDiagramPalette(model.theme, false).canvas);
 }

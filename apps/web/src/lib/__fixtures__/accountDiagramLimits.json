@@ -1,0 +1,5 @@
+{
+  "sourceChars": null,
+  "notesChars": null,
+  "why": "The longest diagram source and notes the account copy keeps (encoded characters); null is no cap of their own. Read by matters.py DIAGRAM_SOURCE_LIMIT/DIAGRAM_NOTES_LIMIT and draftRedline.ts DIAGRAM_LIMITS_KEPT."
+}

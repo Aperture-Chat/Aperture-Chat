@@ -8,7 +8,9 @@
  * (embedded fonts, archival metadata, bookmarks from the headings, tagged
  * structure). Building on the server keeps a
  * thousand-page document from straining the browser, and the export runs as
- * a job the page polls, so no single request has to outlast the build.
+ * a job the page follows, so no single request has to outlast the build:
+ * each question tells the server what the page last saw, and the server
+ * answers as soon as the job moves on.
  */
 
 import {
@@ -19,7 +21,8 @@ import {
   type DraftPdfJob,
   type DraftPdfSource,
 } from "./api/draftPdfExport";
-import { fetchImageAsDataUrl } from "./docxExport";
+import { ChatRequestError } from "./api/http";
+import { exportPictureDataUrl, picturesLeftOutWarning } from "./docxExport";
 import { buildDraftPrintSurface } from "./draftPrint";
 
 /** The stage a PDF export is in, as the export panel shows it. */
@@ -40,7 +43,8 @@ export type DraftPdfResult = {
 
 export type DraftPdfExportApi = {
   start(source: Blob, signal?: AbortSignal): Promise<DraftPdfJob>;
-  get(jobId: string, signal?: AbortSignal): Promise<DraftPdfJob>;
+  /** With `seen`, the server holds the answer until the job differs from it. */
+  get(jobId: string, signal?: AbortSignal, seen?: DraftPdfJob): Promise<DraftPdfJob>;
   download(
     jobId: string,
     options: { signal?: AbortSignal; onProgress?: (received: number, total: number | null) => void },
@@ -51,7 +55,7 @@ export type DraftPdfExportApi = {
 export function draftPdfExportApi(userId: string): DraftPdfExportApi {
   return {
     start: (source, signal) => startDraftPdfExport(userId, source, signal),
-    get: (jobId, signal) => getDraftPdfExport(userId, jobId, signal),
+    get: (jobId, signal, seen) => getDraftPdfExport(userId, jobId, signal, seen),
     download: (jobId, options) => downloadDraftPdfExport(userId, jobId, options),
     discard: (jobId) => discardDraftPdfExport(userId, jobId),
   };
@@ -74,21 +78,43 @@ export function collectDocumentStyleText(doc: Document): string {
   return parts.join("\n");
 }
 
-/** Swaps each picture's address for its bytes; a picture that cannot be
- * fetched is removed. Returns how many were removed. */
-async function embedPictures(root: HTMLElement, imageDataUrl: (src: string) => Promise<string | null>) {
-  const images = Array.from(root.querySelectorAll("img")).filter(
-    (image) => !(image.getAttribute("src") ?? "").startsWith("data:"),
+/** Resolves with `work`, or rejects with an AbortError as soon as the
+ * export is canceled. A picture read others may share (the editor keeps the
+ * same reads) is left to finish within its own time limit. */
+function untilCanceled<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  const canceled = () => new DOMException("The PDF export was canceled.", "AbortError");
+  if (signal.aborted) return Promise.reject(canceled());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(canceled());
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+/** Puts each picture's bytes (PNG or JPEG) in place of its address before
+ * the print step sees the page, since that step keeps only addresses it
+ * trusts. A picture that cannot be read, or has no address, is removed and
+ * counted. */
+async function embedPictures(
+  contentHtml: string,
+  imageDataUrl: (src: string) => Promise<string | null>,
+  doc: Document,
+  signal?: AbortSignal,
+) {
+  const template = doc.createElement("template");
+  template.innerHTML = contentHtml;
+  const images = Array.from(template.content.querySelectorAll("img"));
+  const reads = new Map<string, Promise<string | null>>();
+  const read = (src: string) => {
+    if (!reads.has(src)) reads.set(src, exportPictureDataUrl(src, imageDataUrl));
+    return reads.get(src)!;
+  };
+  const embedded = await untilCanceled(
+    Promise.all(images.map((image) => read(image.getAttribute("src")?.trim() ?? ""))),
+    signal,
   );
-  const bySource = new Map<string, Promise<string | null>>();
-  const embedded = await Promise.all(
-    images.map((image) => {
-      const src = image.getAttribute("src") ?? "";
-      if (!bySource.has(src)) bySource.set(src, src ? imageDataUrl(src) : Promise.resolve(null));
-      return bySource.get(src)!;
-    }),
-  );
-  let dropped = 0;
+  let leftOut = 0;
   images.forEach((image, index) => {
     const dataUrl = embedded[index];
     if (dataUrl) {
@@ -96,10 +122,10 @@ async function embedPictures(root: HTMLElement, imageDataUrl: (src: string) => P
       image.removeAttribute("srcset");
     } else {
       image.remove();
-      dropped += 1;
+      leftOut += 1;
     }
   });
-  return dropped;
+  return { html: template.innerHTML, leftOut };
 }
 
 /** The saved version as the server's renderer receives it. Throws when the
@@ -111,6 +137,7 @@ export async function buildDraftPdfSource({
   styleText,
   imageDataUrl,
   doc = document,
+  signal,
 }: {
   title: string;
   contentHtml: string;
@@ -118,17 +145,13 @@ export async function buildDraftPdfSource({
   styleText: string;
   imageDataUrl: (src: string) => Promise<string | null>;
   doc?: Document;
+  /** Canceling the export stops the wait for pictures still being read. */
+  signal?: AbortSignal;
 }): Promise<{ source: DraftPdfSource; warnings: string[] }> {
-  const surface = buildDraftPrintSurface({ title, contentHtml }, doc);
+  const pictures = await embedPictures(contentHtml, imageDataUrl, doc, signal);
+  const surface = buildDraftPrintSurface({ title, contentHtml: pictures.html }, doc);
   if (!surface) throw new Error("This saved version has no content to put in a PDF yet.");
-  const dropped = await embedPictures(surface.root, imageDataUrl);
-  const warnings = dropped
-    ? [
-        dropped === 1
-          ? "1 picture could not be embedded in the PDF, so it was left out."
-          : `${dropped} pictures could not be embedded in the PDF, so they were left out.`,
-      ]
-    : [];
+  const warnings = picturesLeftOutWarning(pictures.leftOut, "PDF");
   return {
     source: {
       title: title.replace(/\s+/g, " ").trim() || "Draft",
@@ -152,6 +175,11 @@ export async function packDraftPdfSource(source: DraftPdfSource): Promise<Blob> 
 
 const FIRST_POLL_MS = 400;
 const MAX_POLL_MS = 2_000;
+// A question lost on the way (a dropped connection, a proxy restarting) is
+// asked again after 1, 2, then 4 seconds before the export gives up.
+const FOLLOW_TRIES = 4;
+const RETRY_FIRST_MS = 1_000;
+const DOWNLOAD_PROGRESS_MS = 250;
 
 function abortError() {
   return new DOMException("The PDF export was canceled.", "AbortError");
@@ -186,20 +214,69 @@ type Follow = {
   wait: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
 
-/** Polls with a gentle backoff until the job is ready; a failed or canceled
- * job throws. */
-async function followUntilReady(api: DraftPdfExportApi, first: DraftPdfJob, { signal, onProgress, wait }: Follow) {
+function sameStage(a: DraftPdfJob, b: DraftPdfJob) {
+  return a.status === b.status && a.queue_position === b.queue_position;
+}
+
+/** Throws when the job can go no further: it failed, or it was canceled. */
+function stopIfOver(job: DraftPdfJob, signal?: AbortSignal) {
+  if (job.status === "failed") throw new Error(job.error || "The PDF could not be built. Try again.");
+  if (job.status === "canceled" || signal?.aborted) throw abortError();
+}
+
+/** Whether asking again can help; the export's API module marks these. */
+function worthAskingAgain(error: unknown) {
+  return error instanceof ChatRequestError && error.resumable;
+}
+
+/** Asks for the job's next state, again after a growing pause when the
+ * question was lost on the way. A held question is the usual place a Cancel
+ * lands, and it ends as a cancel, whatever the request reports. */
+async function nextState(api: DraftPdfExportApi, job: DraftPdfJob, { signal, wait }: Follow) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await api.get(job.id, signal, job);
+    } catch (error) {
+      if (signal?.aborted) throw abortError();
+      if (tries >= FOLLOW_TRIES || !worthAskingAgain(error)) throw error;
+    }
+    await wait(RETRY_FIRST_MS * 2 ** (tries - 1), signal);
+  }
+}
+
+/** Follows the job until it is ready; a failed or canceled job throws. The
+ * server holds each answer until there is news, so the next question goes at
+ * once. An answer with no news (the server's wait ran out) is followed by a
+ * growing pause. */
+async function followUntilReady(api: DraftPdfExportApi, first: DraftPdfJob, follow: Follow) {
+  const { signal, onProgress, wait } = follow;
   let job = first;
   let delay = FIRST_POLL_MS;
   while (job.status !== "ready") {
-    if (job.status === "failed") throw new Error(job.error || "The PDF could not be built. Try again.");
-    if (job.status === "canceled") throw abortError();
+    stopIfOver(job, signal);
     onProgress(progressFor(job));
-    await wait(delay, signal);
-    delay = Math.min(MAX_POLL_MS, Math.round(delay * 1.5));
-    job = await api.get(job.id, signal);
+    const next = await nextState(api, job, follow);
+    if (sameStage(next, job)) {
+      await wait(delay, signal);
+      delay = Math.min(MAX_POLL_MS, Math.round(delay * 1.5));
+    } else {
+      delay = FIRST_POLL_MS;
+    }
+    job = next;
   }
   return job;
+}
+
+/** Every progress update redraws the export panel's page, so byte counts are
+ * passed on at most every DOWNLOAD_PROGRESS_MS, plus the first and the last. */
+function pacedDownloadProgress(onProgress: (progress: DraftPdfProgress) => void) {
+  let reportedAt = -Infinity;
+  return (received: number, total: number | null) => {
+    const now = Date.now();
+    if (now - reportedAt < DOWNLOAD_PROGRESS_MS && received !== total) return;
+    reportedAt = now;
+    onProgress({ stage: "downloading", received, total });
+  };
 }
 
 function pdfResult(job: DraftPdfJob, blob: Blob): DraftPdfResult {
@@ -232,7 +309,7 @@ export async function runDraftPdfExport({
     const ready = await followUntilReady(api, queued, { signal, onProgress, wait });
     const blob = await api.download(ready.id, {
       signal,
-      onProgress: (received, total) => onProgress({ stage: "downloading", received, total }),
+      onProgress: pacedDownloadProgress(onProgress),
     });
     return pdfResult(ready, blob);
   } finally {
@@ -274,6 +351,12 @@ export function describePdfProgress(progress: DraftPdfProgress): { title: string
 }
 
 /** One line for the export receipt: "2,889 pages · PDF/A-2b archival · 48 bookmarks". */
+/** The export receipt's line: the file's details, then any notes about
+ * what could not be put in it, set apart the same way. */
+export function exportReceiptDetail(detail: string | undefined, notes: readonly string[]): string {
+  return [detail, ...notes].filter(Boolean).join(" · ");
+}
+
 export function describePdfResult({
   pageCount,
   conformance,
@@ -285,21 +368,4 @@ export function describePdfResult({
   ];
   if (bookmarkCount > 0) parts.push(`${bookmarkCount} ${bookmarkCount === 1 ? "bookmark" : "bookmarks"}`);
   return parts.join(" · ");
-}
-
-/** Picture bytes for the PDF. Pictures on this site (and blob: URLs) are read
- * directly; anything else goes through the API's authenticated image proxy,
- * because many hosts refuse cross-origin reads. */
-export async function draftPdfImageDataUrl(
-  src: string,
-  proxy: (src: string) => Promise<string | null>,
-): Promise<string | null> {
-  let url: URL;
-  try {
-    url = new URL(src, window.location.href);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "blob:" && url.origin !== window.location.origin) return proxy(src);
-  return fetchImageAsDataUrl(url.href);
 }

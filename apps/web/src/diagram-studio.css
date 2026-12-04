@@ -392,3 +392,132 @@
     transition: none;
   }
 }
+
+/* --- Diagram editor list (components/DiagramEditorModal.tsx) --------------
+   Every diagram opens as a plain list: one row per box, date, event, idea,
+   slice, task, or message, indented under its section or branch, with move,
+   add, and remove keys at the row's end. */
+
+/* Both diagram editors are wide enough for the list and the preview side by
+   side. The plain `.modal` rule comes later in styles.css and held them at
+   460px, which left the preview no room at all. */
+.modal.diagram-editor-modal {
+  width: min(1080px, calc(100vw - 32px));
+}
+
+@media (min-width: 761px) {
+  .diagram-editor-modal .diagram-editor-body {
+    grid-template-columns: minmax(0, 500px) minmax(0, 1fr);
+  }
+}
+
+.diagram-outline-list {
+  gap: 6px;
+}
+
+.diagram-outline-row {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-left: calc(var(--outline-depth, 0) * 14px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  padding: 6px 6px 6px 10px;
+}
+
+.diagram-outline-row[data-kind="Section"],
+.diagram-outline-row[data-kind="Central idea"],
+.diagram-outline-row[data-kind="Title"] {
+  background: var(--surface);
+}
+
+.diagram-outline-kind {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.diagram-outline-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.diagram-outline-fields input,
+.diagram-outline-fields textarea {
+  flex: 1 1 140px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 14px;
+  padding: 7px 9px;
+}
+
+.diagram-outline-fields input.is-number {
+  flex: 0 1 84px;
+}
+
+.diagram-outline-fields textarea {
+  flex-basis: 100%;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.diagram-outline-fields input:focus-visible,
+.diagram-outline-fields textarea:focus-visible {
+  outline: none;
+  border-color: var(--teal);
+  box-shadow: inset 0 0 0 1px var(--teal);
+}
+
+.diagram-outline-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.diagram-outline-actions .icon-button {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+
+.diagram-outline-actions .icon-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+@media (max-width: 560px) {
+  .diagram-outline-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-left: calc(var(--outline-depth, 0) * 10px);
+  }
+
+  .diagram-outline-kind {
+    grid-row: 1;
+  }
+
+  .diagram-outline-actions {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .diagram-outline-fields {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .diagram-outline-actions .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+}

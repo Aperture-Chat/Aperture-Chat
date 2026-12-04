@@ -10,6 +10,7 @@
 
 import { diagramPalette, type DiagramToneColors } from "./diagramTheme";
 import { diagramSvg, measureDiagramText, svgText, wrapDiagramText } from "./diagramText";
+import { DIAGRAM_LIMITS, DiagramTooLarge } from "./diagramLimits";
 
 const MINDMAP_HEADER = /^\s*mindmap\b/i;
 
@@ -76,9 +77,26 @@ type Placed = {
   y: number;
 };
 
+/** How many ideas the map holds, counted without recursion. */
+function mindmapSize(root: MindmapNode): number {
+  let count = 0;
+  const waiting = [root];
+  for (let node = waiting.pop(); node; node = waiting.pop()) {
+    count += 1;
+    waiting.push(...node.children.slice(0, DIAGRAM_LIMITS.fallbackNodes + 1));
+    if (count + waiting.length > DIAGRAM_LIMITS.fallbackNodes) return count + waiting.length;
+  }
+  return count;
+}
+
+/** The drawing of a mind map, or null when the source is not one. Past the
+ * fallback's bound on boxes it is not drawn (DiagramTooLarge): the walks
+ * below then never go deeper or wider than that bound. */
 export function renderMindmapSvg(source: string, dark: boolean, fontFamily: string): string | null {
   const root = parseMindmap(source);
   if (!root) return null;
+  const size = mindmapSize(root);
+  if (size > DIAGRAM_LIMITS.fallbackNodes) throw new DiagramTooLarge(`${size} ideas`);
   const palette = diagramPalette(dark);
   const branchTones: DiagramToneColors[] = [
     palette.tones.accent,

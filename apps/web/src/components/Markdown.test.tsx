@@ -408,10 +408,10 @@ test("diagrams offer a box-level editor that saves the rewritten source", async 
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
 
   const dialog = screen.getByRole("dialog", { name: "Edit diagram" });
-  const title = within(dialog).getByRole("textbox", { name: "Title for box A" });
+  const title = within(dialog).getAllByRole("textbox", { name: "Box title" })[0];
   expect(title).toHaveValue("Credit Shelter Trust");
   fireEvent.change(title, { target: { value: "Shelter Trust" } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Delete box Four children" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove: Four children" }));
 
   const save = within(dialog).getByRole("button", { name: "Save diagram" });
   await waitFor(() => expect(save).toBeEnabled());
