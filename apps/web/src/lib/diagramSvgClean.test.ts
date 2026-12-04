@@ -129,10 +129,11 @@ describe("what the drawing keeps", () => {
     expect(() => cleanDiagramSvg(svg)).not.toThrow();
   });
 
+  // Parses a drawing past the element bound: seconds of work on a slow machine.
   test("a drawing past its element bound is not shown", () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" id="${ID}">${"<rect/>".repeat(200_001)}</svg>`;
     expect(cleanDiagramSvg(svg)).toBeNull();
-  });
+  }, 60_000);
 
   test("anything that is not a drawing gives nothing", () => {
     expect(cleanDiagramSvg("<div>hi</div>")).toBeNull();

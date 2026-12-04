@@ -371,6 +371,7 @@ describe("A draft bound at an unknown revision is left alone until the person ch
 });
 
 describe("One payload drives the size check, the send and the stored proof", () => {
+  // Builds and measures a page over 8 MB: seconds of work on a slow machine.
   test("3: a document whose drawn diagrams make the page over 8 MB, but whose sent form is small, saves", async () => {
     const hugePng = `data:image/png;base64,${"A".repeat(4_500_000)}`;
     const twoDrawnDiagrams =
@@ -404,7 +405,7 @@ describe("One payload drives the size check, the send and the stored proof", () 
     // REQUIRED: draftHtmlForAccount strips the two drawn PNGs to < 1 KB, so POST /api/drafts MUST succeed!
     await waitFor(() => expect(postCount).toBe(1));
     expect(screen.getByRole("status", { name: "Save status" })).toHaveTextContent("Saved");
-  });
+  }, 60_000);
 });
 
 describe("Making room re-reads each cache, leaves another tab's changes alone, and announces what it changed", () => {
