@@ -129,9 +129,9 @@ export function deckRangeFromOffsets(root: Node, offsets: DeckTextOffsets): Rang
 /** A slide point size in an inline font-size value: "24px" (the stage's 1px
  * per point), or CSS points from pasted text (4/3 px each). */
 export function deckSizeFromStyle(value: string): number | null {
-  const pixels = /([\d.]+)px/i.exec(value);
+  const pixels = /((?<![\d.])[\d.]+)px/i.exec(value);
   if (pixels) return Math.round(Number(pixels[1]));
-  const points = /([\d.]+)pt/i.exec(value);
+  const points = /((?<![\d.])[\d.]+)pt/i.exec(value);
   if (points) return Math.round((Number(points[1]) * 4) / 3);
   return null;
 }

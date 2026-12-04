@@ -2,6 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
 import * as api from "./api";
+import { limitBrowserStorage } from "./__fixtures__/browserStorageQuota";
+import { draftContentDigest } from "./draftServerSync";
 import {
   messageWithActiveResponseVersion,
   preservePendingTraceState,
@@ -332,6 +334,39 @@ test("a failed thread save marks it unsynced, and a later success or hydration c
   });
   expect(view.result.current.unsyncedThreadCount).toBe(0);
   expect(view.result.current.threads.find((item) => item.id === "thread-unsynced")?.syncPending).toBe(false);
+});
+
+test("a chat the account has not received is still kept in a full browser: draft copies the account holds make room", async () => {
+  const data = firstUseData();
+  const thread: ChatThread = {
+    id: "thread-unsynced", owner_user_id: data.me.id, title: "Offline edits", model_id: "text-model", group_id: null,
+    pinned: false, used_agent: false, updated_at: "2026-09-13T00:00:00Z",
+    messages: [{ id: "m1", role: "user", content: "hello", createdAt: "12:00 PM", status: "ok" } as ChatMessage],
+  };
+  const held = "H".repeat(50_000);
+  const draftsKey = `aperture-drafts-cache-v2:tenant-example:${data.me.id}`;
+  window.localStorage.setItem(draftsKey, JSON.stringify([{ id: "held", title: "Memo", content: held, updatedAt: "2026-09-01T00:00:00Z", serverId: "d-1", serverRevision: 2, serverContentDigest: draftContentDigest(held) }]));
+  window.localStorage.setItem(`aperture-chats-v2-${data.me.id}`, JSON.stringify([thread]));
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
+  vi.spyOn(api, "saveChatThread").mockRejectedValue(new Error("offline"));
+  const view = renderHook(() => useChatStore(data.me.id, data));
+  await act(async () => {});
+  // Nothing more fits: the browser's storage is full.
+  let used = 0;
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index)!;
+    used += key.length + (window.localStorage.getItem(key) ?? "").length;
+  }
+  limitBrowserStorage(used);
+
+  await act(async () => {
+    view.result.current.togglePin("thread-unsynced");
+  });
+  await act(async () => {});
+
+  const kept = JSON.parse(window.localStorage.getItem(`aperture-chats-v2-${data.me.id}`) ?? "[]") as ChatThread[];
+  expect(kept.find((item) => item.id === "thread-unsynced")).toMatchObject({ pinned: true, syncPending: true });
+  expect((JSON.parse(window.localStorage.getItem(draftsKey) ?? "[]") as Array<{ content: string }>)[0].content).toBe("");
 });
 
 function readThread(overrides: Partial<ChatThread> = {}): ChatThread {

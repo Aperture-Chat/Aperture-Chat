@@ -10,6 +10,7 @@ type KeptDraftWorkspaceProps = Pick<
   | "brandName"
   | "actorUserId"
   | "initialDraft"
+  | "onInitialDraftOpened"
   | "initialRequest"
   | "onInitialRequestStarted"
   | "onCloseDraft"

@@ -1,0 +1,227 @@
+[
+  {
+    "attribute": "data-diagram-source",
+    "value": "flowchart%20LR%0A%20%20A%20--%3E%20B",
+    "kept": "flowchart%20LR%0A%20%20A%20--%3E%20B"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "A%20",
+    "repeat": 20000,
+    "kept": "same",
+    "why": "80,000 characters: a large diagram keeps its source"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "%7B%22title%22%3A%22Org%22%7D",
+    "repeat": 9000,
+    "kept": "same",
+    "why": "250,000 characters: a very large structure chart"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "",
+    "kept": ""
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": " flowchart%20LR ",
+    "kept": "flowchart%20LR"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "a b",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "a\"><script>",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "a<b",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "a\tb",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-notes",
+    "value": "Heat%20moves.",
+    "kept": "Heat%20moves."
+  },
+  {
+    "attribute": "data-diagram-notes",
+    "value": "%E2%86%92%20",
+    "repeat": 1000,
+    "kept": "same",
+    "why": "12,000 characters: long notes keep their caption"
+  },
+  {
+    "attribute": "data-diagram-notes",
+    "value": "a b",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-kind",
+    "value": "structure",
+    "kept": "structure"
+  },
+  {
+    "attribute": "data-diagram-kind",
+    "value": " structure ",
+    "kept": "structure"
+  },
+  {
+    "attribute": "data-diagram-kind",
+    "value": "Structure",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-kind",
+    "value": "evil",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-rendered",
+    "value": "true",
+    "kept": "true"
+  },
+  {
+    "attribute": "data-diagram-rendered",
+    "value": "failed",
+    "kept": "failed"
+  },
+  {
+    "attribute": "data-diagram-rendered",
+    "value": "maybe",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-rendered",
+    "value": "",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "dot",
+    "kept": "dot"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "plantuml",
+    "kept": "plantuml"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "MERMAID",
+    "kept": "mermaid"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "xychart-beta",
+    "kept": "xychart-beta"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "c++",
+    "kept": "c++"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "",
+    "kept": ""
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "te xt",
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "a",
+    "repeat": 33,
+    "kept": null
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "a",
+    "repeat": 32,
+    "kept": "same"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "\u0000 flowchart%20LR",
+    "kept": "flowchart%20LR",
+    "why": "NUL is removed before the value is read, then the value is trimmed"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "value": "flow\u0000chart%20LR",
+    "kept": "flowchart%20LR",
+    "why": "NUL inside the value is removed"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source=\"\u0000 flowchart%20LR\">x</figure>",
+    "kept": "flowchart%20LR",
+    "why": "NUL in the HTML itself: removed before the HTML is read, on both sides"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source=\"first\" data-diagram-source=\"second\">x</figure>",
+    "kept": "first",
+    "why": "a repeated attribute: the first one counts, as in the browser"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source=\"a b\" data-diagram-source=\"second\">x</figure>",
+    "kept": null,
+    "why": "a repeated attribute whose first is refused: nothing is kept, as in the browser"
+  },
+  {
+    "attribute": "data-diagram-rendered",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-rendered=\"true\" DATA-DIAGRAM-RENDERED=\"failed\">x</figure>",
+    "kept": "true",
+    "why": "a repeated attribute in another case is the same attribute"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source='flowchart%20LR'>x</figure>",
+    "kept": "flowchart%20LR",
+    "why": "single quotes"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source=flowchart%20LR>x</figure>",
+    "kept": "flowchart%20LR",
+    "why": "no quotes"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" DATA-DIAGRAM-SOURCE=\"flowchart%20LR\">x</figure>",
+    "kept": "flowchart%20LR",
+    "why": "an attribute name in capitals"
+  },
+  {
+    "attribute": "data-diagram-source",
+    "html": "<figure class=\"document-diagram-figure\" data-diagram-source=\"a&#32;b\">x</figure>",
+    "kept": null,
+    "why": "a character reference is read as its character"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "constructor",
+    "kept": "constructor",
+    "why": "kept as a word; the page never reads it as one of its own names"
+  },
+  {
+    "attribute": "data-diagram-language",
+    "value": "__proto__",
+    "kept": "__proto__",
+    "why": "kept as a word; the page never reads it as one of its own names"
+  }
+]

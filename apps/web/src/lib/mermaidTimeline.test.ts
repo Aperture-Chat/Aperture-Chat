@@ -1,3 +1,4 @@
+import { DiagramTooLarge } from "./diagramLimits";
 import { expect, test } from "vitest";
 import {
   parseMermaidTimeline,
@@ -99,4 +100,14 @@ test("the reported LENR timeline fixture parses every period and continuation", 
   const svg = renderTimelineFallbackSvg(LENR_TIMELINE_FIXTURE, false, "sans-serif");
   expect(svg).toContain("NASA reports accelerator-assisted lattice fusion");
   expect(svg).toContain("2026");
+});
+
+test("a timeline past the drawing's bound is not drawn", () => {
+  const periods = Array.from({ length: 300 }, (_, index) => `  ${1700 + index} : Event ${index}\n    : Another ${index}`).join("\n");
+  expect(() => renderTimelineFallbackSvg(`timeline\n${periods}`, false, "sans-serif")).toThrow(DiagramTooLarge);
+});
+
+test("a timeline at the bound is drawn", () => {
+  const periods = Array.from({ length: 250 }, (_, index) => `  ${1700 + index} : Event ${index}`).join("\n");
+  expect(renderTimelineFallbackSvg(`timeline\n${periods}`, false, "sans-serif")).toContain("Event 249");
 });

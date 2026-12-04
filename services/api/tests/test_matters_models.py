@@ -107,7 +107,8 @@ def test_draft_html_sanitizer_is_canonical_idempotent_and_blocks_execution() -> 
     assert "background-image" not in sanitized
     assert 'href="https://example.com/path"' in sanitized
     assert 'rel="noopener noreferrer"' in sanitized
-    assert 'src="/api/drafts/preserved-assets/image-1"' in sanitized
+    # A revision's stand-in answers nothing once the revision is over.
+    assert "preserved-assets" not in sanitized
     assert sanitize_draft_html(sanitized) == sanitized
 
 
@@ -306,3 +307,15 @@ def test_sanitizer_allows_only_inline_block_display() -> None:
     assert sanitize_draft_html('<span style="display: inline-block">x</span>') == (
         '<span style="display: inline-block">x</span>'
     )
+
+
+def test_a_chart_class_stays_only_on_the_part_of_a_chart_it_names() -> None:
+    chart = (
+        '<figure class="document-chart-block"><figcaption>Sales</figcaption>'
+        '<div class="document-chart-bars"><span style="height: 42%"></span></div></figure>'
+    )
+    assert sanitize_draft_html(chart) == chart
+    assert sanitize_draft_html(
+        '<div class="document-chart-block keep">A</div><p class="document-chart-bars">B</p>'
+        '<span class="document-chart-block">C</span>'
+    ) == '<div class="keep">A</div><p>B</p><span>C</span>'

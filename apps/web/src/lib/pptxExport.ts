@@ -16,10 +16,12 @@
 
 import { buildZip, type ZipEntry } from "./ooxmlZip";
 import {
-  embeddedJpegFromDataUrl,
+  exportPictureDataUrl,
   loadExportImage,
+  portablePictureFromDataUrl,
   rasterizeExportImage,
   type ExportImageProxy,
+  type LoadedExportImage,
 } from "./docxExport";
 import {
   boxToEmu,
@@ -51,6 +53,7 @@ import {
   type SlideDeck,
 } from "./deck/deckModel";
 import { deckFitAutofitAttributes, deckRegionFit } from "./deck/deckTextFit";
+import { deckPictureFit, wholePictureBox } from "./deck/deckPictureFit";
 
 export const PPTX_MIME_TYPE =
   "application/vnd.openxmlformats-officedocument.presentationml.presentation";
@@ -77,54 +80,85 @@ function hex(color: string) {
 /* ------------------------------ media loading ------------------------------ */
 
 type PptxImageResource = {
-  /** Media part name, e.g. "image1.jpeg" (under ppt/media/). */
+  /** Media part name, e.g. "image1.jpeg" or "image2.png" (under ppt/media/). */
   name: string;
   bytes: Uint8Array;
   widthPx: number;
   heightPx: number;
 };
 
-/** Loads any image source into JPEG bytes for a media part. Cover-crops to
- * the target box aspect when one is given so the export matches the on-screen
- * object-fit: cover rendering. Returns null (never throws) on failure. */
+type PictureCrop = { sx: number; sy: number; sw: number; sh: number };
+
+/** The middle of a picture at the box's shape (CSS object-fit: cover), or
+ * null when the picture already has that shape. */
+function coverCrop(width: number, height: number, box: DeckBox): PictureCrop | null {
+  const boxAspect = box.w / box.h;
+  const naturalAspect = width / height;
+  if (naturalAspect > boxAspect + 0.01) {
+    const sourceWidth = height * boxAspect;
+    return { sx: (width - sourceWidth) / 2, sy: 0, sw: sourceWidth, sh: height };
+  }
+  if (naturalAspect < boxAspect - 0.01) {
+    const sourceHeight = width / boxAspect;
+    return { sx: 0, sy: (height - sourceHeight) / 2, sw: width, sh: sourceHeight };
+  }
+  return null;
+}
+
+/** A PNG or JPEG the deck holds inline, as its own bytes: nothing redrawn,
+ * cropped, or flattened. */
+function keptPictureResource(src: string, index: number): PptxImageResource | null {
+  const picture = portablePictureFromDataUrl(src);
+  if (!picture) return null;
+  return { name: `image${index}.${picture.extension}`, bytes: picture.bytes, widthPx: picture.width, heightPx: picture.height };
+}
+
+/** Loads any image source into bytes for a media part. With a `coverBox` the
+ * picture is cropped to that box's shape, as the slide shows it (object-fit:
+ * cover), and redrawn as JPEG. Without one it is kept whole, as the editor
+ * shows it: its own PNG or JPEG bytes, or any other format redrawn as PNG so
+ * its transparent parts stay transparent. Returns null (never throws) on
+ * failure. */
 async function loadPptxImageResource(
   src: string,
   index: number,
   imageProxy: ExportImageProxy | undefined,
   coverBox: DeckBox | null,
 ): Promise<PptxImageResource | null> {
-  const name = `image${index}.jpeg`;
+  const whole = coverBox ? null : await exportPictureDataUrl(src, imageProxy);
+  const kept = whole ? keptPictureResource(whole, index) : null;
+  if (kept) return kept;
   const loaded = await loadExportImage(src, imageProxy);
-  if (loaded) {
-    let crop: { sx: number; sy: number; sw: number; sh: number } | null = null;
-    if (coverBox) {
-      const boxAspect = coverBox.w / coverBox.h;
-      const naturalAspect = loaded.width / loaded.height;
-      if (naturalAspect > boxAspect + 0.01) {
-        const sourceWidth = loaded.height * boxAspect;
-        crop = { sx: (loaded.width - sourceWidth) / 2, sy: 0, sw: sourceWidth, sh: loaded.height };
-      } else if (naturalAspect < boxAspect - 0.01) {
-        const sourceHeight = loaded.width / boxAspect;
-        crop = { sx: 0, sy: (loaded.height - sourceHeight) / 2, sw: loaded.width, sh: sourceHeight };
-      }
-    }
-    const bytes = rasterizeExportImage(loaded, crop);
-    if (bytes) {
-      return {
-        name,
-        bytes,
-        widthPx: crop ? Math.round(crop.sw) : loaded.width,
-        heightPx: crop ? Math.round(crop.sh) : loaded.height,
-      };
-    }
-  }
-  // Direct JPEG data-URL decode keeps working where canvas is unavailable
-  // (test runtimes) — no cover-crop in that path.
-  const embedded = embeddedJpegFromDataUrl(src);
-  if (embedded) {
-    return { name, bytes: embedded.bytes, widthPx: embedded.width, heightPx: embedded.height };
-  }
-  return null;
+  // Where canvas is unavailable (test runtimes): the stored bytes, uncropped.
+  return (loaded && rasterResource(loaded, index, coverBox)) || keptPictureResource(src, index);
+}
+
+/** The picture redrawn as JPEG, cropped to `coverBox`'s shape when given. */
+function rasterResource(loaded: LoadedExportImage, index: number, coverBox: DeckBox | null): PptxImageResource | null {
+  const crop = coverBox ? coverCrop(loaded.width, loaded.height, coverBox) : null;
+  const bytes = rasterizeExportImage(loaded, crop);
+  if (!bytes) return null;
+  return {
+    name: `image${index}.jpeg`,
+    bytes,
+    widthPx: crop ? Math.round(crop.sw) : loaded.width,
+    heightPx: crop ? Math.round(crop.sh) : loaded.height,
+  };
+}
+
+/** One slide picture as the file holds it: its media part, and the frame it
+ * is drawn in. A chart or diagram is shown whole, at its own shape, centred
+ * in its box; a photo fills the box, cropped to the box's shape. */
+async function placedSlidePicture(
+  src: string,
+  box: DeckBox,
+  loadMedia: (src: string, coverBox: DeckBox | null, label: string) => Promise<PptxImageResource | null>,
+  label: string,
+): Promise<{ resource: PptxImageResource; box: DeckBox } | null> {
+  const whole = deckPictureFit(src) === "whole";
+  const resource = await loadMedia(src, whole ? null : box, label);
+  if (!resource) return null;
+  return { resource, box: whole ? wholePictureBox(box, resource.widthPx, resource.heightPx) : box };
 }
 
 /** Contain-fit a natural size inside a box, anchored bottom-right (logo). */
@@ -304,9 +338,11 @@ function slideXml(slide: DeckSlide, theme: DeckTheme, media: SlideMedia): string
 
 /* ------------------------------ fixed parts ------------------------------ */
 
+const MEDIA_CONTENT_TYPES: Record<string, string> = { jpeg: "image/jpeg", png: "image/png" };
+
 function contentTypesXml(
   slideCount: number,
-  hasMedia: boolean,
+  mediaNames: string[],
   notedSlideNumbers: number[],
 ): string {
   const overrides = [
@@ -338,7 +374,7 @@ function contentTypesXml(
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
     `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
     `<Default Extension="xml" ContentType="application/xml"/>` +
-    (hasMedia ? `<Default Extension="jpeg" ContentType="image/jpeg"/>` : "") +
+    mediaDefaults(mediaNames) +
     overrides.join("") +
     `</Types>`
   );
@@ -639,6 +675,15 @@ function themeXml(theme: DeckTheme): string {
   );
 }
 
+/** One content type per kind of media part the package holds. */
+function mediaDefaults(mediaNames: string[]): string {
+  const extensions = new Set(mediaNames.map((name) => name.split(".").pop() ?? ""));
+  return Object.entries(MEDIA_CONTENT_TYPES)
+    .filter(([extension]) => extensions.has(extension))
+    .map(([extension, type]) => `<Default Extension="${extension}" ContentType="${type}"/>`)
+    .join("");
+}
+
 /* ------------------------------ entry point ------------------------------ */
 
 export type PptxExportResult = { bytes: Uint8Array; warnings: string[] };
@@ -698,11 +743,12 @@ export async function buildPptxExportDocument(
     for (const region of deckPictureRegions(slide)) {
       const picture = deckSlidePicture(slide, region);
       const box = resolvedMediaBox(slide, deckThemeDesign(deck.theme), region);
-      const resource = picture?.src && box ? await loadMedia(picture.src, box, `Slide ${slideIndex + 1}'s image`) : null;
-      if (resource && box) {
+      const placed =
+        picture?.src && box ? await placedSlidePicture(picture.src, box, loadMedia, `Slide ${slideIndex + 1}'s image`) : null;
+      if (placed) {
         const relId = nextRelId();
-        media.rels.push({ relId, target: resource.name });
-        media.contentPics.push({ relId, box });
+        media.rels.push({ relId, target: placed.resource.name });
+        media.contentPics.push({ relId, box: placed.box });
       }
     }
     // A slide with its own template design already contains that design's
@@ -744,7 +790,7 @@ export async function buildPptxExportDocument(
   const entries: ZipEntry[] = [
     {
       name: "[Content_Types].xml",
-      bytes: encoder.encode(contentTypesXml(slideCount, mediaParts.length > 0, notedSlideNumbers)),
+      bytes: encoder.encode(contentTypesXml(slideCount, mediaParts.map((part) => part.name), notedSlideNumbers)),
     },
     { name: "_rels/.rels", bytes: encoder.encode(ROOT_RELS_XML) },
     { name: "docProps/core.xml", bytes: encoder.encode(corePropsXml(deck.title)) },

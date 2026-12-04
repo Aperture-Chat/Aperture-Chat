@@ -159,9 +159,23 @@ class Settings(BaseSettings):
     document_import_upload_max_mb: int = Field(default=40, ge=1, le=200)
     # Drafts PDF export: the browser uploads the saved version's print surface
     # (gzip JSON, bounded after decompression too), headless Chromium lays it
-    # out, and the API finishes it as PDF/A-2b. A 6,700-page document peaked
-    # near 4 GB of renderer memory, so renders run one at a time by default.
-    draft_pdf_export_source_max_mb: int = Field(default=200, ge=1, le=2048)
+    # out, and the API finishes it as PDF/A-2b.
+    # Memory, sized so the worst accepted export stays near 3.3 GB of an 8 GB
+    # server that also serves the site (measured; see the renderer's notes):
+    # - Chromium at rest: about 0.35 GB.
+    # - One export's renderer: at most a quarter of the server's memory (2 GB
+    #   here), then it is ended with a plain message; it can overshoot by
+    #   about 0.2 GB before the guard reads it. Source size does not bound it.
+    # - The API reads one upload at a time, at 2x its size (5x when it holds
+    #   an emoji or other character outside Unicode's first plane), and an
+    #   export about to print holds 2x (7.6x); exports waiting in the queue
+    #   hold their source on disk, and a printing one holds nothing.
+    # With the defaults: 0.35 + 2.0 + 0.2 + 5 x 0.15 = 3.3 GB. Raising the
+    # source limit adds up to 5 MB for each MB, and 12.6 MB for each MB past
+    # 290 MB or at concurrency 2 or more. Each export allowed to run at once
+    # beyond the first can take another quarter of the server's memory plus
+    # 7.6x the source limit, so raise it only on a server with that to spare.
+    draft_pdf_export_source_max_mb: int = Field(default=150, ge=1, le=2048)
     draft_pdf_export_concurrency: int = Field(default=1, ge=1, le=8)
     draft_pdf_export_queue_max: int = Field(default=8, ge=1, le=100)
     draft_pdf_export_timeout_seconds: int = Field(default=1200, ge=30, le=7200)

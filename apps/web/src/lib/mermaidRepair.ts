@@ -14,6 +14,8 @@
  */
 
 import { diagramPalette, diagramToneForColor, type DiagramPalette } from "./diagramTheme";
+import { withoutSourceConfiguration } from "./mermaidSourceClean";
+import { withoutRuns, withoutTrailing } from "./textRuns";
 
 const FLOW_HEADER = /^(?:graph|flowchart)\b(?:\s+(?:TB|TD|BT|RL|LR))?/i;
 const ANY_HEADER =
@@ -46,27 +48,20 @@ function normalizeWhitespace(source: string) {
     .replace(/\t/g, "    ");
 }
 
-/** Theme overrides fight the shared palette (a `forest` or `dark` init block
- * in a light chat). Init directives are dropped; front matter keeps only its
- * title, which Mermaid renders as the diagram heading. */
-function stripThemeOverrides(source: string) {
-  let next = source.replace(/%%\{\s*init\s*:[\s\S]*?\}\s*%%\s*\n?/gi, "");
-  const frontMatter = /^\s*---\n([\s\S]*?)\n---\s*\n/.exec(next);
-  if (frontMatter) {
-    const title = /^title\s*:\s*(.+)$/m.exec(frontMatter[1] ?? "")?.[1]?.trim();
-    next = (title ? `---\ntitle: ${title}\n---\n` : "") + next.slice(frontMatter[0].length);
-  }
-  return next;
-}
+/** What a source may carry into Mermaid lives in mermaidSourceClean.ts. */
+export { withoutSourceConfiguration };
 
 const COLOR_PROPS = new Set(["fill", "stroke", "color"]);
+
+/** `;;  ` at the end of a style list. (?<!;) starts only at the head of a run. */
+const TRAILING_SEMICOLONS = /(?<!;);+\s*$/;
 
 /** Rewrites one `prop:value,prop:value` style list so its colors come from
  * the palette role the model was reaching for. Non-color properties (dash
  * patterns, widths, font weight) survive. */
 function snapStyleList(list: string, palette: DiagramPalette, link = false): string {
   const declarations = list
-    .replace(/;+\s*$/, "")
+    .replace(TRAILING_SEMICOLONS, "")
     .split(/[,;]/)
     .map((part) => part.trim())
     .filter(Boolean);
@@ -107,11 +102,12 @@ function snapPaletteColors(source: string, palette: DiagramPalette) {
   return source
     .split("\n")
     .map((line) => {
-      const classDef = /^(\s*classDef\s+[\w,-]+\s+)(.+)$/.exec(line);
-      if (classDef) return `${classDef[1]}${snapStyleList(classDef[2], palette)}`;
-      const style = /^(\s*style\s+[\w-]+\s+)(.+)$/.exec(line);
-      if (style) return `${style[1]}${snapStyleList(style[2], palette)}`;
-      const linkStyle = /^(\s*linkStyle\s+[\w,\s]+?\s+)((?:stroke|color|fill)\s*:.+)$/.exec(line);
+      // (?=(\s+))\2 takes the spaces whole: one pass over a long run.
+      const classDef = /^(\s*classDef\s+[\w,-]+(?=(\s+))\2)(.+)$/.exec(line);
+      if (classDef) return `${classDef[1]}${snapStyleList(classDef[3], palette)}`;
+      const style = /^(\s*style\s+[\w-]+(?=(\s+))\2)(.+)$/.exec(line);
+      if (style) return `${style[1]}${snapStyleList(style[3], palette)}`;
+      const linkStyle = /^(\s*linkStyle[^\S\n]+(?:default|[\d,]+)(?:[^\S\n]+interpolate[^\S\n]+\w+)?[^\S\n]+)((?:stroke|color|fill)\s*:.+)$/i.exec(line);
       if (linkStyle) return `${linkStyle[1]}${snapStyleList(linkStyle[2], palette, true)}`;
       return line;
     })
@@ -120,7 +116,7 @@ function snapPaletteColors(source: string, palette: DiagramPalette) {
 
 /** Safe, render-every-time normalization. Valid Mermaid stays valid. */
 export function normalizeMermaidSource(source: string, dark = false): string {
-  const cleaned = stripThemeOverrides(normalizeWhitespace(source));
+  const cleaned = withoutSourceConfiguration(normalizeWhitespace(source));
   return snapPaletteColors(cleaned, diagramPalette(dark));
 }
 
@@ -149,8 +145,11 @@ const SHAPES: ShapeDelimiters[] = [
 const RESERVED_IDS = new Set(["end", "graph", "subgraph", "style", "class", "classdef", "click", "linkstyle", "default"]);
 
 // Text-on-link forms first so `-- of -->` is never read as a `--o` edge.
+// `(?<!\s)\s*|(?<=\s)` starts only at the head of a run of spaces (or right
+// after one an earlier link took), and `--\s[^-|>]+?\s-->` reads the same
+// text as `--\s+[^-|>]+?\s+-->` without trying each split of the spaces.
 const LINK_PATTERN =
-  /\s*(?:--\s+[^-|>]+?\s+-->|==\s+[^=|>]+?\s+==>|-\.\s+[^.|>]+?\s+\.->|<-->|<==>|<-\.->|-->|---|==>|===|-\.->|-\.-|~~~|--[ox](?=\s))(?:\|[^|]*\|)?\s*/g;
+  /(?:(?<!\s)\s*|(?<=\s))(?:--\s[^-|>]+?\s-->|==\s[^=|>]+?\s==>|-\.\s[^.|>]+?\s\.->|<-->|<==>|<-\.->|-->|---|==>|===|-\.->|-\.-|~~~|--[ox](?=\s))(?:\|[^|]*\|)?\s*/g;
 
 /** Hides label text (quoted strings and bracketed shape contents) behind
  * same-length filler so link detection only sees real statement syntax. */
@@ -185,6 +184,22 @@ function maskLabels(line: string): string {
 
 /** Applies `rewrite` to the statement syntax of a line, leaving quoted and
  * bracketed label text untouched. */
+const LINE_COMMENT = /(?<!\s)\s+\/\/\s/g;
+const LINE_BREAK = /[\n\r\u2028\u2029]/;
+
+/** `syntax` without a trailing ` // comment` (`(?<!\s)\s+\/\/\s.*$`): the
+ * first ` // ` whose rest holds no line break. */
+function withoutLineComment(syntax: string): string {
+  let lastBreak = syntax.length - 1;
+  while (lastBreak >= 0 && !LINE_BREAK.test(syntax[lastBreak]!)) lastBreak -= 1;
+  LINE_COMMENT.lastIndex = 0;
+  for (let found = LINE_COMMENT.exec(syntax); found; found = LINE_COMMENT.exec(syntax)) {
+    if (LINE_COMMENT.lastIndex > lastBreak) return syntax.slice(0, found.index);
+    LINE_COMMENT.lastIndex = found.index + 1;
+  }
+  return syntax;
+}
+
 function outsideLabels(line: string, rewrite: (syntax: string) => string): string {
   const masked = maskLabels(line);
   let out = "";
@@ -221,28 +236,39 @@ function curlQuotes(text: string) {
   });
 }
 
+/** The ids already handed out for one diagram, kept beside its map (it was
+ * rebuilt from the map for every new node: a pass over every id per node). */
+const TAKEN_IDS = new WeakMap<Map<string, string>, Set<string>>();
+
+function takenIds(used: Map<string, string>): Set<string> {
+  let taken = TAKEN_IDS.get(used);
+  if (!taken) {
+    taken = new Set(used.values());
+    TAKEN_IDS.set(used, taken);
+  }
+  return taken;
+}
+
 function slugId(text: string, used: Map<string, string>): string {
   const existing = used.get(text);
   if (existing) return existing;
-  let base = text
-    .normalize("NFKD")
-    .replace(/[^\w]+/g, "_")
-    .replace(/^_+|_+$/g, "")
+  let base = withoutRuns(text.normalize("NFKD").replace(/[^\w]+/g, "_"), "_")
     .slice(0, 28);
   if (!base || /^\d/.test(base)) base = `n_${base}`;
   if (RESERVED_IDS.has(base.toLowerCase())) base = `${base}_node`;
   let id = base;
   let counter = 2;
-  const taken = new Set(used.values());
+  const taken = takenIds(used);
   while (taken.has(id)) id = `${base}_${counter++}`;
   used.set(text, id);
+  taken.add(id);
   return id;
 }
 
 /** Rewrites one node reference (`A`, `A[label]`, `User Login`, `end`) into a
  * form Mermaid accepts: quoted labels, safe ids, `:::class` kept. */
 function repairNodeToken(token: string, used: Map<string, string>): string {
-  const trimmed = token.trim().replace(/;+$/, "");
+  const trimmed = withoutTrailing(token.trim(), ";");
   if (!trimmed) return token;
   const classSuffix = /(:::[\w-]+)$/.exec(trimmed)?.[1] ?? "";
   const body = classSuffix ? trimmed.slice(0, -classSuffix.length) : trimmed;
@@ -283,7 +309,7 @@ function repairFlowLine(line: string, used: Map<string, string>): string {
   if (FLOW_HEADER.test(trimmed)) return `${indent}${trimmed.replace(/;\s*$/, "")}`;
   if (/^(?:classDef|class|style|linkStyle|click|direction)\b/.test(trimmed)) return line;
   if (/^end\s*;?$/.test(trimmed)) return `${indent}end`;
-  const subgraph = /^subgraph\s+(.+)$/.exec(trimmed);
+  const subgraph = /^subgraph\s(.+)$/.exec(trimmed);
   if (subgraph) {
     const rest = subgraph[1].trim();
     if (/^[\w-]+\s*\[.*\]$/.test(rest) || /^[\w-]+$/.test(rest)) return line;
@@ -292,9 +318,8 @@ function repairFlowLine(line: string, used: Map<string, string>): string {
   // Trailing `// comment` and arrow spellings Mermaid flowcharts do not
   // accept — fixed only in statement syntax, never inside a label.
   trimmed = outsideLabels(trimmed, (syntax) =>
-    syntax
-      .replace(/\s+\/\/\s.*$/, "")
-      .replace(/\s*(?:→|⟶|➔|➜|➝|⇒|⟹|➞)\s*/g, " --> ")
+    withoutLineComment(syntax)
+      .replace(/(?:(?<!\s)\s*|(?<=\s))(?:→|⟶|➔|➜|➝|⇒|⟹|➞)\s*/g, " --> ")
       .replace(/(^|[^-=.<>])->(?!>)/g, "$1 --> ")
       .replace(/<->/g, " <--> ")
       .replace(/(^|[^=<])=>(?!>)/g, "$1 ==> "),
@@ -314,7 +339,7 @@ function repairFlowLine(line: string, used: Map<string, string>): string {
     index % 2 === 1
       ? part
       : part
-          .split(/\s+&\s+/)
+          .split(/(?<!\s)\s+&\s+/)
           .map((node) => repairNodeToken(node, used))
           .join(" & "),
   );
@@ -337,23 +362,57 @@ function repairFlowchart(source: string): string {
   return balanceSubgraphs(lines).join("\n");
 }
 
+type PieLine = { indent: string; label: string; value: string };
+
+/** `"Label": 40` or `Label : 1,200`: what stands before the first colon (a
+ * plain label, or one in quotes with only spaces after it) and after it. */
+function pieLine(line: string): PieLine | null {
+  const colon = line.indexOf(":");
+  const value = line.slice(colon + 1);
+  if (colon < 0 || !value) return null;
+  const head = line.slice(0, colon);
+  const body = head.trimStart();
+  const indent = head.slice(0, head.length - body.length);
+  return body.startsWith('"') ? quotedPieLabel(indent, body, value) : plainPieLabel(indent, body, value);
+}
+
+function quotedPieLabel(indent: string, body: string, value: string): PieLine | null {
+  const close = body.indexOf('"', 1);
+  if (close < 2 || body.slice(close + 1).trim()) return null;
+  return { indent, label: body.slice(1, close), value };
+}
+
+/** A plain label holds no quote; with none at all, the last space of the
+ * indent is the label (it is read as one, then trimmed away). */
+function plainPieLabel(indent: string, body: string, value: string): PieLine | null {
+  if (body.includes('"')) return null;
+  if (body) return { indent, label: body, value };
+  return indent ? { indent: indent.slice(0, -1), label: indent.slice(-1), value } : null;
+}
+
 function repairPie(source: string): string {
   return source
     .split("\n")
     .map((line) => {
-      const slice = /^(\s*)("?)([^":]+?)\2\s*:\s*([^\n]+)$/.exec(line);
+      const slice = pieLine(line);
       if (!slice || /^\s*(?:pie|title)\b/i.test(line)) return line;
-      const value = Number(slice[4].replace(/[,$%\s]/g, "").replace(/[^\d.-]/g, ""));
+      const value = Number(slice.value.replace(/[,$%\s]/g, "").replace(/[^\d.-]/g, ""));
       if (!Number.isFinite(value) || value < 0) return line;
-      return `${slice[1]}"${slice[3].trim().replace(/"/g, "'")}" : ${value}`;
+      return `${slice.indent}"${slice.label.trim().replace(/"/g, "'")}" : ${value}`;
     })
     .join("\n");
 }
 
+/** The first line that opens an `xychart` without `-beta`. */
+function firstXyHeader(lines: string[]): number {
+  return lines.findIndex((line) => /^\s*xychart\b(?!-beta)/.test(line));
+}
+
 function repairXyChart(source: string): string {
-  return source
-    .replace(/^(\s*)xychart\b(?!-beta)/m, "$1xychart-beta")
-    .split("\n")
+  const lines = source.split("\n");
+  const header = firstXyHeader(lines);
+  if (header >= 0) lines[header] = lines[header]!.replace(/^(\s*)xychart\b(?!-beta)/, "$1xychart-beta");
+  return lines
     .map((line) => {
       const axis = /^(\s*x-axis\s*(?:"[^"]*"\s*)?)\[(.*)\]\s*$/.exec(line);
       if (axis) {

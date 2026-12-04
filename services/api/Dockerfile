@@ -36,8 +36,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Chromium's headless shell for the PDF export, in its own layer so code
-# changes do not download it again. Keep the version at or above the
-# playwright floor in pyproject.toml; pip then leaves it in place below.
+# changes do not download it again. Keep the version inside the playwright
+# range in pyproject.toml; pip then leaves it in place below.
 ARG PLAYWRIGHT_VERSION=1.64.1
 RUN pip install --no-cache-dir "playwright==${PLAYWRIGHT_VERSION}" \
     && python -m playwright install --with-deps --only-shell chromium \
@@ -101,5 +101,15 @@ RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='BA
 # signing secret all live here.
 RUN mkdir -p data
 
+# The PDF renderer's Chromium leaves helper processes behind when a browser
+# is closed or replaced. They are handed to process 1, and uvicorn never
+# collects them, so each stayed as a dead entry until the container restarted.
+# tini runs as process 1, collects them, and passes signals on to uvicorn.
+# Installed in its own late layer so the heavy layers above stay cached.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tini \
+    && rm -rf /var/lib/apt/lists/*
+
 EXPOSE 8000
+ENTRYPOINT ["tini", "--"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

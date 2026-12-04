@@ -64,12 +64,13 @@ Requests to configured model providers, cloud connectors, and web search leave
 your deployment when those features are used. Choose providers and access
 policies appropriate for your organization's data.
 
-> **Current release: [v0.5.31](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.31)**:
-> **Preview** on a Python code block runs the code in your browser and shows
-> what it prints. Chat offers Drafts for more of the requests that ask for a
-> document. A failed web search no longer fails the reply, and picture
-> searches in Drafts use only the words you give them, never a draft's title.
-> v0.5.30 had another model take over when the one you chose fails.
+> **Current release: [v0.5.32](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.32)**:
+> A PDF made from Drafts reads in plain letters and is ready in a second
+> or two. Pictures, charts, and diagrams stay in the Word, PDF, and
+> PowerPoint files. **Edit** on any chat diagram opens its parts as a list
+> you can rename, move, add to, and remove from. A new draft is saved once,
+> even when the first save is sent twice.
+> v0.5.31 ran Python from a code block's **Preview**.
 > See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0530) and
 > [all releases](https://github.com/Aperture-Chat/Aperture-Chat/releases).
 
@@ -117,7 +118,7 @@ policies appropriate for your organization's data.
 - **When a provider's filter refuses.** Some providers run their own safety filter (Azure does for the OpenAI models it hosts) and send "I'm sorry, but I cannot assist with that request." in place of the answer. Aperture asks again twice. If the filter keeps refusing, another model you are allowed to use answers instead, and the work trace names it. A reply the filter cuts off partway goes on from where it stopped. Each switch is recorded in the audit log.
 - **When a provider cannot serve a model.** A router such as OpenRouter passes each model to the company that hosts it, and that host can decline to serve a request. The reply used to come back empty. Now another model you are allowed to use answers instead, and the work trace says which model was not available and where. If no other model may answer, the message names the host and gives its reason. Each switch is recorded in the audit log.
 - **Pictures in replies.** Ask for pictures, photos, or images and the reply places them where they belong. With **Web** on, each one is a freely licensed photo from Wikimedia Commons (public domain, CC0, CC BY, or CC BY-SA) with its credit and a link to its source. Otherwise, or when no photo fits, an image model you may use draws an illustration that is labelled as one. When neither is possible, the reply says so in that place. The OpenRouter model sync also brings in models that only make pictures, such as MAI-Image.
-- **Code and diagrams.** Code blocks are colored, editable in place, and offer **AI edit** on a highlighted selection; **Download** names the file from its contents, and HTML, SVG, and CSS previews open in a canvas. A code block that is still being written keeps its newest lines in view until you scroll up in it. Ask for a diagram and get a structure chart you can restyle with eight themes, rearrange by dragging, and export as PNG or SVG. Arrow labels keep clear of each other and of the cards, and two arrows between the same two cards are drawn apart.
+- **Code and diagrams.** Code blocks are colored, editable in place, and offer **AI edit** on a highlighted selection; **Download** names the file from its contents, and HTML, SVG, and CSS previews open in a canvas. A code block that is still being written keeps its newest lines in view until you scroll up in it. Ask for a diagram and get a structure chart you can restyle with eight themes, rearrange by dragging, and export as PNG or SVG. Arrow labels keep clear of each other and of the cards, and two arrows between the same two cards are drawn apart. **Edit** opens any diagram (a flowchart, a timeline, a mind map, a pie chart, and the rest) as a list of its parts: rename one, move it up or down, add one, or remove one, with the source one click away.
 - **Run Python.** **Preview** on a Python code block runs the code in your own browser and shows what it prints. Nothing is sent to the server, and the code cannot read the page, your files, or the internet. It has Python's built-in library only. A run is stopped after 20 seconds or 200,000 characters of output, and **Stop** ends it sooner. Code in a language with nothing to show, such as Java or shell, has no **Preview** button; its source still opens from the pull tab at the right edge of the chat.
 - **Client-matter numbers.** File a chat under a client-matter number from the **Matter** row in **Send options**. Numbers you type are saved for reuse, and the same numbers tag knowledge bases, so records staff can find a matter's chats in retention and its knowledge bases in Library search.
 - **Dictation.** Speak into the composer's microphone. Transcription uses a Gemini Flash model or a speech model such as Whisper or gpt-4o-transcribe (on Groq, OpenAI, Azure OpenAI, or Azure AI Foundry), and a busy or unreachable model hands the recording to the next one.
@@ -173,7 +174,7 @@ policies appropriate for your organization's data.
 - **Share and edit together.** Every draft starts private. **Share** offers **Only me**, **My group**, or **Specific people**; group shares follow current group membership, and a draft in a matter is shared only with people on that matter. A shared draft saves itself into one live copy, two people can edit at once, and their changes merge (documents by paragraph and word, decks by slide, spreadsheets by cell) while colored initials show who else is in it. Only the owner changes sharing, archives, or deletes it. If your access to a shared draft is removed, the editor says so on screen and stops saving, so nothing more is sent.
 - **Versions you can trust.** Save versions, compare and return to versions while a draft is open, preview history, and archive drafts. On a shared draft every saved version records who saved it and **Bring back** restores it for everyone. Entries marked **Local only** stay in the browser, so export a copy before switching devices.
 - **Academic formatting.** MLA-aware layout with double spacing, first-line indents, and reference formatting.
-- **Export.** Download Word (`.docx`), Markdown (`.md`), PowerPoint (`.pptx`), or Excel (`.xlsx`), build an archival PDF/A file, or print.
+- **Export.** Download Word (`.docx`), Markdown (`.md`), PowerPoint (`.pptx`), or Excel (`.xlsx`), build an archival PDF/A file, or print. Pictures, charts, and diagrams go into the Word, PDF, and PowerPoint files; when one cannot be included, the export says so and names what was left out.
 
 | Asks before it writes | Check |
 | --- | --- |
@@ -267,7 +268,7 @@ then open a terminal in the extracted directory:
 ```bash
 cp .env.example .env
 # Edit .env before continuing:
-#   APERTURE_IMAGE_TAG=v0.5.31
+#   APERTURE_IMAGE_TAG=v0.5.32
 #   APERTURE_SECRET_KEY=<a unique, high-entropy secret of at least 32 characters>
 docker compose -f docker-compose.release.yml --profile local pull
 docker compose -f docker-compose.release.yml --profile local up -d
@@ -288,7 +289,7 @@ With Docker Compose, Python 3, a DNS hostname, and ports 80/443 available, run
 the installer from a reviewed release bundle:
 
 ```bash
-python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.31 --start
+python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.32 --start
 ```
 
 Replace the domain and version. The installer writes private configuration, a
@@ -323,10 +324,10 @@ to `ghcr.io/aperture-chat/aperture-chat-api` and
 
 | Tag | Use |
 | --- | --- |
-| `v0.5.31` | Reviewed stable release. Prefer a specific version for deployments. |
+| `v0.5.32` | Reviewed stable release. Prefer a specific version for deployments. |
 | `latest` | Moving alias for the newest stable release. |
 | `dev`, `test`, `main` | Moving image pairs for each release branch. |
-| `v0.5.31-dev`, `v0.5.31-test`, `v0.5.31-main` | Moving branch aliases for commits carrying that version. |
+| `v0.5.32-dev`, `v0.5.32-test`, `v0.5.32-main` | Moving branch aliases for commits carrying that version. |
 | `<branch>-<full-commit-sha>` | Commit-addressed builds. Record manifest digests for exact reproducibility. |
 
 Changes are promoted **dev → test → main**. Both test images must be inspectable

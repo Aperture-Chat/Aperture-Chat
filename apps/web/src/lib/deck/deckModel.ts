@@ -481,6 +481,11 @@ function parseImageRef(value: unknown, label: string, errors: string[]): DeckIma
     errors.push(`${label}.src must be https: or a data:image URL`);
     return { src: "", alt: "" };
   }
+  // The account's limit for one picture (deck_document.py _image_ref).
+  if (/^data:/i.test(src) && src.length > MAX_SLIDE_BACKGROUND_CHARS) {
+    errors.push(`${label}.src exceeds the inline image size limit`);
+    return { src: "", alt: "" };
+  }
   return { src, alt: cleanText(value.alt ?? "", 500, `${label}.alt`, errors) };
 }
 

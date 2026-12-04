@@ -1165,3 +1165,59 @@ def test_decks_persist_as_canonical_json_drafts_with_their_own_bounds(matters_ap
     removed = repository.purge_user(tenant_id="tenant-a", user_id="user-one")
     assert removed["removed_drafts"] == 2
     assert client.get("/api/drafts").json() == []
+
+
+def test_content_that_grows_past_the_limit_when_escaped_is_too_large_not_malformed(
+    matters_api,
+) -> None:
+    """A diagram source may hold `'` (encodeURIComponent leaves it), which the
+    account copy writes as `&#x27;`: content under the limit as sent can pass
+    it once written. That is content too large (413), never malformed (422)."""
+
+    client, actor, *_rest = matters_api
+    actor["value"] = _user("user-one")
+    source = "'" * 1_700_000
+    html = f'<figure class="document-diagram-figure" data-diagram-source="{source}">x</figure>'
+    assert len(html.encode("utf-8")) < MAX_DRAFT_CONTENT_BYTES
+    created = client.post("/api/drafts", json={"title": "Quoted diagram", "content": html})
+    assert created.status_code == 413
+
+
+def test_a_build_with_a_diagram_source_cap_still_opens_lists_and_finds_longer_ones(
+    matters_api, monkeypatch
+) -> None:
+    """Diagram sources have no cap of their own (DIAGRAM_SOURCE_LIMIT is None).
+    A build that sets one again (as an older build did, at 60,000 characters)
+    must still open, list, and find a draft stored with a longer source: the
+    stored row is read under that build's rule, never refused (503)."""
+
+    import app.models.matters as matter_models
+
+    client, actor, repository, *_rest = matters_api
+    actor["value"] = _user("user-one")
+    long_source = "flowchart%20LR%0A" + "A%20--%3E%20B%0A" * 5000
+    assert len(long_source) > 60_000
+    created = client.post(
+        "/api/drafts",
+        json={
+            "title": "Harbor diagram",
+            "content": (
+                "<p>Harbor survey.</p>"
+                f'<figure class="document-diagram-figure" data-diagram-source="{long_source}">'
+                '<div class="document-diagram-pending">Diagram will render on this page.</div></figure>'
+            ),
+        },
+    )
+    assert created.status_code == 201
+    assert long_source in created.json()["revision"]["content"]
+    draft_id = created.json()["document"]["id"]
+
+    monkeypatch.setattr(matter_models, "DIAGRAM_SOURCE_LIMIT", 60_000)
+    detail = client.get(f"/api/drafts/{draft_id}")
+    assert detail.status_code == 200
+    assert "Harbor survey." in detail.json()["revision"]["content"]
+    listing = client.get("/api/drafts")
+    assert listing.status_code == 200
+    assert [item["id"] for item in listing.json()] == [draft_id]
+    found = repository.search_drafts("harbor", tenant_id="tenant-a", owner_user_id="user-one")
+    assert [snapshot.document.id for snapshot in found] == [draft_id]

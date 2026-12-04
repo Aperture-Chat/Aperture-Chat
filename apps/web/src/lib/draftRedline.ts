@@ -18,6 +18,9 @@
  *      honest reason — a partial word diff is never presented as complete.
  */
 
+import { accountKeepsLinkAddress, serverAttributeValue } from "./draftPictureKeep";
+import { isEmptyPictureFrame, isRevisionStandIn, removeWithEmptyHolders } from "./revisionAssets";
+
 /** Documented guardrails for the redline computation. Exceeding any cap moves
  * the whole comparison to block-only mode with `fallbackReason` set. */
 export const REDLINE_LIMITS = {
@@ -265,7 +268,8 @@ export function sanitizeStyleAttribute(value: string): string {
     if (separator === -1) return;
     const property = declaration.slice(0, separator).trim().toLowerCase();
     const propertyValue = declaration.slice(separator + 1).trim();
-    const pattern = ALLOWED_STYLE_PROPERTIES[property];
+    // Own entries only: "constructor" in a style is a word, not a property.
+    const pattern = Object.hasOwn(ALLOWED_STYLE_PROPERTIES, property) ? ALLOWED_STYLE_PROPERTIES[property] : undefined;
     if (!pattern || !pattern.test(propertyValue)) return;
     kept.push(
       `${property}: ${CASE_PRESERVING_STYLE_PROPERTIES.has(property) ? propertyValue : propertyValue.toLowerCase()}`,
@@ -287,68 +291,152 @@ const TAG_ALLOWED_ATTRIBUTES: Record<string, string[]> = {
   // A sheet that starts after the author's page break says so; print and
   // repagination keep that boundary.
   section: ["data-page-number", "data-page-break-before"],
-  figure: ["data-diagram-source", "data-diagram-kind", "data-diagram-rendered", "data-diagram-notes"],
+  figure: ["data-diagram-source", "data-diagram-kind", "data-diagram-rendered", "data-diagram-notes", "data-diagram-language"],
 };
 
-function isSafeUrl(value: string, { allowDataImage }: { allowDataImage: boolean }) {
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  if (/^https?:\/\//i.test(trimmed)) return true;
-  if (trimmed.startsWith("/api/")) return true;
-  if (trimmed.startsWith("#")) return true;
-  if (allowDataImage && /^data:image\/(png|jpe?g|gif|webp);/i.test(trimmed)) return true;
-  return false;
+/** A diagram figure's attributes, kept exactly as the account copy keeps
+ * them (services/api/app/models/matters.py `_safe_attribute_value`; both run
+ * the shared table __fixtures__/accountDiagramAttributes.json): the value as
+ * the server reads it, in the server's form, or null when it is refused.
+ * Source and notes have no length cap: a figure that lost its source could
+ * never be drawn again. */
+const URI_COMPONENT = /^[A-Za-z0-9%\-_.!~*'()]*$/;
+/** The longest diagram source and notes the account copy keeps (encoded
+ * characters); null is no cap of their own (matters.py DIAGRAM_SOURCE_LIMIT
+ * and DIAGRAM_NOTES_LIMIT; both read __fixtures__/accountDiagramLimits.json
+ * in their tests). */
+export const DIAGRAM_ATTRIBUTE_LIMITS: { sourceChars: number | null; notesChars: number | null } = {
+  sourceChars: null,
+  notesChars: null,
+};
+const encodedText = (limit: number | null) => (value: string) =>
+  (limit === null || value.length <= limit) && URI_COMPONENT.test(value) ? value : null;
+const DIAGRAM_ATTRIBUTE_FORMS: Record<string, (value: string) => string | null> = {
+  "data-diagram-source": encodedText(DIAGRAM_ATTRIBUTE_LIMITS.sourceChars),
+  "data-diagram-notes": encodedText(DIAGRAM_ATTRIBUTE_LIMITS.notesChars),
+  "data-diagram-kind": (value) => (value === "structure" ? value : null),
+  "data-diagram-rendered": (value) => (value === "true" || value === "failed" ? value : null),
+  "data-diagram-language": (value) => (/^[A-Za-z0-9_+-]{0,32}$/.test(value) ? value.toLowerCase() : null),
+};
+
+function sanitizeDiagramAttribute(element: Element, name: string, form: (value: string) => string | null) {
+  const kept = form(serverAttributeValue(element.getAttribute(name) ?? ""));
+  if (kept === null) element.removeAttribute(name);
+  else element.setAttribute(name, kept);
 }
 
-function sanitizeAttributes(element: Element, tag: string) {
-  const allowed = TAG_ALLOWED_ATTRIBUTES[tag] ?? [];
-  Array.from(element.attributes).forEach((attribute) => {
-    const name = attribute.name.toLowerCase();
-    if (name === "style") {
-      const filtered = sanitizeStyleAttribute(attribute.value);
-      if (filtered) element.setAttribute("style", filtered);
-      else element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name.startsWith("on") || (!GLOBAL_ALLOWED_ATTRIBUTES.has(name) && !allowed.includes(name))) {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name === "dir" && !/^(ltr|rtl|auto)$/i.test(attribute.value)) {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (
-      (name === "start" || name === "value" || name === "span") &&
-      !/^\d{1,5}$/.test(attribute.value)
-    ) {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name === "data-page-break-before" && attribute.value !== "manual") {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name === "type" && tag === "ol" && !/^[1aAiI]$/.test(attribute.value)) {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name === "href" && !isSafeUrl(attribute.value, { allowDataImage: false })) {
-      element.removeAttribute(attribute.name);
-      return;
-    }
-    if (name === "src" && !isSafeUrl(attribute.value, { allowDataImage: true })) {
-      element.removeAttribute(attribute.name);
-    }
-  });
-  if (tag === "img" && !element.getAttribute("src")) {
-    // A picture without a safe source has nothing honest to show.
-    element.remove();
+/** An address as the server reads it: NUL characters removed, then trimmed. */
+function readAddress(value: string): string {
+  return value.replace(/\0/g, "").trim();
+}
+
+/** True when the sanitizer keeps this address as a link's `href`: exactly
+ * the account copy's rule, so a link never changes between the page and a
+ * reload (a place in the document, a web or an e-mail address). */
+export function isSafeLinkAddress(value: string): boolean {
+  return accountKeepsLinkAddress(value);
+}
+
+/** True when the sanitizer keeps this address as a picture's `src`: on the
+ * web (with a host), one of this app's own (`/api/`), or picture data. The
+ * page shows more than the account copy stores; draftPictureKeep stores such
+ * a picture as data before it saves. A revision's stand-in answers nothing
+ * once the revision is over; left in a draft it is only a broken picture. */
+export function isSafePictureAddress(value: string): boolean {
+  const address = readAddress(value);
+  if (/^https?:\/\/[^/?#\s]/i.test(address)) return true;
+  if (address.startsWith("/api/")) return !isRevisionStandIn(address);
+  return /^data:image\/(png|jpe?g|gif|webp);/i.test(address);
+}
+
+const COUNT = /^\d{1,5}$/;
+
+/** A count the account copy keeps (matters.py `_count`): read as the server
+ * reads it, then 1 to 10,000 in ASCII digits. */
+function isKeptCount(value: string): boolean {
+  const count = serverAttributeValue(value);
+  return COUNT.test(count) && Number(count) >= 1 && Number(count) <= 10_000;
+}
+
+/** The values each checked attribute may hold; any other allowed attribute
+ * keeps its value. */
+const ATTRIBUTE_VALUE_RULES: Record<string, (value: string, tag: string) => boolean> = {
+  dir: (value) => /^(ltr|rtl|auto)$/i.test(value),
+  start: isKeptCount,
+  value: isKeptCount,
+  span: isKeptCount,
+  colspan: isKeptCount,
+  rowspan: isKeptCount,
+  "data-page-break-before": (value) => value === "manual",
+  type: (value, tag) => tag !== "ol" || /^[1aAiI]$/.test(value),
+  href: (value) => isSafeLinkAddress(value),
+  src: (value) => isSafePictureAddress(value),
+};
+
+function keepsAttribute(name: string, value: string, tag: string): boolean {
+  if (name.startsWith("on")) return false;
+  const tagAttributes = Object.hasOwn(TAG_ALLOWED_ATTRIBUTES, tag) ? TAG_ALLOWED_ATTRIBUTES[tag]! : [];
+  if (!GLOBAL_ALLOWED_ATTRIBUTES.has(name) && !tagAttributes.includes(name)) return false;
+  return Object.hasOwn(ATTRIBUTE_VALUE_RULES, name) ? ATTRIBUTE_VALUE_RULES[name]!(value, tag) : true;
+}
+
+function sanitizeAttribute(element: Element, attribute: Attr, tag: string) {
+  const name = attribute.name.toLowerCase();
+  if (name !== "style") {
+    const diagramForm = Object.hasOwn(DIAGRAM_ATTRIBUTE_FORMS, name) ? DIAGRAM_ATTRIBUTE_FORMS[name] : undefined;
+    if (!keepsAttribute(name, attribute.value, tag)) element.removeAttribute(attribute.name);
+    else if (diagramForm) sanitizeDiagramAttribute(element, name, diagramForm);
     return;
   }
-  if (tag === "a" && element.getAttribute("href")) {
-    element.setAttribute("rel", "noreferrer");
+  const filtered = sanitizeStyleAttribute(attribute.value);
+  if (filtered) element.setAttribute("style", filtered);
+  else element.removeAttribute(attribute.name);
+}
+
+/** Frames that lost an unsafe picture during this pass. A frame left with
+ * only its caption goes once all its parts are read, so a part after the
+ * picture that is removed later (a script) changes nothing. */
+const framesThatLostAPicture = new WeakSet<Element>();
+
+/** A picture whose address is unsafe or dead has nothing honest to show; it
+ * goes with any link or wrapper that held only it. */
+function dropUnsafePicture(image: Element) {
+  const frame = image.closest("figure");
+  removeWithEmptyHolders(image);
+  if (frame) framesThatLostAPicture.add(frame);
+}
+
+function finishElement(element: Element, tag: string, hadAddress: boolean) {
+  if (hadAddress && !element.getAttribute("src")) {
+    dropUnsafePicture(element);
+  } else if (tag === "figure" && framesThatLostAPicture.has(element) && isEmptyPictureFrame(element)) {
+    element.remove();
+  } else if (tag === "a") {
+    // A link without a safe address is only its words.
+    if (element.getAttribute("href")) element.setAttribute("rel", "noreferrer");
+    else element.replaceWith(...Array.from(element.childNodes));
   }
+}
+
+/** A chart's class names belong to its frame and its row of bars only, as
+ * on the server (services/api/app/models/matters.py `_CLASS_TAGS`). */
+const CLASS_TAGS: Record<string, string> = { "document-chart-block": "figure", "document-chart-bars": "div" };
+
+function sanitizeClassNames(element: Element, tag: string) {
+  const misplaced = Object.keys(CLASS_TAGS).filter((name) => CLASS_TAGS[name] !== tag && element.classList.contains(name));
+  if (!misplaced.length) return;
+  element.classList.remove(...misplaced);
+  if (!element.classList.length) element.removeAttribute("class");
+}
+
+/** A picture with no address at all is one the account copy has not stored
+ * yet (the server keeps only picture data): it keeps its place, frame, and
+ * caption. Only a picture whose address is refused is removed. */
+function sanitizeAttributes(element: Element, tag: string) {
+  const hadAddress = tag === "img" && Boolean(element.getAttribute("src")?.trim());
+  Array.from(element.attributes).forEach((attribute) => sanitizeAttribute(element, attribute, tag));
+  sanitizeClassNames(element, tag);
+  finishElement(element, tag, hadAddress);
 }
 
 function sanitizeChildren(parent: ParentNode) {
@@ -377,6 +465,20 @@ function sanitizeChildren(parent: ParentNode) {
   });
 }
 
+/** Every `<…>` replaced by a space, in one pass: once a `<` has no `>` after
+ * it, no later one does, and the rest is kept as it is. */
+function withoutTags(html: string): string {
+  let out = "";
+  let from = 0;
+  for (let open = html.indexOf("<"); open >= 0; open = html.indexOf("<", from)) {
+    const close = html.indexOf(">", open + 1);
+    if (close < 0) break;
+    out += `${html.slice(from, open)} `;
+    from = close + 1;
+  }
+  return out + html.slice(from);
+}
+
 /**
  * Conservative allowlist sanitizer for stored draft HTML. Strips scripts,
  * event-handler attributes, and unsafe URLs, and filters inline styles down
@@ -387,10 +489,13 @@ function sanitizeChildren(parent: ParentNode) {
 export function sanitizeDocumentHtml(html: string): string {
   if (typeof document === "undefined") {
     // No DOM available: fall back to text-only, which is safe by construction.
-    return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    return withoutTags(html).replace(/\s+/g, " ").trim();
   }
   const template = document.createElement("template");
-  template.innerHTML = html;
+  // NUL characters go before the HTML is read, as the account copy removes
+  // them (matters.py `sanitize_draft_html`); read first, they would become
+  // U+FFFD and a value the account keeps would be refused here.
+  template.innerHTML = html.replace(/\0/g, "");
   sanitizeChildren(template.content);
   return template.innerHTML;
 }
@@ -448,8 +553,8 @@ function collectBlocksFromElement(element: Element, blocks: RedlineBlock[]) {
     Array.from(element.children).forEach((child) => collectBlocksFromElement(child, blocks));
     return;
   }
-  if (TEXT_BLOCK_LABELS[tag]) {
-    pushTextBlock(blocks, TEXT_BLOCK_LABELS[tag], element.textContent ?? "");
+  if (Object.hasOwn(TEXT_BLOCK_LABELS, tag)) {
+    pushTextBlock(blocks, TEXT_BLOCK_LABELS[tag]!, element.textContent ?? "");
     return;
   }
   if (tag === "ul" || tag === "ol" || tag === "dl") {
@@ -467,19 +572,7 @@ function collectBlocksFromElement(element: Element, blocks: RedlineBlock[]) {
     return;
   }
   if (tag === "figure") {
-    const diagramSource = element.getAttribute("data-diagram-source");
-    const image = element.querySelector("img");
-    if (image) {
-      const src = image.getAttribute("src") ?? "";
-      const alt = normalizeBlockText(image.getAttribute("alt") ?? "");
-      pushMediaBlock(blocks, "Image", `media:image:${src}|${alt}`, alt || imageTail(src));
-      return;
-    }
-    if (diagramSource) {
-      pushMediaBlock(blocks, "Diagram", `media:diagram:${diagramSource}`, "Mermaid diagram");
-      return;
-    }
-    pushTextBlock(blocks, "Figure", element.textContent ?? "");
+    collectFigureBlock(element, blocks);
     return;
   }
   if (tag === "img") {
@@ -498,6 +591,26 @@ function collectBlocksFromElement(element: Element, blocks: RedlineBlock[]) {
   }
   // Inline leftovers at the top level (span, a, strong…) still carry text.
   pushTextBlock(blocks, "Paragraph", element.textContent ?? "");
+}
+
+/** A figure as one block. A diagram is its source, drawn or waiting to be
+ * drawn: the account copy keeps it waiting and the page shows it drawn, and
+ * the two compare as the same. */
+function collectFigureBlock(element: Element, blocks: RedlineBlock[]) {
+  const diagramSource = element.getAttribute("data-diagram-source");
+  if (diagramSource?.trim()) {
+    const language = element.getAttribute("data-diagram-language") ?? element.getAttribute("data-diagram-kind") ?? "";
+    pushMediaBlock(blocks, "Diagram", `media:diagram:${language}:${diagramSource}`, "Diagram");
+    return;
+  }
+  const image = element.querySelector("img");
+  if (image) {
+    const src = image.getAttribute("src") ?? "";
+    const alt = normalizeBlockText(image.getAttribute("alt") ?? "");
+    pushMediaBlock(blocks, "Image", `media:image:${src}|${alt}`, alt || imageTail(src));
+    return;
+  }
+  pushTextBlock(blocks, "Figure", element.textContent ?? "");
 }
 
 /**

@@ -27,6 +27,7 @@ import type {
   ModelConfig,
 } from "./types";
 import { laterReadMarker, readableMessageId } from "./chatReadState";
+import { writeMakingRoomFromDrafts } from "./draftServerSync";
 import { useThreadMatterSync } from "./useThreadMatterSync";
 import { parseStreamActivity, type ChatStreamActivity } from "./streamActivity";
 import {
@@ -1118,14 +1119,12 @@ export function useChatStore(
     };
   }, [data, enabled, fallbackModel, persona]);
 
-  // Persist on any change.
+  // Persist on any change. A chat whose save has not reached the account
+  // lives only here, so a full browser first lets draft copies the account
+  // holds give their content up; past that, the threads stay in memory.
   useEffect(() => {
     if (!enabled) return;
-    try {
-      window.localStorage.setItem(storageKey(persona), JSON.stringify(threads));
-    } catch {
-      // Persistence is best-effort.
-    }
+    writeMakingRoomFromDrafts(storageKey(persona), JSON.stringify(threads), persona);
   }, [enabled, threads, persona]);
 
   const activeThread = useMemo(

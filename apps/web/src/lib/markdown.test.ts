@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  inlineMarkdownToHtml,
   isMermaidBlock,
   isStewardDiagramBlock,
   isVisualDiagramBlock,
@@ -64,6 +65,29 @@ test("renders protected root-relative document links", () => {
   );
 
   expect(html).toContain('href="/api/drafts/preserved-assets/link-1"');
+});
+
+test("a picture with a title inside a sentence or table cell renders as a picture", () => {
+  const sentence = markdownToDocumentHtml(
+    'The harbor ![Harbor](/api/drafts/preserved-assets/image-1 "Harbor (at dawn)") at first light.',
+  );
+  expect(sentence).toContain('<img class="document-inline-image" src="/api/drafts/preserved-assets/image-1" alt="Harbor">');
+  expect(sentence).not.toContain("![");
+  const cell = markdownToDocumentHtml(
+    '| Place | Picture |\n|---|---|\n| Harbor | ![Harbor](https://example.com/harbor.jpg "Harbor") |',
+  );
+  expect(cell).toContain('<img class="document-inline-image" src="https://example.com/harbor.jpg" alt="Harbor">');
+  expect(markdownToPlainText('See ![Harbor](https://example.com/harbor.jpg "Harbor") here.')).toBe(
+    "See [Image: Harbor] https://example.com/harbor.jpg here.",
+  );
+});
+
+test("a picture this platform serves is never swapped for a guess from its words", () => {
+  const standIn = markdownToDocumentHtml("![Artemis II crew portrait](/api/drafts/preserved-assets/image-1)");
+  expect(standIn).toContain('src="/api/drafts/preserved-assets/image-1"');
+  const inline = markdownToDocumentHtml("Our crew: ![Artemis crew](/api/chat/generated-images/abc.jpg?token=v1.x) today.");
+  expect(inline).toContain('src="/api/chat/generated-images/abc.jpg?token=v1.x"');
+  expect(inline).not.toContain("wikimedia");
 });
 
 test("inline markdown images render inside document tables", () => {
@@ -359,4 +383,41 @@ test("a number too long to be a list marker stays ordinary text", () => {
   expect(parseMarkdownBlocks("12345678901. Not a list")).toEqual([
     { kind: "paragraph", lines: ["12345678901. Not a list"] },
   ]);
+});
+
+test("a picture that is also a link arrives in a draft as the picture inside its link", () => {
+  const html = markdownToDocumentHtml("[![Linked chart](/api/chat/generated-images/c.jpg?token=v1.x)](https://example.test/report)");
+  expect(html).not.toContain("APERTUREPROTECTEDLINK");
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const image = template.content.querySelector("a[href='https://example.test/report'] img");
+  expect(image?.getAttribute("src")).toContain("/api/chat/generated-images/c.jpg?token=v1.x");
+  expect(image?.getAttribute("alt")).toBe("Linked chart");
+});
+
+test("a picture that is also a link keeps both in plain text", () => {
+  const text = markdownToPlainText("Intro [![Chart](https://example.test/c.png)](https://example.test/report)");
+  expect(text).not.toContain("APERTUREPROTECTEDLINK");
+  expect(text).toContain("[Image: Chart] https://example.test/c.png");
+  expect(text).toContain("https://example.test/report");
+});
+
+test("a link with a title is a link, and an address's /api/ may be in capitals", () => {
+  expect(inlineMarkdownToHtml('See [Source](https://example.test/a "Official Source").')).toBe(
+    'See <a href="https://example.test/a" rel="noreferrer" target="_blank">Source</a>.',
+  );
+  expect(inlineMarkdownToHtml("![Plan](/API/Drafts/plan.png)")).toContain('<img class="document-inline-image" src="/API/Drafts/plan.png"');
+  expect(inlineMarkdownToHtml("[Plan](/API/Drafts/plan)")).toContain('<a href="/API/Drafts/plan"');
+});
+
+test("a picture or link title may be in single quotes or parentheses, as markdown allows", () => {
+  for (const title of ["'Harbor at dawn'", "(Harbor at dawn)", '"Harbor at dawn"']) {
+    expect(markdownToDocumentHtml(`![Harbor](/api/drafts/preserved-assets/image-1 ${title})`)).toBe(
+      '<figure class="document-image-figure"><img src="/api/drafts/preserved-assets/image-1" alt="Harbor"><figcaption>Harbor at dawn</figcaption></figure>',
+    );
+    expect(inlineMarkdownToHtml(`See ![Harbor](/api/x.png ${title}) and [plan](https://example.test/p ${title}).`)).toBe(
+      'See <img class="document-inline-image" src="/api/x.png" alt="Harbor"> and <a href="https://example.test/p" rel="noreferrer" target="_blank">plan</a>.',
+    );
+    expect(markdownToPlainText(`[plan](https://example.test/p ${title})`)).toBe("plan https://example.test/p");
+  }
 });

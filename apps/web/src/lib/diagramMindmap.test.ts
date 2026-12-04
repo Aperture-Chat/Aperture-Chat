@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { isMindmapSource, mindmapNodeText, parseMindmap, renderMindmapSvg } from "./diagramMindmap";
+import { DiagramTooLarge } from "./diagramLimits";
 
 test("node text keeps words before parentheses; bare-id shapes are unwrapped", () => {
   expect(mindmapNodeText("root((Ottoman Society))")).toBe("Ottoman Society");
@@ -23,4 +24,16 @@ test("renders every idea as SVG text in the shared palette", () => {
   for (const text of ["Plan", "Research", "Interviews", "Build"]) expect(svg).toContain(text);
   expect(svg).toContain('fill="#12384a"'); // root in brand ink
   expect(svg).not.toContain("foreignObject");
+});
+
+test("a mind map past the drawing's bound is not drawn", () => {
+  const ideas = Array.from({ length: 600 }, (_, index) => `    Idea ${index}`).join("\n");
+  expect(() => renderMindmapSvg(`mindmap\n  root((Topic))\n${ideas}`, false, "sans-serif")).toThrow(DiagramTooLarge);
+});
+
+test("a mind map at the bound is drawn, and a deep one is drawn without running out of stack", () => {
+  const ideas = Array.from({ length: 498 }, (_, index) => `    Idea ${index}`).join("\n");
+  expect(renderMindmapSvg(`mindmap\n  root((Topic))\n${ideas}`, false, "sans-serif")).toContain("Idea 497");
+  const deep = Array.from({ length: 499 }, (_, index) => `${" ".repeat(index + 1)}Step ${index}`).join("\n");
+  expect(renderMindmapSvg(`mindmap\n${deep}`, false, "sans-serif")).toContain("Step 498");
 });

@@ -2,7 +2,7 @@
 
 The repository is deliberately independent of ``SeedStore`` so the JSON-to-SQL
 cutover can be wired in as a separate step.  Every public operation opens one
-short transaction and is serialized by an ``RLock``.  The lock is important
+short transaction and is serialized by the engine's one write lock.  The lock is important
 for the shared connection used by SQLite ``StaticPool`` tests; production
 databases still enforce correctness through their normal transaction and
 constraint semantics.
@@ -42,6 +42,7 @@ from app.db.engine import (
     CHAT_STATE_IMPORT_REVISION,
     HEAD_REVISION,
     create_session_factory,
+    engine_write_lock,
 )
 from app.db.orm import (
     AlertNotificationRow,
@@ -190,10 +191,15 @@ class TotpEnrollmentState:
 
 
 class _EngineTransactionState:
-    """Process-local ownership state shared by repositories for one engine."""
+    """Process-local ownership state shared by repositories for one engine.
 
-    def __init__(self) -> None:
-        self.lock = RLock()
+    ``lock`` is the engine's one write lock (``engine_write_lock``), the same
+    one every other repository on this database takes: SQLite refuses a stale
+    reader's write at once, so a private lock here let a chat save fail with
+    "database is locked" while a draft save ran."""
+
+    def __init__(self, lock: RLock) -> None:
+        self.lock = lock
         self.references = 0
         self.active_thread_id: int | None = None
 
@@ -203,10 +209,11 @@ _ENGINE_STATES: WeakKeyDictionary[Engine, _EngineTransactionState] = WeakKeyDict
 
 
 def _retain_engine(engine: Engine) -> _EngineTransactionState:
+    lock = engine_write_lock(engine)
     with _ENGINE_STATES_GUARD:
         state = _ENGINE_STATES.get(engine)
         if state is None:
-            state = _EngineTransactionState()
+            state = _EngineTransactionState(lock)
             _ENGINE_STATES[engine] = state
         state.references += 1
         return state
