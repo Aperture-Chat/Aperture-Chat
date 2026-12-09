@@ -1,0 +1,196 @@
+/* Who is speaking.
+   The reader's own turn is carved into the page and set a little to the right;
+   the reply lies open on it. A hairline in the avatar gutter carries each turn
+   to the next, crossing to the other speaker's side on the way: neutral gray
+   beside the reader, the workspace accent beside the reply. Styling only: the markup
+   and every control are unchanged. */
+
+.message-list {
+  --speaker-accent: var(--teal);
+  /* One whole pixel, so the straight runs and the drawn curve weigh the same
+     on every screen. */
+  --speaker-line: 1px;
+  /* How far the reader's turns sit to the right of the replies. The crossing
+     below is drawn for this distance; another value stretches it to fit. */
+  --speaker-indent: 28px;
+  /* Height of the crossing: two 14px quarter turns and a 5px run-in. */
+  --speaker-cross: 33px;
+  --speaker-line-you: color-mix(in srgb, var(--muted) 62%, transparent);
+  --speaker-line-agent: color-mix(in srgb, var(--speaker-accent) 82%, transparent);
+  --speaker-well: var(--tactile-floor);
+  --speaker-well-edge: var(--tactile-track-border);
+  --speaker-well-shadow: inset 0 2px 4px rgb(0 0 0 / 9%), inset 0 1px 1px rgb(0 0 0 / 5%), 0 1px 0 rgb(255 255 255 / 90%);
+}
+
+.theme-dark .message-list {
+  --speaker-accent: var(--teal-2);
+  --speaker-line-you: color-mix(in srgb, var(--muted) 56%, transparent);
+  --speaker-line-agent: color-mix(in srgb, var(--speaker-accent) 88%, transparent);
+  --speaker-well-shadow: inset 0 2px 6px rgb(0 0 0 / 62%), inset 0 -1px 0 rgb(255 255 255 / 5%), 0 1px 0 rgb(255 255 255 / 6%);
+}
+
+/* ---------- The reader's turn: a shallow carved well ---------- */
+
+.message-list > .user-message > .message-body {
+  box-sizing: border-box;
+  justify-self: start;
+  width: fit-content;
+  min-width: min(100%, 248px);
+  max-width: 100%;
+  padding: 10px 14px 8px 16px;
+  border: 1px solid var(--speaker-well-edge);
+  border-radius: 14px;
+  background: var(--speaker-well);
+  box-shadow: var(--speaker-well-shadow);
+}
+
+/* Inside the well the edit and resend keys sit close under the text. */
+.message-list > .user-message .prompt-message-actions {
+  margin-top: 2px;
+}
+
+/* The editor needs the room a short prompt's well does not have. */
+.message-list > .user-message > .message-body:has(.prompt-edit-form) {
+  width: 100%;
+}
+
+/* ---------- The line between speakers ---------- */
+
+.message-list > .message {
+  position: relative;
+}
+
+.message-list > .user-message {
+  margin-left: var(--speaker-indent);
+  --stream-tone: var(--speaker-line-you);
+  /* Below the 38px avatar. */
+  --stream-from: 45px;
+}
+
+.message-list > .assistant-message {
+  --stream-tone: var(--speaker-line-agent);
+  /* The brand mark is raised 10px onto the name line. */
+  --stream-from: 35px;
+}
+
+/* How far past this turn the line runs: it stops about 6px short of the next
+   speaker, and the brand mark starts 10px higher than a person's avatar. */
+.message-list > .message:has(+ .assistant-message) {
+  --stream-next: var(--speaker-line-agent);
+  --stream-reach: 13px;
+}
+
+.message-list > .message:has(+ .user-message) {
+  --stream-next: var(--speaker-line-you);
+  --stream-reach: 22px;
+}
+
+/* The straight run, under the middle of the 38px avatar. When the same
+   speaker goes again it is the whole line. */
+.message-list > .message:has(+ .message)::before {
+  content: "";
+  position: absolute;
+  top: var(--stream-from);
+  bottom: calc(-1 * var(--stream-reach));
+  left: 19px;
+  width: var(--speaker-line);
+  background: var(--stream-tone);
+  pointer-events: none;
+}
+
+/* The speaker changes: the straight run stops short and one drawn curve
+   crosses to the other side and down onto the next speaker. The curve is a
+   single stroke used as a mask, so it keeps one weight round both turns, and
+   the fill under it blends from this speaker's tone to the next one's. */
+.message-list > .user-message:has(+ .assistant-message)::before,
+.message-list > .assistant-message:has(+ .user-message)::before {
+  bottom: calc(var(--speaker-cross) - var(--stream-reach));
+}
+
+.message-list > .user-message:has(+ .assistant-message)::after,
+.message-list > .assistant-message:has(+ .user-message)::after {
+  content: "";
+  position: absolute;
+  bottom: calc(-1 * var(--stream-reach));
+  width: calc(var(--speaker-indent) + var(--speaker-line));
+  height: var(--speaker-cross);
+  background: linear-gradient(to bottom, var(--stream-tone), var(--stream-next));
+  -webkit-mask: var(--stream-curve) 0 0 / 100% 100% no-repeat;
+  mask: var(--stream-curve) 0 0 / 100% 100% no-repeat;
+  pointer-events: none;
+}
+
+/* Reader to reply: left, then down. */
+.message-list > .user-message:has(+ .assistant-message)::after {
+  --stream-curve: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 33' preserveAspectRatio='none'%3E%3Cpath d='M28.5 0a14 14 0 0 1-14 14a14 14 0 0 0-14 14v5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
+  left: calc(19px - var(--speaker-indent));
+}
+
+/* Reply to reader: right, then down. */
+.message-list > .assistant-message:has(+ .user-message)::after {
+  --stream-curve: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 29 33' preserveAspectRatio='none'%3E%3Cpath d='M.5 0a14 14 0 0 0 14 14a14 14 0 0 1 14 14v5' fill='none' stroke='%23000'/%3E%3C/svg%3E");
+  left: 19px;
+}
+
+/* While the reply is being written, the accent runs down the reader's line
+   toward it. */
+@media (prefers-reduced-motion: no-preference) {
+  .message-list > .user-message:has(+ .assistant-message .work-trace.is-running)::before,
+  .message-list > .user-message:has(+ .assistant-message .message-stream-live)::before {
+    background:
+      linear-gradient(to bottom, transparent, var(--speaker-line-agent) 50%, transparent) 0 0 / 100% 72px repeat-y,
+      var(--stream-tone);
+    animation: speaker-stream-run 1.8s linear infinite;
+  }
+
+  @keyframes speaker-stream-run {
+    to {
+      background-position:
+        0 72px,
+        0 0;
+    }
+  }
+}
+
+/* ---------- Phones: no avatar gutter ----------
+   The avatar sits on the name line there, so the reader's avatar moves inside
+   the well, the indent halves, and the line shortens to a stitch between
+   turns. Matches the phone query in mobile.css. */
+@media (max-width: 640px), (max-height: 500px) and (pointer: coarse) {
+  .message-list {
+    --speaker-indent: 14px;
+  }
+
+  .message-list > .user-message > .message-body {
+    width: 100%;
+    padding: 8px 12px 6px;
+  }
+
+  .message-list > .message.user-message > .avatar {
+    top: 6px;
+    left: 12px;
+  }
+
+  .message-list > .message:has(+ .message)::before,
+  .message-list > .user-message:has(+ .assistant-message)::before,
+  .message-list > .assistant-message:has(+ .user-message)::before {
+    top: calc(100% + 4px);
+    bottom: auto;
+    left: 14px;
+    width: 2px;
+    height: 13px;
+    border-radius: 2px;
+    background: var(--stream-tone);
+    animation: none;
+  }
+
+  /* The reader's turns are indented; keep every stitch on the one axis. */
+  .message-list > .user-message:has(+ .message)::before {
+    left: calc(14px - var(--speaker-indent));
+  }
+
+  .message-list > .user-message:has(+ .assistant-message)::after,
+  .message-list > .assistant-message:has(+ .user-message)::after {
+    content: none;
+  }
+}

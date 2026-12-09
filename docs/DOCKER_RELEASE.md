@@ -236,6 +236,54 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.32
+
+This release changes how a chat looks, and nothing else. The two speakers
+in a conversation are now easy to tell apart, and an account without a
+photo gets a better-looking avatar. There is no database migration and
+nothing for an operator to set.
+
+- **Your messages and the replies look different.** In a long chat a
+  person's own messages and the replies looked too much alike. A person's
+  messages now sit a little to the right in a shallow carved well, and the
+  replies lie open on the page as before.
+- **A line follows the conversation.** A thin line runs down the side of
+  the chat, under the avatars. It is gray beside the person's messages and
+  the workspace accent colour beside the replies, and it crosses from one
+  side to the other in a curve where the speaker changes. While a reply is
+  being written, the accent colour runs down the person's line toward it;
+  with "reduce motion" set on the device, the line stays still. On a phone
+  the indent is half as deep and the line is a short stitch between
+  messages.
+- **Initials avatars have a shutter behind them.** An account with no
+  photo showed its initials on a flat key. The initials now sit on a
+  five-blade shutter in the family of the Aperture mark. The shutter is
+  turned by an amount worked out from the person's name, so two people
+  with the same initials usually look different, and a person's avatar
+  stays the same from one release to the next. This applies wherever an
+  account's avatar is shown: in a chat, on the account card, in
+  **Account**, and in the user lists of the consoles. Accounts with a
+  photo are unchanged. The small coloured initials that show who else has
+  a shared draft open are a separate element and are unchanged.
+- **For operators.**
+  - There is no database migration, no new environment variable, no new
+    Compose service, and no new Python or npm dependency. Only the web
+    image changed in behaviour; the API image carries the new version
+    number.
+  - The change is styling only. No control or stored data changed, and the
+    only change to the page's markup is a style value on the initials
+    avatar, so going back to v0.5.32 needs no data restore.
+  - A rebranded build can replace the avatar drawing by changing one
+    setting, `--avatar-pattern`, in `apps/web/src/workspace-refresh.css`.
+    The drawing uses only white and black at low opacity, so it follows
+    whatever accent colour the workspace uses.
+  - Two web tests that had each failed once on a busy pull request run
+    (the Drafts export notice and the Knowledge rename notice) now wait
+    longer for their notices.
+- **Not shown or tried yet.** The training lessons, guide PDFs, and most
+  README pictures still show the old avatars and the old chat layout. The
+  chat panel inside Drafts does not have the indented well or the line.
+
 ## New Since v0.5.31
 
 This release fixes Drafts exports (PDF letters, PDF speed, missing

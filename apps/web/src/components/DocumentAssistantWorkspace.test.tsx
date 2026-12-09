@@ -2688,7 +2688,10 @@ test("exports the available document formats with the right fallback file type",
     expect(wordBytes.startsWith("PK")).toBe(true);
     expect(wordBytes).toContain("word/document.xml");
     expect(wordBytes).toContain("Anderson v. Northstar Logistics");
-    expect(screen.getByText(/Downloaded client-update-draft\.docx/)).toBeInTheDocument();
+    // The notice is drawn after the download is handed over, so wait for it.
+    expect(
+      await screen.findByText(/Downloaded client-update-draft\.docx/, undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(screen.getByText(/Sent to your browser downloads/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Markdown/ }));
@@ -2699,7 +2702,9 @@ test("exports the available document formats with the right fallback file type",
       });
     });
     expect(downloadSpy.downloads[1].blob.type).toBe("text/markdown;charset=utf-8");
-    expect(screen.getByText(/Downloaded client-update-draft\.md/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Downloaded client-update-draft\.md/, undefined, { timeout: 5000 }),
+    ).toBeInTheDocument();
     expect(downloadSpy.createObjectURL).toHaveBeenCalledTimes(2);
   } finally {
     downloadSpy.restore();
