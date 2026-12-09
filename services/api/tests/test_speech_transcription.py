@@ -11,6 +11,7 @@ so no real provider is called.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from email.parser import BytesParser
@@ -662,3 +663,31 @@ def test_dictation_does_not_retry_a_request_the_provider_rejected(monkeypatch) -
     assert "could not transcribe the dictation" in response.json()["detail"]
     assert "audio format not supported" in response.json()["detail"]
     assert len(attempts) == 1
+
+
+def test_dictation_calls_the_provider_off_the_event_loop(monkeypatch) -> None:
+    _openrouter_audio_catalog()
+    _model(_groq(), "whisper-large-v3-turbo")
+    on_event_loop: list[bool] = []
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        try:
+            asyncio.get_running_loop()
+            on_event_loop.append(True)
+        except RuntimeError:
+            on_event_loop.append(False)
+        return httpx.Response(200, json={"text": "Off the loop."})
+
+    gateway = ModelGatewayClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.routes.chat.get_model_gateway_client", lambda: gateway)
+
+    response = client.post(
+        "/api/chat/transcriptions",
+        files={"file": ("dictation.wav", WAV, "audio/wav")},
+        headers=headers(),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["text"] == "Off the loop."
+    # A blocking provider call on the loop would stall every other request.
+    assert on_event_loop == [False]

@@ -63,6 +63,7 @@ from app.core.privacy import (
     conceal_feedback,
     conceal_tag,
     conceal_thread,
+    conceal_title,
     concealed_message_payloads,
     privacy_policy_for,
 )
@@ -133,6 +134,8 @@ from app.models.schemas import (
     ChatAttachment,
     ChatFeedbackRecord,
     ChatFolder,
+    ChatSession,
+    ChatThreadReadState,
     ChatMessage,
     ChatThread,
     ChatThreadTag,
@@ -1641,7 +1644,12 @@ class SeedStore:
         # can therefore be written without touching runtime_state.json.
         self.review_activity_sink_sql_only = True
 
-    def snapshot(self, current_tenant_id: str | None = None) -> dict[str, Any]:
+    def snapshot(
+        self,
+        current_tenant_id: str | None = None,
+        *,
+        include_chat_sessions: bool = True,
+    ) -> dict[str, Any]:
         current_tenant = self.tenants.get(current_tenant_id) if current_tenant_id else None
         if current_tenant is None and len(self.tenants) == 1:
             current_tenant = next(iter(self.tenants.values()))
@@ -1661,7 +1669,9 @@ class SeedStore:
             "toolConfigs": list(self.tool_configs.values()),
             "promptTemplates": list(self.prompt_templates.values()),
             "skillFiles": list(self.skill_files.values()),
-            "chatSessions": list(self.chat_sessions.values()),
+            # Without sessions the key keeps its place (and the response its
+            # field order) for a caller that fills in its own list.
+            "chatSessions": list(self.chat_sessions.values()) if include_chat_sessions else [],
             "agentRuns": list(self.agent_runs.values()),
             "automations": list(self.automations.values()),
         }
@@ -4875,15 +4885,17 @@ class SeedStore:
                 self.knowledge_chunks[config_id] = persisted_chunks
 
     def knowledge_documents_for(self, config_id: str) -> list[KnowledgeDocument]:
+        # The vector store parses every read fresh, so its objects are already
+        # the caller's own; only the shared in-memory fallback needs copying.
         documents = self.vector_store.documents_for(config_id)
         if documents:
-            return [deepcopy(document) for document in documents]
+            return documents
         return [deepcopy(document) for document in self.knowledge_documents.get(config_id, [])]
 
     def knowledge_chunks_for(self, config_id: str) -> list[KnowledgeChunk]:
         chunks = self.vector_store.chunks_for(config_id)
         if chunks:
-            return [deepcopy(chunk) for chunk in chunks]
+            return chunks
         return [deepcopy(chunk) for chunk in self.knowledge_chunks.get(config_id, [])]
 
     def reconcile_knowledge_files(self) -> None:
@@ -5261,6 +5273,24 @@ class SeedStore:
             concealed.append(conceal_thread(thread, policies[thread.tenant_id])[0])
         return concealed
 
+    def chat_sessions_for(self, actor: User) -> list[ChatSession]:
+        """The actor's own session summaries, as ``chat_threads_for`` lists them.
+
+        Reads summary columns only; titles get the same concealment.
+        """
+        with self._store_lock:
+            sessions = self.application_state_repository.list_chat_sessions_for_owner(
+                owner_user_id=actor.id,
+                tenant_id=actor.tenant_id,
+                allow_cross_tenant=actor.role == Role.PLATFORM_OWNER,
+            )
+        policies: dict[str, TenantPrivacyPolicy] = {}
+        for session in sessions:
+            if session.tenant_id not in policies:
+                policies[session.tenant_id] = privacy_policy_for(self, session.tenant_id)
+            session.title = conceal_title(session.title, policies[session.tenant_id]) or session.title
+        return sessions
+
     def chat_folders_for(self, actor: User) -> list[ChatFolder]:
         # Folders follow the same personal ownership boundary as their threads.
         with self._store_lock:
@@ -5346,9 +5376,17 @@ class SeedStore:
         while len(self._training_capture_signatures) > self._TRAINING_SIGNATURE_LIMIT:
             self._training_capture_signatures.pop(next(iter(self._training_capture_signatures)))
 
-    def mark_chat_thread_read(self, thread_id: str, message_id: str) -> ChatThread | None:
+    def mark_chat_thread_read(
+        self,
+        thread_id: str,
+        message_id: str,
+        *,
+        check: Callable[[ChatSession, Sequence[str]], None] | None = None,
+    ) -> ChatThreadReadState | None:
         with self._store_lock:
-            return self.application_state_repository.mark_chat_thread_read(thread_id, message_id)
+            return self.application_state_repository.mark_chat_thread_read(
+                thread_id, message_id, check=check
+            )
 
     def delete_chat_thread(self, thread_id: str) -> ChatThread | None:
         with self._store_lock:
@@ -5876,7 +5914,6 @@ class SeedStore:
             self.skill_files,
             self.tenants,
             self.agent_runs,
-            self.chat_threads,
         )
         for collection in collections:
             record = collection.get(target)
@@ -5885,7 +5922,13 @@ class SeedStore:
                     value = getattr(record, attribute, None)
                     if isinstance(value, str) and value.strip():
                         return value
-        return target
+        return self._chat_thread_name(target)
+
+    def _chat_thread_name(self, target: str) -> str:
+        """A chat thread can be named only by its title, so read that column
+        rather than the whole transcript. ``target`` when missing or blank."""
+        title = self.application_state_repository.get_chat_thread_title(target)
+        return title if title and title.strip() else target
 
     def group_users(self) -> dict[str, list[User]]:
         grouped: dict[str, list[User]] = defaultdict(list)

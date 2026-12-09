@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import math
 from datetime import UTC, date, datetime
@@ -187,9 +186,9 @@ def _canonical_chat_messages(value: Any) -> list[dict[str, Any]]:
             raise ValueError("Stored chat message does not match the ChatMessage schema.") from exc
         canonical.append(message.model_dump(mode="json"))
 
-    # Round-trip once to guarantee that pydantic output remains standard JSON
-    # and to return a detached value that callers cannot mutate by alias.
-    return json.loads(json.dumps(canonical, allow_nan=False))
+    # Already standard JSON and detached: the input passed the strict JSON
+    # check above, and a JSON-mode dump builds new lists and dicts throughout.
+    return canonical
 
 
 class StrictChatMessagesJSON(TypeDecorator[list[dict[str, Any]]]):
@@ -1158,8 +1157,8 @@ class ChatThreadRow(Base):
             last_read_message_id=thread.last_read_message_id,
         )
 
-    def to_model(self) -> ChatThread:
-        return ChatThread.model_validate(
+    def to_model(self, model_type: type[ChatThread] = ChatThread) -> ChatThread:
+        return model_type.model_validate(
             {
                 "id": self.id,
                 "tenant_id": self.tenant_id,
@@ -1173,7 +1172,9 @@ class ChatThreadRow(Base):
                 "matter_id": self.matter_id,
                 "used_agent": self.used_agent,
                 "updated_at": self.updated_at,
-                "messages": _canonical_chat_messages(self.messages),
+                # Already canonical: a loaded row's messages went through the
+                # strict column type on read, and from_model canonicalizes.
+                "messages": self.messages,
                 "last_read_message_id": self.last_read_message_id,
             }
         )
@@ -1393,6 +1394,8 @@ class ChatFeedbackRow(Base):
         CheckConstraint("rating IN ('positive', 'negative')", name="rating_known"),
         UniqueConstraint("user_id", "message_id", name="uq_chat_feedback_user_message"),
         Index("ix_chat_feedback_tenant_created", "tenant_id", "created_at"),
+        # Feedback is listed and deleted by thread (migration 0031).
+        Index("ix_chat_feedback_thread", "thread_id"),
     )
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
@@ -2712,6 +2715,8 @@ class DraftShareRow(Base):
             ondelete="CASCADE",
         ),
         Index("ix_draft_shares_tenant_principal", "tenant_id", "principal_kind", "principal_id"),
+        # The Drafts list counts one owner's shares (migration 0031).
+        Index("ix_draft_shares_tenant_owner", "tenant_id", "owner_user_id"),
     )
 
     draft_id: Mapped[str] = mapped_column(String(255), primary_key=True)

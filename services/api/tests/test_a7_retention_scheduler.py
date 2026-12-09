@@ -22,9 +22,9 @@ class _IdentityRepository:
         self.settings = settings
         self.read_count = 0
 
-    def load_active_snapshot(self) -> SimpleNamespace:
+    def load_active_platform_settings(self) -> PlatformSettings:
         self.read_count += 1
-        return SimpleNamespace(platform_settings=self.settings.model_copy(deep=True))
+        return self.settings.model_copy(deep=True)
 
 
 def _store(settings: PlatformSettings) -> tuple[SimpleNamespace, _IdentityRepository]:

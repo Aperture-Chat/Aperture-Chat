@@ -373,10 +373,10 @@ def _active_retention_settings(store: SeedStore) -> PlatformSettings:
     repository = getattr(store, "identity_config_repository", None)
     if repository is None:
         raise RuntimeError("Identity/config SQL repository is not initialized.")
-    snapshot = repository.load_active_snapshot()
-    if snapshot is None:
+    settings = repository.load_active_platform_settings()
+    if settings is None:
         raise RuntimeError("Identity/config SQL authority is not active.")
-    return snapshot.platform_settings
+    return settings
 
 
 def _retention_cutoff(now: datetime, retention_days: int) -> datetime | None:

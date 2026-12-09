@@ -594,6 +594,8 @@ async def upload_documents(
             "source_type": config.source_type,
             "uploaded_bytes": uploaded_bytes,
         },
+        # append_knowledge_sources already saved the base's new counts.
+        runtime_state_changed=False,
     )
     return KnowledgeSyncResponse(
         config=config,
@@ -640,7 +642,7 @@ async def sync_folder_file(
     folder_path = _parsed_folder_path(path)
     name = file_name(folder_path)
     byte_count = await _validated_upload_size(file, name)
-    existing = document_at_path(store.knowledge_documents_for(config.id), folder_path)
+    existing = await run_in_threadpool(_document_at_folder_path, store, config.id, folder_path)
     change = folder_change(existing, size=byte_count, modified=modified)
     if existing is not None and change == "unchanged":
         return KnowledgeFolderFileResponse(
@@ -699,10 +701,18 @@ async def sync_folder_file(
             "source_type": config.source_type,
             "uploaded_bytes": indexed.byte_count,
         },
+        # _store_folder_file already saved the base's new counts.
+        runtime_state_changed=False,
     )
     return KnowledgeFolderFileResponse(
         config=config, document=indexed.document, action=change, provider_message=message
     )
+
+
+def _document_at_folder_path(
+    store: SeedStore, config_id: str, folder_path: str
+) -> KnowledgeDocument | None:
+    return document_at_path(store.knowledge_documents_for(config_id), folder_path)
 
 
 def _parsed_folder_path(path: str) -> str:

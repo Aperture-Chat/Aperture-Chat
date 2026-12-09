@@ -443,10 +443,7 @@ def sessions(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> list[ChatSession]:
-    return [
-        ChatSession(**thread.model_dump(exclude={"messages"}))
-        for thread in store.chat_threads_for(actor)
-    ]
+    return store.chat_sessions_for(actor)
 
 
 @router.get("/api/chat/threads")
@@ -621,7 +618,8 @@ async def upload_attachment(
         )
         text_preview = transcript
     else:
-        text_preview = _extract_text_preview(filename, mime_type, content)
+        # Document parsing is CPU work; keep it off the event loop.
+        text_preview = await run_in_threadpool(_extract_text_preview, filename, mime_type, content)
     attachment = ChatAttachment(
         id=attachment_id,
         tenant_id=tenant,
@@ -637,7 +635,7 @@ async def upload_attachment(
         uploaded_at=_format_upload_time(clock.now()),
         text_preview=text_preview,
     )
-    saved = store.save_chat_attachment(attachment)
+    saved = await run_in_threadpool(store.save_chat_attachment, attachment)
     await run_in_threadpool(
         save_attachment_preview,
         saved.id or attachment_id,
@@ -651,7 +649,8 @@ async def upload_attachment(
         content,
         text_preview if is_media_upload(filename, mime_type) else None,
     )
-    store.record_audit(
+    await run_in_threadpool(
+        store.record_audit,
         actor,
         "chat.attachment_uploaded",
         saved.id or attachment_id,
@@ -1034,27 +1033,24 @@ def mark_thread_read(
     backwards and never changes the thread's activity clock or list order.
     """
 
-    existing = store.chat_threads.get(thread_id)
-    if existing is None:
+    def check(thread: ChatSession, message_ids: Sequence[str]) -> None:
+        _assert_thread_write_scope(thread, actor)
+        if payload.message_id not in message_ids:
+            # The save carrying this message may still be in flight; the client
+            # retries after it lands, and the save itself also carries the marker.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That message is not in this chat yet.",
+            )
+
+    # One read of the thread answers scope, membership, and the merge.
+    marked = store.mark_chat_thread_read(thread_id, payload.message_id, check=check)
+    if marked is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Chat thread not found.",
         )
-    _assert_thread_write_scope(existing, actor)
-    if not any(message.id == payload.message_id for message in existing.messages):
-        # The save carrying this message may still be in flight; the client
-        # retries after it lands, and the save itself also carries the marker.
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="That message is not in this chat yet.",
-        )
-    saved = store.mark_chat_thread_read(thread_id, payload.message_id)
-    if saved is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat thread not found.",
-        )
-    return ChatThreadReadState(thread_id=saved.id, last_read_message_id=saved.last_read_message_id)
+    return marked
 
 
 AI_TITLE_MAX_COMPLETION_TOKENS = 60
@@ -2664,7 +2660,7 @@ def _cloud_text_preview(item: CloudSourceItem, content: bytes) -> str | None:
     return _extract_text_preview(item.name, mime_type, content)
 
 
-def _assert_thread_write_scope(existing: ChatThread | None, actor: User) -> None:
+def _assert_thread_write_scope(existing: ChatSession | None, actor: User) -> None:
     if existing is None:
         return
     # Platform owners administer the platform, not another user's personal
@@ -2950,6 +2946,9 @@ def _record_chat_audit(
             "provider_secret": "[redacted]",
             **(extra or {}),
         },
+        # An audit entry is application state. Nothing on the turn's path up
+        # to here changed identity/config state without saving it already.
+        runtime_state_changed=False,
     )
 
 
@@ -3277,7 +3276,9 @@ def _record_prompt_security_findings(
                 "thread_id": request.thread_id,
                 "surface": request.surface,
             },
+            runtime_state_changed=False,
         )
+    # One save after the loop persists every alert it recorded.
     store.save_runtime_state()
 
 
@@ -3329,7 +3330,9 @@ def _record_content_filter_matches(
                 for match in matches
             ],
         },
+        runtime_state_changed=False,
     )
+    # One save persists every alert recorded above.
     store.save_runtime_state()
 
 
@@ -3958,6 +3961,28 @@ async def transcribe_dictation(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Dictation audio was empty."
         )
+    # Model lookup, the provider call, usage accounting, and the audit are all
+    # blocking; run them off the event loop, in the same order.
+    return await run_in_threadpool(
+        _transcribe_dictation_audio,
+        content,
+        audio_format,
+        tenant_slug=tenant_slug,
+        actor=actor,
+        store=store,
+        usage_orchestrator=usage_orchestrator,
+    )
+
+
+def _transcribe_dictation_audio(
+    content: bytes,
+    audio_format: str,
+    *,
+    tenant_slug: str | None,
+    actor: User,
+    store: SeedStore,
+    usage_orchestrator: TenantUsageBudgetOrchestrator,
+) -> dict[str, str]:
     gateway_tenant_id = _gateway_tenant_id(store, actor, tenant_slug)
     candidates = transcription_candidates(store, tenant_id=gateway_tenant_id, prefer_fast=True)
     first = next(candidates, None)
@@ -3994,6 +4019,7 @@ async def transcribe_dictation(
                 "transcript_chars": len(result.text),
                 **({"skipped_models": list(result.skipped_models)} if result.skipped_models else {}),
             },
+            runtime_state_changed=False,
         )
         usage_context.complete_success()
     except UsageBudgetError as exc:

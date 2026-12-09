@@ -178,6 +178,7 @@ async def start_pdf_export(
                 "bytes": job.size_bytes,
                 "conformance": job.conformance,
             },
+            runtime_state_changed=False,
         )
 
     try:

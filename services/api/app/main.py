@@ -1,14 +1,18 @@
 import asyncio
 import logging
 import os
+import stat
 from contextlib import asynccontextmanager, suppress
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import URL, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
 from app.core.rate_limit import RateLimitMiddleware
@@ -70,13 +74,23 @@ def _restrict_data_directory_permissions() -> None:
         if not root.is_dir():
             continue
         try:
-            os.chmod(root, 0o700)
+            _chmod_if_different(root, 0o700)
             for entry in root.rglob("*"):
-                os.chmod(entry, 0o700 if entry.is_dir() else 0o600)
+                _chmod_if_different(entry, 0o700 if entry.is_dir() else 0o600)
         except OSError as exc:
             logging.getLogger("aperture.startup").warning(
                 "Could not restrict permissions on %s: %s", root, exc
             )
+
+
+def _chmod_if_different(path: Path, mode: int) -> None:
+    """chmod ``path`` to exactly ``mode`` unless it already is (special bits too).
+
+    Follows symlinks like ``os.chmod``; a large, already-hardened volume costs
+    one stat per path instead of one write per path on every start.
+    """
+    if stat.S_IMODE(path.stat().st_mode) != mode:
+        os.chmod(path, mode)
 
 
 @asynccontextmanager
@@ -210,16 +224,38 @@ async def generic_unhandled_error(request: Request, _exc: Exception) -> JSONResp
     )
 
 
-@app.middleware("http")
-async def prevent_auth_response_caching(request: Request, call_next):
-    """Guarantee that every auth success and error response is non-cacheable."""
+class AuthNoStoreMiddleware:
+    """Guarantee that every auth success and error response is non-cacheable.
 
-    response = await call_next(request)
-    if request.url.path.startswith("/api/auth"):
-        existing = response.headers.get("Cache-Control", "")
-        if "no-store" not in existing.lower():
-            response.headers["Cache-Control"] = f"{existing}, no-store" if existing else "no-store"
-    return response
+    Plain ASGI: it only rewrites the response-start headers, so bodies and
+    streams pass straight through without the per-request task and memory
+    stream that a ``BaseHTTPMiddleware`` adds to every response.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not URL(scope=scope).path.startswith("/api/auth"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_no_store(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                existing = headers.get("Cache-Control", "")
+                if "no-store" not in existing.lower():
+                    headers["Cache-Control"] = f"{existing}, no-store" if existing else "no-store"
+            await send(message)
+
+        await self.app(scope, receive, send_no_store)
+
+
+def install_auth_no_store(target: FastAPI) -> None:
+    target.add_middleware(AuthNoStoreMiddleware)
+
+
+install_auth_no_store(app)
 
 
 # Register the limiter first so Starlette's reverse wrapping order leaves CORS
