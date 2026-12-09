@@ -45,6 +45,7 @@ import type { PlatformSection } from "../lib/appRoute";
 import { SearchIndexCard } from "./SearchIndexCard";
 
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
+import { useOpenedSections } from "../lib/useOpenedSections";
 import type {
   AuditEvent,
   BootstrapData,
@@ -145,7 +146,7 @@ import { FeedbackConversationPreview, PromptActivityList } from "./PromptActivit
 import { UserFilterControl } from "./UserFilterControl";
 import { renderConcealed } from "./ConcealedText";
 import { IssueReportPreview } from "./IssueReportPreview";
-import { markdownToPreviewText } from "../lib/markdown";
+import { modelNameLookup, previewTextByItem } from "../lib/consoleLookups";
 import { RetentionPanel, RetentionTagsView } from "./RetentionPanel";
 import { AlertsConsole, type AlertsConsoleApi } from "./AlertsConsole";
 import { SupportTicketsConsole, type SupportTicketsApi } from "./SupportTicketsConsole";
@@ -609,6 +610,13 @@ export function PlatformConsole({
     section ?? (openProvidersRequestKey ? "providers" : "org-settings"),
   );
   const activeSection: PlatformSection = section ?? localSection;
+  // Analytics, Audit, and the Elastic status read their lists the first time
+  // their section opens, then keep them fresh the same way as before.
+  const openedSections = useOpenedSections(activeSection);
+  const analyticsOpened = openedSections.has("analytics");
+  const auditOpened = openedSections.has("audit");
+  const activityOpened = analyticsOpened || auditOpened;
+  const orgSettingsOpened = openedSections.has("org-settings");
   const setActiveSection = useCallback(
     (next: PlatformSection) => {
       setLocalSection(next);
@@ -711,14 +719,15 @@ export function PlatformConsole({
     [activeSection, auditTrail],
   );
   const runtimeThreadTitles = useThreadTitles(runtimeThreadList, platformActions?.listThreadTitles);
+  const modelName = useMemo(() => modelNameLookup(data.models), [data.models]);
   const runtimeAuditRows = useMemo(
     () =>
       runtimeRecordsFromAudit(auditTrail ?? [], {
         threadTitles: runtimeThreadTitles,
-        modelName: (modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId,
+        modelName,
         formatTime: formatAuditTimestamp,
       }),
-    [auditTrail, data.models, runtimeThreadTitles],
+    [auditTrail, modelName, runtimeThreadTitles],
   );
   const filteredRuntimeAuditRows = useMemo(
     () => runtimeAuditRows.filter((item) => sectionScopeMatch(runtimeScope, item.executedAt, item.actorId)),
@@ -727,6 +736,7 @@ export function PlatformConsole({
   // Server records (every user and device) win; the browser-local trail is
   // a fallback when the endpoint is not connected.
   const feedbackSource: FeedbackDisplayItem[] = serverFeedback ?? chatFeedback;
+  const feedbackPreviewText = useMemo(() => previewTextByItem(feedbackSource), [feedbackSource]);
   const filteredChatFeedback = useMemo(
     () => feedbackSource.filter((item) => sectionScopeMatch(feedbackScope, item.created_at, item.user_id)),
     [feedbackScope, feedbackSource],
@@ -902,7 +912,7 @@ export function PlatformConsole({
 
   const listChatFeedback = platformActions?.listChatFeedback;
   useEffect(() => {
-    if (!listChatFeedback) return;
+    if (!listChatFeedback || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listChatFeedback())
       .then((records) => {
@@ -914,11 +924,11 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listChatFeedback, auditTrailRefreshToken, feedbackRefreshTick]);
+  }, [analyticsOpened, listChatFeedback, auditTrailRefreshToken, feedbackRefreshTick]);
 
   const listIssueReports = platformActions?.listIssueReports;
   useEffect(() => {
-    if (!listIssueReports) return;
+    if (!listIssueReports || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listIssueReports())
       .then((records) => {
@@ -930,11 +940,11 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listIssueReports, auditTrailRefreshToken]);
+  }, [analyticsOpened, listIssueReports, auditTrailRefreshToken]);
 
   const listAuditEvents = platformActions?.listAuditEvents;
   useEffect(() => {
-    if (!listAuditEvents) return;
+    if (!listAuditEvents || !activityOpened) return;
     let active = true;
     Promise.resolve(listAuditEvents())
       .then((events) => {
@@ -949,12 +959,12 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listAuditEvents, auditTrailRefreshToken]);
+  }, [activityOpened, listAuditEvents, auditTrailRefreshToken]);
 
   const listPromptActivity = platformActions?.listPromptActivity;
   const listThreadPromptActivity = platformActions?.listThreadPromptActivity;
   useEffect(() => {
-    if (!listPromptActivity) return;
+    if (!listPromptActivity || !activityOpened) return;
     let active = true;
     // Loads every user's prompts once; each section narrows client-side so
     // one panel's user picker never changes another panel's data.
@@ -971,12 +981,12 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listPromptActivity, auditTrailRefreshToken]);
+  }, [activityOpened, listPromptActivity, auditTrailRefreshToken]);
 
   const getRetentionPolicy = platformActions?.getRetentionPolicy;
   const listRetentionThreads = platformActions?.listRetentionThreads;
   useEffect(() => {
-    if (!getRetentionPolicy && !listRetentionThreads) return;
+    if ((!getRetentionPolicy && !listRetentionThreads) || !auditOpened) return;
     let active = true;
     Promise.all([
       getRetentionPolicy ? getRetentionPolicy() : Promise.resolve(undefined),
@@ -995,7 +1005,7 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [getRetentionPolicy, listRetentionThreads, retentionRefreshToken]);
+  }, [auditOpened, getRetentionPolicy, listRetentionThreads, retentionRefreshToken]);
 
   async function saveRetentionPolicy(patch: TenantRetentionPolicyUpdateRequest) {
     const updateRetentionPolicy = platformActions?.updateRetentionPolicy;
@@ -1064,7 +1074,7 @@ export function PlatformConsole({
 
   const listSecurityAlerts = platformActions?.listSecurityAlerts;
   useEffect(() => {
-    if (!listSecurityAlerts) return;
+    if (!listSecurityAlerts || !auditOpened) return;
     let active = true;
     Promise.resolve(listSecurityAlerts(undefined))
       .then((alerts) => {
@@ -1079,11 +1089,11 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listSecurityAlerts, auditTrailRefreshToken]);
+  }, [auditOpened, listSecurityAlerts, auditTrailRefreshToken]);
 
   const getUsageSummaryAction = platformActions?.getUsageSummary;
   useEffect(() => {
-    if (!getUsageSummaryAction) return;
+    if (!getUsageSummaryAction || !analyticsOpened) return;
     let active = true;
     Promise.resolve(
       getUsageSummaryAction({
@@ -1104,11 +1114,11 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [getUsageSummaryAction, usageScope, selectedUsageUserIds, auditTrailRefreshToken]);
+  }, [analyticsOpened, getUsageSummaryAction, usageScope, selectedUsageUserIds, auditTrailRefreshToken]);
 
   const listUsageRecordsAction = platformActions?.listUsageRecords;
   useEffect(() => {
-    if (!listUsageRecordsAction) return;
+    if (!listUsageRecordsAction || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listUsageRecordsAction(selectedUsageUserIds))
       .then((records) => {
@@ -1122,7 +1132,7 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [listUsageRecordsAction, selectedUsageUserIds, auditTrailRefreshToken]);
+  }, [analyticsOpened, listUsageRecordsAction, selectedUsageUserIds, auditTrailRefreshToken]);
 
   const getPlatformSettingsAction = platformActions?.getPlatformSettings;
   useEffect(() => {
@@ -1152,7 +1162,7 @@ export function PlatformConsole({
 
   const getElasticStatusAction = platformActions?.getElasticStatus;
   useEffect(() => {
-    if (!getElasticStatusAction) return;
+    if (!getElasticStatusAction || !orgSettingsOpened) return;
     let active = true;
     Promise.resolve(getElasticStatusAction())
       .then((status) => {
@@ -1165,7 +1175,7 @@ export function PlatformConsole({
     return () => {
       active = false;
     };
-  }, [getElasticStatusAction]);
+  }, [getElasticStatusAction, orgSettingsOpened]);
   const modelSearchTerm = modelSearch.trim().toLowerCase();
   const enabledModelCount = useMemo(
     () => data.models.filter((model) => model.platform_enabled).length,
@@ -3527,7 +3537,7 @@ export function PlatformConsole({
                         <span>
                           <strong>{isPositive ? "Positive sentiment" : "Negative sentiment"}</strong>
                           <small>{item.thread_title} · {item.model_id} · {item.user_name}</small>
-                          <p>{renderConcealed(markdownToPreviewText(item.message_preview), item.id)}</p>
+                          <p>{renderConcealed(feedbackPreviewText(item), item.id)}</p>
                           {item.comment ? (
                             <p className="feedback-comment">“{renderConcealed(item.comment, `${item.id}-comment`)}”</p>
                           ) : null}
@@ -4022,7 +4032,7 @@ export function PlatformConsole({
                 alerts={securityAlerts ?? []}
                 formatTimestamp={formatAuditTimestamp}
                 formatRole={formatAuditRole}
-                modelName={(modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId}
+                modelName={modelName}
                 eventLimit={AUDIT_EVENT_PAGE_SIZE}
                 alertLimit={AUDIT_ALERT_PAGE_SIZE}
               />

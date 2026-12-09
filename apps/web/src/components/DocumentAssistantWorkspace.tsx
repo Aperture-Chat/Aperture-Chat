@@ -210,6 +210,7 @@ import {
 } from "./connectorIcons";
 import {
   Fragment,
+  memo,
   useId,
   useMemo,
   useCallback,
@@ -228,10 +229,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import mammoth from "mammoth";
-import { importDocxDocument } from "../lib/docxImport";
 import { importPdfDocument } from "../lib/api/documentImport";
-import { buildSourceLayoutDocx } from "../lib/docxSourceExport";
 import { relayoutDocumentTabs } from "../lib/documentTabs";
 import {
   documentSheetGeometry,
@@ -416,7 +414,7 @@ import { isTabularFile, tabularAttachmentText, workbookFromFile } from "../lib/s
 import { computeWorkbook } from "../lib/sheet/recalc";
 import { effectiveStyle } from "../lib/sheet/sheetOps";
 import { SHEET_TEMPLATES, buildSheetTemplate } from "../lib/sheet/templates";
-import { XLSX_MIME_TYPE, buildXlsxWorkbook } from "../lib/sheet/xlsxExport";
+import { XLSX_MIME_TYPE } from "../lib/sheet/xlsxMime";
 import { describeChanges, workbookPlainText, workbookTitleFrom } from "../lib/sheet/sheetAi";
 import { type SheetRunOutcome, sheetRunFinished, sheetRunFixing, sheetRunReplied, sheetRunStart } from "../lib/sheet/sheetTrace";
 import { type DraftStepId, type DraftTraceState, type DraftTraceStep, draftRunMessage, draftRunNext, intakePaused, intakeRun, recordResearch, traceAnchorId } from "../lib/draftTrace";
@@ -494,7 +492,7 @@ import {
 } from "../lib/deck/deckThemes";
 import { parseDeckTemplate, type DeckTemplateParseResponse } from "../lib/api/deckTemplates";
 import { markdownOutlineFromDeck } from "../lib/deck/deckToDocument";
-import { PPTX_MIME_TYPE, buildPptxExportDocument } from "../lib/pptxExport";
+import { PPTX_MIME_TYPE } from "../lib/pptxMime";
 import { markdownToDocumentHtml } from "../lib/markdown";
 import {
   fillPictureSpots,
@@ -17917,6 +17915,9 @@ async function readPdfDocumentForEditor(file: File, userId: string): Promise<Upl
  * cannot read falls back to the simplified semantic import, and says so. */
 async function readWordPackageHtml(file: File, warnings: string[]): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // The converters load on first use; a failure to load them is not a
+  // failure to read this file, so it is not caught here.
+  const { importDocxDocument } = await import("../lib/docxImport");
   try {
     const imported = await importDocxDocument(bytes);
     warnings.push(...imported.warnings);
@@ -17930,6 +17931,7 @@ async function readWordPackageHtml(file: File, warnings: string[]): Promise<stri
 }
 
 async function readWordPackageWithMammoth(bytes: Uint8Array, warnings: string[]): Promise<string> {
+  const { default: mammoth } = await import("mammoth");
   const result = await mammoth.convertToHtml(
     { arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer },
     {
@@ -21267,6 +21269,7 @@ async function buildExportBlob(
     // A real SpreadsheetML package: formulas (recalculated by Excel on open),
     // cached values, styles, tables, charts, and validation. Anything Excel
     // cannot represent natively is reported, never silently dropped.
+    const { buildXlsxWorkbook } = await import("../lib/sheet/xlsxExport");
     const xlsx = buildXlsxWorkbook(workbook, { title: normalizedTitle });
     if (xlsx.warnings.length) onExportWarnings?.(xlsx.warnings);
     return new Blob([xlsx.bytes.slice().buffer], { type: XLSX_MIME_TYPE });
@@ -21287,6 +21290,7 @@ async function buildExportBlob(
     if (!deck) return null;
     // A real PresentationML .pptx mirroring the on-screen slides; media that
     // fails to embed is reported, never faked.
+    const { buildPptxExportDocument } = await import("../lib/pptxExport");
     const pptx = await buildPptxExportDocument(deck, imageProxy);
     if (pptx.warnings.length) onExportWarnings?.(pptx.warnings);
     return new Blob([pptx.bytes.slice().buffer], { type: PPTX_MIME_TYPE });
@@ -21295,6 +21299,7 @@ async function buildExportBlob(
     // A document opened from Word or PDF goes back to Word with its own page
     // setup, headers/footers, and formatting rather than the draft design.
     if (hasPageSetupMarker(contentHtml)) {
+      const { buildSourceLayoutDocx } = await import("../lib/docxSourceExport");
       const sourceDocx = await buildSourceLayoutDocx(contentHtml, imageProxy);
       if (sourceDocx.warnings.length) onExportWarnings?.(sourceDocx.warnings);
       return new Blob([sourceDocx.bytes.slice().buffer], { type: DOCX_MIME_TYPE });
@@ -22548,7 +22553,10 @@ function previewDeckLayout(layout: DeckSlideLayout): DeckSlide {
   return slide;
 }
 
-function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme }) {
+/** A slide drawn as a picture (filmstrip, sorter, previews). Memoized: it
+ * depends only on the slide and theme, and an edit replaces only the edited
+ * slide, so typing on one slide does not redraw every thumbnail. */
+const DeckSlideStatic = memo(function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme }) {
   const regions = resolvedTextRegions(slide, deckThemeDesign(theme));
   return (
     <div
@@ -22576,7 +22584,7 @@ function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme 
       })}
     </div>
   );
-}
+});
 
 /** PowerPoint's Slide Sorter: every slide as a card to review, reorder by
  * dragging, duplicate, or delete. Double-click (or Enter) opens a slide. */

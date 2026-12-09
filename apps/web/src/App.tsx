@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useThemeSchedule } from "./lib/useThemeSchedule";
 import { AppShell, type ViewKey } from "./components/AppShell";
-import { AdminConsole, type AdminConsoleApi } from "./components/AdminConsole";
-import { AgentWorkspaceConsole } from "./components/AgentWorkspaceConsole";
+import type { AdminConsoleApi } from "./components/AdminConsole";
 import { AUDIT_ALERT_PAGE_SIZE, AUDIT_EVENT_PAGE_SIZE } from "./components/auditSignals";
 import { AuthScreen, ForcedPasswordScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
@@ -10,12 +9,7 @@ import type { MemoryManagerApi } from "./components/MemoryManager";
 import type { MyReportsApi } from "./components/MyReportsPanel";
 import type { SupportTicketsApi } from "./components/SupportTicketsConsole";
 import type { DraftImportPayload } from "./components/DocumentAssistantWorkspace";
-import { LibraryConsole } from "./components/LibraryConsole";
-import {
-  PlatformConsole,
-  type PlatformConsoleActions,
-} from "./components/PlatformConsole";
-import { AutomationsConsole } from "./components/AutomationsConsole";
+import type { PlatformConsoleActions } from "./components/PlatformConsole";
 import { PwaInstallPrompt } from "./components/PwaInstallPrompt";
 import { SessionRestoreScreen } from "./components/SessionRestoreScreen";
 import { FirstRunWelcome } from "./components/FirstRunWelcome";
@@ -219,10 +213,18 @@ import {
 import { appendChatCitationsForDraft } from "./lib/draftCitations";
 import type { DraftNavigationGuard } from "./lib/draftNavigation";
 import { keptDraftSlots, returnsToHeldDraft, sameDraftSlots, slotOnScreen, type DraftSlot } from "./lib/draftSlots";
-import { KeptDraftWorkspace } from "./components/KeptDraftWorkspace";
 import type { DraftHandoffRequest } from "./lib/draftHandoff";
 import type { DraftTransferFormat } from "./lib/draftTransfer";
 import { sampleData } from "./data/sampleData";
+import {
+  AdminConsole,
+  AgentWorkspaceConsole,
+  AutomationsConsole,
+  KeptDraftWorkspace,
+  LibraryConsole,
+  PlatformConsole,
+  ViewChunk,
+} from "./lib/viewChunks";
 
 const SESSION_STORAGE_KEY = "aperture-session-user-id";
 const PWA_INSTALL_DISMISSED_KEY = "aperture-pwa-install-dismissed";
@@ -1408,6 +1410,7 @@ export function App() {
     if (route.kind === "drafts") return null;
     if (route.kind === "platform" && effectiveData.me.role === "PLATFORM_OWNER") {
       return (
+        <ViewChunk label="The platform console">
         <PlatformConsole
           openDocumentationRequestKey={ownerDocumentationRequestKey}
           section={route.section}
@@ -1419,6 +1422,7 @@ export function App() {
           onOpenUserHelp={openHelpDrawer}
           supportApi={supportApi}
         />
+        </ViewChunk>
       );
     }
     if (
@@ -1426,6 +1430,7 @@ export function App() {
       ["PLATFORM_OWNER", "TENANT_ADMIN"].includes(effectiveData.me.role)
     ) {
       return (
+        <ViewChunk label="The admin console">
         <AdminConsole
           data={effectiveData}
           onDataChange={setData}
@@ -1436,6 +1441,7 @@ export function App() {
           onSectionChange={(section) => navigate({ kind: "admin", section })}
           openDocumentationRequestKey={adminDocumentationRequestKey}
         />
+        </ViewChunk>
       );
     }
     if (route.kind === "agents") {
@@ -1455,6 +1461,7 @@ export function App() {
         <div className="console-page agent-workspace-shell">
           <div className="console-section-controls">{agentTabs}</div>
           {agentsSection === "automations" ? (
+          <ViewChunk label="Automations">
           <AutomationsConsole
             data={effectiveData}
             actorUserId={data.me.id}
@@ -1462,7 +1469,9 @@ export function App() {
             onOpenThread={(threadId) => navigate({ kind: "chat", threadId })}
             onOpenDraft={(draftId) => navigate({ kind: "drafts", draftId })}
           />
+          </ViewChunk>
           ) : (
+        <ViewChunk label="Agents">
         <AgentWorkspaceConsole
           data={effectiveData}
           onDataChange={setData}
@@ -1472,12 +1481,14 @@ export function App() {
             navigate(DEFAULT_ROUTE);
           }}
         />
+        </ViewChunk>
           )}
         </div>
       );
     }
     const libraryTab = route.kind === "library" ? route.section : "knowledge";
     return (
+      <ViewChunk label="The library">
       <LibraryConsole
         data={effectiveData}
         view={libraryTab}
@@ -1494,6 +1505,7 @@ export function App() {
           />
         }
       />
+      </ViewChunk>
     );
   }, [
     adminApi,
@@ -1673,8 +1685,8 @@ export function App() {
       )}
       {content}
       {draftSlots.map((slot) => (
+        <ViewChunk key={slot.key} label="Drafts">
         <KeptDraftWorkspace
-          key={slot.key}
           slot={slot}
           parked={slot.key !== draftOnScreen?.key}
           data={effectiveData}
@@ -1688,6 +1700,7 @@ export function App() {
           onNavigationGuardChange={registerDraftNavigationGuard}
           onWorkingChange={setDraftWorking}
         />
+        </ViewChunk>
       ))}
       {modelAccessExplainerOpen && sessionHydrated && (
         <ModelAccessExplainer

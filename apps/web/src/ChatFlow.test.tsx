@@ -1,9 +1,14 @@
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { preloadAllViewChunks } from "./lib/viewChunks";
 import { PlatformConsole } from "./components/PlatformConsole";
 import { sampleData } from "./data/sampleData";
 import { forgetServerClock } from "./lib/serverClock";
+
+// Pages that load on first visit are loaded up front, so each test draws
+// them as it did when they were part of the main bundle.
+beforeAll(() => preloadAllViewChunks(), 120_000);
 
 const CANNED = "Mocked compliance review: four key risks identified across the draft.";
 const SESSION_STORAGE_KEY = "aperture-session-user-id";

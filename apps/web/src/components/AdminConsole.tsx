@@ -47,6 +47,7 @@ import { ModelAccessRequestsPanel } from "./ModelAccessRequestsPanel";
 import { UserModelAccessTrace } from "./UserModelAccessTrace";
 
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
+import { useOpenedSections } from "../lib/useOpenedSections";
 
 const AdminDocumentationModal = lazyWithReload("admin-documentation", () =>
   import("./AdminTrainingVideos").then((module) => ({ default: module.AdminDocumentationModal })),
@@ -68,7 +69,7 @@ import { RuntimeRecordList } from "./RuntimeRecordList";
 import { FeedbackConversationPreview, PromptActivityList } from "./PromptActivityList";
 import { renderConcealed } from "./ConcealedText";
 import { IssueReportPreview } from "./IssueReportPreview";
-import { markdownToPreviewText } from "../lib/markdown";
+import { modelNameLookup, previewTextByItem } from "../lib/consoleLookups";
 import { RetentionPanel, RetentionTagsView } from "./RetentionPanel";
 import { PersonalDataProtectionPanel } from "./PersonalDataProtectionPanel";
 import { TrainingDatasetsConsole } from "./TrainingDatasetsConsole";
@@ -592,6 +593,13 @@ export function AdminConsole({
 }) {
   const [localSection, setLocalSection] = useState<AdminSection>(section ?? "users");
   const activeSection: AdminSection = section ?? localSection;
+  // Analytics, Audit, and Policies read their lists the first time they open,
+  // then keep them fresh the same way as before.
+  const openedSections = useOpenedSections(activeSection);
+  const analyticsOpened = openedSections.has("analytics");
+  const auditOpened = openedSections.has("audit");
+  const activityOpened = analyticsOpened || auditOpened;
+  const policiesOpened = openedSections.has("policies");
   /** User whose per-model access trace is open, if any. */
   const [traceUser, setTraceUser] = useState<{ id: string; name: string } | null>(null);
   // Mirrors the committed data so a mutation can capture the pre-optimistic
@@ -891,14 +899,15 @@ export function AdminConsole({
     return (threadIds: string[]) => listThreadTitles(data.me.id, threadIds, mutationContext);
   }, [adminApi?.listThreadTitles, data.me.id, mutationContext]);
   const runtimeThreadTitles = useThreadTitles(runtimeThreadList, listRuntimeThreadTitles);
+  const modelName = useMemo(() => modelNameLookup(data.models), [data.models]);
   const runtimeAuditRows = useMemo(
     () =>
       runtimeRecordsFromAudit(adminVisibleAuditTrailRows, {
         threadTitles: runtimeThreadTitles,
-        modelName: (modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId,
+        modelName,
         formatTime: formatAdminAuditTimestamp,
       }),
-    [adminVisibleAuditTrailRows, data.models, runtimeThreadTitles],
+    [adminVisibleAuditTrailRows, modelName, runtimeThreadTitles],
   );
   const filteredRuntimeAuditRows = useMemo(
     () => runtimeAuditRows.filter((item) => sectionScopeMatch(runtimeScope, item.executedAt, item.actorId)),
@@ -907,6 +916,7 @@ export function AdminConsole({
   // Server records (every user and device) win; the browser-local trail is
   // a fallback when the endpoint is not connected.
   const feedbackSource: FeedbackDisplayItem[] = serverFeedback ?? chatFeedback;
+  const feedbackPreviewText = useMemo(() => previewTextByItem(feedbackSource), [feedbackSource]);
   const scopedChatFeedback = useMemo(
     () => feedbackSource.filter((item) => adminVisibleUserIds.has(item.user_id)),
     [adminVisibleUserIds, feedbackSource],
@@ -1062,7 +1072,7 @@ export function AdminConsole({
 
   useEffect(() => {
     const listChatFeedback = adminApi?.listChatFeedback;
-    if (!listChatFeedback) return;
+    if (!listChatFeedback || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listChatFeedback(data.me.id, mutationContext))
       .then((records) => {
@@ -1074,11 +1084,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listChatFeedback, auditTrailRefreshToken, data.me, feedbackRefreshTick, mutationContext]);
+  }, [adminApi?.listChatFeedback, analyticsOpened, auditTrailRefreshToken, data.me, feedbackRefreshTick, mutationContext]);
 
   useEffect(() => {
     const listIssueReports = adminApi?.listIssueReports;
-    if (!listIssueReports) return;
+    if (!listIssueReports || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listIssueReports(data.me.id, mutationContext))
       .then((records) => {
@@ -1090,11 +1100,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listIssueReports, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [adminApi?.listIssueReports, analyticsOpened, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const listAuditEvents = adminApi?.listAuditEvents;
-    if (!listAuditEvents) return;
+    if (!listAuditEvents || !activityOpened) return;
     let active = true;
     listAuditEvents(data.me.id, { actor: data.me, tenantId: data.currentTenant.id })
       .then((events) => {
@@ -1109,11 +1119,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listAuditEvents, data.currentTenant.id, data.me, auditTrailRefreshToken]);
+  }, [activityOpened, adminApi?.listAuditEvents, data.currentTenant.id, data.me, auditTrailRefreshToken]);
 
   useEffect(() => {
     const listPromptActivity = adminApi?.listPromptActivity;
-    if (!listPromptActivity) return;
+    if (!listPromptActivity || !activityOpened) return;
     let active = true;
     Promise.resolve(listPromptActivity(data.me.id, undefined, mutationContext))
       .then((records) => {
@@ -1128,11 +1138,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listPromptActivity, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [activityOpened, adminApi?.listPromptActivity, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const listSecurityAlerts = adminApi?.listSecurityAlerts;
-    if (!listSecurityAlerts) return;
+    if (!listSecurityAlerts || !auditOpened) return;
     let active = true;
     Promise.resolve(listSecurityAlerts(data.me.id, undefined, mutationContext))
       .then((alerts) => {
@@ -1147,11 +1157,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listSecurityAlerts, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [adminApi?.listSecurityAlerts, auditOpened, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const getUsageSummary = adminApi?.getUsageSummary;
-    if (!getUsageSummary) return;
+    if (!getUsageSummary || !analyticsOpened) return;
     let active = true;
     Promise.resolve(
       getUsageSummary(
@@ -1178,6 +1188,7 @@ export function AdminConsole({
     };
   }, [
     adminApi?.getUsageSummary,
+    analyticsOpened,
     auditTrailRefreshToken,
     data.me,
     mutationContext,
@@ -1187,7 +1198,7 @@ export function AdminConsole({
 
   useEffect(() => {
     const listUsageRecords = adminApi?.listUsageRecords;
-    if (!listUsageRecords) return;
+    if (!listUsageRecords || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listUsageRecords(data.me.id, selectedUsageUserIds, mutationContext))
       .then((records) => {
@@ -1201,10 +1212,10 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listUsageRecords, auditTrailRefreshToken, data.me, mutationContext, selectedUsageUserIds]);
+  }, [adminApi?.listUsageRecords, analyticsOpened, auditTrailRefreshToken, data.me, mutationContext, selectedUsageUserIds]);
 
   useEffect(() => {
-    if (!memoryTabVisible) return;
+    if (!memoryTabVisible || !policiesOpened) return;
     const getMemoryPolicy = adminApi?.getMemoryPolicy;
     const getMemoryStats = adminApi?.getMemoryStats;
     if (!getMemoryPolicy && !getMemoryStats) return;
@@ -1233,12 +1244,13 @@ export function AdminConsole({
     memoryRefreshToken,
     memoryTabVisible,
     mutationContext,
+    policiesOpened,
   ]);
 
   useEffect(() => {
     const getRetentionPolicy = adminApi?.getRetentionPolicy;
     const listRetentionThreads = adminApi?.listRetentionThreads;
-    if (!getRetentionPolicy && !listRetentionThreads) return;
+    if ((!getRetentionPolicy && !listRetentionThreads) || !auditOpened) return;
     let active = true;
     Promise.all([
       getRetentionPolicy ? getRetentionPolicy(data.me.id, mutationContext) : Promise.resolve(undefined),
@@ -1262,6 +1274,7 @@ export function AdminConsole({
   }, [
     adminApi?.getRetentionPolicy,
     adminApi?.listRetentionThreads,
+    auditOpened,
     data.me,
     retentionRefreshToken,
     mutationContext,
@@ -3493,7 +3506,7 @@ export function AdminConsole({
                           <small>
                             {item.thread_title} · {item.model_id} · {item.user_name}
                           </small>
-                          <p>{renderConcealed(markdownToPreviewText(item.message_preview), item.id)}</p>
+                          <p>{renderConcealed(feedbackPreviewText(item), item.id)}</p>
                           {item.comment ? (
                             <p className="feedback-comment">“{renderConcealed(item.comment, `${item.id}-comment`)}”</p>
                           ) : null}
@@ -4051,7 +4064,7 @@ export function AdminConsole({
                 alerts={securityAlertRows}
                 formatTimestamp={formatAdminAuditTimestamp}
                 formatRole={formatAdminAuditRole}
-                modelName={(modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId}
+                modelName={modelName}
                 eventLimit={AUDIT_EVENT_PAGE_SIZE}
                 alertLimit={AUDIT_ALERT_PAGE_SIZE}
               />

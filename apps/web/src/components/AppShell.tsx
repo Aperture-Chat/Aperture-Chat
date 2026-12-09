@@ -32,6 +32,7 @@ import { createPortal } from "react-dom";
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
+import { preloadViewChunk } from "../lib/viewChunks";
 
 const UserGuidePlaylist = lazyWithReload("user-guide", () =>
   import("./UserTrainingVideos").then((module) => ({ default: module.UserGuidePlaylist })),
@@ -1222,6 +1223,8 @@ function UserAppShell({
                 aria-label={label}
                 aria-current={currentView === key ? "page" : undefined}
                 data-tooltip={NAV_TOOLTIPS[key]}
+                onPointerEnter={() => preloadViewChunk(key)}
+                onFocus={() => preloadViewChunk(key)}
                 onClick={(event) => {
                   if (event.defaultPrevented || event.button !== 0) return;
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

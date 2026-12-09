@@ -1,6 +1,11 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
+// Drafts loads on its first visit, but its styles stay in the main sheet at
+// the place they always had (after the app's other component styles, before
+// styles.css), so the cascade does not change when the page opens.
+import "./components/draft-share.css";
+import "./components/draft-model-menu.css";
 import { initPwaInstallCapture } from "./lib/pwa";
 import { applyCachedBrandBoot } from "./lib/brandTheme";
 import { installDiagnosticsCapture } from "./lib/diagnostics";
