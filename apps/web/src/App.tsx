@@ -212,7 +212,15 @@ import {
 } from "./lib/brandIcon";
 import { appendChatCitationsForDraft } from "./lib/draftCitations";
 import type { DraftNavigationGuard } from "./lib/draftNavigation";
-import { keptDraftSlots, returnsToHeldDraft, sameDraftSlots, slotOnScreen, type DraftSlot } from "./lib/draftSlots";
+import {
+  keptDraftSlots,
+  returnsToHeldDraft,
+  showingNow,
+  slotOnScreen,
+  syncedDraftSlots,
+  withShowing,
+  type DraftSlot,
+} from "./lib/draftSlots";
 import type { DraftHandoffRequest } from "./lib/draftHandoff";
 import type { DraftTransferFormat } from "./lib/draftTransfer";
 import { sampleData } from "./data/sampleData";
@@ -281,8 +289,19 @@ export function App() {
   // Signing out ends every workspace: none is carried into the next session.
   const draftSlots = sessionUserId ? keptDraftSlots(keptDrafts, draftOnScreen, workingDrafts) : [];
   useEffect(() => {
-    setKeptDrafts((current) => (sameDraftSlots(current, draftSlots) ? current : draftSlots));
+    setKeptDrafts((current) => syncedDraftSlots(current, draftSlots));
   });
+  const setDraftShowing = useCallback((slotKey: string, draftId: string) => {
+    setKeptDrafts((current) => withShowing(current, slotKey, draftId));
+  }, []);
+  // The address bar names the draft on screen once the account holds it, in
+  // place, as a new chat's does: reloading reopens it, and Back does not
+  // return to a blank draft.
+  const draftShownOnScreen = showingNow(draftOnScreen);
+  useEffect(() => {
+    if (route.kind !== "drafts" || !draftShownOnScreen || route.draftId === draftShownOnScreen) return;
+    navigate({ kind: "drafts", draftId: draftShownOnScreen }, { replace: true });
+  }, [draftShownOnScreen, navigate, route]);
   const draftReturnRef = useRef({ slots: draftSlots, session: draftSessionKey });
   draftReturnRef.current = { slots: draftSlots, session: draftSessionKey };
   const closeDraft = useCallback(() => navigate(DEFAULT_ROUTE), [navigate]);
@@ -1699,6 +1718,7 @@ export function App() {
           onCloseDraft={closeDraft}
           onNavigationGuardChange={registerDraftNavigationGuard}
           onWorkingChange={setDraftWorking}
+          onShowingDraftChange={setDraftShowing}
         />
         </ViewChunk>
       ))}

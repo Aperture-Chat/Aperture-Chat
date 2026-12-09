@@ -338,6 +338,8 @@ import {
   storeScopedDraftCache,
   createKeyAfter,
   awaitsKeyedFirstSave,
+  cachedCopyOf,
+  mayLetGoOfCopy,
   draftCreateKey,
   DOCUMENT_HISTORY_UPDATED_EVENT,
   openDraftIds,
@@ -2344,6 +2346,7 @@ function DraftsWorkspaceForScope({
   actorUserId,
   parked = false,
   onWorkingChange,
+  onShowingDraftChange,
 }: {
   data: BootstrapData;
   brandName?: string | null;
@@ -2353,6 +2356,10 @@ function DraftsWorkspaceForScope({
   /** Called when the assistant starts or finishes work in this workspace
    * (a request it is reading, or a draft it is writing). */
   onWorkingChange?: (working: boolean) => void;
+  /** Called with the account draft the editor shows whenever that changes to
+   * a draft the account holds (a new draft's first save, or opening one), so
+   * the address bar can name it. */
+  onShowingDraftChange?: (draftId: string) => void;
   onCloseDraft?: () => void;
   onNavigationGuardChange?: (guard: DraftNavigationGuard | null) => void;
   initialDraft?: DraftImportPayload | null;
@@ -2903,6 +2910,10 @@ function DraftsWorkspaceForScope({
   }, [draftKind, collabBindingVersion]);
   const collabTargetRef = useRef(collabTarget);
   collabTargetRef.current = collabTarget;
+  const showingDraftId = collabTarget?.id ?? null;
+  useEffect(() => {
+    if (showingDraftId) onShowingDraftChange?.(showingDraftId);
+  }, [onShowingDraftChange, showingDraftId]);
   const collab = useDraftCollaboration({
     userId: completionUserId,
     tenantSlug: draftTenantSlug,
@@ -8331,8 +8342,10 @@ function DraftsWorkspaceForScope({
       const snapshot = await getDraft(completionUserId, serverId, { tenantSlug: draftTenantSlug });
       if (requestId !== draftOpenRequestRef.current) return;
       if (snapshot.document.owner_user_id !== completionUserId) sharedWithMeServerIds.add(snapshot.document.id);
+      const kept = cachedCopyOf([...loadDraftDocumentHistory(draftScope), ...documentHistoryRef.current], snapshot.document.id);
       const opened: DraftDocumentHistoryItem = {
-        id: `server-${snapshot.document.id}`,
+        // A copy holding work the account lacks stays as it is, beside this one.
+        id: kept && mayLetGoOfCopy(kept) ? kept.id : `server-${snapshot.document.id}`,
         title: snapshot.document.title,
         summary: "Opened from search",
         sourceLabel: "Account draft",
