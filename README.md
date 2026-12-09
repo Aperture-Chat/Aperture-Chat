@@ -64,14 +64,14 @@ Requests to configured model providers, cloud connectors, and web search leave
 your deployment when those features are used. Choose providers and access
 policies appropriate for your organization's data.
 
-> **Current release: [v0.5.32](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.32)**:
-> A PDF made from Drafts reads in plain letters and is ready in a second
-> or two. Pictures, charts, and diagrams stay in the Word, PDF, and
-> PowerPoint files. **Edit** on any chat diagram opens its parts as a list
-> you can rename, move, add to, and remove from. A new draft is saved once,
-> even when the first save is sent twice.
-> v0.5.31 ran Python from a code block's **Preview**.
-> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0530) and
+> **Current release: [v0.5.33](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.33)**:
+> This release changes how a chat looks: your own messages sit a little to
+> the right in a shallow well, a thin line follows the conversation from one
+> speaker to the next, and an account with no photo shows its initials on a
+> five-blade shutter.
+> v0.5.32 made a PDF from Drafts read in plain letters and opened any chat
+> diagram as a list of its parts under **Edit**.
+> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0532) and
 > [all releases](https://github.com/Aperture-Chat/Aperture-Chat/releases).
 
 ## Features
@@ -125,6 +125,13 @@ policies appropriate for your organization's data.
 - **Work traces.** Review the steps, sources, and provider-reported usage behind each reply, live while it streams. The finished step reads **Started writing after** the time you waited for the first words. Provider-reported usage depends on the provider.
 - **Response actions.** Copy, share, regenerate, rate, and transfer an answer to Drafts. A rating belongs to the version of the reply it was given on, so **Regenerate** starts unrated, and the notes about memories a reply used or saved stay with it on every device.
 - **Organized history.** Search conversations and keep them tidy with folders, pins, and archives. Read state follows your account across browsers.
+- **Who is speaking.** Your own messages sit a little to the right in a shallow well, and replies lie open on the page. A thin line runs down the side under the avatars: gray beside your messages, the accent color beside the replies, with a curve where the speaker changes. While a reply is being written, the accent color runs down your line toward it, unless the device is set to reduce motion. On a phone the indent is half as deep and the line is a short stitch between messages. An account with no photo shows its initials on a five-blade shutter, turned by an amount worked out from the person's name, so people with the same initials usually look different.
+
+| Two speakers | Dark mode |
+| --- | --- |
+| ![A chat with two questions and two replies: each question sits to the right in a shallow well beside a PS initials avatar, and a thin line curves between the avatars, gray beside the questions and teal beside the replies](docs/images/chat-speakers-light.png) | ![The same chat in dark mode](docs/images/chat-speakers-dark.png) |
+
+<sub>The replies in these two pictures were written by a scripted stand-in model (shown as <code>stand-in</code>), not a real one, and the lease in them is invented. The wells, the line, and the avatars are the application's own. See <a href="docs/images/README.md">how the pictures were made</a>.</sub>
 
 <details>
 <summary><b>Mobile layout</b></summary>
@@ -268,7 +275,7 @@ then open a terminal in the extracted directory:
 ```bash
 cp .env.example .env
 # Edit .env before continuing:
-#   APERTURE_IMAGE_TAG=v0.5.32
+#   APERTURE_IMAGE_TAG=v0.5.33
 #   APERTURE_SECRET_KEY=<a unique, high-entropy secret of at least 32 characters>
 docker compose -f docker-compose.release.yml --profile local pull
 docker compose -f docker-compose.release.yml --profile local up -d
@@ -289,7 +296,7 @@ With Docker Compose, Python 3, a DNS hostname, and ports 80/443 available, run
 the installer from a reviewed release bundle:
 
 ```bash
-python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.32 --start
+python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.33 --start
 ```
 
 Replace the domain and version. The installer writes private configuration, a
@@ -324,10 +331,10 @@ to `ghcr.io/aperture-chat/aperture-chat-api` and
 
 | Tag | Use |
 | --- | --- |
-| `v0.5.32` | Reviewed stable release. Prefer a specific version for deployments. |
+| `v0.5.33` | Reviewed stable release. Prefer a specific version for deployments. |
 | `latest` | Moving alias for the newest stable release. |
 | `dev`, `test`, `main` | Moving image pairs for each release branch. |
-| `v0.5.32-dev`, `v0.5.32-test`, `v0.5.32-main` | Moving branch aliases for commits carrying that version. |
+| `v0.5.33-dev`, `v0.5.33-test`, `v0.5.33-main` | Moving branch aliases for commits carrying that version. |
 | `<branch>-<full-commit-sha>` | Commit-addressed builds. Record manifest digests for exact reproducibility. |
 
 Changes are promoted **dev → test → main**. Both test images must be inspectable

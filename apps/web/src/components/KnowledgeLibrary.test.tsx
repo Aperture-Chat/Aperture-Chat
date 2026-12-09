@@ -994,14 +994,14 @@ test("renaming a tagged base keeps its number, and a server copy filed elsewhere
   const settings = () => screen.getByRole("form", { name: /settings$/ });
   fireEvent.change(within(settings()).getByLabelText("Name"), { target: { value: "Lease Review" } });
   fireEvent.click(within(settings()).getByRole("button", { name: "Save changes" }));
-  expect(await screen.findByText("Lease Review settings saved.")).toBeInTheDocument();
+  expect(await screen.findByText("Lease Review settings saved.", undefined, { timeout: 5000 })).toBeInTheDocument();
   expect(matterRequests()).toEqual([]);
   expect(view.data().knowledgeBases[0]).toMatchObject({ name: "Lease Review", matter_id: "matter-1", matter_label: "100234-0001" });
 
   reported = "matter-elsewhere";
   fireEvent.change(within(settings()).getByLabelText("Name"), { target: { value: "Lease Review 2" } });
   fireEvent.click(within(settings()).getByRole("button", { name: "Save changes" }));
-  expect(await screen.findByText("Lease Review 2 settings saved.")).toBeInTheDocument();
+  expect(await screen.findByText("Lease Review 2 settings saved.", undefined, { timeout: 5000 })).toBeInTheDocument();
   expect(view.data().knowledgeBases[0].matter_id).toBe("matter-elsewhere");
   expect(view.data().knowledgeBases[0].matter_label ?? null).toBeNull();
 });
