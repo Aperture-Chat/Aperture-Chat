@@ -141,6 +141,7 @@ import {
   setAdminUsageAllocation,
   type UsageAllocationsSnapshot,
   mapToolConfigRecordToDisplay,
+  matterTenantSlug,
   ssoInitiateLoginUri,
   ssoRedirectUri,
   UsageBudgetRequestError,
@@ -2881,7 +2882,7 @@ export function AdminConsole({
           <ModelAccessRequestsPanel
             actorUserId={data.me.id}
             groups={data.groups}
-            tenantSlug={data.me.role === "PLATFORM_OWNER" ? data.currentTenant.slug : undefined}
+            tenantSlug={matterTenantSlug(data)}
             onResolved={() =>
               onDataChange((current) => ({
                 ...current,
@@ -3995,7 +3996,7 @@ export function AdminConsole({
               )}
             </Panel>
 
-            <TenantDailyBudgetPanel userId={data.me.id} />
+            <TenantDailyBudgetPanel userId={data.me.id} tenantSlug={matterTenantSlug(data)} />
             <UsageAllocationsPanel data={data} />
           </div>
         </Tabs.Content>
@@ -5705,9 +5706,10 @@ function budgetErrorMessage(error: unknown): string {
 /**
  * Read-only view of this tenant's live UTC token-budget state from
  * `GET /api/admin/usage-budget`. Tenant admins cannot change the limit here —
- * only platform owners can, so no edit control is rendered.
+ * only platform owners can, so no edit control is rendered. A platform owner
+ * passes `tenantSlug` for the tenant whose console it is previewing.
  */
-function TenantDailyBudgetPanel({ userId }: { userId: string }) {
+function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenantSlug: string | undefined }) {
   const [budget, setBudget] = useState<TenantUsageBudgetSnapshot | null>(null);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -5715,7 +5717,7 @@ function TenantDailyBudgetPanel({ userId }: { userId: string }) {
   useEffect(() => {
     let active = true;
     setBudgetError(null);
-    getAdminUsageBudget(userId)
+    getAdminUsageBudget(userId, { tenantSlug })
       .then((snapshot) => {
         if (!active) return;
         setBudget(snapshot);
@@ -5728,7 +5730,7 @@ function TenantDailyBudgetPanel({ userId }: { userId: string }) {
     return () => {
       active = false;
     };
-  }, [userId, refreshToken]);
+  }, [userId, tenantSlug, refreshToken]);
 
   return (
     <Panel
@@ -6352,6 +6354,7 @@ function SsoConfigCard({
  * most restrictive applicable cap denies requests at admission time. */
 function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   const userId = data.me.id;
+  const tenantSlug = matterTenantSlug(data);
   const [snapshot, setSnapshot] = useState<UsageAllocationsSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -6364,7 +6367,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   useEffect(() => {
     let active = true;
     setLoadError(null);
-    getAdminUsageAllocations(userId)
+    getAdminUsageAllocations(userId, { tenantSlug })
       .then((next) => {
         if (active) setSnapshot(next);
       })
@@ -6376,7 +6379,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
     return () => {
       active = false;
     };
-  }, [userId, refreshToken]);
+  }, [userId, tenantSlug, refreshToken]);
 
   const memberUsers = data.users.filter((user) => user.role !== "PLATFORM_OWNER");
   const allocationKeys = new Set(
@@ -6423,7 +6426,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
         principal_id: principalId,
         budget_period: periodDraft,
         daily_token_limit: parsed,
-      });
+      }, { tenantSlug });
       setPrincipalKey("");
       setLimitDraft("");
       setPeriodDraft("day");
@@ -6437,7 +6440,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
 
   async function removeAllocation(principalType: "user" | "group", principalId: string) {
     try {
-      await deleteAdminUsageAllocation(userId, principalType, principalId);
+      await deleteAdminUsageAllocation(userId, principalType, principalId, { tenantSlug });
       setRefreshToken((token) => token + 1);
     } catch (error) {
       setLoadError(budgetErrorMessage(error));
