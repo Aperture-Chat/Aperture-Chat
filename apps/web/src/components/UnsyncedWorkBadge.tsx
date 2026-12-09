@@ -1,10 +1,12 @@
 import { CloudOff, RefreshCw, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { CHAT_SYNC_UPDATED_EVENT, type ChatStore } from "../lib/chatStore";
+import type { ChatStore } from "../lib/chatStore";
 import {
+  LEGACY_DRAFT_HISTORY_STORAGE_KEY,
   loadLegacyDraftHistory,
   loadScopedDraftCache,
+  scopedDraftCacheKey,
   unsyncedDraftEntries,
   type DraftCacheScope,
   type DraftSyncFields,
@@ -53,10 +55,24 @@ export type UnsyncedWorkSummary = {
   reminders: string[];
 };
 
-export function summarizeUnsyncedWork(
-  chat: Pick<ChatStore, "threads">,
-  scope: DraftCacheScope,
-  cleared: string[] = [],
+/** The draft work this browser holds for one account: drafts not yet on the
+ * account, and quarantined legacy history. */
+type LocalDrafts = { drafts: CachedDraft[]; legacy: CachedDraft[] };
+
+function readLocalDrafts(scope: DraftCacheScope): LocalDrafts {
+  return {
+    drafts: unsyncedDraftEntries(loadScopedDraftCache<CachedDraft>(scope, isCachedDraft)).filter(
+      // Running/failed provider runs and empty placeholders are not user work.
+      (entry) => entry.title !== undefined && !entry.archived,
+    ),
+    legacy: loadLegacyDraftHistory(isCachedDraft),
+  };
+}
+
+function composeSummary(
+  threads: ChatStore["threads"],
+  { drafts, legacy }: LocalDrafts,
+  cleared: string[],
 ): UnsyncedWorkSummary {
   const dismissed = new Set(cleared);
   const reminders: string[] = [];
@@ -65,16 +81,49 @@ export function summarizeUnsyncedWork(
     reminders.push(key);
     return true;
   };
-  const threads = chat.threads
+  const unsyncedThreads = threads
     .filter((thread) => thread.syncPending && thread.messages.length > 0)
     .filter((thread) => visible(fingerprint("chat", thread.id, [thread.title, thread.messages.map(message => [message.id, message.role, message.content, message.attachments])])))
     .map((thread) => ({ id: thread.id, title: thread.title || "Untitled chat" }));
-  const drafts = unsyncedDraftEntries(loadScopedDraftCache<CachedDraft>(scope, isCachedDraft)).filter(
-    // Running/failed provider runs and empty placeholders are not user work.
-    (entry) => entry.title !== undefined && !entry.archived,
-  ).filter((draft) => visible(draftFingerprint("draft", draft)));
-  const legacyCount = loadLegacyDraftHistory(isCachedDraft).filter((draft) => visible(draftFingerprint("legacy", draft))).length;
-  return { threads, drafts, legacyCount, total: threads.length + drafts.length + legacyCount, reminders };
+  const visibleDrafts = drafts.filter((draft) => visible(draftFingerprint("draft", draft)));
+  const legacyCount = legacy.filter((draft) => visible(draftFingerprint("legacy", draft))).length;
+  return {
+    threads: unsyncedThreads,
+    drafts: visibleDrafts,
+    legacyCount,
+    total: unsyncedThreads.length + visibleDrafts.length + legacyCount,
+    reminders,
+  };
+}
+
+export function summarizeUnsyncedWork(
+  chat: Pick<ChatStore, "threads">,
+  scope: DraftCacheScope,
+  cleared: string[] = [],
+): UnsyncedWorkSummary {
+  return composeSummary(chat.threads, readLocalDrafts(scope), cleared);
+}
+
+/** What this browser stores for the badge, read again only when one of the
+ * stored values changed. */
+type LocalWork = LocalDrafts & { preferences: ReminderPreferences; stored: (string | null)[] };
+
+function storedValues(scope: DraftCacheScope): (string | null)[] {
+  try {
+    return [
+      localStorage.getItem(scopedDraftCacheKey(scope)),
+      localStorage.getItem(LEGACY_DRAFT_HISTORY_STORAGE_KEY),
+      localStorage.getItem(reminderKey(scope)),
+    ];
+  } catch {
+    return [null, null, null];
+  }
+}
+
+function readLocalWork(scope: DraftCacheScope, current?: LocalWork): LocalWork {
+  const stored = storedValues(scope);
+  if (current && stored.every((value, index) => value === current.stored[index])) return current;
+  return { ...readLocalDrafts(scope), preferences: readPreferences(scope), stored };
 }
 
 const panelStyle: CSSProperties = {
@@ -111,8 +160,17 @@ export function UnsyncedWorkBadge({
   onOpenDrafts: () => void;
   collapsed?: boolean;
 }) {
-  const [preferences, setPreferences] = useState(() => readPreferences(scope));
-  const [summary, setSummary] = useState<UnsyncedWorkSummary>(() => summarizeUnsyncedWork(chat, scope, readPreferences(scope).cleared));
+  const { tenantId, userId } = scope;
+  const accountScope = useMemo(() => ({ tenantId, userId }), [tenantId, userId]);
+  // Draft caches are read on mount, when the account changes, and when an
+  // event says they changed; never on a chat update (a streaming reply
+  // updates the chat list many times a second).
+  const [localWork, setLocalWork] = useState(() => readLocalWork(accountScope));
+  const { preferences } = localWork;
+  const summary = useMemo(
+    () => composeSummary(chat.threads, localWork, preferences.cleared),
+    [chat.threads, localWork, preferences.cleared],
+  );
   const [preferenceError, setPreferenceError] = useState("");
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -120,12 +178,12 @@ export function UnsyncedWorkBadge({
   useModalFocus(dialogRef, open && !preferences.hidden && summary.total > 0, () => setOpen(false));
 
   const refresh = useCallback(() => {
-    const next = readPreferences(scope);
-    setPreferences(next);
-    const nextSummary = summarizeUnsyncedWork(chat, scope, next.cleared);
-    setSummary(nextSummary);
-    if (next.hidden || nextSummary.total === 0) setOpen(false);
-  }, [chat, scope]);
+    setLocalWork((current) => readLocalWork(accountScope, current));
+  }, [accountScope]);
+
+  useEffect(() => {
+    if (preferences.hidden || summary.total === 0) setOpen(false);
+  }, [preferences.hidden, summary.total]);
 
   function dismiss(hide: boolean) {
     const current = readPreferences(scope);
@@ -142,18 +200,23 @@ export function UnsyncedWorkBadge({
 
   useEffect(() => {
     refresh();
-  }, [refresh, chat.threads, chat.unsyncedThreadCount]);
+  }, [refresh]);
 
   useEffect(() => {
-    window.addEventListener(DOCUMENT_HISTORY_UPDATED_EVENT, refresh);
-    window.addEventListener(CHAT_SYNC_UPDATED_EVENT, refresh);
-    window.addEventListener("storage", refresh);
-    window.addEventListener(REMINDERS_UPDATED_EVENT, refresh);
+    // Read again at once, and once more after the work that announced the
+    // change settles (an import removes its legacy entry right after
+    // announcing the account's new drafts).
+    const refreshNowAndAfter = () => {
+      refresh();
+      queueMicrotask(refresh);
+    };
+    window.addEventListener(DOCUMENT_HISTORY_UPDATED_EVENT, refreshNowAndAfter);
+    window.addEventListener("storage", refreshNowAndAfter);
+    window.addEventListener(REMINDERS_UPDATED_EVENT, refreshNowAndAfter);
     return () => {
-      window.removeEventListener(DOCUMENT_HISTORY_UPDATED_EVENT, refresh);
-      window.removeEventListener(CHAT_SYNC_UPDATED_EVENT, refresh);
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener(REMINDERS_UPDATED_EVENT, refresh);
+      window.removeEventListener(DOCUMENT_HISTORY_UPDATED_EVENT, refreshNowAndAfter);
+      window.removeEventListener("storage", refreshNowAndAfter);
+      window.removeEventListener(REMINDERS_UPDATED_EVENT, refreshNowAndAfter);
     };
   }, [refresh]);
 

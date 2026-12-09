@@ -26,6 +26,7 @@ import {
   getPlatformUpdateStatus,
 } from "../lib/api/platformUpdates";
 import { formatTimestamp } from "../lib/serverClock";
+import { startVisibleInterval } from "../lib/visibleInterval";
 import { useModalFocus } from "../lib/useModalFocus";
 import "./platform-update.css";
 import type {
@@ -214,10 +215,10 @@ function usePlatformUpdateStatus(userId: string, enabled: boolean) {
   }, [enabled, forbidden, refresh]);
 
   const active = status ? ACTIVE_PHASES.has(status.updater.run.phase) : false;
+  // Polls only while the tab is visible; coming back refreshes at once.
   useEffect(() => {
     if (!enabled || forbidden) return;
-    const interval = window.setInterval(() => void refresh(), active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-    return () => window.clearInterval(interval);
+    return startVisibleInterval(() => void refresh(), active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
   }, [active, enabled, forbidden, refresh]);
 
   const replaceStatus = useCallback((next: PlatformUpdateStatus) => {

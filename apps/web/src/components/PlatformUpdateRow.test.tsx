@@ -290,3 +290,32 @@ test("check again reports the throttle message instead of an error", async () =>
   );
   expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
 });
+
+test("a hidden tab stops asking for update status and asks once as soon as it is shown again", async () => {
+  vi.useFakeTimers();
+  mockApi(() => status({ update_available: false, releases: [], latest_version: "v9.0.0" }));
+  render(<PlatformUpdateRow userId="user-owner" enabled />);
+  await act(async () => {});
+  expect(calls).toHaveLength(1);
+  const setVisibility = (state: DocumentVisibilityState) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  try {
+    setVisibility("hidden");
+    await act(async () => {
+      vi.advanceTimersByTime(3 * 30 * 60 * 1000);
+    });
+    expect(calls).toHaveLength(1);
+    await act(async () => {
+      setVisibility("visible");
+    });
+    expect(calls).toHaveLength(2);
+    await act(async () => {
+      vi.advanceTimersByTime(30 * 60 * 1000);
+    });
+    expect(calls).toHaveLength(3);
+  } finally {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  }
+});

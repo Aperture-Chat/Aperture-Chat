@@ -1179,3 +1179,34 @@ test("a chat picture's credit line shows its source as a link, not as markup", (
   expect(container.querySelector("em")?.textContent).toBe("Image: Jorge Royan · CC BY-SA 3.0 · Wikimedia Commons.");
   expect(container.textContent).not.toContain("](");
 });
+
+describe("a fence still being written", () => {
+  it("is not run through every grammar until it closes, then colors as before", async () => {
+    const { loadCodeHighlighter } = await import("../lib/codeHighlight");
+    await loadCodeHighlighter();
+    const code = "import os\n\ndef greet(name):\n    return f'Hello {name}'\n\nclass Greeter:\n    pass";
+    const view = render(<Markdown content={`\`\`\`\n${code}`} streaming />);
+    expect(view.container.querySelector(".md-code-line-text span")).toBeNull();
+    view.rerender(<Markdown content={`\`\`\`\n${code}\n\`\`\``} />);
+    await waitFor(() => expect(view.container.querySelector(".md-code-line-text span")).not.toBeNull());
+    const settled = view.container.querySelector(".md-code-lines")?.innerHTML;
+    view.unmount();
+    // Identical to a reply that arrived whole.
+    const whole = render(<Markdown content={`\`\`\`\n${code}\n\`\`\``} />);
+    await waitFor(() => expect(whole.container.querySelector(".md-code-lines")?.innerHTML).toBe(settled));
+  });
+
+  it("is not drawn by Mermaid until it closes", async () => {
+    const mermaidRender = await import("../lib/mermaidRender");
+    const draw = vi.spyOn(mermaidRender, "renderMermaidSvgResult");
+    const partial = "```mermaid\nsequenceDiagram\n  Alice->>Bob: Hello";
+    const view = render(<Markdown content={partial} streaming />);
+    view.rerender(<Markdown content={`${partial}\n  Bob->>Alice: Hi`} streaming />);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(draw).not.toHaveBeenCalled();
+    expect(view.container.querySelector("svg")).not.toBeNull();
+    view.rerender(<Markdown content={`${partial}\n  Bob->>Alice: Hi\n\`\`\``} />);
+    await waitFor(() => expect(draw).toHaveBeenCalledTimes(1));
+    draw.mockRestore();
+  });
+});

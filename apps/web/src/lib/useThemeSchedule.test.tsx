@@ -49,4 +49,13 @@ describe("theme schedule", () => {
     expect(result.current.schedule.enabled).toBe(false);
     unmount();
   });
+  it("keeps no clock running while no schedule is on", () => {
+    const { result, unmount } = renderHook(useThemeSchedule);
+    expect(vi.getTimerCount()).toBe(0);
+    act(() => result.current.saveSchedule(schedule));
+    expect(vi.getTimerCount()).toBe(1);
+    act(() => result.current.saveSchedule({ ...schedule, enabled: false }));
+    expect(vi.getTimerCount()).toBe(0);
+    unmount();
+  });
 });

@@ -421,3 +421,20 @@ test("a picture or link title may be in single quotes or parentheses, as markdow
     expect(markdownToPlainText(`[plan](https://example.test/p ${title})`)).toBe("plan https://example.test/p");
   }
 });
+
+test("one source is parsed once and every reader shares the same, unchangeable blocks", () => {
+  const source = "## Plan\n\n- Read the lease\n- Mark the clauses\n\n```python\nprint(1)\n```";
+  const first = parseMarkdownBlocks(source);
+  expect(parseMarkdownBlocks(source)).toBe(first);
+  expect(() => (first as unknown[]).push({ kind: "rule" })).toThrow(TypeError);
+  expect(parseMarkdownBlocks(`${source}\n`)).not.toBe(first);
+});
+
+test("a fence's language and text are told apart however they split", () => {
+  const flowchart = "graph TD\n  A-->B";
+  expect(resolveDiagramBlock("mermaid", flowchart)?.kind).toBe("mermaid");
+  expect(resolveDiagramBlock("python", flowchart)).toBeNull();
+  expect(resolveDiagramBlock("mermaid", flowchart)).toBe(resolveDiagramBlock("mermaid", flowchart));
+  // "7:mermaid" + text and "0:" + "7:mermaid…" must not share an answer.
+  expect(resolveDiagramBlock("", `7:mermaid${flowchart}`)).not.toEqual(resolveDiagramBlock("mermaid", flowchart));
+});

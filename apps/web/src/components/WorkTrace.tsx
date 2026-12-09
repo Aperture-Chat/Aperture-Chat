@@ -44,6 +44,7 @@ import {
   type TraceSummary,
 } from "../lib/workTrace";
 import { Markdown } from "./Markdown";
+import { startVisibleInterval } from "../lib/visibleInterval";
 
 const KIND_ICONS: Record<TraceKind | "next", LucideIcon> = {
   route: Route,
@@ -271,8 +272,8 @@ function useRunningClock(running: boolean) {
   useEffect(() => {
     if (!running) return;
     setNow(Date.now());
-    const interval = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(interval);
+    // Nobody reads the clock in a hidden tab; it catches up when shown.
+    return startVisibleInterval(() => setNow(Date.now()), 1000);
   }, [running]);
   return now;
 }

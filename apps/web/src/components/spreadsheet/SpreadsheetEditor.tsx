@@ -68,6 +68,8 @@ import { SheetStatusBar } from "./SheetStatusBar";
 import { SheetTabs } from "./SheetTabs";
 import { SheetToolbar, type SheetActions, type SheetToolbarState } from "./SheetToolbar";
 import { formatRangeAsTable, regionForTable, restyledWorkbook, sharedTableLook, styleMeetsOwnColors } from "../../lib/sheet/tableStyles";
+// Follows the app's theme class so computed table styles match the canvas.
+import { useDarkTheme } from "../../lib/useDarkTheme";
 
 /** `instruction` is the user's own words; `prompt` is the built request that
  * wraps them in workbook context. */
@@ -1222,18 +1224,6 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 }
 
 
-/** Follows the app's theme class so computed table styles match the canvas. */
-function useDarkTheme(): boolean {
-  const read = () => typeof document !== "undefined" && document.documentElement.classList.contains("theme-dark");
-  const [dark, setDark] = useState(read);
-  useEffect(() => {
-    if (typeof MutationObserver === "undefined") return undefined;
-    const observer = new MutationObserver(() => setDark(read()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
 
 /** Excel gives a new formula the number format of the first cell it reads
  * (=SUM of currency cells shows as currency) when the formula cell has none

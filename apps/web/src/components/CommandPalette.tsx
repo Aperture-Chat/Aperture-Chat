@@ -239,12 +239,13 @@ export function CommandPalette({
 
   const itemId = (index: number) => `${baseId}-item-${index}`;
 
-  // Keep the active row visible while arrowing through a scrolled list.
+  // Keep the active row visible while arrowing through a scrolled list, and
+  // when the list itself changes; not on every render of the shell behind.
   // (Optional call: jsdom has no scrollIntoView.)
   useEffect(() => {
     if (boundedActive < 0) return;
-    document.getElementById(itemId(boundedActive))?.scrollIntoView?.({ block: "nearest" });
-  });
+    document.getElementById(`${baseId}-item-${boundedActive}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [baseId, boundedActive, itemCount, sections, visibleCommands, visibleRecent.length]);
 
   const openHit = (hit: { id: string; kind: string; title: string; navigation: SearchNavigation }) => {
     if (onNavigate(hit.navigation)) {

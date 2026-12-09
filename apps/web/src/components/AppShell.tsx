@@ -398,15 +398,20 @@ function UserAppShell({
   useModalFocus(sidebarRef, isDrawer && navOpen, () => setNavOpen(false));
 
   // The active blank "New chat" is the empty-state landing, not a list entry.
-  const activeChats = threads.filter((session) => !isBlankNewChat(session) && !session.archived);
-  const folderIds = new Set(folders.map((folder) => folder.id));
-  const pinnedChats = activeChats.filter((session) => session.pinned);
-  const recentChats = activeChats.filter(
-    (session) => !session.pinned && (!session.folder_id || !folderIds.has(session.folder_id)),
+  const activeChats = useMemo(
+    () => threads.filter((session) => !isBlankNewChat(session) && !session.archived),
+    [threads],
   );
+  const pinnedChats = useMemo(() => activeChats.filter((session) => session.pinned), [activeChats]);
+  const recentChats = useMemo(() => {
+    const folderIds = new Set(folders.map((folder) => folder.id));
+    return activeChats.filter(
+      (session) => !session.pinned && (!session.folder_id || !folderIds.has(session.folder_id)),
+    );
+  }, [activeChats, folders]);
   // The preview caps ROOT folders; subfolders render inside their expanded
   // parents. The root of the most recently opened folder always stays listed.
-  const rootFolders = childFoldersOf(folders, null);
+  const rootFolders = useMemo(() => childFoldersOf(folders, null), [folders]);
   const expandedRootId = lastExpandedFolderId
     ? [lastExpandedFolderId, ...folderAncestorIds(folders, lastExpandedFolderId)].find((id) =>
         rootFolders.some((folder) => folder.id === id),
@@ -493,17 +498,24 @@ function UserAppShell({
 
   useEffect(() => {
     if (!isResizing) return;
+    // The width is saved where the drag ends, not on every pointer move.
+    let unsavedWidth: number | null = null;
+    const saveDraggedWidth = () => {
+      if (unsavedWidth !== null) saveRailWidth(unsavedWidth);
+      unsavedWidth = null;
+    };
 
     function onMouseMove(event: MouseEvent) {
       const nextWidth = Math.min(MAX_RAIL_WIDTH, Math.max(MIN_RAIL_WIDTH, event.clientX));
       setRailWidth(nextWidth);
-      saveRailWidth(nextWidth);
+      unsavedWidth = nextWidth;
       if (isRailCollapsed) {
         setIsRailCollapsed(false);
       }
     }
 
     function onMouseUp() {
+      saveDraggedWidth();
       setIsResizing(false);
     }
 
@@ -511,6 +523,7 @@ function UserAppShell({
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
     return () => {
+      saveDraggedWidth();
       document.body.classList.remove("is-resizing-rail");
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
@@ -608,7 +621,7 @@ function UserAppShell({
   useLayoutEffect(() => {
     const height = chatMenuRef.current?.offsetHeight;
     if (height && height !== chatMenuHeight) setChatMenuHeight(height);
-  });
+  }, [chatMenu, chatMenuHeight, folders]);
 
   const closeDrawer = () => setNavOpen(false);
 

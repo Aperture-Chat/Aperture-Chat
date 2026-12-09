@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
@@ -450,6 +450,8 @@ test("an OAuth API waiting for sign-in offers the provider sign-in from the serv
   });
   const popup = { closed: false, close: vi.fn(), location: { href: "" }, document: { title: "", body: {} } } as unknown as Window;
   const open = vi.spyOn(window, "open").mockReturnValue(popup);
+  const setIntervalSpy = vi.spyOn(window, "setInterval");
+  const clearIntervalSpy = vi.spyOn(window, "clearInterval");
   renderLibrary([base]);
 
   expect(within(screen.getByRole("article", { name: "Synthetic Matter Files" })).getByText("Sign-in needed")).toBeInTheDocument();
@@ -459,6 +461,14 @@ test("an OAuth API waiting for sign-in offers the provider sign-in from the serv
   // The window opens synchronously with the click, then goes to the signed URL.
   expect(open).toHaveBeenCalledWith("", "aperture-knowledge-oauth", expect.any(String));
   await waitFor(() => expect(popup.location.href).toBe("https://login.example.com/authorize?state=signed"));
+
+  // Leaving the library stops watching the sign-in window.
+  const watcherIndex = setIntervalSpy.mock.calls.findIndex(([, ms]) => ms === 1000);
+  const watcher = setIntervalSpy.mock.results[watcherIndex]?.value;
+  expect(watcher).toBeDefined();
+  expect(clearIntervalSpy).not.toHaveBeenCalledWith(watcher);
+  cleanup();
+  expect(clearIntervalSpy).toHaveBeenCalledWith(watcher);
 });
 
 test("syncing a connector knowledge base posts force and shows the provider's own result", async () => {

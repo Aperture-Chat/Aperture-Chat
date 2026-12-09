@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { HLJSApi } from "highlight.js";
+import { memoizeByTextPair } from "./textMemo";
 
 export type CodeHighlighter = HLJSApi;
 /** A run of characters and the highlight.js class that colors it, if any. */
@@ -96,16 +97,39 @@ export function highlightCodeLines(hljs: CodeHighlighter, code: string, language
   return html === null ? null : tokensToLines(html);
 }
 
+/** Highlighted blocks drawn most recently, per highlighter: a block drawn
+ * again (another surface, a remount) is not highlighted again. */
+const highlightCaches = new WeakMap<CodeHighlighter, (language: string, code: string) => HighlightedLine[] | null>();
+
+function rememberedHighlight(hljs: CodeHighlighter, code: string, language: string): HighlightedLine[] | null {
+  let highlight = highlightCaches.get(hljs);
+  if (!highlight) {
+    highlight = memoizeByTextPair((fenceLanguage, source) => highlightCodeLines(hljs, source, fenceLanguage), {
+      maxEntries: 64,
+      maxChars: 1_000_000,
+    });
+    highlightCaches.set(hljs, highlight);
+  }
+  return highlight(language, code);
+}
+
 /** Highlighted lines for a block, loading the highlighter on first use. Until
- * it arrives (or when the block stays plain) this returns null. */
-export function useCodeHighlight(code: string, language: string | undefined): HighlightedLine[] | null {
+ * it arrives (or when the block stays plain) this returns null. With
+ * `detectLanguage` false an untagged block stays plain (a block still
+ * streaming in is not run through every grammar on each update). */
+export function useCodeHighlight(
+  code: string,
+  language: string | undefined,
+  detectLanguage = true,
+): HighlightedLine[] | null {
   const [hljs, setHljs] = useState(readyCodeHighlighter);
   useEffect(() => {
     // A failed load leaves the code plain; there is nothing else to show.
     if (!hljs) loadCodeHighlighter().then((loaded) => setHljs(() => loaded), () => undefined);
   }, [hljs]);
+  const highlightable = language !== undefined && (detectLanguage || language.trim() !== "");
   return useMemo(
-    () => (hljs && language !== undefined ? highlightCodeLines(hljs, code, language) : null),
-    [hljs, code, language],
+    () => (hljs && highlightable ? rememberedHighlight(hljs, code, language) : null),
+    [hljs, highlightable, code, language],
   );
 }
