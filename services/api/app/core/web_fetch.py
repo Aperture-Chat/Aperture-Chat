@@ -9,7 +9,14 @@ from urllib.parse import unquote, urlsplit
 import httpx
 
 from app.core.html_extract import HtmlPage, PageLink, SearchForm, parse_html
-from app.core.knowledge_ingestion import decode_text, extract_text, is_html_source
+from app.core.knowledge_ingestion import (
+    ExtractedSegment,
+    _limit_segments,
+    _segments_text,
+    decode_text,
+    extract_text,
+    is_html_source,
+)
 from app.core.net_guard import REDIRECT_GUARD_HOOKS, EgressBlocked, validate_public_url
 
 MAX_WEB_FETCH_BYTES = 5 * 1024 * 1024
@@ -145,23 +152,15 @@ def fetch_web_source(
         )
     filename = _source_filename(resource.final_url)
     content_type = resource.content_type
-    text = extract_text(
-        filename,
-        resource.content,
-        mime_type=content_type or None,
-        max_chars=max(1, max_chars),
-    )
+    is_html = is_html_source(filename, content_type or None)
+    page = parse_html(decode_text(resource.content), base_url=resource.final_url) if is_html else HtmlPage()
+    text = _extracted_text(resource.content, filename, content_type, max(1, max_chars), page if is_html else None)
     if not text or not text.strip():
         raise WebFetchError(
             422,
             f"Fetched {safe_label} but no indexable text could be extracted "
             f"(content type '{content_type or 'unknown'}').",
         )
-    page = (
-        parse_html(decode_text(resource.content), base_url=resource.final_url)
-        if is_html_source(filename, content_type or None)
-        else HtmlPage()
-    )
     return FetchedWebSource(
         requested_url=resource.requested_url,
         final_url=resource.final_url,
@@ -175,6 +174,21 @@ def fetch_web_source(
         links=page.links,
         search_form=page.search_form,
     )
+
+
+def _extracted_text(
+    content: bytes, filename: str, content_type: str, max_chars: int, page: HtmlPage | None
+) -> str | None:
+    """The page's indexable text, as ``extract_text`` gives it.
+
+    Extraction reads at most ``max_chars * 4 + 4`` bytes; an HTML page within
+    that reads the same bytes the page was parsed from (the base URL only
+    resolves links), so its text is taken from that one parse.
+    """
+    if page is not None and len(content) <= max_chars * 4 + 4:
+        segments = [ExtractedSegment(text=page.text)] if page.text else []
+        return _segments_text(_limit_segments(segments, max_chars=max_chars))
+    return extract_text(filename, content, mime_type=content_type or None, max_chars=max_chars)
 
 
 def _read_bounded(response: httpx.Response, max_bytes: int, safe_label: str) -> bytes:

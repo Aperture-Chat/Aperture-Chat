@@ -176,3 +176,63 @@ def test_fetch_web_resource_keeps_the_egress_guard_and_byte_limit() -> None:
     with pytest.raises(WebFetchError) as too_large:
         fetch_web_resource("https://example.test/sitemap.xml", max_bytes=10, transport=large)
     assert too_large.value.status_code == 413
+
+
+def _legacy_html_fetch(content: bytes, final_url: str, max_chars: int):
+    """What fetch_web_source derived from an HTML page when it parsed it twice."""
+    from app.core.html_extract import parse_html
+    from app.core.knowledge_ingestion import decode_text, extract_text
+
+    text = extract_text("page.html", content, mime_type="text/html", max_chars=max(1, max_chars))
+    page = parse_html(decode_text(content), base_url=final_url)
+    return text, page.title, page.description, page.site_name, page.links, page.search_form
+
+
+@pytest.mark.parametrize(
+    ("content", "max_chars"),
+    [
+        (
+            b"<html><head><title>Rules</title><meta name='description' content='About'></head>"
+            b"<body><h1>Rules</h1><p>One.</p><a href='/next'>Next</a><p>Two \xc3\xa9.</p></body></html>",
+            500_000,
+        ),
+        # Bytes cut by the extraction limit, through a two-byte character.
+        (b"<p>" + "é".encode() * 40 + b"</p><a href='/x'>x</a>", 3),
+        (b"<p>" + b"word " * 50 + b"</p>", 20),
+        # Exactly at the extraction byte limit.
+        (b"<p>abcdefghijklmnopqrstuvwxyz0123</p>"[: 7 * 4 + 4], 7),
+        (b"<title>T</title><p>" + b"x" * 64 + b"</p>", 1),
+    ],
+)
+def test_an_html_page_is_parsed_once_and_reads_as_it_did_when_parsed_twice(
+    monkeypatch: pytest.MonkeyPatch, content: bytes, max_chars: int
+) -> None:
+    from app.core import html_extract, knowledge_ingestion, web_fetch
+
+    expected = _legacy_html_fetch(content, "https://example.test/rules/page", max_chars)
+    parses: list[str] = []
+
+    def counting(html: str, *, base_url: str | None = None):
+        parses.append(html)
+        return html_extract.parse_html(html, base_url=base_url)
+
+    monkeypatch.setattr(web_fetch, "parse_html", counting)
+    monkeypatch.setattr(knowledge_ingestion, "parse_html", counting)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html"}, content=content, request=request)
+
+    if expected[0] is None:
+        with pytest.raises(WebFetchError):
+            fetch_web_source(
+                "https://example.test/rules/page", max_chars=max_chars, transport=httpx.MockTransport(handler)
+            )
+        return
+    result = fetch_web_source(
+        "https://example.test/rules/page", max_chars=max_chars, transport=httpx.MockTransport(handler)
+    )
+    assert (result.text, result.title, result.description, result.site_name, result.links, result.search_form) == (
+        expected
+    )
+    within_limit = len(content) <= max(1, max_chars) * 4 + 4
+    assert len(parses) == (1 if within_limit else 2)

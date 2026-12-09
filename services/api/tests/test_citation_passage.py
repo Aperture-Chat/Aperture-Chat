@@ -568,3 +568,75 @@ def test_two_rows_with_the_same_date_stay_a_tie() -> None:
 
     assert _passage_for("It is due on 3 June 2027 [K1].", chunk) is None
 
+
+
+def _legacy_citations_used(answer: str, citations, *, keep_consulted_web: bool = False, chunk_texts=None):
+    """``citations_used`` as it was when it read the reply four times."""
+    from itertools import islice
+
+    from app.core import citation_use as use
+
+    knowledge = use.cited_numbers(answer, "K", (citation.k_index for citation in citations))
+    web = use.cited_numbers(answer, "W", (citation.w_index for citation in citations))
+    fetched = use.cited_numbers(answer, "U", (citation.u_index for citation in citations))
+    drop_uncited_web = bool(web) and not keep_consulted_web
+    claims: dict[int, list[str]] = {number: [] for number in knowledge}
+    for part, group in islice(use._citing_groups(answer), use._MAX_CLAIM_MARKERS):
+        claim = use._claim_before(part, group.start())
+        for label, first, last in use._group_spans(group):
+            for number in claims:
+                if label == "K" and first <= number <= last:
+                    claims[number].append(claim)
+    texts = chunk_texts or {}
+    rows = []
+    for citation in citations:
+        if citation.k_index is not None:
+            rows.append(use._knowledge_row(citation, claims, texts))
+        elif citation.u_index is not None:
+            rows.append(use._with_cited(citation, citation.u_index in fetched or citation.w_index in web))
+        elif citation.w_index is not None:
+            rows.append(use._web_row(citation, web, drop_uncited_web))
+        else:
+            rows.append(citation)
+    return [row for row in rows if row is not None]
+
+
+def test_reading_the_reply_once_lists_the_same_sources_and_passages() -> None:
+    import random
+
+    pieces = [
+        "The culvert overflowed twice in April", " [K1]", "[K2]", " [K1, K3]", "[K2-K3]", " [W1]", "[W2]",
+        " [U1]", "【K1】", "[Sources: K1; W1]", ". ", "\n", "\n```python\nx = [K1]\n```\n", " `[K2]` ",
+        "<think>[K3] is irrelevant</think>", "Fees are payable quarterly.", " [K1 p. 2]", " [K9]",
+    ]
+    citations = [
+        _knowledge_citation(1), _knowledge_citation(2), _knowledge_citation(3),
+        _web_citation(1), _web_citation(2), _fetched_citation(1),
+    ]
+    texts = {f"chunk-{index}": _CHUNK for index in (1, 2, 3)}
+    for seed in range(300):
+        rng = random.Random(seed)
+        answer = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 30)))
+        keep = rng.random() < 0.5
+        assert citations_used(answer, citations, keep_consulted_web=keep, chunk_texts=texts) == (
+            _legacy_citations_used(answer, citations, keep_consulted_web=keep, chunk_texts=texts)
+        ), answer
+
+
+def test_the_reply_is_read_for_markers_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import citation_use as use
+
+    reads: list[str] = []
+    real = use._citing_groups
+
+    def counting(answer: str):
+        reads.append(answer)
+        return real(answer)
+
+    monkeypatch.setattr(use, "_citing_groups", counting)
+    answer = "The culvert overflowed twice in April [K1]. See [W1] and [U1]."
+    kept = citations_used(
+        answer, [_knowledge_citation(1), _web_citation(1), _fetched_citation(1)], chunk_texts={"chunk-1": _CHUNK}
+    )
+    assert [row.cited for row in kept] == [True, True, True]
+    assert reads == [answer]

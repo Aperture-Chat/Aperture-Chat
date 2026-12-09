@@ -268,7 +268,11 @@ class DraftCollaborationRepository(MatterDraftRepository):
         draft_id, tenant_id, owner_user_id = _scope(draft_id, tenant_id, owner_user_id)
         return self._run_read(
             lambda session: self._live_state(
-                session, draft_id=draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id
+                session,
+                self._draft_snapshot(
+                    session, draft_id=draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id
+                ),
+                owner_user_id=owner_user_id,
             )
         )
 
@@ -323,18 +327,19 @@ class DraftCollaborationRepository(MatterDraftRepository):
             )
             if document.matter_id is not None:
                 self._assert_matter_not_deleting(session, document.matter_id)
-            current = self._live_state(
+            # A live save writes only the live row, so the version checked
+            # here is still the current one when the saved copy is read back.
+            snapshot = self._draft_snapshot(
                 session, draft_id=draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id
             )
+            current = self._live_state(session, snapshot, owner_user_id=owner_user_id)
             if current.seq != write.expected_seq:
                 raise DraftLiveConflict(current)
             values = write.values_over(current, document.kind)
             if values is None:
                 return current
             _store_live_row(session, document, write.expected_seq, values)
-            return self._live_state(
-                session, draft_id=draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id
-            )
+            return self._live_state(session, snapshot, owner_user_id=owner_user_id)
 
         try:
             return self._run_write(operation)
@@ -342,13 +347,10 @@ class DraftCollaborationRepository(MatterDraftRepository):
             # Two first saves raced to create the row; the loser merges.
             raise DraftLiveConflict(self.get_live(draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id)) from exc
 
-    def _live_state(
-        self, session: Session, *, draft_id: str, tenant_id: str, owner_user_id: str
-    ) -> DraftLiveState:
-        snapshot = self._draft_snapshot(
-            session, draft_id=draft_id, tenant_id=tenant_id, owner_user_id=owner_user_id
-        )
+    def _live_state(self, session: Session, snapshot: DraftSnapshot, *, owner_user_id: str) -> DraftLiveState:
+        """The live copy over ``snapshot``, the draft's checked current version."""
         document = snapshot.document
+        draft_id = document.id
         # The live row's foreign key ties it to this tenant's and owner's draft.
         row = session.get(DraftLiveStateRow, draft_id)
         if row is None:

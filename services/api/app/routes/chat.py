@@ -7,7 +7,7 @@ import re
 import time
 import zipfile
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Generator, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -1526,7 +1526,7 @@ def complete(
         # never starts a second generation.
         existing = registry.find(cast(str, request.run_id), actor.id)
         if existing is not None:
-            return _follow_response(registry.follow(existing))
+            return _follow_response(registry.afollow(existing))
     model = _resolve_model(store, request.model)
     assert_model_access(actor, model)
     assert_group_permission(actor, store.groups, "chat_access", "Chat access")
@@ -1660,7 +1660,7 @@ def chat_run_events(
     last frame it saw and continues from there.
     """
     run = _own_run(registry, run_id, actor)
-    return _follow_response(registry.follow(run, after=after, snapshot=True))
+    return _follow_response(registry.afollow(run, after=after, snapshot=True))
 
 
 @router.post("/api/chat/runs/{run_id}/cancel")
@@ -1710,7 +1710,8 @@ def _own_run(registry: ChatRunRegistry, run_id: str, actor: User) -> ChatRun:
     return run
 
 
-def _follow_response(frames: Iterator[str]) -> StreamingResponse:
+def _follow_response(frames: AsyncIterator[str]) -> StreamingResponse:
+    # Followed on the event loop: an open stream holds no worker thread.
     return StreamingResponse(frames, media_type="text/event-stream", headers=_SSE_RESPONSE_HEADERS)
 
 
@@ -1757,7 +1758,7 @@ def _run_streaming_response(
     if not started:
         # Another request started this run a moment earlier; this one only follows.
         _abandon_usage_request(usage_context)
-    return _follow_response(registry.follow(run))
+    return _follow_response(registry.afollow(run))
 
 
 def _finish_run(
@@ -4494,7 +4495,8 @@ class _GatewayStreamScreen:
         self.filters = resolve_model_content_filters(store, model)
         self.buffer = filters_have_output_rules(self.filters)
         self.categories = _privacy_output_categories(runtime_context)
-        self.held: dict[int, str] = {}
+        # Held content per choice, joined once on release.
+        self.held: dict[int, list[str]] = {}
         self.concealers: dict[int, StreamingConcealer] = {}
         self.reasoning_concealers: dict[tuple[int, str], StreamingConcealer] = {}
         self.finished: set[int] = set()
@@ -4505,7 +4507,7 @@ class _GatewayStreamScreen:
 
     def _release(self, index: int) -> str:
         if self.buffer:
-            text = self.held.pop(index, "")
+            text = "".join(self.held.pop(index, ()))
             if self.categories is not None:
                 text = conceal(text, self.categories).text
             return _filtered_output_text(
@@ -4521,27 +4523,29 @@ class _GatewayStreamScreen:
         if not isinstance(choices, list):
             return
         for choice in choices:
-            if not isinstance(choice, dict):
-                continue
-            index = choice.get("index") if isinstance(choice.get("index"), int) else 0
-            delta = choice.get("delta")
-            if isinstance(delta, dict):
-                self._screen_reasoning(index, delta, finished=bool(choice.get("finish_reason")))
-            content = delta.get("content") if isinstance(delta, dict) else None
-            screened = ""
-            if isinstance(content, str) and content:
-                if self.buffer:
-                    self.held[index] = self.held.get(index, "") + content
-                else:
-                    concealer = self.concealers.setdefault(index, StreamingConcealer(self.categories))
-                    screened = concealer.feed(content)
-            if choice.get("finish_reason"):
-                screened += self._release(index)
-                self.finished.add(index)
-            if isinstance(delta, dict) and "content" in delta:
-                delta["content"] = screened
-            elif screened:
-                choice["delta"] = {**(delta if isinstance(delta, dict) else {}), "content": screened}
+            if isinstance(choice, dict):
+                self._apply_choice(choice)
+
+    def _apply_choice(self, choice: dict[str, Any]) -> None:
+        index = choice.get("index") if isinstance(choice.get("index"), int) else 0
+        delta = choice.get("delta")
+        if isinstance(delta, dict):
+            self._screen_reasoning(index, delta, finished=bool(choice.get("finish_reason")))
+        content = delta.get("content") if isinstance(delta, dict) else None
+        screened = self._screen_content(index, content) if isinstance(content, str) and content else ""
+        if choice.get("finish_reason"):
+            screened += self._release(index)
+            self.finished.add(index)
+        _set_delta_content(choice, delta, screened)
+
+    def _screen_content(self, index: int, content: str) -> str:
+        """What of a content delta may go out now: nothing while an output
+        filter holds the whole text, else what concealment releases."""
+        if self.buffer:
+            self.held.setdefault(index, []).append(content)
+            return ""
+        concealer = self.concealers.setdefault(index, StreamingConcealer(self.categories))
+        return concealer.feed(content)
 
     def _screen_reasoning(self, index: int, delta: dict[str, Any], *, finished: bool) -> None:
         """Reasoning text bypasses content but not screening. With an output
@@ -4582,6 +4586,15 @@ class _GatewayStreamScreen:
                     }
                 )
         return chunks
+
+
+def _set_delta_content(choice: dict[str, Any], delta: object, screened: str) -> None:
+    """Put the screened text where the content was, or add it when the
+    choice had none (text released by a finish chunk)."""
+    if isinstance(delta, dict) and "content" in delta:
+        delta["content"] = screened
+    elif screened:
+        choice["delta"] = {**(delta if isinstance(delta, dict) else {}), "content": screened}
 
 
 def _openai_stream_events(
@@ -4723,7 +4736,7 @@ def _stream_events(
 
     completed = False
     accounting_failed = False
-    accumulated = ""
+    reply = _ReplyText()
     # What the person received, once screening has run. Everything judged after
     # the stream reads this, never the unscreened text.
     delivered = ""
@@ -4791,16 +4804,15 @@ def _stream_events(
             apply; otherwise a possible ask block and text held for
             concealment wait back.
             """
-            nonlocal accumulated
             if (
                 opens_round
                 and (continuation_rounds or step_rounds or switched)
-                and accumulated
-                and not accumulated.endswith(("\n", " "))
+                and reply
+                and not reply.text.endswith(("\n", " "))
             ):
                 # Same segment join as the non-stream continuation path.
                 text = f"\n\n{text}"
-            accumulated += text
+            reply.append(text)
             visible = "" if buffer_output else ask_gate.feed(text)
             if concealer is not None and visible:
                 visible = concealer.feed(visible)
@@ -4913,7 +4925,7 @@ def _stream_events(
                         last_wire_activity = time.monotonic()
                         continue
                     # What a resumed reply was shown before it dropped counts as said.
-                    said = f"{_resumed_partial(request.messages)}{accumulated}{held}"
+                    said = f"{_resumed_partial(request.messages)}{reply.text}{held}"
                     cause = _unanswered_cause(verdict == "fail", _silent_turn(said, finish_reason, usage_sink))
             if cause is not None:
                 served_by = _served_by(failed) or usage_sink.get("served_by")
@@ -4922,7 +4934,7 @@ def _stream_events(
                     # Another model takes the turn, after the same
                     # conversation; text already shown stays as it is, and
                     # the reply goes on from it.
-                    written = accumulated[answer_start:]
+                    written = reply.text[answer_start:]
                     continued = bool(written.strip())
                     yield _sse_data(
                         {"activity": _fallback_activity(model_config, switch, served_by, cause, continued=continued)}
@@ -4972,7 +4984,7 @@ def _stream_events(
                         },
                     ]
                 )
-                answer_start = len(accumulated)
+                answer_start = len(reply.text)
                 request_messages = [*base_messages, *step_messages]
                 continue
             # A turn the filter cut off after some of it was shown goes on
@@ -4981,9 +4993,9 @@ def _stream_events(
             wants_continuation = (
                 finish_reason in CONTINUATION_FINISH_REASONS
                 or filter_cut
-                or (finish_reason == "stop" and _ends_inside_code_fence(accumulated))
+                or (finish_reason == "stop" and _ends_inside_code_fence(reply.text))
             )
-            written = accumulated[answer_start:]
+            written = reply.text[answer_start:]
             if finish_reason in CONTINUATION_FINISH_REASONS and not written:
                 # Thinking used the whole budget before a word was written;
                 # there is nothing to continue, so ask again with more room.
@@ -5002,7 +5014,7 @@ def _stream_events(
             yield _sse_data({"activity": {"kind": "continue", "round": continuation_rounds}})
             request_messages = [*base_messages, *_continuation_turns(step_messages, written)]
         delivery = yield from _deliver_output(
-            accumulated,
+            reply.text,
             ask_gate=ask_gate,
             concealer=concealer,
             privacy_categories=privacy_categories,
@@ -5082,7 +5094,7 @@ def _stream_events(
     except ModelGatewayError as exc:
         # A filter that withholds the rest of a reply is said plainly; the
         # text already shown stays with the reason, never as a finished answer.
-        if continuation_rounds > 0 and accumulated and not isinstance(exc, _ReplyWithheld):
+        if continuation_rounds > 0 and reply and not isinstance(exc, _ReplyWithheld):
             # A continuation round failed after real content already
             # streamed. Ending at the provider's token-budget cut is already
             # accepted behavior (MAX_CONTINUATION_CALLS); erasing the whole
@@ -5112,7 +5124,7 @@ def _stream_events(
                         "Failed to settle provider usage for a failed continuation round"
                     )
             delivery = yield from _deliver_output(
-                accumulated,
+                reply.text,
                 ask_gate=ask_gate,
                 concealer=concealer,
                 privacy_categories=privacy_categories,
@@ -5328,6 +5340,33 @@ class _Delivery:
     full_text: str
     # The questions the reply paused on, screened like the text.
     asked: AskBlock | None
+
+
+class _ReplyText:
+    """A streaming reply's text: appended on every delta, read once a turn.
+
+    A string ``+=`` on a closure variable copies the whole reply on every
+    delta, so a long reply cost quadratic time; the parts are joined only
+    when the text is read.
+    """
+
+    __slots__ = ("_parts",)
+
+    def __init__(self) -> None:
+        self._parts: list[str] = []
+
+    def append(self, text: str) -> None:
+        if text:
+            self._parts.append(text)
+
+    @property
+    def text(self) -> str:
+        if len(self._parts) > 1:
+            self._parts[:] = ["".join(self._parts)]
+        return self._parts[0] if self._parts else ""
+
+    def __bool__(self) -> bool:
+        return bool(self._parts)
 
 
 def _deliver_output(

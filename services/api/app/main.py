@@ -15,6 +15,7 @@ from starlette.datastructures import URL, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import get_settings
+from app.core.http_pool import close_shared_clients
 from app.core.rate_limit import RateLimitMiddleware
 from app.core.retry_signal import NOT_RETRYABLE_HEADER
 from app.core.scheduler import scheduler_loop
@@ -145,9 +146,13 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
                 # stop them before closing their repository dependencies.
                 close_review_services()
             finally:
-                # Persist the final coalesced snapshot after the scheduler can
-                # no longer mutate it. A failed flush is intentionally surfaced.
-                store.close()
+                try:
+                    # Provider connections close once nothing can call out.
+                    close_shared_clients()
+                finally:
+                    # Persist the final coalesced snapshot after the scheduler can
+                    # no longer mutate it. A failed flush is intentionally surfaced.
+                    store.close()
 
 
 app = FastAPI(

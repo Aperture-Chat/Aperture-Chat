@@ -4,6 +4,7 @@ import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import pytest
 
 from app import main as main_module
@@ -281,12 +282,17 @@ def test_api_lifespan_closes_the_runtime_store(monkeypatch) -> None:
     store = FakeStore()
     monkeypatch.setattr(main_module, "get_store", lambda: store)
 
-    async def exercise_lifespan() -> None:
+    from app.core import http_pool
+
+    async def exercise_lifespan() -> httpx.Client:
         async with main_module.lifespan(main_module.app):
             assert store.closed is False
+            return http_pool.shared_client()
 
-    asyncio.run(exercise_lifespan())
+    pooled = asyncio.run(exercise_lifespan())
 
     assert store.usage_budget_repository.abandoned is True
     assert store.cleanup_resumed is True
     assert store.closed is True
+    # Pooled provider connections close with the API.
+    assert pooled.is_closed

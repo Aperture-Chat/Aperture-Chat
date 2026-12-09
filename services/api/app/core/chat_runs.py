@@ -25,11 +25,13 @@ the text it already has, as it did before runs existed.
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import json
 import logging
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -65,7 +67,10 @@ def _payload(data: str) -> dict[str, Any] | None:
 
 def is_terminal(data: str) -> bool:
     """Whether a frame ends the reply: completion, failure, or the marker."""
-    payload = _payload(data)
+    return _ends_reply(_payload(data))
+
+
+def _ends_reply(payload: dict[str, Any] | None) -> bool:
     return payload is None or "error" in payload or payload.get("done") is True
 
 
@@ -96,6 +101,17 @@ class _Fold:
         if isinstance(questions, dict):
             self.questions = questions
 
+    def transcript(self) -> RunTranscript:
+        # Copies, so a reader that changes what it got never changes the run.
+        return RunTranscript(
+            text="".join(self.text),
+            activities=copy.deepcopy(tuple(self.activities)),
+            concealed_prompt=self.concealed_prompt,
+            questions=copy.deepcopy(self.questions),
+            done=copy.deepcopy(self.done),
+            error=copy.deepcopy(self.error),
+        )
+
 
 def transcript_of(frames: Sequence[str]) -> RunTranscript:
     """Fold recorded frames into the reply they describe."""
@@ -104,14 +120,38 @@ def transcript_of(frames: Sequence[str]) -> RunTranscript:
         payload = _payload(data)
         if payload is not None:
             fold.add(payload)
-    return RunTranscript(
-        text="".join(fold.text),
-        activities=tuple(fold.activities),
-        concealed_prompt=fold.concealed_prompt,
-        questions=fold.questions,
-        done=fold.done,
-        error=fold.error,
-    )
+    return fold.transcript()
+
+
+class _RunReading:
+    """A run's frames folded as they are recorded, so reading the reply so
+    far never parses every frame again.
+
+    ``body`` is where the first ending frame sits (``None`` until one
+    arrives) and ``body_transcript`` the reply folded from the frames before
+    it. A frame that is not JSON makes the reading ``broken``; readers then
+    fold the recorded frames themselves, failing as they always did.
+    """
+
+    def __init__(self) -> None:
+        self.all = _Fold()
+        self.body: int | None = None
+        self.body_transcript: RunTranscript | None = None
+        self.broken = False
+
+    def add(self, position: int, data: str) -> None:
+        if self.broken:
+            return
+        try:
+            payload = _payload(data)
+        except (ValueError, RecursionError):
+            self.broken = True
+            return
+        if self.body is None and _ends_reply(payload):
+            self.body = position
+            self.body_transcript = self.all.transcript()
+        if payload is not None:
+            self.all.add(payload)
 
 
 def _frame_data(frame: str) -> str | None:
@@ -142,9 +182,13 @@ class ChatRun:
         self.ended_at: datetime | None = None
         self.finished_at: float | None = None
         self._frames: list[str] = []
+        self._reading = _RunReading()
         self._finished = False
         self._cancel = threading.Event()
         self._changed = threading.Condition()
+        # Async followers' wake-ups: each is set, on its own loop, whenever a
+        # frame is recorded or the run finishes.
+        self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 
     @property
     def cancel_requested(self) -> bool:
@@ -160,18 +204,39 @@ class ChatRun:
 
     def append(self, data: str) -> None:
         with self._changed:
+            self._reading.add(len(self._frames), data)
             self._frames.append(data)
             self._changed.notify_all()
+            self._wake_waiters()
 
     def has_ending(self) -> bool:
         with self._changed:
-            return any(is_terminal(data) for data in self._frames)
+            if self._reading.broken:
+                return any(is_terminal(data) for data in self._frames)
+            return self._reading.body is not None
 
     def finish(self, at: float) -> None:
         with self._changed:
             self._finished = True
             self.finished_at = at
             self._changed.notify_all()
+            self._wake_waiters()
+
+    def _wake_waiters(self) -> None:
+        for loop, event in self._waiters:
+            try:
+                loop.call_soon_threadsafe(event.set)
+            except RuntimeError:
+                # That follower's loop has closed; its finally removes it.
+                continue
+
+    def add_waiter(self, loop: asyncio.AbstractEventLoop, event: asyncio.Event) -> None:
+        with self._changed:
+            self._waiters.add((loop, event))
+
+    def remove_waiter(self, loop: asyncio.AbstractEventLoop, event: asyncio.Event) -> None:
+        with self._changed:
+            self._waiters.discard((loop, event))
 
     def read(self, after: int, timeout: float) -> tuple[list[str], bool]:
         """Frames after position ``after``, waiting up to ``timeout`` for one.
@@ -189,12 +254,30 @@ class ChatRun:
         with self._changed:
             return list(self._frames)
 
+    def body(self) -> tuple[int, RunTranscript]:
+        """Where the reply's body ends (the first ending frame, or every frame
+        so far) and the reply folded from the frames before that."""
+        with self._changed:
+            reading = self._reading
+            if reading.broken:
+                frames = list(self._frames)
+            elif reading.body is not None and reading.body_transcript is not None:
+                return reading.body, copy.deepcopy(reading.body_transcript)
+            else:
+                return len(self._frames), reading.all.transcript()
+        end = next((index for index, data in enumerate(frames) if is_terminal(data)), len(frames))
+        return end, transcript_of(frames[:end])
+
     def wait(self, timeout: float) -> bool:
         with self._changed:
             return self._changed.wait_for(lambda: self._finished, timeout)
 
     def transcript(self) -> RunTranscript:
-        return transcript_of(self.recorded())
+        with self._changed:
+            if not self._reading.broken:
+                return self._reading.all.transcript()
+            frames = list(self._frames)
+        return transcript_of(frames)
 
 
 class ChatRunRegistry:
@@ -279,10 +362,9 @@ class ChatRunRegistry:
         """
         position = max(0, after)
         if snapshot and position == 0:
-            frames = run.recorded()
-            body = next((index for index, data in enumerate(frames) if is_terminal(data)), len(frames))
+            body, transcript = run.body()
             if body:
-                yield _sse(body, json.dumps({"snapshot": self._snapshot(run, frames[:body])}))
+                yield _sse(body, json.dumps({"snapshot": self._snapshot(run, transcript)}))
                 position = body
         while True:
             frames, finished = run.read(position, timeout=self._keepalive_seconds)
@@ -294,9 +376,55 @@ class ChatRunRegistry:
             if not frames:
                 yield KEEPALIVE_FRAME
 
+    async def afollow(self, run: ChatRun, *, after: int = 0, snapshot: bool = False) -> AsyncIterator[str]:
+        """``follow`` on the event loop: the same frames, keep-alives, and
+        ending, without holding a worker thread while the run is quiet.
+
+        Leaving early (the page closed) only stops this follower; the run
+        goes on.
+        """
+        position = max(0, after)
+        if snapshot and position == 0:
+            body, transcript = run.body()
+            if body:
+                yield _sse(body, json.dumps({"snapshot": self._snapshot(run, transcript)}))
+                position = body
+        loop = asyncio.get_running_loop()
+        changed = asyncio.Event()
+        run.add_waiter(loop, changed)
+        try:
+            while True:
+                frames, finished = await self._next_frames(run, position, changed, loop)
+                for data in frames:
+                    position += 1
+                    yield _sse(position, data)
+                if finished:
+                    return
+                if not frames:
+                    yield KEEPALIVE_FRAME
+        finally:
+            run.remove_waiter(loop, changed)
+
+    async def _next_frames(
+        self, run: ChatRun, position: int, changed: asyncio.Event, loop: asyncio.AbstractEventLoop
+    ) -> tuple[list[str], bool]:
+        """Frames after ``position``, waiting up to the keep-alive interval
+        for one, like ``ChatRun.read``."""
+        deadline = loop.time() + self._keepalive_seconds
+        while True:
+            # Cleared before reading: a frame recorded after the read sets it again.
+            changed.clear()
+            frames, finished = run.read(position, timeout=0)
+            remaining = deadline - loop.time()
+            if frames or finished or remaining <= 0:
+                return frames, finished
+            try:
+                await asyncio.wait_for(changed.wait(), remaining)
+            except TimeoutError:
+                pass
+
     @staticmethod
-    def _snapshot(run: ChatRun, frames: Sequence[str]) -> dict[str, Any]:
-        transcript = transcript_of(frames)
+    def _snapshot(run: ChatRun, transcript: RunTranscript) -> dict[str, Any]:
         snapshot: dict[str, Any] = {
             "base": run.base_text,
             "text": transcript.text,

@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 
 from app.core.config import get_settings
+from app.core.http_pool import outbound_client
 from app.core.net_guard import EgressBlocked, validate_public_url
 
 DUCKDUCKGO_HTML_URL = "https://html.duckduckgo.com/html/"
@@ -192,11 +193,12 @@ class WebSearchClient:
         except EgressBlocked as exc:
             raise WebSearchError(f"SearXNG URL is not reachable by egress policy: {exc}") from exc
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 response = client.get(
                     f"{self._searxng_base_url}/search",
                     params={"q": query, "format": "json", "safesearch": "1"},
                     headers={"User-Agent": USER_AGENT},
+                    timeout=self._timeout,
                 )
                 response.raise_for_status()
                 payload = response.json()
@@ -236,15 +238,13 @@ class WebSearchClient:
 
     def _search_duckduckgo(self, query: str) -> list[WebSearchResult]:
         try:
-            with httpx.Client(
-                timeout=self._timeout,
-                transport=self._transport,
-                follow_redirects=True,
-            ) as client:
+            with outbound_client(self._transport) as client:
                 response = client.get(
                     DUCKDUCKGO_HTML_URL,
                     params={"q": query},
                     headers={"User-Agent": USER_AGENT},
+                    timeout=self._timeout,
+                    follow_redirects=True,
                 )
                 response.raise_for_status()
                 page = response.text
@@ -286,9 +286,10 @@ class WebSearchClient:
     def _search_openai(self, query: str) -> list[WebSearchResult]:
         api_key = self._require_api_key()
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 response = client.post(
                     OPENAI_RESPONSES_URL,
+                    timeout=self._timeout,
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "User-Agent": USER_AGENT,
@@ -353,9 +354,10 @@ class WebSearchClient:
     def _search_anthropic(self, query: str) -> list[WebSearchResult]:
         api_key = self._require_api_key()
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 response = client.post(
                     ANTHROPIC_MESSAGES_URL,
+                    timeout=self._timeout,
                     headers={
                         "x-api-key": api_key,
                         "anthropic-version": "2023-06-01",
@@ -439,9 +441,10 @@ class WebSearchClient:
         """
         api_key = self._require_api_key()
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 response = client.post(
                     OPENROUTER_CHAT_COMPLETIONS_URL,
+                    timeout=self._timeout,
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "User-Agent": USER_AGENT,

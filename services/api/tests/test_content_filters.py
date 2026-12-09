@@ -297,3 +297,50 @@ def test_financial_preset_still_redacts_a_card_followed_by_its_expiry() -> None:
     evaluation = evaluate_content_filters(builtin_content_filters(), "Visa 4111-1111-1111-1111 12/27", "input")
     assert "4111" not in evaluation.text
     assert "[REDACTED · Payment card number]" in evaluation.text
+
+
+def _rules_filter(*rules: tuple[str, str, str]):
+    from app.models.schemas import ContentFilter, ContentFilterRule
+
+    return ContentFilter(
+        id="f-scan",
+        name="Scan",
+        rules=[
+            ContentFilterRule(id=rule_id, label=rule_id, pattern=pattern, action=action, applies_to="both")
+            for rule_id, pattern, action in rules
+        ],
+    )
+
+
+def test_rules_share_one_shadow_copy_until_a_redaction_rewrites_the_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import content_filters
+
+    calls: list[str] = []
+    real = content_filters.shadow_text
+
+    def counting(text: str):
+        calls.append(text)
+        return real(text)
+
+    monkeypatch.setattr(content_filters, "shadow_text", counting)
+    blocks = _rules_filter(("a", r"alpha", "block"), ("b", r"beta", "block"), ("c", r"gamma", "block"))
+    evaluation = content_filters.evaluate_content_filters([blocks], "alpha beta gamma", "input")
+    assert [match.rule_id for match in evaluation.blocked] == ["a", "b", "c"]
+    assert calls == ["alpha beta gamma"]
+
+    calls.clear()
+    # The second rule must see the first rule's redaction, and the third the second's.
+    chained = _rules_filter(("one", r"secret", "redact"), ("two", r"\[REDACTED · one\]", "redact"), ("three", r"two", "block"))
+    evaluation = content_filters.evaluate_content_filters([chained], "a secret here", "input")
+    assert evaluation.text == "a [REDACTED · two] here"
+    assert [match.rule_id for match in evaluation.blocked] == ["three"]
+    assert calls == ["a secret here", "a [REDACTED · one] here", "a [REDACTED · two] here"]
+
+
+def test_a_broken_hand_edited_pattern_is_skipped_on_every_evaluation() -> None:
+    from app.core import content_filters
+
+    broken = _rules_filter(("bad", r"(unclosed", "block"), ("good", r"ok", "block"))
+    for _ in range(2):
+        evaluation = content_filters.evaluate_content_filters([broken], "ok", "input")
+        assert [match.rule_id for match in evaluation.blocked] == ["good"]
