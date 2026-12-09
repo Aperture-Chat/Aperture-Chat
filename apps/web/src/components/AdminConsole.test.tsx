@@ -2519,6 +2519,82 @@ test("a tenant admin's Analytics budget requests name no tenant", async () => {
   }
 });
 
+function ownerWithoutTenantData(): BootstrapData {
+  // Several organizations: the server names no tenant for the owner, and the
+  // bundled sample tenant only stands in for branding.
+  return { ...platformOwnerData(), noTenantInScope: true };
+}
+
+test("an owner with no organization in scope reads no budget and is told why in plain words", async () => {
+  const requests: UsageRequest[] = [];
+  mockScopedUsageApi(requests);
+  try {
+    renderAdmin({}, ownerWithoutTenantData());
+    selectTab("Analytics");
+
+    expandPanel("Workspace Usage Budget");
+    expandPanel("Token Allocations");
+    expect(await screen.findAllByText("No single organization to show")).toHaveLength(2);
+    expect(screen.queryByText("Budget state could not be loaded")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unknown tenant slug/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set cap" })).not.toBeInTheDocument();
+    expect(requests).toEqual([]);
+  } finally {
+    vi.mocked(globalThis.fetch).mockReset();
+  }
+});
+
+test("an owner's new alert rule names the organization it previews, and none without one", async () => {
+  const createAlertRule = vi.fn(async () => undefined);
+  const adminApi: AdminConsoleApi = {
+    listAlertRules: vi.fn(async () => []),
+    createAlertRule,
+    updateAlertRule: vi.fn(async () => undefined),
+    deleteAlertRule: vi.fn(async () => undefined),
+    listAlertNotifications: vi.fn(async () => []),
+  };
+  const createFrom = async (data: BootstrapData) => {
+    const view = renderAdmin(adminApi, data);
+    selectTab("Alerts");
+    fireEvent.click(await screen.findByRole("button", { name: /Suspicious-activity template/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Rule" }));
+    await waitFor(() => expect(createAlertRule).toHaveBeenCalled());
+    view.unmount();
+    const context = (createAlertRule.mock.calls[0] as unknown[])[2];
+    createAlertRule.mockClear();
+    return context;
+  };
+
+  expect(await createFrom(platformOwnerData())).toMatchObject({ tenantSlug: "example" });
+  expect(await createFrom(ownerWithoutTenantData())).toMatchObject({ tenantSlug: undefined });
+  expect(await createFrom(cloneData())).toMatchObject({ tenantSlug: undefined });
+});
+
+test("an owner with no organization in scope never sends the sample organization as a new user's tenant", async () => {
+  const createUser = vi.fn(async () => undefined);
+  renderAdmin({ createUser }, ownerWithoutTenantData());
+  fireEvent.click(screen.getByRole("button", { name: "Add User" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Taylor New" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "taylor.new@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
+
+  await waitFor(() => expect(createUser).toHaveBeenCalled());
+  const payload = (createUser.mock.calls[0] as unknown[])[1] as { tenant_id?: string };
+  expect(payload.tenant_id).toBeUndefined();
+});
+
+test("an owner with no organization in scope never sends the sample organization as a new group's tenant", async () => {
+  const createGroup = vi.fn(async (_actor: string, payload: Partial<Group>) => ({ ...payload, id: "group-new", user_count: 0 }) as Group);
+  renderAdmin({ createGroup }, ownerWithoutTenantData());
+  selectTab("Groups");
+  fireEvent.click(await screen.findByRole("button", { name: "Add Group" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Trial Team" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+
+  await waitFor(() => expect(createGroup).toHaveBeenCalled());
+  expect(createGroup.mock.calls[0][1].tenant_id).toBeUndefined();
+});
+
 test("prompt phrase search filters exchanges and finds chats by matter number", async () => {
   const promptRecords = [
     {

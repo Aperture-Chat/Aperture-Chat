@@ -104,6 +104,7 @@ import {
   type TenantUsageBudgetSnapshot,
 } from "../lib/api/platform";
 import { modelLabLabel } from "../lib/modelAccess";
+import { NO_TENANT_IN_SCOPE_DETAIL, NO_TENANT_IN_SCOPE_TITLE, scopedTenantSlug } from "../lib/tenantScope";
 import { userIdentityTooltip } from "../lib/userIdentity";
 import { BrandIcon, Logo, Panel, Pill, StableLabel, Toggle } from "./Primitives";
 import {
@@ -3376,7 +3377,7 @@ export function PlatformConsole({
               pendingAction={pendingAction}
               onPolicyChange={(key, next) => void updateTenantPolicy(key, next)}
             />
-            <DeploymentBudgetPanel userId={data.me.id} tenantSlug={data.currentTenant.slug} />
+            <DeploymentBudgetPanel userId={data.me.id} tenantSlug={scopedTenantSlug(data)} />
             <ElasticPanel
               elasticStatus={elasticStatus}
               onStatusChange={setElasticStatus}
@@ -7541,9 +7542,29 @@ const BUDGET_PERIOD_LABELS: Record<BudgetPeriod, string> = {
   month: "Monthly",
 };
 
+const DEPLOYMENT_BUDGET_TITLE = "Workspace Usage Budget";
+const DEPLOYMENT_BUDGET_SUBTITLE =
+  "Set the workspace ceiling by tokens or provider-reported spend, then choose when it resets. Admins can add per-user and per-group token allocations below this policy.";
+
 /** Single-tenant posture: the deployment IS the tenant, so the owner's
- * workspace ceiling pins to it without a tenant picker. */
-function DeploymentBudgetPanel({ userId, tenantSlug }: { userId: string; tenantSlug: string }) {
+ * workspace ceiling pins to it without a tenant picker. With several
+ * organizations the server names none (`tenantSlug` undefined): nothing is
+ * read or saved, and the panel says why. */
+function DeploymentBudgetPanel({ userId, tenantSlug }: { userId: string; tenantSlug: string | undefined }) {
+  if (tenantSlug !== undefined) return <TenantBudgetEditor userId={userId} tenantSlug={tenantSlug} />;
+  return (
+    <Panel className="tenant-budget-panel" title={DEPLOYMENT_BUDGET_TITLE} subtitle={DEPLOYMENT_BUDGET_SUBTITLE} defaultCollapsed>
+      <div className="audit-empty-state">
+        <span>
+          <strong>{NO_TENANT_IN_SCOPE_TITLE}</strong>
+          <small>{NO_TENANT_IN_SCOPE_DETAIL}</small>
+        </span>
+      </div>
+    </Panel>
+  );
+}
+
+function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug: string }) {
   const [budget, setBudget] = useState<TenantUsageBudgetSnapshot | null>(null);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [limitDraft, setLimitDraft] = useState("");
@@ -7614,12 +7635,7 @@ function DeploymentBudgetPanel({ userId, tenantSlug }: { userId: string; tenantS
   }
 
   return (
-    <Panel
-      className="tenant-budget-panel"
-      title="Workspace Usage Budget"
-      subtitle="Set the workspace ceiling by tokens or provider-reported spend, then choose when it resets. Admins can add per-user and per-group token allocations below this policy."
-      defaultCollapsed
-    >
+    <Panel className="tenant-budget-panel" title={DEPLOYMENT_BUDGET_TITLE} subtitle={DEPLOYMENT_BUDGET_SUBTITLE} defaultCollapsed>
       {budgetError && (
         <p className="form-error" role="alert">
           {budgetError}

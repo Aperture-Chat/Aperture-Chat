@@ -224,6 +224,7 @@ import {
 import type { DraftHandoffRequest } from "./lib/draftHandoff";
 import type { DraftTransferFormat } from "./lib/draftTransfer";
 import { sampleData } from "./data/sampleData";
+import { scopedTenantId } from "./lib/tenantScope";
 import {
   AdminConsole,
   AgentWorkspaceConsole,
@@ -1084,7 +1085,8 @@ export function App() {
       listUsageRecords: (actorUserId, targetUserIds) =>
         listAdminUsageRecords(actorUserId, { targetUserIds, limit: 500 }),
       listAlertRules: (actorUserId) => listAdminAlertRules(actorUserId),
-      createAlertRule: (actorUserId, payload) => createAdminAlertRule(actorUserId, payload),
+      createAlertRule: (actorUserId, payload, context) =>
+        createAdminAlertRule(actorUserId, payload, { tenantSlug: context.tenantSlug }),
       updateAlertRule: (actorUserId, ruleId, patch) =>
         updateAdminAlertRule(actorUserId, ruleId, patch),
       deleteAlertRule: (actorUserId, ruleId) => deleteAdminAlertRule(actorUserId, ruleId),
@@ -1174,8 +1176,11 @@ export function App() {
   // tenant's own connector record, created on first use. The catalog flags
   // stay the platform owner's ceiling, and an owner turning a connector on
   // reopens it for the deployment.
+  // A connector record belongs to the tenant the server named; with none
+  // named (an owner on a service with several) the record names none.
+  const connectorTenantId = scopedTenantId(data);
   const connectorActions = useMemo<ConnectorsPanelApi>(() => {
-    const tenantId = data.currentTenant.id;
+    const tenantId = connectorTenantId;
     const isOwner = data.me.role === "PLATFORM_OWNER";
     const saveWorkspaceRecord = (connector: Connector, patch: AdminConnectorConfigUpdateRequest) =>
       connector.tenant_config_id
@@ -1258,7 +1263,7 @@ export function App() {
         return result.url;
       },
     };
-  }, [data.me.id, data.me.role, data.currentTenant.id]);
+  }, [data.me.id, data.me.role, connectorTenantId]);
 
   const platformActions = useMemo<PlatformConsoleActions>(
     () => ({

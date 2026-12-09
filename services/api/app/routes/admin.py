@@ -3670,8 +3670,18 @@ def delete_tenant_usage_allocation(
     return {"removed": True}
 
 
-def _admin_alert_rule_tenant_id(actor: User, store: SeedStore) -> str:
-    return _tenant_id_for_config(actor, None, store)
+def _named_tenant_id(actor: User, store: SeedStore, tenant_slug: str | None) -> str | None:
+    """The tenant an ``X-Aperture-Tenant`` header names, under the usage
+    routes' rules: an owner may name any tenant, a tenant admin only their own."""
+
+    try:
+        return _requested_usage_tenant_id(actor, store, tenant_slug)
+    except UsageTenantScopeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _admin_alert_rule_tenant_id(actor: User, store: SeedStore, tenant_slug: str | None) -> str:
+    return _tenant_id_for_config(actor, _named_tenant_id(actor, store, tenant_slug), store)
 
 
 def _apply_alert_rule_payload(
@@ -3759,6 +3769,7 @@ def tenant_alert_rules(
 @router.post("/alert-rules", status_code=status.HTTP_201_CREATED)
 def create_tenant_alert_rule(
     payload: AlertRuleCreateRequest,
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> AlertRule:
@@ -3766,7 +3777,7 @@ def create_tenant_alert_rule(
     rule = AlertRule(
         id=f"alertrule-{uuid4()}",
         scope="tenant",
-        tenant_id=_admin_alert_rule_tenant_id(actor, store),
+        tenant_id=_admin_alert_rule_tenant_id(actor, store, tenant_slug),
         name=payload.name.strip(),
         created_by=actor.id,
         created_by_name=actor.display_name,
@@ -5018,6 +5029,11 @@ def _normalize_identity_value(value: str | None) -> str | None:
     return normalized or None
 
 
+_NO_TENANT_NAMED = (
+    "This service has more than one organization, so this change must name the one it is for."
+)
+
+
 def _tenant_id_for_user(
     actor: User,
     requested_tenant_id: str | None,
@@ -5044,7 +5060,7 @@ def _tenant_id_for_user(
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="tenant_id is required when the platform has multiple tenants.",
+            detail=_NO_TENANT_NAMED,
         )
     if tenant_id not in store.tenants:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown tenant.")
@@ -5082,7 +5098,7 @@ def _tenant_id_for_config(
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="tenant_id is required when the platform has multiple tenants.",
+                detail=_NO_TENANT_NAMED,
             )
     else:
         if actor.tenant_id is None:

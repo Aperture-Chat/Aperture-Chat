@@ -147,6 +147,12 @@ import {
   UsageBudgetRequestError,
 } from "../lib/api";
 import {
+  NO_TENANT_IN_SCOPE_DETAIL,
+  NO_TENANT_IN_SCOPE_TITLE,
+  scopedTenantId,
+  tenantScopeMissing,
+} from "../lib/tenantScope";
+import {
   CHAT_FEEDBACK_UPDATED_EVENT,
   loadChatFeedback,
   type ChatFeedbackEvent,
@@ -322,7 +328,8 @@ type AdminGroupCreateInput = Pick<
 type AdminGroupUpdateInput = Partial<
   Pick<Group, "name" | "distinguished_name" | "entra_object_id" | "synced" | "user_count" | "permissions">
 >;
-type AdminMutationContext = { actor: User; tenantId: string };
+/** `tenantSlug` names the tenant an owner previews; undefined for tenant admins and when none is in scope. */
+type AdminMutationContext = { actor: User; tenantId: string; tenantSlug?: string };
 type ActionTone = "info" | "success" | "warning" | "danger";
 type ActionStatus = { tone: ActionTone; message: string };
 type AdminMutationOptions<T> = {
@@ -689,9 +696,10 @@ export function AdminConsole({
   // memory available, so admins are never offered a control that cannot act.
   const memoryTabVisible = Boolean(data.platformSettings?.memory_enabled);
 
+  const previewTenantSlug = matterTenantSlug(data);
   const mutationContext = useMemo<AdminMutationContext>(
-    () => ({ actor: data.me, tenantId: data.currentTenant.id }),
-    [data.currentTenant.id, data.me],
+    () => ({ actor: data.me, tenantId: data.currentTenant.id, tenantSlug: previewTenantSlug }),
+    [data.currentTenant.id, data.me, previewTenantSlug],
   );
   const filterDialogApi = useMemo<ModelFilterDialogApi | null>(() => {
     const api = adminApi;
@@ -1403,7 +1411,7 @@ export function AdminConsole({
       return;
     }
     const payload: AdminUserCreateInput = {
-      tenant_id: data.currentTenant.id,
+      tenant_id: scopedTenantId(data),
       email,
       display_name: name,
       role: invite.role,
@@ -1648,7 +1656,7 @@ export function AdminConsole({
     try {
       const createdGroup = await createGroup(
         data.me.id,
-        { ...groupDraft, name, tenant_id: data.currentTenant.id, add_me: addMe },
+        { ...groupDraft, name, tenant_id: scopedTenantId(data), add_me: addMe },
         mutationContext,
       );
       if (!createdGroup) throw new Error("The admin API did not return the created group.");
@@ -2132,7 +2140,7 @@ export function AdminConsole({
             createSsoConfig(
               data.me.id,
               {
-                tenant_id: data.currentTenant.id,
+                tenant_id: scopedTenantId(data),
                 provider: draft.provider,
                 issuer_url: protocolFields.issuer,
                 client_id: draft.clientId.trim(),
@@ -3996,8 +4004,7 @@ export function AdminConsole({
               )}
             </Panel>
 
-            <TenantDailyBudgetPanel userId={data.me.id} tenantSlug={matterTenantSlug(data)} />
-            <UsageAllocationsPanel data={data} />
+            <UsageBudgetPanels data={data} />
           </div>
         </Tabs.Content>
 
@@ -5703,6 +5710,59 @@ function budgetErrorMessage(error: unknown): string {
   return errorMessage(error);
 }
 
+const TENANT_BUDGET_TITLE = (
+  <>
+    <DatabaseZap size={18} /> Workspace Usage Budget
+  </>
+);
+const TENANT_BUDGET_SUBTITLE =
+  "Read-only view of the service-managed workspace ceiling and its current UTC accounting period.";
+const ALLOCATIONS_TITLE = (
+  <>
+    <DatabaseZap size={18} /> Token Allocations
+  </>
+);
+const ALLOCATIONS_SUBTITLE =
+  "Set per-user and per-group token caps with daily, weekly, or monthly UTC resets. The most restrictive applicable cap wins.";
+
+/** Analytics' budget and allocations for the tenant in scope. Budgets belong
+ * to one organization: an owner on a service with several has none in scope,
+ * so nothing is read and each panel says why. */
+function UsageBudgetPanels({ data }: { data: BootstrapData }) {
+  if (!tenantScopeMissing(data)) {
+    return (
+      <>
+        <TenantDailyBudgetPanel userId={data.me.id} tenantSlug={matterTenantSlug(data)} />
+        <UsageAllocationsPanel data={data} />
+      </>
+    );
+  }
+  return (
+    <>
+      {[
+        { className: "tenant-budget-panel", title: TENANT_BUDGET_TITLE, subtitle: TENANT_BUDGET_SUBTITLE },
+        { className: "usage-allocations-panel", title: ALLOCATIONS_TITLE, subtitle: ALLOCATIONS_SUBTITLE },
+      ].map((panel) => (
+        <Panel
+          key={panel.className}
+          className={`model-activity-panel ${panel.className}`}
+          title={panel.title}
+          subtitle={panel.subtitle}
+          defaultCollapsed
+        >
+          <div className="audit-empty-state">
+            <DatabaseZap size={20} />
+            <span>
+              <strong>{NO_TENANT_IN_SCOPE_TITLE}</strong>
+              <small>{NO_TENANT_IN_SCOPE_DETAIL}</small>
+            </span>
+          </div>
+        </Panel>
+      ))}
+    </>
+  );
+}
+
 /**
  * Read-only view of this tenant's live UTC token-budget state from
  * `GET /api/admin/usage-budget`. Tenant admins cannot change the limit here —
@@ -5735,12 +5795,8 @@ function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenant
   return (
     <Panel
       className="model-activity-panel tenant-budget-panel"
-      title={
-        <>
-          <DatabaseZap size={18} /> Workspace Usage Budget
-        </>
-      }
-      subtitle="Read-only view of the service-managed workspace ceiling and its current UTC accounting period."
+      title={TENANT_BUDGET_TITLE}
+      subtitle={TENANT_BUDGET_SUBTITLE}
       defaultCollapsed
       actions={
         <button
@@ -6450,12 +6506,8 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   return (
     <Panel
       className="model-activity-panel usage-allocations-panel"
-      title={
-        <>
-          <DatabaseZap size={18} /> Token Allocations
-        </>
-      }
-      subtitle="Set per-user and per-group token caps with daily, weekly, or monthly UTC resets. The most restrictive applicable cap wins."
+      title={ALLOCATIONS_TITLE}
+      subtitle={ALLOCATIONS_SUBTITLE}
       defaultCollapsed
       actions={
         <button

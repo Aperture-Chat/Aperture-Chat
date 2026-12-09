@@ -1,4 +1,4 @@
-import { apiRequest, pathId, type ApiMutationOptions } from "./http";
+import { apiRequest, pathId, tenantHeaders, type ApiMutationOptions } from "./http";
 import { mapModelConfigRecordToDisplay } from "./bootstrap";
 import { usageBudgetRequest, type TenantUsageBudgetSnapshot } from "./platform";
 import type {
@@ -429,15 +429,18 @@ export function listAdminAlertRules(userId: string, options: ApiMutationOptions 
   return apiRequest<AlertRule[]>(userId, "/api/admin/alert-rules", { signal: options.signal });
 }
 
+/** A platform owner names the tenant the rule is for with `tenantSlug`
+ * (sent as `X-Aperture-Tenant`); a tenant admin's rule is always their own tenant's. */
 export function createAdminAlertRule(
   userId: string,
   payload: AlertRuleCreateRequest,
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<AlertRule> {
   return apiRequest<AlertRule>(userId, "/api/admin/alert-rules", {
     method: "POST",
     body: payload,
     signal: options.signal,
+    headers: tenantHeaders(options.tenantSlug),
   });
 }
 

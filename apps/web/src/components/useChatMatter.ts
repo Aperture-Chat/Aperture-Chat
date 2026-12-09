@@ -5,6 +5,7 @@ import { threadMatterId } from "../lib/chatMatter";
 import { isBlankNewChat, type ChatStore } from "../lib/chatStore";
 import { matterLabelFor } from "../lib/matters";
 import type { BootstrapData } from "../lib/types";
+import { tenantScopeMissing } from "../lib/tenantScope";
 import { useSavedMatters } from "../lib/useSavedMatters";
 import { matterOptionDetail } from "./ComposerOptions";
 
@@ -12,7 +13,7 @@ import { matterOptionDetail } from "./ComposerOptions";
 export function useChatMatter(chat: Pick<ChatStore, "activeThread" | "setThreadMatter">, data: BootstrapData, panelOpen: boolean) {
   const [open, setOpen] = useState(false);
   // Saved client-matter numbers load the first time Send options opens.
-  const saved = useSavedMatters(data.me.id, matterTenantSlug(data), panelOpen);
+  const saved = useSavedMatters(data.me.id, matterTenantSlug(data), panelOpen, tenantScopeMissing(data));
   const thread = chat.activeThread;
   const currentId = thread ? threadMatterId(thread) : null;
   const detail = matterOptionDetail({

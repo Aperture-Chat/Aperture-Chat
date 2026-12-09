@@ -274,6 +274,8 @@ import {
   uploadChatAttachment,
   type ChatWireMessage,
 } from "../lib/api";
+import { matterTenantSlug } from "../lib/api/matters";
+import { NO_TENANT_FOR_DRAFT_SAVE, NO_TENANT_FOR_DRAFTS, tenantScopeMissing } from "../lib/tenantScope";
 import { splitAssistantThinking } from "../lib/assistantThinking";
 import { cleanAiTitle } from "../lib/aiTitle";
 import {
@@ -2384,9 +2386,10 @@ function DraftsWorkspaceForScope({
   );
   // Platform owners have no tenant of their own; the backend requires an
   // explicit X-Aperture-Tenant for their drafts, scoped to the tenant
-  // workspace they are currently viewing.
-  const draftTenantSlug =
-    data.me.role === "PLATFORM_OWNER" ? data.currentTenant.slug : undefined;
+  // workspace they are currently viewing. With several organizations the
+  // server names none, and account drafts are not asked for.
+  const draftTenantSlug = matterTenantSlug(data);
+  const noDraftTenant = tenantScopeMissing(data);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [activeSourceIds, setActiveSourceIds] = useState<string[]>([]);
   const sourceSummary = useMemo(
@@ -3351,6 +3354,10 @@ function DraftsWorkspaceForScope({
   // cache. The server copy wins whenever its revision is ahead of the cached
   // one; cache-only entries stay visible and are labelled "Local only".
   useEffect(() => {
+    if (noDraftTenant) {
+      setServerListNotice(NO_TENANT_FOR_DRAFTS);
+      return undefined;
+    }
     let active = true;
     const generation = historyMutationGenerationRef.current;
     listDrafts(completionUserId, { tenantSlug: draftTenantSlug })
@@ -3376,7 +3383,7 @@ function DraftsWorkspaceForScope({
     return () => {
       active = false;
     };
-  }, [completionUserId, draftScope, draftTenantSlug]);
+  }, [completionUserId, draftScope, draftTenantSlug, noDraftTenant]);
   const aiEditTrail = useMemo(() => aiEditTrailFromHtml(content), [content]);
   const documentPageCount = countDocumentPages(content);
   const isPaginatedDocument = documentPageCount > 0;
@@ -7895,6 +7902,8 @@ function DraftsWorkspaceForScope({
    * assignment on the server, and only an explicit user action may ever send
    * null to clear it. */
   async function sendSave(snapshot: DraftServerSyncSnapshot, payload: DraftPayload, binding: DraftServerBinding, liveVersion: boolean) {
+    // No organization in scope: there is no account to save to, so nothing is sent.
+    if (noDraftTenant) throw new ChatRequestError(NO_TENANT_FOR_DRAFT_SAVE, 400);
     if (liveVersion) return saveLiveVersionAfterCommit();
     const { title, content } = payload;
     if (binding.id && binding.revision !== null) {
@@ -8736,7 +8745,7 @@ function DraftsWorkspaceForScope({
   }
 
   useEffect(() => {
-    if (activeAssistantTool !== "history") return undefined;
+    if (activeAssistantTool !== "history" || noDraftTenant) return undefined;
     let active = true;
     listSharedWithMe(completionUserId, { tenantSlug: draftTenantSlug }).then(
       (items) => {
@@ -8749,7 +8758,7 @@ function DraftsWorkspaceForScope({
     return () => {
       active = false;
     };
-  }, [activeAssistantTool, completionUserId, draftTenantSlug]);
+  }, [activeAssistantTool, completionUserId, draftTenantSlug, noDraftTenant]);
 
   useEffect(() => {
     if (collab.live) refreshServerVersions();

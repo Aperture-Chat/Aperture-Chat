@@ -2414,6 +2414,28 @@ test("workspace budget pins to the deployment tenant and labels zero as unlimite
   expect(await screen.findByText(/Workspace ceiling saved as unlimited/)).toBeInTheDocument();
 });
 
+test("workspace budget reads nothing when the service has several organizations and none is in scope", async () => {
+  // The server names no tenant for the owner; the sample tenant is only a
+  // branding stand-in and must never be sent as one.
+  const data = { ...platformOwnerData(), noTenantInScope: true };
+  const budgetRequests: string[] = [];
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.includes("/api/platform/usage-budget")) return jsonResponse({ detail: "offline" }, { status: 503 });
+    budgetRequests.push(requestMethod(init as RequestInit | undefined));
+    return jsonResponse({ detail: "Unknown tenant slug." }, { status: 404 });
+  });
+
+  renderPlatform(data, {});
+  selectTab("Org Settings");
+  expandPanel("Workspace Usage Budget");
+
+  expect(await screen.findByText("No single organization to show")).toBeInTheDocument();
+  expect(screen.queryByText("Loading the workspace budget…")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unknown tenant slug.")).not.toBeInTheDocument();
+  expect(budgetRequests).toEqual([]);
+});
+
 test("workspace budget surfaces backend 429 detail with its Retry-After wait", async () => {
   const data = platformOwnerData();
   vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {

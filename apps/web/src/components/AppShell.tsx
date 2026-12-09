@@ -81,6 +81,7 @@ import type { EscapeLayer } from "./AccountRow";
 import { IssueReportForm } from "./IssueReportForm";
 import { MyReportsPanel, type MyReportsApi } from "./MyReportsPanel";
 import { forgetLegacyReadState, isThreadUnread } from "../lib/chatReadState";
+import { scopedTenantSlug } from "../lib/tenantScope";
 
 export type { ViewKey };
 
@@ -1475,7 +1476,7 @@ function UserAppShell({
       {paletteOpen && (
         <CommandPalette
           userId={data.me.id}
-          tenantSlug={data.currentTenant.slug}
+          tenantSlug={scopedTenantSlug(data) ?? ""}
           onNavigate={handlePaletteNavigate}
           onClose={() => setPaletteOpen(false)}
           commands={paletteCommands}

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { changeResourceMatter, matterTenantSlug } from "../lib/api/matters";
 import { cleanMatterLabel } from "../lib/matters";
 import type { BootstrapData, KnowledgeBase } from "../lib/types";
+import { tenantScopeMissing } from "../lib/tenantScope";
 import { useSavedMatters } from "../lib/useSavedMatters";
 
 /**
@@ -13,7 +14,7 @@ import { useSavedMatters } from "../lib/useSavedMatters";
 export function useKnowledgeMatterFiling(userId: string, data: BootstrapData, enabled: boolean) {
   const tenantSlug = matterTenantSlug(data);
   // Saved numbers, offered in the create dialog and in Settings.
-  const savedMatters = useSavedMatters(userId, tenantSlug, enabled);
+  const savedMatters = useSavedMatters(userId, tenantSlug, enabled, tenantScopeMissing(data));
 
   /** Files a base under the matter a label names; a blank label removes the tag. */
   async function fileUnderMatter(item: KnowledgeBase, label: string): Promise<KnowledgeBase> {
