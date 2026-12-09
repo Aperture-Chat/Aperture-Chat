@@ -900,6 +900,16 @@ span.mini-avatar.avatar-initials,
   text-shadow: none;
 }
 
+/* The key catches light at its upper left, and the initials stay crisp over
+   the iris drawn behind them (workspace-refresh.css). */
+span.avatar.avatar-initials,
+span.mini-avatar.avatar-initials {
+  background:
+    radial-gradient(circle at 26% 12%, color-mix(in srgb, var(--teal-2) 58%, transparent), transparent 46%),
+    var(--tactile-lit);
+  text-shadow: 0 1px 1px rgb(0 0 0 / 32%);
+}
+
 /* The search palette intro is a recessed note, not a gradient card. */
 .command-palette-intro {
   border-color: var(--tactile-track-border);

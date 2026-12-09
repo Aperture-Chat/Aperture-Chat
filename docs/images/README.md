@@ -98,6 +98,68 @@ sandboxed frame, and the lines it printed and the time it took are the
 application's own. At this width the canvas covers the chat, so the reply and
 the model's name are behind it.
 
+Two pictures were added on December 9, 2026 from the v0.5.33 interface:
+`chat-speakers-light.png` and `chat-speakers-dark.png`. Nothing else was
+recaptured. Every other picture except `sign-in.png` still shows the flat
+initials avatars from before v0.5.33. The earlier chat pictures that show a
+person's message, and the product tour, still show the old chat layout, with
+no well and no line.
+
+Both were taken on one isolated local instance (API, Vite, and a stand-in
+model server on loopback ports) with a fresh data directory, the seeded demo
+organization, the scheduler off, and dense embeddings off. It ran a checkout
+whose `apps/web/src` matches the release's file for file, apart from two test
+files. The start script renamed the seeded user Jane Smith to Priya Shah and
+gave her a random local password before the server began. The model was
+registered through the platform API as a provider and a model named
+"Scripted stand-in" with the upstream name `stand-in`, which is why the model
+picker reads `stand-in`.
+
+The replies are scripted. The stand-in is a small local server that sends one
+of two fixed replies, chosen by whether the newest message contains "4,410",
+and the fixed title "Calder Street lease renewal" when the application asks it
+to name the chat. Its request log for the capture holds the provider check's
+two test calls, the two chat requests, and one title request. No real model
+was called, so the reply text is not evidence of what a real model would
+write. The lease, its dates, and its figures are invented.
+
+The capture script signed in as Priya Shah (role User), typed these two
+questions into the composer of a new chat, and sent each with Enter, waiting
+for the reply to finish before the next:
+
+1. "The Calder Street lease ends June 30, 2027. Notice to renew is due ninety
+   days before. What is the last day?"
+2. "Rent is $4,200 a month, capped at 3 percent a year. The landlord proposes
+   $4,410. Is that within the cap?"
+
+It then opened the chat again from the rail, so both work traces are folded,
+moved the pointer to the window's edge, and took a whole-window screenshot.
+The wells, the line and its curves, the avatars, the work trace lines, and the
+times are the application's own. The dark picture is the same chat after the
+rail's theme key was pressed.
+
+The window was 1600×1000 at 1.8× scale, which gives the same 2880×1800 pixels
+as the other pictures. At 1440×900 two whole exchanges do not fit above the
+composer and the first message slides under the header, so in these two
+pictures the interface is drawn a tenth smaller than in the others. Both files
+were compressed with `oxipng -o 4 --strip safe`.
+
+The scripts are kept out of the repository, in an ignored `tmp/readme-0533/`
+folder: `start-api.py` (the isolated API), `stub_model.py` (the stand-in),
+`seed.py` (registers the stand-in), `shoot.cjs` (the Playwright capture), and
+`start.sh` and `stop.sh`. The commands were:
+
+```bash
+# Stand-in on 8489, API on 8481, Vite on 5481, then seed.py.
+./start.sh
+# Send both questions and take the light picture.
+WIDTH=1600 HEIGHT=1000 DSF=1.8 node shoot.cjs
+# Open the same chat and take the dark picture.
+PHASE=shoot THEME=dark WIDTH=1600 HEIGHT=1000 DSF=1.8 node shoot.cjs
+oxipng -o 4 --strip safe chat-speakers-light.png chat-speakers-dark.png
+./stop.sh
+```
+
 ## Capture content
 
 - `product-tour-light.gif`, `product-tour-light.png`: the README hero, a
@@ -172,6 +234,13 @@ the model's name are behind it.
 - `deck-add-block-light.png`: the slide editor on a typed Next steps slide
   with the add menu open from the plus in the slide's empty space, offering
   **Ask AI**, **Text box**, **Bullet list**, and **Picture**.
+- `chat-speakers-light.png`, `chat-speakers-dark.png`: a chat named Calder
+  Street lease renewal with two questions and two replies. Each question sits
+  to the right in a shallow well beside the PS initials avatar on its shutter,
+  each reply lies open on the page, and the line between the avatars is gray
+  beside the questions and the accent color beside the replies, with a curve
+  at each change of speaker. The same avatar is on the account card in the
+  rail.
 - `tools-only-me-light.png`: the Library connection editor for Client Records
   Search on **Access & approval**, with **Only me** chosen on the **Who can
   use it** rail beside **Everyone** and **Specific groups**, and the line
@@ -227,6 +296,12 @@ work trace. The answer text in `chat-steps-light.png` is the stand-in's
 script, so it is not evidence of what a real model would write. The **Check**
 panel uses no model; its findings come from the text typed into the editor.
 No real model has been pictured asking a question or taking a step yet.
+
+The two December 9 pictures also use a scripted stand-in, and the model
+picker in them reads `stand-in` to say so. The questions were typed by the
+capture script and the replies are the stand-in's fixed text. What they show
+of the application is real: where each speaker's messages sit, the well, the
+line, and the avatars.
 
 ## Refresh procedure
 
