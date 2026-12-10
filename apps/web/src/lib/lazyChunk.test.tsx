@@ -70,3 +70,52 @@ test("a repeated import failure stays recoverable instead of getting stuck in Su
   expect(await screen.findByRole("alert")).toHaveTextContent("Panel could not load");
   expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
 });
+
+test("a panel that was preloaded draws at once, with no loading step", async () => {
+  const importer = vi.fn(async () => ({ default: ({ title }: { title: string }) => <p>{title}</p> }));
+  const Panel = lazyWithReload("preloaded-panel", importer);
+  await Panel.preload();
+  render(<LazyChunkBoundary label="Panel"><Suspense fallback={<p>Loading…</p>}><Panel title="Ready now" /></Suspense></LazyChunkBoundary>);
+  expect(screen.getByText("Ready now")).toBeInTheDocument();
+  expect(screen.queryByText("Loading…")).toBeNull();
+  expect(importer).toHaveBeenCalledTimes(1);
+});
+
+test("preloading twice, or preloading and then drawing, imports the panel once", async () => {
+  const importer = vi.fn(async () => ({ default: () => <p>Panel ready</p> }));
+  const Panel = lazyWithReload("shared-import-panel", importer);
+  void Panel.preload();
+  void Panel.preload();
+  render(<LazyChunkBoundary label="Panel"><Suspense fallback={<p>Loading…</p>}><Panel /></Suspense></LazyChunkBoundary>);
+  expect(await screen.findByText("Panel ready")).toBeInTheDocument();
+  expect(importer).toHaveBeenCalledTimes(1);
+});
+
+test("a panel that arrives while it is on screen keeps its state as later renders follow", async () => {
+  let release: (module: { default: () => JSX.Element }) => void = () => {};
+  const importer = vi.fn(() => new Promise<{ default: () => JSX.Element }>((resolve) => { release = resolve; }));
+  function Counter() {
+    const [count, setCount] = useState(0);
+    return <button type="button" onClick={() => setCount((value) => value + 1)}>Clicked {count}</button>;
+  }
+  const Panel = lazyWithReload("stateful-panel", importer);
+  function Host({ label }: { label: string }) {
+    return <><span>{label}</span><Suspense fallback={<p>Loading…</p>}><Panel /></Suspense></>;
+  }
+  const { rerender } = render(<Host label="first" />);
+  release({ default: Counter });
+  fireEvent.click(await screen.findByRole("button", { name: "Clicked 0" }));
+  rerender(<Host label="second" />);
+  expect(screen.getByRole("button", { name: "Clicked 1" })).toBeInTheDocument();
+});
+
+test("a failed preload does not stop a later draw from importing again", async () => {
+  const importer = vi.fn()
+    .mockRejectedValueOnce(new TypeError("Failed to fetch dynamically imported module"))
+    .mockResolvedValueOnce({ default: () => <p>Panel ready</p> });
+  const Panel = lazyWithReload("failed-preload-panel", importer);
+  await expect(Panel.preload()).rejects.toThrow("Failed to fetch");
+  render(<LazyChunkBoundary label="Panel"><Suspense fallback={<p>Loading…</p>}><Panel /></Suspense></LazyChunkBoundary>);
+  expect(await screen.findByText("Panel ready")).toBeInTheDocument();
+  expect(importer).toHaveBeenCalledTimes(2);
+});

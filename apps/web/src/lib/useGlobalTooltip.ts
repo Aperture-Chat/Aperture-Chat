@@ -58,7 +58,30 @@ export function useGlobalTooltip(): void {
       return (target.getAttribute("aria-label") ?? "").trim();
     }
 
+    // If the anchor element unmounts (view switch, async re-render) no
+    // mouseout/mousedown ever fires, so the tooltip would linger orphaned.
+    // The page is watched only while a tooltip is shown or on its way, so a
+    // streaming reply does not wake this on every change.
+    const unmountWatcher = new MutationObserver(() => {
+      if (
+        (activeTarget && !activeTarget.isConnected) ||
+        (pendingTarget && !pendingTarget.isConnected)
+      ) {
+        hide();
+      }
+    });
+    let watching = false;
+    function watchForUnmount() {
+      if (watching) return;
+      watching = true;
+      unmountWatcher.observe(document.body, { childList: true, subtree: true });
+    }
+
     function hide() {
+      if (watching) {
+        watching = false;
+        unmountWatcher.disconnect();
+      }
       window.clearTimeout(showTimer);
       showTimer = 0;
       pendingTarget = null;
@@ -75,6 +98,7 @@ export function useGlobalTooltip(): void {
       if (!text || !target.isConnected) return;
       pendingTarget = null;
       activeTarget = target;
+      watchForUnmount();
       label.textContent = text;
       tip.setAttribute("aria-hidden", "false");
 
@@ -115,6 +139,7 @@ export function useGlobalTooltip(): void {
       if (!target || target === activeTarget || target === pendingTarget) return;
       hide();
       pendingTarget = target;
+      watchForUnmount();
       showTimer = window.setTimeout(() => show(target), SHOW_DELAY_MS);
     }
 
@@ -158,18 +183,6 @@ export function useGlobalTooltip(): void {
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("scroll", hide, true);
     window.addEventListener("resize", hide);
-
-    // If the anchor element unmounts (view switch, async re-render) no
-    // mouseout/mousedown ever fires, so the tooltip would linger orphaned.
-    const unmountWatcher = new MutationObserver(() => {
-      if (
-        (activeTarget && !activeTarget.isConnected) ||
-        (pendingTarget && !pendingTarget.isConnected)
-      ) {
-        hide();
-      }
-    });
-    unmountWatcher.observe(document.body, { childList: true, subtree: true });
 
     return () => {
       unmountWatcher.disconnect();

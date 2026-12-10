@@ -23,7 +23,7 @@ import { isError, type Scalar } from "../../lib/sheet/formula/values";
 import { canInsertReference, formulaSegments, referenceColor } from "../../lib/sheet/formulaEditing";
 import { buildGeometry, displayedSize, nextVisible } from "../../lib/sheet/geometry";
 import { adjustDecimals, formatCellValue, parseCellInput } from "../../lib/sheet/numberFormat";
-import { computeWorkbook, tableAt } from "../../lib/sheet/recalc";
+import { computeWorkbook, tableAt, type WorkbookEngine } from "../../lib/sheet/recalc";
 import { describeChanges, diffWorkbooks } from "../../lib/sheet/sheetAi";
 import { runSheetAiFlow } from "../../lib/sheet/sheetAiFlow";
 import { type Sheet, type SheetChart, type Workbook, serializeWorkbook, sheetByName } from "../../lib/sheet/sheetModel";
@@ -68,6 +68,8 @@ import { SheetStatusBar } from "./SheetStatusBar";
 import { SheetTabs } from "./SheetTabs";
 import { SheetToolbar, type SheetActions, type SheetToolbarState } from "./SheetToolbar";
 import { formatRangeAsTable, regionForTable, restyledWorkbook, sharedTableLook, styleMeetsOwnColors } from "../../lib/sheet/tableStyles";
+// Follows the app's theme class so computed table styles match the canvas.
+import { useDarkTheme } from "../../lib/useDarkTheme";
 
 /** `instruction` is the user's own words; `prompt` is the built request that
  * wraps them in workbook context. */
@@ -179,7 +181,18 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
   const preview = aiState.preview;
   const shownWorkbook = preview?.workbook ?? workbook;
   const sheet: Sheet = shownWorkbook.sheets.find((item) => item.id === sheetId) ?? shownWorkbook.sheets[0];
-  const engine = useMemo(() => computeWorkbook(shownWorkbook), [shownWorkbook]);
+  // The last workbook calculated here and its results. A commit calculates
+  // the workbook it is about to hand over, and the render that shows it
+  // reuses that result instead of calculating the same workbook again.
+  const lastCalculated = useRef<{ workbook: Workbook; engine: WorkbookEngine } | null>(null);
+  const engineFor = useCallback((target: Workbook) => {
+    const last = lastCalculated.current;
+    if (last?.workbook === target) return last.engine;
+    const engine = computeWorkbook(target);
+    lastCalculated.current = { workbook: target, engine };
+    return engine;
+  }, []);
+  const engine = useMemo(() => engineFor(shownWorkbook), [engineFor, shownWorkbook]);
   const selection = selections[sheet.id] ?? START;
   const filter = useMemo(() => computeFilter(sheet.filter, sheet.id, engine), [sheet.filter, sheet.id, engine]);
   const dark = useDarkTheme();
@@ -361,18 +374,18 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     let next: Workbook;
     if (direction === "fill") next = setRangeInput(workbook, sheet.id, selection.range, text);
     else next = setCellInput(workbook, sheet.id, row, col, text);
-    next = inheritFormulaFormat(next, sheet.id, row, col);
+    next = inheritFormulaFormat(next, sheet.id, row, col, engineFor);
     setEditing(null);
     if (problem) flash(problem.message);
     const parsed = parseCellInput(text);
     if (parsed.kind === "formula") {
-      const check = computeWorkbook(next).value(sheet.id, row, col);
+      const check = engineFor(next).value(sheet.id, row, col);
       if (isError(check) && check.code === "#NAME?" && check.message?.startsWith("The formula could not be read")) flash(check.message);
     }
     commit(next, `Edited ${cellKey(row, col)}`, selection);
     if (direction !== "fill") move(direction);
     requestAnimationFrame(() => grid.current?.focus());
-  }, [editing, selection, sheet, workbook, commit, move, flash]);
+  }, [editing, selection, sheet, workbook, commit, move, flash, engineFor]);
 
   const insertReference = useCallback((range: CellRange, anchor: CellPoint, extending: boolean) => {
     if (!editing) return false;
@@ -1222,23 +1235,17 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 }
 
 
-/** Follows the app's theme class so computed table styles match the canvas. */
-function useDarkTheme(): boolean {
-  const read = () => typeof document !== "undefined" && document.documentElement.classList.contains("theme-dark");
-  const [dark, setDark] = useState(read);
-  useEffect(() => {
-    if (typeof MutationObserver === "undefined") return undefined;
-    const observer = new MutationObserver(() => setDark(read()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
 
 /** Excel gives a new formula the number format of the first cell it reads
  * (=SUM of currency cells shows as currency) when the formula cell has none
  * and the result is a number; counting functions keep the plain format. */
-function inheritFormulaFormat(workbook: Workbook, sheetId: string, row: number, col: number): Workbook {
+function inheritFormulaFormat(
+  workbook: Workbook,
+  sheetId: string,
+  row: number,
+  col: number,
+  engineFor: (workbook: Workbook) => WorkbookEngine,
+): Workbook {
   const sheet = workbook.sheets.find((item) => item.id === sheetId);
   const cell = sheet ? getCell(sheet, row, col) : undefined;
   if (!sheet || !cell?.f || effectiveStyle(sheet, row, col)?.format) return workbook;
@@ -1247,7 +1254,7 @@ function inheritFormulaFormat(workbook: Workbook, sheetId: string, row: number, 
   if (!first) return workbook;
   const format = effectiveStyle(sheet, first.r1, first.c1)?.format;
   if (!format || format === "@") return workbook;
-  const value = computeWorkbook(workbook).value(sheetId, row, col);
+  const value = engineFor(workbook).value(sheetId, row, col);
   if (typeof value !== "number") return workbook;
   return applyStyle(workbook, sheetId, { r1: row, c1: col, r2: row, c2: col }, { format });
 }

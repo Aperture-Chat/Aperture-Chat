@@ -21,7 +21,7 @@ import binascii
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import RLock
 from types import MappingProxyType
@@ -176,6 +176,11 @@ class IdentityConfigSqlSnapshot:
     encrypted_provider_keys: tuple[tuple[str, str], ...]
     configuration_secrets: tuple[tuple[str, str], ...]
     provider_bindings: tuple[ProviderCredentialBinding, ...]
+    # The snapshot is detached and never changed after it is built, so its
+    # digest is hashed once. Not part of equality, hashing, or replace().
+    _digest_memo: list[str] = field(
+        default_factory=list, init=False, repr=False, compare=False
+    )
 
     @property
     def relational_digest(self) -> str:
@@ -539,16 +544,48 @@ class IdentityConfigSqlRepository:
         """Load detached current SQL authority without consulting legacy JSON."""
 
         def operation(session: Session) -> IdentityConfigSqlSnapshot | None:
-            _require_live_schema(session)
-            active = session.get(IdentityConfigActiveImportRow, 1)
-            if active is None:
-                return None
-            receipt_row = session.get(IdentityConfigImportRow, active.source_digest)
+            receipt_row = _active_receipt_row(session)
             if receipt_row is None:
-                raise IdentityConfigCorruptionError(
-                    "The identity/config authority pointer is orphaned."
-                )
+                return None
             return _load_snapshot(session, _receipt_from_row(receipt_row))
+
+        return self._run_transaction(
+            operation,
+            "Identity/config snapshot read failed.",
+            repeatable_read=True,
+        )
+
+    def load_active_platform_settings(self) -> PlatformSettings | None:
+        """Current platform settings alone, as ``load_active_snapshot`` reads them.
+
+        For periodic passes that need one fresh policy, not every table.
+        """
+
+        def operation(session: Session) -> PlatformSettings | None:
+            if not _active_authority_present(session):
+                return None
+            platform_row = session.get(PlatformSettingsRow, 1)
+            if platform_row is None:
+                raise IdentityConfigCorruptionError(
+                    "Identity/config singleton settings are incomplete."
+                )
+            return _model_from_payload(PlatformSettings, platform_row.payload, "platform")
+
+        return self._run_transaction(
+            operation,
+            "Identity/config snapshot read failed.",
+            repeatable_read=True,
+        )
+
+    def load_active_collection(self, name: str) -> tuple[BaseModel, ...] | None:
+        """One current collection, in snapshot order, with the same row checks."""
+
+        row_type = _COLLECTION_ROW_TYPES[name]
+
+        def operation(session: Session) -> tuple[BaseModel, ...] | None:
+            if not _active_authority_present(session):
+                return None
+            return _load_collection(session, name, row_type)
 
         return self._run_transaction(
             operation,
@@ -1901,15 +1938,10 @@ def _load_snapshot(
     session: Session,
     receipt: IdentityConfigImportReceipt,
 ) -> IdentityConfigSqlSnapshot:
-    collections: dict[str, tuple[BaseModel, ...]] = {}
-    for name, row_type in _COLLECTION_ROW_TYPES.items():
-        rows = list(session.scalars(select(row_type).order_by(row_type.ordinal, row_type.id)))
-        models: list[BaseModel] = []
-        for row in rows:
-            model = _model_from_row(name, row)
-            _assert_row_projection(name, row, model)
-            models.append(model)
-        collections[name] = tuple(models)
+    collections: dict[str, tuple[BaseModel, ...]] = {
+        name: _load_collection(session, name, row_type)
+        for name, row_type in _COLLECTION_ROW_TYPES.items()
+    }
 
     platform_row = session.get(PlatformSettingsRow, 1)
     email_row = session.get(EmailSettingsRow, 1)
@@ -1956,6 +1988,32 @@ def _load_snapshot(
         configuration_secrets=configuration_secrets,
         provider_bindings=provider_bindings,
     )
+
+
+def _load_collection(session: Session, name: str, row_type: Any) -> tuple[BaseModel, ...]:
+    rows = session.scalars(select(row_type).order_by(row_type.ordinal, row_type.id))
+    models: list[BaseModel] = []
+    for row in rows:
+        model = _model_from_row(name, row)
+        _assert_row_projection(name, row, model)
+        models.append(model)
+    return tuple(models)
+
+
+def _active_receipt_row(session: Session) -> IdentityConfigImportRow | None:
+    """The active receipt row, None before activation; orphaned fails closed."""
+    _require_live_schema(session)
+    active = session.get(IdentityConfigActiveImportRow, 1)
+    if active is None:
+        return None
+    receipt_row = session.get(IdentityConfigImportRow, active.source_digest)
+    if receipt_row is None:
+        raise IdentityConfigCorruptionError("The identity/config authority pointer is orphaned.")
+    return receipt_row
+
+
+def _active_authority_present(session: Session) -> bool:
+    return _active_receipt_row(session) is not None
 
 
 def _load_active_snapshot_in_session(session: Session) -> IdentityConfigSqlSnapshot:
@@ -2360,15 +2418,20 @@ def _assert_snapshot_matches_state(
 
 
 def _snapshot_relational_digest(snapshot: IdentityConfigSqlSnapshot) -> str:
-    return _relational_digest(
-        collections=snapshot.collections,
-        platform_settings=snapshot.platform_settings,
-        email_settings=snapshot.email_settings,
-        password_credentials=snapshot.password_credentials,
-        temporary_password_user_ids=snapshot.temporary_password_user_ids,
-        encrypted_provider_keys=snapshot.encrypted_provider_keys,
-        configuration_secrets=snapshot.configuration_secrets,
-    )
+    memo = snapshot._digest_memo
+    if not memo:
+        memo.append(
+            _relational_digest(
+                collections=snapshot.collections,
+                platform_settings=snapshot.platform_settings,
+                email_settings=snapshot.email_settings,
+                password_credentials=snapshot.password_credentials,
+                temporary_password_user_ids=snapshot.temporary_password_user_ids,
+                encrypted_provider_keys=snapshot.encrypted_provider_keys,
+                configuration_secrets=snapshot.configuration_secrets,
+            )
+        )
+    return memo[0]
 
 
 def _relational_digest(

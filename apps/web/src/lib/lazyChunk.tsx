@@ -1,4 +1,4 @@
-import { Component, createContext, createElement, lazy, useContext, type ComponentProps, type ComponentType, type LazyExoticComponent, type ReactNode } from "react";
+import { Component, createContext, createElement, lazy, useContext, type ComponentProps, type ComponentType, type ReactNode } from "react";
 
 const ChunkRetryContext = createContext<object>({});
 
@@ -6,25 +6,48 @@ const ChunkRetryContext = createContext<object>({});
  * during a temporary network outage. Keep the workspace mounted so its
  * unsent text and staged files survive. Each explicit boundary retry gets a
  * fresh React.lazy instance because React otherwise caches an import failure.
- * The existing export name remains compatible with the panel call sites. */
+ * The existing export name remains compatible with the panel call sites.
+ *
+ * `preload()` starts the import early (on hover, say). A chunk that has
+ * already arrived draws straight away instead of showing its fallback for a
+ * frame. One import is shared until it fails; a failure is never kept, so the
+ * next draw or retry imports again. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- mirrors React.lazy's own signature
 export function lazyWithReload<T extends ComponentType<any>>(
   chunkName: string,
   importer: () => Promise<{ default: T }>,
 ) {
+  let pending: Promise<{ default: T }> | null = null;
+  let loaded: T | null = null;
+  function load() {
+    pending ??= importer().then(
+      (module) => {
+        loaded = module.default;
+        return module;
+      },
+      (error: unknown) => {
+        pending = null;
+        throw error;
+      },
+    );
+    return pending;
+  }
   // A stable token outside Suspense survives an initially suspended render;
   // useMemo inside the suspended component would not guarantee that cache.
-  const attempts = new WeakMap<object, LazyExoticComponent<T>>();
+  // The type chosen for a token never changes, so a panel that arrives while
+  // on screen is never swapped (and remounted) for the loaded component.
+  const attempts = new WeakMap<object, ComponentType<ComponentProps<T>>>();
   function RecoverableChunk(props: ComponentProps<T>) {
     const token = useContext(ChunkRetryContext);
     let chunk = attempts.get(token);
     if (!chunk) {
-      chunk = lazy(importer);
+      chunk = (loaded ?? lazy(load)) as ComponentType<ComponentProps<T>>;
       attempts.set(token, chunk);
     }
-    return createElement(chunk as ComponentType<ComponentProps<T>>, props);
+    return createElement(chunk, props);
   }
   RecoverableChunk.displayName = `RecoverableChunk(${chunkName})`;
+  RecoverableChunk.preload = load;
   return RecoverableChunk;
 }
 

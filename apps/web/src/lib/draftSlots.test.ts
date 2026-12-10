@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { keptDraftSlots, returnsToHeldDraft, sameDraftSlots, slotOnScreen, type DraftSlot } from "./draftSlots";
+import {
+  keptDraftSlots,
+  returnsToHeldDraft,
+  sameDraftSlots,
+  slotOnScreen,
+  showingNow,
+  syncedDraftSlots,
+  withShowing,
+  type DraftSlot,
+} from "./draftSlots";
 
 const slot = (session: number, draftId: string | null, held = false): DraftSlot => ({
   key: `${session}:${draftId ?? ""}`,
@@ -55,6 +64,67 @@ describe("slotOnScreen", () => {
 
   it("ignores a workspace that was never held", () => {
     expect(slotOnScreen([slot(1, "draft-7")], 1, null)).toEqual(slot(1, null));
+  });
+
+  it("keeps showing the workspace whose new draft the account now holds", () => {
+    const saved = { ...slot(3, null), shown: ["draft-8"] };
+    expect(slotOnScreen([saved], 3, "draft-8")).toBe(saved);
+  });
+
+  it("keeps showing that workspace while the address still names the draft it showed before", () => {
+    const moved = { ...slot(3, "draft-8"), shown: ["draft-8", "draft-9"] };
+    expect(slotOnScreen([moved], 3, "draft-8")).toBe(moved);
+    expect(slotOnScreen([moved], 3, "draft-9")).toBe(moved);
+  });
+
+  it("opens that draft afresh from a newer session", () => {
+    const saved = { ...slot(3, null), shown: ["draft-8"] };
+    expect(slotOnScreen([saved], 4, "draft-8")).toEqual(slot(4, "draft-8"));
+  });
+
+  it("opens a named draft in its own workspace when the open one never showed it", () => {
+    const saved = { ...slot(3, null), shown: ["draft-8"] };
+    expect(slotOnScreen([saved], 3, "draft-9")).toEqual(slot(3, "draft-9"));
+  });
+});
+
+describe("withShowing", () => {
+  it("records the account draft a workspace now shows", () => {
+    const kept = withShowing([slot(0, null), slot(1, null)], "1:", "draft-8");
+    expect(kept).toEqual([slot(0, null), { ...slot(1, null), shown: ["draft-8"] }]);
+    expect(showingNow(kept[1])).toBe("draft-8");
+  });
+
+  it("moves a draft shown again to the end, where the address reads it", () => {
+    const kept = withShowing([{ ...slot(0, null), shown: ["draft-8", "draft-9"] }], "0:", "draft-8");
+    expect(kept[0].shown).toEqual(["draft-9", "draft-8"]);
+    expect(showingNow(kept[0])).toBe("draft-8");
+  });
+
+  it("changes nothing when the workspace already shows that draft, or is gone", () => {
+    const kept = [{ ...slot(0, null), shown: ["draft-8"] }];
+    expect(withShowing(kept, "0:", "draft-8")).toBe(kept);
+    expect(withShowing(kept, "9:", "draft-1")).toBe(kept);
+  });
+
+  it("shows nothing for a workspace that has shown no account draft", () => {
+    expect(showingNow(slot(0, null))).toBeUndefined();
+    expect(showingNow(null)).toBeUndefined();
+  });
+});
+
+describe("syncedDraftSlots", () => {
+  it("keeps the current list when it holds the same workspaces", () => {
+    const current = [{ ...slot(0, null), shown: ["draft-8"] }];
+    expect(syncedDraftSlots(current, [slot(0, null)])).toBe(current);
+  });
+
+  it("takes the new list, keeping the drafts each remaining workspace has shown", () => {
+    const current = [{ ...slot(0, null), shown: ["draft-8"] }, slot(1, null)];
+    expect(syncedDraftSlots(current, [slot(0, null, true), slot(2, null)])).toEqual([
+      { ...slot(0, null, true), shown: ["draft-8"] },
+      slot(2, null),
+    ]);
   });
 });
 

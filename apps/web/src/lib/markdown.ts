@@ -13,6 +13,7 @@ import {
 import { DIAGRAM_LIMITS, DiagramTooLarge } from "./diagramLimits";
 import { replaceMarkdownTargets } from "./markdownTargets";
 import { replaceSpans, type SpanKind } from "./textRuns";
+import { memoizeByText, memoizeByTextPair } from "./textMemo";
 
 export type MarkdownColumnAlign = "left" | "center" | "right" | null;
 
@@ -37,8 +38,17 @@ export type MarkdownTable = { headers: string[]; rows: string[][]; aligns: Markd
 /** Where a table sits in the source: lines [start, end). */
 type TableSpan = { start: number; end: number; table: MarkdownTable };
 
+/** Parsed blocks of the replies read most recently. A streaming reply is read
+ * by several surfaces on every tick; they share one parse. */
+const parsedBlocks = memoizeByText((source) => walkMarkdownBlocks(source).blocks, {
+  maxEntries: 96,
+  maxChars: 4_000_000,
+});
+
+/** The blocks of a markdown source. The result is shared between callers and
+ * must not be changed. */
 export function parseMarkdownBlocks(source: string): MarkdownBlock[] {
-  return walkMarkdownBlocks(source).blocks;
+  return parsedBlocks(source);
 }
 
 /** One pass over the source that yields the blocks and, for the editor, the
@@ -402,6 +412,14 @@ export function resolveDiagramBlock(language: string, text: string): ResolvedDia
  * "too-large": it is not drawn, and a document says so on the page. (Chat
  * shows such a fence as its text.) */
 export function resolveDiagramFence(language: string, text: string): ResolvedDiagram | null | "too-large" {
+  return resolvedFences(language, text);
+}
+
+/** Fences resolved most recently, by language and text: a finished fence is
+ * resolved once, however many surfaces draw it. */
+const resolvedFences = memoizeByTextPair(resolveFenceNow, { maxEntries: 128, maxChars: 2_000_000 });
+
+function resolveFenceNow(language: string, text: string): ResolvedDiagram | null | "too-large" {
   const tag = fenceTag(language);
   if (tag.startsWith("hermes-")) return null;
   if (isStewardDiagramBlock(language, text)) return { kind: "structure", source: text.trim() };

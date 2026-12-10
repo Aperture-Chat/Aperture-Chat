@@ -78,7 +78,12 @@ class BlockGate(Generic[Block]):
         self._parse = parse
         self._enabled = enabled
         self._text = ""
+        # A disabled gate holds nothing back; what it was fed is kept as
+        # parts and joined only when ``text`` is read.
+        self._passed: list[str] = []
         self._released = 0
+        # Where the last line of ``_text`` begins, kept up to date as deltas arrive.
+        self._line_start = 0
         self._opener: re.Match[str] | None = None
         self.block: Block | None = None
 
@@ -89,12 +94,20 @@ class BlockGate(Generic[Block]):
     @property
     def text(self) -> str:
         """Everything fed so far, the block included."""
+        if self._passed:
+            self._text += "".join(self._passed)
+            self._released = len(self._text)
+            self._passed.clear()
         return self._text
 
     def feed(self, delta: str) -> str:
-        self._text += delta
         if not self._enabled:
-            return self._release(len(self._text))
+            self._passed.append(delta)
+            return delta
+        newline = delta.rfind("\n")
+        if newline >= 0:
+            self._line_start = len(self._text) + newline + 1
+        self._text += delta
         if self._opener is not None:
             return ""
         # Every line that might open a block is held back, so a block never
@@ -106,13 +119,13 @@ class BlockGate(Generic[Block]):
 
     def finish(self) -> str:
         if self._opener is None:
-            return self._release(len(self._text))
+            return self._release(len(self.text))
         intro = self._text[: self._opener.start()]
         self.block = self._parse(block_body(self._text[self._opener.end() :]), intro)
         return "" if self.block is not None else self._release(len(self._text))
 
     def _safe_end(self) -> int:
-        line_start = self._text.rfind("\n") + 1
+        line_start = self._line_start
         return line_start if self._tag.could_open(self._text[line_start:]) else len(self._text)
 
     def _release(self, end: int) -> str:

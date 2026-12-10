@@ -101,6 +101,7 @@ import {
 } from "./connectorIcons";
 import {
   Fragment,
+  memo,
   useEffect,
   useId,
   useLayoutEffect,
@@ -205,6 +206,9 @@ import { DEFAULT_BRAND_NAME, brandLockup, compactBrandSources, type BrandAssets 
 import { UserAvatar } from "./UserAvatar";
 import { PromptImproveIcon, PromptImproveRail } from "./PromptEditorField";
 import { cleanImprovedPrompt, promptImproverSystemPrompt } from "../lib/promptImprover";
+import { startVisibleInterval } from "../lib/visibleInterval";
+import { useEventCallback } from "../lib/useEventCallback";
+import { useStreamFollow } from "../lib/useStreamFollow";
 
 /* Composer menus open upward; when the composer sits mid-screen (empty-chat
    layout on short or zoomed viewports) the menu's top rows can land above the
@@ -1198,11 +1202,12 @@ export function ChatWorkspace({
       viewport?.removeEventListener("scroll", position);
     };
   }, [sendMenuOpen]);
-  const cloudConnectPollRef = useRef<number | null>(null);
+  // Stops the poll that waits for a cloud connector's sign-in to finish.
+  const cloudConnectPollRef = useRef<(() => void) | null>(null);
 
   useEffect(
     () => () => {
-      if (cloudConnectPollRef.current !== null) window.clearInterval(cloudConnectPollRef.current);
+      cloudConnectPollRef.current?.();
     },
     [],
   );
@@ -1282,14 +1287,17 @@ export function ChatWorkspace({
   const hasCompletedAssistantReply = messages.some(
     (message) => message.role === "assistant" && (message.status ?? "ok") === "ok",
   );
-  const citations = messages.flatMap((message) => messageWithActiveResponseVersion(message).citations ?? []);
+  const citations = useMemo(
+    () => messages.flatMap((message) => messageWithActiveResponseVersion(message).citations ?? []),
+    [messages],
+  );
   const hasCitations = citations.length > 0;
   // Empty for image-only branding, where the logo already spells the name.
   const assistantBrandName = (brandName ?? data.currentTenant.chat_brand_name ?? DEFAULT_BRAND_NAME).trim();
   const assistantLabel = assistantBrandName || DEFAULT_BRAND_NAME;
   const assistantBrand = brand ?? data.currentTenant;
   const assistantLockup = brandLockup({ ...assistantBrand, chat_brand_name: assistantBrandName });
-  const assistantIconSources = compactBrandSources(assistantBrand);
+  const assistantIconSources = useMemo(() => compactBrandSources(assistantBrand), [assistantBrand]);
   const agentProfiles = agentProfileOptions(data);
   const lockedHermesAgents = lockedHermesAgentProfiles(data);
   const selectedAgent = selectedAgentId ? agentProfiles.find((agent) => agent.id === selectedAgentId) : undefined;
@@ -1313,19 +1321,25 @@ export function ChatWorkspace({
     }),
     [chat.model, data.me.id, selectedModel?.name],
   );
-  const contextWindowStatus = buildContextWindowStatus(messages, selectedModel);
+  const contextWindowStatus = useMemo(
+    () => buildContextWindowStatus(messages, selectedModel),
+    [messages, selectedModel],
+  );
   const activeRouteModel = composerTools.Agent && selectedAgent ? selectedAgent : selectedModel;
   const webSearchAvailable = supportsWebSearch(data, activeRouteModel);
   const enabledKnowledgeBases = data.knowledgeBases.filter((knowledge) => knowledge.enabled);
   // MCP servers this workspace can actually run. The workspace connector is a
   // real kill switch, so an admin turning MCP off empties this and disables
   // the composer switch rather than offering a control that cannot work.
-  const availableMcpServers = usableMcpTools(data);
+  const availableMcpServers = useMemo(() => usableMcpTools(data), [data]);
   const selectedKnowledgeBase = selectedKnowledgeBaseId
     ? enabledKnowledgeBases.find((knowledge) => knowledge.id === selectedKnowledgeBaseId)
     : undefined;
   const selectedToolKey = selectedToolIds.join("|");
-  const availableMcpKey = JSON.stringify(availableMcpServers.map((tool) => tool.id));
+  const availableMcpKey = useMemo(
+    () => JSON.stringify(availableMcpServers.map((tool) => tool.id)),
+    [availableMcpServers],
+  );
   useEffect(() => {
     const available = new Set<string>(JSON.parse(availableMcpKey));
     setSelectedToolIds((current) => current.every((id) => available.has(id)) ? current : current.filter((id) => available.has(id)));
@@ -1382,65 +1396,11 @@ export function ChatWorkspace({
     return () => window.clearTimeout(timer);
   }, [handoffNudged]);
 
-  // While a reply streams in, keep the reader hard-pinned to the bottom
-  // every frame so the text never runs past their view. Pausing is driven
-  // by reader intent — a scroll that lands above where the pin left it —
-  // never by how far the content has grown: a distance-based opt-out
-  // misread fast token bursts as "the user scrolled away" and stranded the
-  // view mid-stream. Returning to the bottom resumes following.
+  // While a reply streams in, keep the reader hard-pinned to the bottom (see
+  // useStreamFollow); scrolling up pauses, returning to the bottom resumes.
   const lastMessage = messages[messages.length - 1];
   const followStreaming = streamResponses && lastMessage?.status === "pending";
-  useEffect(() => {
-    if (!followStreaming) return;
-    let scroller: HTMLElement | null = null;
-    const resolveScroller = () => {
-      if (scroller?.isConnected) return scroller;
-      scroller = conversationScrollerFrom(bottomRef.current);
-      return scroller;
-    };
-    let paused = false;
-    let lastPinnedTop = Number.POSITIVE_INFINITY;
-    const handleScroll = () => {
-      // Growth and the pin only ever move the scroll position down; a
-      // position above the last pin is the reader scrolling up themselves.
-      if (scroller && scroller.scrollTop < lastPinnedTop - 4) paused = true;
-    };
-    // The document scroller emits its scroll events on window, not on the
-    // scrolling element itself; inner overflow containers emit their own.
-    let listenerTarget: EventTarget | null = null;
-    const listenerFor = (target: HTMLElement): EventTarget =>
-      target === document.scrollingElement ? window : target;
-    let frame = window.requestAnimationFrame(function follow() {
-      const target = resolveScroller();
-      if (target && listenerTarget !== listenerFor(target)) {
-        listenerTarget?.removeEventListener("scroll", handleScroll);
-        listenerTarget = listenerFor(target);
-        listenerTarget.addEventListener("scroll", handleScroll, { passive: true });
-      }
-      if (target) {
-        if (paused) {
-          if (target.scrollHeight - target.scrollTop - target.clientHeight < 48) {
-            paused = false;
-          }
-        } else if (target.scrollHeight - target.scrollTop - target.clientHeight > 1) {
-          // Write scrollTop only when growth actually left a gap: a redundant
-          // per-frame write forces layout/compositing work every frame, which
-          // reads as jerky, flashing rendering on mobile GPUs.
-          target.scrollTop = target.scrollHeight;
-          lastPinnedTop = target.scrollTop;
-        } else {
-          lastPinnedTop = target.scrollTop;
-        }
-      } else if (!paused) {
-        bottomRef.current?.scrollIntoView?.({ block: "end", behavior: "auto" });
-      }
-      frame = window.requestAnimationFrame(follow);
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-      listenerTarget?.removeEventListener("scroll", handleScroll);
-    };
-  }, [activeThread?.id, followStreaming]);
+  useStreamFollow(bottomRef, followStreaming, activeThread?.id, conversationScrollerFrom);
 
   useEffect(() => {
     if (hasCitations) return;
@@ -2279,7 +2239,9 @@ export function ChatWorkspace({
   function startCloudConnectPolling(source: ConnectorDef) {
     stopCloudConnectPolling();
     let attempts = 0;
-    cloudConnectPollRef.current = window.setInterval(async () => {
+    // A hidden tab (the provider's sign-in page on a phone) does not poll;
+    // coming back checks at once.
+    cloudConnectPollRef.current = startVisibleInterval(async () => {
       attempts += 1;
       if (attempts > 40) {
         stopCloudConnectPolling();
@@ -2315,7 +2277,7 @@ export function ChatWorkspace({
 
   function stopCloudConnectPolling() {
     if (cloudConnectPollRef.current !== null) {
-      window.clearInterval(cloudConnectPollRef.current);
+      cloudConnectPollRef.current();
       cloudConnectPollRef.current = null;
     }
   }
@@ -3164,6 +3126,41 @@ export function ChatWorkspace({
     }
   }
 
+  // Handlers for the message list keep one identity across renders, so a
+  // finished reply is not drawn again on every streamed token or keystroke.
+  const bubbleBranch = useEventCallback((targetMessage: ChatMessage) => chat.branchFromMessage(targetMessage.id));
+  const bubbleRegenerate = useEventCallback((targetMessage: ChatMessage) => chat.regenerateResponse(targetMessage.id));
+  const bubbleStop = useEventCallback(() => void chat.stopResponse());
+  const bubbleAnswerQuestions = useEventCallback(answerQuestions);
+  const bubbleAlwaysDecide = useEventCallback(alwaysDecide);
+  const bubbleSelectVersion = useEventCallback((targetMessage: ChatMessage, versionIndex: number) =>
+    chat.selectResponseVersion(targetMessage.id, versionIndex),
+  );
+  const bubbleUpdateDiagram = useEventCallback((targetMessage: ChatMessage, previousSource: string, nextSource: string) =>
+    chat.updateAssistantDiagram(targetMessage.id, previousSource, nextSource),
+  );
+  const bubbleUpdateCode = useEventCallback(
+    (targetMessage: ChatMessage, previousSource: string, nextSource: string, occurrence: number) =>
+      chat.updateAssistantCode(targetMessage.id, previousSource, nextSource, occurrence),
+  );
+  const bubbleUpdateTable = useEventCallback(
+    (targetMessage: ChatMessage, previous: MarkdownTable, next: MarkdownTable, occurrence: number) =>
+      chat.updateAssistantTable(targetMessage.id, previous, next, occurrence),
+  );
+  const bubbleStagePrompt = useEventCallback(stagePromptInNewChat);
+  const bubbleStartEdit = useEventCallback((targetMessage: ChatMessage) => setEditingPromptId(targetMessage.id));
+  const bubbleCancelEdit = useEventCallback(() => setEditingPromptId(null));
+  const bubbleSubmitEdit = useEventCallback((targetMessage: ChatMessage, text: string) => {
+    const sent = chat.editUserMessage(targetMessage.id, text);
+    if (sent) setEditingPromptId(null);
+    return sent;
+  });
+  const bubbleToggleCitations = useEventCallback((targetMessage: ChatMessage) => toggleCitationDetails(targetMessage.id));
+  const bubbleSubmitFeedback = useEventCallback(submitResponseFeedback);
+  const bubbleRunCustomTool = useEventCallback(
+    (tool: ToolConfig, targetMessage: ChatMessage) => void runCustomToolOnMessage(tool, targetMessage),
+  );
+
   return (
     <CodeEditAssistProvider value={codeEditAssist}>
     <ArtifactCanvasProvider
@@ -3300,40 +3297,28 @@ export function ChatWorkspace({
                   brandName={assistantBrandName}
                   brandIconSources={assistantIconSources}
                   onTransferToDraft={onTransferToDraft}
-                  onBranchFromMessage={(targetMessage) => chat.branchFromMessage(targetMessage.id)}
-                  onRegenerateResponse={(targetMessage) => chat.regenerateResponse(targetMessage.id)}
-                  onStopResponse={() => void chat.stopResponse()}
+                  onBranchFromMessage={bubbleBranch}
+                  onRegenerateResponse={bubbleRegenerate}
+                  onStopResponse={bubbleStop}
                   clarifyState={index === messages.length - 1 ? (isSending ? "busy" : "open") : "passed"}
-                  onAnswerQuestions={answerQuestions}
-                  onAlwaysDecide={alwaysDecide}
-                  onSelectResponseVersion={(targetMessage, versionIndex) =>
-                    chat.selectResponseVersion(targetMessage.id, versionIndex)
-                  }
-                  onUpdateDiagram={(targetMessage, previousSource, nextSource) =>
-                    chat.updateAssistantDiagram(targetMessage.id, previousSource, nextSource)
-                  }
-                  onUpdateCode={(targetMessage, previousSource, nextSource, occurrence) =>
-                    chat.updateAssistantCode(targetMessage.id, previousSource, nextSource, occurrence)
-                  }
-                  onUpdateTable={(targetMessage, previous, next, occurrence) =>
-                    chat.updateAssistantTable(targetMessage.id, previous, next, occurrence)
-                  }
-                  onStagePromptInNewSession={stagePromptInNewChat}
+                  onAnswerQuestions={bubbleAnswerQuestions}
+                  onAlwaysDecide={bubbleAlwaysDecide}
+                  onSelectResponseVersion={bubbleSelectVersion}
+                  onUpdateDiagram={bubbleUpdateDiagram}
+                  onUpdateCode={bubbleUpdateCode}
+                  onUpdateTable={bubbleUpdateTable}
+                  onStagePromptInNewSession={bubbleStagePrompt}
                   isEditingPrompt={editingPromptId === message.id}
                   promptEditDisabled={isSending}
-                  onStartEditPrompt={(targetMessage) => setEditingPromptId(targetMessage.id)}
-                  onCancelEditPrompt={() => setEditingPromptId(null)}
-                  onSubmitEditPrompt={(targetMessage, text) => {
-                    const sent = chat.editUserMessage(targetMessage.id, text);
-                    if (sent) setEditingPromptId(null);
-                    return sent;
-                  }}
+                  onStartEditPrompt={bubbleStartEdit}
+                  onCancelEditPrompt={bubbleCancelEdit}
+                  onSubmitEditPrompt={bubbleSubmitEdit}
                   citationDetailsExpanded={citationDetailsOpen && focusedCitationMessageId === message.id}
-                  onToggleCitations={(targetMessage) => toggleCitationDetails(targetMessage.id)}
+                  onToggleCitations={bubbleToggleCitations}
                   onOpenDocument={openDocument}
-                  onSubmitFeedback={submitResponseFeedback}
+                  onSubmitFeedback={bubbleSubmitFeedback}
                   customTools={customScriptTools}
-                  onRunCustomTool={(tool, targetMessage) => void runCustomToolOnMessage(tool, targetMessage)}
+                  onRunCustomTool={bubbleRunCustomTool}
                   streamPreviewEnabled={streamResponses}
                   trainingCaptureEnabled={Boolean(data.dataProtection?.training_capture_enabled)}
                 />
@@ -4232,7 +4217,10 @@ function useShownVersionRating(message: ChatMessage) {
   };
 }
 
-function MessageBubble({
+/** One message, drawn again only when its own props change. */
+const MessageBubble = memo(MessageBubbleView);
+
+function MessageBubbleView({
   message,
   userId,
   userName,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import {
   cancelChatRun,
   ChatRequestError,
@@ -437,6 +437,48 @@ function createThrottledPersist(save: () => void) {
       timer = undefined;
     },
   };
+}
+
+/** While a reply streams, the chat list reaches this browser's storage at
+ * most this often; every other change is written at once. */
+const STREAM_STORAGE_INTERVAL_MS = 2000;
+
+/**
+ * Writes snapshots of the chat list to storage. `now` writes at once (and
+ * drops any snapshot waiting); `later` keeps the newest snapshot and writes
+ * it within `intervalMs`; `flush` writes a waiting snapshot at once.
+ */
+export function createDeferredWriter<T>(write: (snapshot: T) => void, intervalMs: number) {
+  let waiting: { snapshot: T } | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopTimer = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+  const flush = () => {
+    stopTimer();
+    const next = waiting;
+    waiting = null;
+    if (next) write(next.snapshot);
+  };
+  return {
+    now(snapshot: T) {
+      stopTimer();
+      waiting = null;
+      write(snapshot);
+    },
+    later(snapshot: T) {
+      waiting = { snapshot };
+      if (timer === undefined) timer = setTimeout(flush, intervalMs);
+    },
+    flush,
+  };
+}
+
+type StoredChats = { persona: string; threads: ChatThread[] };
+
+function writeStoredChats({ persona, threads }: StoredChats) {
+  writeMakingRoomFromDrafts(storageKey(persona), JSON.stringify(threads), persona);
 }
 
 /** What a reply in flight and a response version have in common. */
@@ -1032,7 +1074,14 @@ export function useChatStore(
     initialState.current = withBlankChat(loadThreads(persona), data, fallbackModel);
   }
 
-  const [threads, setThreads] = useState<ChatThread[]>(initialState.current.threads);
+  const [threads, setThreadsState] = useState<ChatThread[]>(initialState.current.threads);
+  // False once anything but a streaming reply's own updates changed the list
+  // since it was last written to storage: such a change is written at once.
+  const onlyStreamedTextChanged = useRef(true);
+  const setThreads = useCallback((update: SetStateAction<ChatThread[]>) => {
+    onlyStreamedTextChanged.current = false;
+    setThreadsState(update);
+  }, []);
   const [activeId, setActiveId] = useState<string>(initialState.current.activeId);
   const [sendingThreadIds, setSendingThreadIds] = useState<string[]>([]);
   const [composerFocusToken, setComposerFocusToken] = useState(0);
@@ -1074,8 +1123,13 @@ export function useChatStore(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, persona]);
 
+  // The newest workspace for the thread list request below, which runs once
+  // per signed-in session rather than again whenever bootstrap data changes.
+  const hydrationInputs = useRef({ data, fallbackModel });
+  hydrationInputs.current = { data, fallbackModel };
+
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !ready) return;
     let active = true;
     const requestId = hydrationRequest.current + 1;
     hydrationRequest.current = requestId;
@@ -1094,7 +1148,7 @@ export function useChatStore(
             ? { ...reconciled, syncPending: false }
             : { ...reconciled, syncPending: local?.syncPending ?? reconciled.syncPending };
         });
-        const next = withBlankChat(merged, data, fallbackModel);
+        const next = withBlankChat(merged, hydrationInputs.current.data, hydrationInputs.current.fallbackModel);
         const activeThread = current.find((thread) => thread.id === activeIdRef.current);
         setThreads(next.threads);
         // A read recorded here while offline (or while its save was in flight)
@@ -1117,15 +1171,40 @@ export function useChatStore(
     return () => {
       active = false;
     };
-  }, [data, enabled, fallbackModel, persona]);
+  }, [enabled, persona, ready]);
 
   // Persist on any change. A chat whose save has not reached the account
   // lives only here, so a full browser first lets draft copies the account
   // holds give their content up; past that, the threads stay in memory.
+  // Streamed reply text alone is written at most every two seconds while a
+  // reply streams; anything waiting is written when the page hides or
+  // closes, when the reply ends, and when the account changes.
+  const storageWriter = useRef<ReturnType<typeof createDeferredWriter<StoredChats>> | null>(null);
+  storageWriter.current ??= createDeferredWriter(writeStoredChats, STREAM_STORAGE_INTERVAL_MS);
   useEffect(() => {
     if (!enabled) return;
-    writeMakingRoomFromDrafts(storageKey(persona), JSON.stringify(threads), persona);
+    const writer = storageWriter.current!;
+    const streamedTextOnly = onlyStreamedTextChanged.current;
+    onlyStreamedTextChanged.current = true;
+    if (streamedTextOnly && sendingThreadIdsRef.current.size > 0) writer.later({ persona, threads });
+    else writer.now({ persona, threads });
   }, [enabled, threads, persona]);
+  useEffect(() => {
+    if (sendingThreadIds.length === 0) storageWriter.current?.flush();
+  }, [sendingThreadIds]);
+  useEffect(() => {
+    const writer = storageWriter.current!;
+    const flushWhenHidden = () => {
+      if (document.visibilityState === "hidden") writer.flush();
+    };
+    document.addEventListener("visibilitychange", flushWhenHidden);
+    window.addEventListener("pagehide", writer.flush);
+    return () => {
+      document.removeEventListener("visibilitychange", flushWhenHidden);
+      window.removeEventListener("pagehide", writer.flush);
+      writer.flush();
+    };
+  }, [enabled, persona]);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.id === activeId) ?? null,
@@ -1155,6 +1234,24 @@ export function useChatStore(
     setThreads,
     isUnsaved: isBlankNewChat,
   });
+
+  /**
+   * Applies an update to a reply in flight. Updates land in the ref at once
+   * as well as in state, so the completion (which reads the ref) settles the
+   * newest trace even when an event arrives in the same tick as the end of
+   * the stream. `fromStream` marks what the stream itself reports (its text,
+   * activity, and replayed trace), which reaches storage on the streaming
+   * schedule rather than at once; a new run id is always written at once.
+   */
+  const updatePendingMessage = useCallback(
+    (threadId: string, messageId: string, update: (message: ChatMessage) => ChatMessage, fromStream = false) => {
+      const apply = (current: ChatThread[]) => mapThreadMessage(current, threadId, messageId, update);
+      threadsRef.current = apply(threadsRef.current);
+      if (fromStream) setThreadsState(apply);
+      else setThreads(apply);
+    },
+    [setThreads],
+  );
 
   const persistThread = useCallback(
     (thread: ChatThread): Promise<ChatThread | null> => {
@@ -1257,20 +1354,14 @@ export function useChatStore(
         const sendControl = { controller: new AbortController(), stopped: false };
         activeSendControllers.current.set(targetId, sendControl);
         let streamedText = initialText;
-        // Trace updates land in the ref at once as well as in state, so the
-        // completion (which reads the ref) settles the newest trace even when
-        // an event arrives in the same tick as the end of the stream.
-        const updatePending = (update: (message: ChatMessage) => ChatMessage) => {
-          const apply = (threads: ChatThread[]) => mapThreadMessage(threads, targetId, pendingMessage.id, update);
-          threadsRef.current = apply(threadsRef.current);
-          setThreads(apply);
-        };
+        const updatePending = (update: (message: ChatMessage) => ChatMessage, fromStream = false) =>
+          updatePendingMessage(targetId, pendingMessage.id, update, fromStream);
         const streamRenderer = createThrottledStreamUpdate((fullText) => {
           const nowMs = Date.now();
-          updatePending((message) => withStreamedPendingContent(message, fullText, nowMs));
+          updatePendingMessage(targetId, pendingMessage.id, (message) => withStreamedPendingContent(message, fullText, nowMs), true);
         });
         const recordStreamActivity = (activity: ChatStreamActivity) => {
-          updatePending((message) => withPendingActivity(message, activity));
+          updatePending((message) => withPendingActivity(message, activity), true);
           streamPersist.touch();
         };
         const streamPersist = createThrottledPersist(() => {
@@ -1290,7 +1381,7 @@ export function useChatStore(
             runId,
             attach: Boolean(storedRunId) && !startsRun,
             onRun: recordRun,
-            onSnapshot: () => updatePending(withReplayTrace),
+            onSnapshot: () => updatePending(withReplayTrace, true),
             signal: sendControl.controller.signal,
             onDelta: (fullText) => {
               streamedText = fullText;
@@ -1393,7 +1484,7 @@ export function useChatStore(
         }
       })();
     },
-    [enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending],
+    [enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
   );
 
   useEffect(() => {
@@ -1769,20 +1860,14 @@ export function useChatStore(
         persistThread(updated);
 
         let streamedText = "";
-        // Trace updates land in the ref at once as well as in state, so the
-        // completion (which reads the ref) settles the newest trace even when
-        // an event arrives in the same tick as the end of the stream.
-        const updatePending = (update: (message: ChatMessage) => ChatMessage) => {
-          const apply = (threads: ChatThread[]) => mapThreadMessage(threads, targetId, sourceMessage.id, update);
-          threadsRef.current = apply(threadsRef.current);
-          setThreads(apply);
-        };
+        const updatePending = (update: (message: ChatMessage) => ChatMessage, fromStream = false) =>
+          updatePendingMessage(targetId, sourceMessage.id, update, fromStream);
         const streamRenderer = createThrottledStreamUpdate((fullText) => {
           const nowMs = Date.now();
-          updatePending((message) => withStreamedPendingContent(message, fullText, nowMs));
+          updatePendingMessage(targetId, sourceMessage.id, (message) => withStreamedPendingContent(message, fullText, nowMs), true);
         });
         const recordStreamActivity = (activity: ChatStreamActivity) => {
-          updatePending((message) => withPendingActivity(message, activity));
+          updatePending((message) => withPendingActivity(message, activity), true);
           streamPersist.touch();
         };
         const streamPersist = createThrottledPersist(() => {
@@ -1897,7 +1982,7 @@ export function useChatStore(
       })();
       return true;
     },
-    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending],
+    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
   );
 
   const selectResponseVersion = useCallback(
@@ -2049,20 +2134,14 @@ export function useChatStore(
         persistThread(updated);
 
         let streamedText = "";
-        // Trace updates land in the ref at once as well as in state, so the
-        // completion (which reads the ref) settles the newest trace even when
-        // an event arrives in the same tick as the end of the stream.
-        const updatePending = (update: (message: ChatMessage) => ChatMessage) => {
-          const apply = (threads: ChatThread[]) => mapThreadMessage(threads, targetId, pendingId, update);
-          threadsRef.current = apply(threadsRef.current);
-          setThreads(apply);
-        };
+        const updatePending = (update: (message: ChatMessage) => ChatMessage, fromStream = false) =>
+          updatePendingMessage(targetId, pendingId, update, fromStream);
         const streamRenderer = createThrottledStreamUpdate((fullText) => {
           const nowMs = Date.now();
-          updatePending((message) => withStreamedPendingContent(message, fullText, nowMs));
+          updatePendingMessage(targetId, pendingId, (message) => withStreamedPendingContent(message, fullText, nowMs), true);
         });
         const recordStreamActivity = (activity: ChatStreamActivity) => {
-          updatePending((message) => withPendingActivity(message, activity));
+          updatePending((message) => withPendingActivity(message, activity), true);
           streamPersist.touch();
         };
         const streamPersist = createThrottledPersist(() => {
@@ -2215,7 +2294,7 @@ export function useChatStore(
       })();
       return true;
     },
-    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending],
+    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
   );
 
   /**

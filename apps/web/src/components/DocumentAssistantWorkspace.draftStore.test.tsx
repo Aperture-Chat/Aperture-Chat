@@ -739,6 +739,47 @@ test("opening a draft from search twice keeps one local copy of the edits it rep
   expect(summarizeUnsyncedWork({ threads: [] }, SCOPE).total).toBe(1);
 });
 
+test("opening by its address a draft this browser already keeps shows one card for it, not two", async () => {
+  window.localStorage.setItem(CACHE_KEY, JSON.stringify([{ ...accountCopy(1, 0, "<p>The account copy.</p>"), title: "Client brief" }]));
+  installRoutes(({ url, method }) => {
+    if (/\/api\/drafts\/account-1$/.test(url) && method === "GET") return json(serverDraft("account-1", "Client brief", "<p>The account copy.</p>", 2));
+    return undefined;
+  });
+  const view = render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" initialServerDraftId="account-1" />);
+  await waitFor(() => expect(within(view.container).getByRole("textbox", { name: "Document body" })).toHaveTextContent("The account copy."));
+  await pause(20);
+
+  expect(browserCopies().filter((entry) => entry.serverId === "account-1").map((entry) => entry.id)).toEqual(["kept-1"]);
+  fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
+  expect(await within(view.container).findAllByRole("button", { name: /Restore Client brief/ })).toHaveLength(1);
+});
+
+test("opening by its address a draft whose copy here holds unsent edits leaves that copy as it is", async () => {
+  const unsent = { ...accountCopy(1, 0, "<p>Edits the account never received.</p>"), title: "Client brief", serverSavePending: true };
+  window.localStorage.setItem(CACHE_KEY, JSON.stringify([unsent]));
+  installRoutes(({ url, method }) => {
+    if (/\/api\/drafts\/account-1$/.test(url) && method === "GET") return json(serverDraft("account-1", "Client brief", "<p>The account copy.</p>", 3));
+    return undefined;
+  });
+  render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" initialServerDraftId="account-1" />);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Document body" })).toHaveTextContent("The account copy."));
+  await pause(20);
+
+  expect(contentOf("kept-1")).toBe("<p>Edits the account never received.</p>");
+});
+
+test("opening by its address a draft this browser does not keep adds one card for it", async () => {
+  installRoutes(({ url, method }) => {
+    if (/\/api\/drafts\/account-1$/.test(url) && method === "GET") return json(serverDraft("account-1", "Client brief", "<p>The account copy.</p>", 2));
+    return undefined;
+  });
+  render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" initialServerDraftId="account-1" />);
+  await waitFor(() => expect(screen.getByRole("textbox", { name: "Document body" })).toHaveTextContent("The account copy."));
+  await pause(20);
+
+  expect(browserCopies().filter((entry) => entry.serverId === "account-1").map((entry) => entry.id)).toEqual(["server-account-1"]);
+});
+
 test("saving over another tab's unsent edits keeps one local copy of them, through the save and the next", async () => {
   const theirs = { ...accountCopy(1, 0, "<p>Edits from the other tab.</p>"), title: "Client brief", serverSavePending: true, cacheWriterId: "other-tab" };
   window.localStorage.setItem(CACHE_KEY, JSON.stringify([theirs]));

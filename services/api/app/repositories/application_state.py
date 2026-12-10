@@ -88,6 +88,7 @@ from app.models.schemas import (
     ChatFeedbackRecord,
     ChatFolder,
     ChatSession,
+    ChatThreadReadState,
     ChatThread,
     ChatThreadTag,
     IssueReportRecord,
@@ -263,14 +264,15 @@ def _freeze_notification(notification: AlertNotification) -> AlertNotification:
     return _FrozenAlertNotification.model_validate(notification.model_dump(mode="python"))
 
 
-def _freeze_chat_thread(thread: ChatThread) -> ChatThread:
-    return _FrozenChatThread.model_validate(thread.model_dump(mode="python"))
+def _frozen_chat_thread(row: ChatThreadRow) -> ChatThread:
+    """The row as a frozen thread, validated once (not built, dumped, and rebuilt)."""
+    return row.to_model(_FrozenChatThread)
 
 
 def _chat_thread_export_row(row: ChatThreadRow) -> ChatThreadExportRow:
     return ChatThreadExportRow(
         sequence=row.sequence,
-        thread=_freeze_chat_thread(row.to_model()),
+        thread=_frozen_chat_thread(row),
         created_at=row.created_at,
         last_activity_at=row.last_activity_at,
         disposition_state=row.disposition_state,
@@ -288,6 +290,12 @@ def _freeze_chat_attachment(attachment: ChatAttachment) -> ChatAttachment:
 
 def _freeze_user_api_key(record: UserApiKeyRecord) -> UserApiKeyRecord:
     return _FrozenUserApiKeyRecord.model_validate(record.model_dump(mode="python"))
+
+
+def _chat_session_from_row(row: ChatThreadRow) -> ChatSession:
+    return _FrozenChatSession.model_validate(
+        {name: getattr(row, name) for name in _CHAT_SESSION_FIELDS}
+    )
 
 
 def _chat_session_from_thread(thread: ChatThread) -> ChatSession:
@@ -520,6 +528,9 @@ class ChatThreadGovernance:
 
 
 _IN_CLAUSE_CHUNK = 500
+
+# Session summaries are exactly the ChatSession fields of a thread row.
+_CHAT_SESSION_FIELDS: tuple[str, ...] = tuple(ChatSession.model_fields)
 
 
 class ApplicationStateRepository:
@@ -1628,7 +1639,7 @@ class ApplicationStateRepository:
             session.add(row)
             session.flush()
             self._link_thread_attachments(session, row.id, row.messages)
-            saved = _freeze_chat_thread(row.to_model())
+            saved = _frozen_chat_thread(row)
             # Same transaction as the thread: the index can never half-apply.
             write_entry(session, entry_for_thread(saved, updated_at=now))
             return saved
@@ -1661,15 +1672,24 @@ class ApplicationStateRepository:
             .values(thread_id=thread_id)
         )
 
-    def mark_chat_thread_read(self, thread_id: str, message_id: str) -> ChatThread | None:
+    def mark_chat_thread_read(
+        self,
+        thread_id: str,
+        message_id: str,
+        *,
+        check: Callable[[ChatSession, Sequence[str]], None] | None = None,
+    ) -> ChatThreadReadState | None:
         """Advance the owner's read position in place.
 
         A direct update, like archiving: reading must not bump the retention
         activity clock, move the thread to the newest position, or rewrite its
         search entry. Returns None when the thread does not exist.
+
+        ``check`` sees the thread's summary and message ids in the same
+        transaction, before anything changes, and refuses by raising.
         """
 
-        def operation(session: Session) -> ChatThread | None:
+        def operation(session: Session) -> ChatThreadReadState | None:
             row = self._chat_thread_row(session, thread_id)
             if row is None:
                 return None
@@ -1678,18 +1698,29 @@ class ApplicationStateRepository:
                 for message in row.messages
                 if isinstance(message, Mapping) and message.get("id")
             ]
+            if check is not None:
+                check(_chat_session_from_row(row), message_ids)
             merged = later_read_marker(message_ids, row.last_read_message_id, message_id)
             if merged != row.last_read_message_id:
                 row.last_read_message_id = merged
                 session.flush()
-            return _freeze_chat_thread(row.to_model())
+            return ChatThreadReadState(thread_id=row.id, last_read_message_id=row.last_read_message_id)
 
         return self.run_transaction(operation)
+
+    def get_chat_thread_title(self, thread_id: str) -> str | None:
+        """The stored title alone, without loading the transcript."""
+
+        return self.run_transaction(
+            lambda session: session.scalar(
+                select(ChatThreadRow.title).where(ChatThreadRow.id == thread_id)
+            )
+        )
 
     def get_chat_thread(self, thread_id: str) -> ChatThread | None:
         def operation(session: Session) -> ChatThread | None:
             row = self._chat_thread_row(session, thread_id)
-            return _freeze_chat_thread(row.to_model()) if row is not None else None
+            return _frozen_chat_thread(row) if row is not None else None
 
         return self.run_transaction(operation)
 
@@ -1727,7 +1758,7 @@ class ApplicationStateRepository:
             statement = select(ChatThreadRow).where(*filters).order_by(ordering).offset(offset)
             if limit is not None:
                 statement = statement.limit(limit)
-            return [_freeze_chat_thread(row.to_model()) for row in session.scalars(statement)]
+            return [_frozen_chat_thread(row) for row in session.scalars(statement)]
 
         return self.run_transaction(operation)
 
@@ -1752,7 +1783,36 @@ class ApplicationStateRepository:
             statement = select(ChatThreadRow).where(*filters).order_by(ordering)
             if limit is not None:
                 statement = statement.limit(limit)
-            return [_freeze_chat_thread(row.to_model()) for row in session.scalars(statement)]
+            return [_frozen_chat_thread(row) for row in session.scalars(statement)]
+
+        return self.run_transaction(operation)
+
+    def list_chat_sessions_for_owner(
+        self,
+        *,
+        owner_user_id: str,
+        tenant_id: str | None,
+        allow_cross_tenant: bool = False,
+    ) -> list[ChatSession]:
+        """Personal session summaries, newest first, without message bodies.
+
+        Same rows and order as ``list_chat_threads_for_owner``; it selects
+        only the summary columns so a session list never loads a transcript.
+        """
+
+        filters: list[Any] = [ChatThreadRow.owner_user_id == owner_user_id]
+        if not allow_cross_tenant:
+            filters.append(ChatThreadRow.tenant_id == tenant_id)
+        columns = tuple(getattr(ChatThreadRow, name) for name in _CHAT_SESSION_FIELDS)
+
+        def operation(session: Session) -> list[ChatSession]:
+            statement = (
+                select(*columns).where(*filters).order_by(ChatThreadRow.sequence.desc())
+            )
+            return [
+                ChatSession.model_validate(dict(zip(_CHAT_SESSION_FIELDS, row, strict=True)))
+                for row in session.execute(statement)
+            ]
 
         return self.run_transaction(operation)
 
@@ -1773,7 +1833,7 @@ class ApplicationStateRepository:
 
         def operation(session: Session) -> ChatThread | None:
             row = session.scalar(select(ChatThreadRow).where(*filters))
-            return _freeze_chat_thread(row.to_model()) if row is not None else None
+            return _frozen_chat_thread(row) if row is not None else None
 
         return self.run_transaction(operation)
 
@@ -1788,7 +1848,7 @@ class ApplicationStateRepository:
                 return None
             if protect_holds and self._thread_held(session, thread_id, row.tenant_id):
                 return None
-            thread = _freeze_chat_thread(row.to_model())
+            thread = _frozen_chat_thread(row)
             doomed_attachment_ids.extend(self._remove_unshared_chat_attachments(session, row))
             session.execute(
                 delete(ChatThreadTagRow).where(ChatThreadTagRow.thread_id == thread_id)
@@ -1848,7 +1908,7 @@ class ApplicationStateRepository:
         self.run_transaction(lambda session: session.execute(update(ChatThreadRow).where(ChatThreadRow.id.in_(thread_ids), ChatThreadRow.tenant_id == tenant_id).values(disposition_state=None, disposition_pending_since=None)))
 
     def retention_scan_page(self, tenant_id: str, *, after: str = "", limit: int = 100) -> list[ChatThread]:
-        return self.run_transaction(lambda session: [_freeze_chat_thread(row.to_model()) for row in session.scalars(select(ChatThreadRow).where(ChatThreadRow.tenant_id == tenant_id, ChatThreadRow.id > after).order_by(ChatThreadRow.id).limit(limit))])
+        return self.run_transaction(lambda session: [_frozen_chat_thread(row) for row in session.scalars(select(ChatThreadRow).where(ChatThreadRow.tenant_id == tenant_id, ChatThreadRow.id > after).order_by(ChatThreadRow.id).limit(limit))])
 
     def retention_overview(self, policy, *, now=None) -> dict:
         from app.core.retention_governance import decision

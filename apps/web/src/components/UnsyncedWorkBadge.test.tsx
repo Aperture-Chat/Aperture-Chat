@@ -185,3 +185,35 @@ test("a storage failure keeps the notice and explains that the preference was no
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(localStorage.getItem(preferenceKey)).toBeNull();
 });
+
+test("a streaming chat does not make the badge read the draft caches again", () => {
+  localStorage.setItem(cacheKey, JSON.stringify([{ id: "d1", title: "Local memo" }]));
+  const getItem = vi.spyOn(localStorage, "getItem");
+  const draftReads = () => getItem.mock.calls.filter(([key]) => key === cacheKey).length;
+  const chat = reminderChat();
+  const view = render(<UnsyncedWorkBadge chat={chat} scope={{ ...scope }} onOpenDrafts={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "2 items only on this device" })).toBeInTheDocument();
+  const readsAfterMount = draftReads();
+  // Each stream tick hands the shell a new thread list and a new scope object.
+  for (let tick = 0; tick < 20; tick += 1) {
+    const threads = [...chat.threads, { ...thread(`streaming-${tick}`, false) }];
+    view.rerender(<UnsyncedWorkBadge chat={{ ...chat, threads }} scope={{ ...scope }} onOpenDrafts={vi.fn()} />);
+  }
+  expect(draftReads()).toBe(readsAfterMount);
+  expect(screen.getByRole("button", { name: "2 items only on this device" })).toBeInTheDocument();
+
+  // A chat whose save fails still shows at once, without reading drafts.
+  view.rerender(<UnsyncedWorkBadge chat={{ ...chat, threads: [...chat.threads, thread("b", true)] }} scope={{ ...scope }} onOpenDrafts={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "3 items only on this device" })).toBeInTheDocument();
+  expect(draftReads()).toBe(readsAfterMount);
+});
+
+test("a draft change announced after a legacy import is picked up once that work settles", async () => {
+  localStorage.setItem("aperture-document-history-v1", JSON.stringify([{ id: "old", title: "Legacy" }]));
+  render(<UnsyncedWorkBadge chat={reminderChat()} scope={scope} onOpenDrafts={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "2 items only on this device" })).toBeInTheDocument();
+  // Drafts announces its new history, then removes the imported legacy entry.
+  fireEvent(window, new Event("aperture-document-history-updated"));
+  localStorage.removeItem("aperture-document-history-v1");
+  expect(await screen.findByRole("button", { name: "1 item only on this device" })).toBeInTheDocument();
+});

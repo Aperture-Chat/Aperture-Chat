@@ -6586,20 +6586,37 @@ a.nav-item {
 }
 
 .message-stream-dot {
+  position: relative;
   width: 8px;
   height: 8px;
   flex: none;
   border-radius: 999px;
   background: var(--teal);
+}
+
+/* The pulse: a teal ring that widens 9px past the dot as it fades. It is a
+   disc drawn at its widest and scaled down from there (8px of 26px), so it
+   runs on the compositor instead of repainting a box-shadow every frame, and
+   stays sharp at every size. Over the dot itself it adds teal to teal. */
+.message-stream-dot::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border-radius: 50%;
+  background: var(--teal);
+  opacity: 0;
+  pointer-events: none;
   animation: apx-stream-pulse 1.4s ease-out infinite;
 }
 
 @keyframes apx-stream-pulse {
   from {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--teal) 45%, transparent);
+    opacity: 0.45;
+    transform: scale(0.3077);
   }
   to {
-    box-shadow: 0 0 0 9px transparent;
+    opacity: 0;
+    transform: scale(1);
   }
 }
 
@@ -6623,7 +6640,7 @@ a.nav-item {
 
 @media (prefers-reduced-motion: reduce) {
   .message-stream-live::after,
-  .message-stream-dot {
+  .message-stream-dot::after {
     animation: none;
   }
 }
@@ -8236,7 +8253,19 @@ body.nav-locked {
   border-radius: 50%;
   background: var(--accent);
   pointer-events: none;
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* The pulse: an accent ring that widens 5px past the dot as it fades, drawn
+   as a disc at its widest and scaled down from there (6px of 16px) so it runs
+   on the compositor instead of repainting a box-shadow every frame. */
+.chat-unread-dot::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
   animation: chat-unread-pulse 2.4s ease-out infinite;
 }
 
@@ -8248,20 +8277,23 @@ body.nav-locked {
 
 @keyframes chat-unread-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+    opacity: 0.55;
+    transform: scale(0.375);
   }
   70% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+    opacity: 0;
+    transform: scale(1);
   }
   100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
+    opacity: 0;
+    transform: scale(0.375);
   }
 }
 
 /* Respect a reduced-motion preference: the dot still marks the chat, it just
    stops pulsing. */
 @media (prefers-reduced-motion: reduce) {
-  .chat-unread-dot {
+  .chat-unread-dot::after {
     animation: none;
   }
 }
@@ -14369,7 +14401,9 @@ button.owner-doc-card:hover {
   color: var(--text);
   font-weight: 600;
   font-size: 12px;
-  transition: all var(--speed) var(--ease);
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform, outline-color, outline-offset;
+  transition-duration: var(--speed);
+  transition-timing-function: var(--ease);
 }
 
 .table-actions button:hover {
@@ -17217,7 +17251,9 @@ button.retention-tagged-title:focus-visible strong {
   background: var(--surface);
   padding: 12px;
   text-align: left;
-  transition: all var(--speed) var(--ease);
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform, outline-color, outline-offset;
+  transition-duration: var(--speed);
+  transition-timing-function: var(--ease);
 }
 
 .group-card > svg {
@@ -19107,7 +19143,9 @@ button.retention-tagged-title:focus-visible strong {
   color: var(--muted);
   font-weight: 700;
   font-size: 12px;
-  transition: all var(--speed) var(--ease);
+  transition-property: background-color, border-color, color, box-shadow, opacity, transform, outline-color, outline-offset;
+  transition-duration: var(--speed);
+  transition-timing-function: var(--ease);
 }
 
 .page-number:hover {

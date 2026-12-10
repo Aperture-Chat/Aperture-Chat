@@ -5,11 +5,15 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.usage_budget import new_accounting_id
+from app.core.usage_budget import UsageBudgetUnavailable, new_accounting_id
 from app.core.usage_budget_runtime import ProviderUsageAttribution
 from app.main import app
 from app.models.schemas import TenantCreate
-from app.repositories.deps import get_store, get_usage_budget_orchestrator
+from app.repositories.deps import (
+    get_store,
+    get_usage_budget_orchestrator,
+    get_usage_budget_repository,
+)
 
 
 client = TestClient(app)
@@ -174,3 +178,142 @@ def test_tenant_lifecycle_provisions_then_deletes_only_active_budget() -> None:
     daily = repository.get_daily_usage(tenant.id, usage_date)
     assert daily is not None
     assert daily.unmetered_completions == 1
+
+
+def _second_tenant() -> str:
+    store = get_store()
+    tenant = store.create_tenant(
+        TenantCreate(name="Second Tenant", slug="second-tenant"),
+        store.users["user-owner"],
+    )
+    return tenant.id
+
+
+def test_owner_reads_the_admin_budget_of_the_sole_tenant_without_a_header() -> None:
+    # The Admin console is the owner's preview of a tenant's console. With one
+    # tenant the owner reads it, exactly as /api/admin/usage-allocations does.
+    response = client.get("/api/admin/usage-budget", headers=_headers("user-owner"))
+
+    assert response.status_code == 200
+    assert response.json()["tenant_id"] == "tenant-example"
+
+
+def test_owner_names_the_tenant_whose_admin_budget_it_reads() -> None:
+    second_id = _second_tenant()
+    set_limit = client.patch(
+        "/api/platform/usage-budget",
+        headers=_headers("user-owner", tenant_slug="second-tenant"),
+        json={"daily_token_limit": 4_321},
+    )
+    assert set_limit.status_code == 200
+
+    ambiguous = client.get("/api/admin/usage-budget", headers=_headers("user-owner"))
+    assert ambiguous.status_code == 400
+    assert ambiguous.json()["detail"] == (
+        "Platform-owner usage requests require an explicit tenant scope."
+    )
+
+    second = client.get(
+        "/api/admin/usage-budget",
+        headers=_headers("user-owner", tenant_slug="second-tenant"),
+    )
+    assert second.status_code == 200
+    assert second.json()["tenant_id"] == second_id
+    assert second.json()["daily_token_limit"] == 4_321
+
+    example = client.get(
+        "/api/admin/usage-budget",
+        headers=_headers("user-owner", tenant_slug="example"),
+    )
+    assert example.status_code == 200
+    assert example.json()["tenant_id"] == "tenant-example"
+    assert example.json()["daily_token_limit"] == 0
+
+    unknown = client.get(
+        "/api/admin/usage-budget",
+        headers=_headers("user-owner", tenant_slug="missing"),
+    )
+    assert unknown.status_code == 404
+
+
+def test_owner_names_the_tenant_whose_allocations_it_manages() -> None:
+    second_id = _second_tenant()
+    owner = _headers("user-owner", tenant_slug="example")
+
+    assert client.get("/api/admin/usage-allocations", headers=_headers("user-owner")).status_code == 400
+    assert client.get("/api/admin/usage-allocations", headers=owner).status_code == 200
+
+    saved = client.put(
+        "/api/admin/usage-allocations",
+        headers=owner,
+        json={"principal_type": "user", "principal_id": "user-jane", "daily_token_limit": 77},
+    )
+    assert saved.status_code == 200
+    assert saved.json()["tenant_id"] == "tenant-example"
+
+    second = client.get(
+        "/api/admin/usage-allocations",
+        headers=_headers("user-owner", tenant_slug="second-tenant"),
+    )
+    assert second.status_code == 200
+    assert second.json()["allocations"] == []
+    assert get_store().usage_budget_repository.list_principal_budgets(second_id) == []
+
+    removed = client.delete("/api/admin/usage-allocations/user/user-jane", headers=owner)
+    assert removed.status_code == 200
+
+
+def test_owner_sees_the_named_tenants_dollar_ceiling_beside_its_allocations() -> None:
+    _second_tenant()
+    usd = client.patch(
+        "/api/platform/usage-budget",
+        headers=_headers("user-owner", tenant_slug="second-tenant"),
+        json={"budget_unit": "usd", "budget_period": "week", "limit_value": 12.5},
+    )
+    assert usd.status_code == 200
+
+    second = client.get(
+        "/api/admin/usage-allocations",
+        headers=_headers("user-owner", tenant_slug="second-tenant"),
+    ).json()
+    example = client.get(
+        "/api/admin/usage-allocations",
+        headers=_headers("user-owner", tenant_slug="example"),
+    ).json()
+
+    assert (second["budget_unit"], second["budget_period"], second["limit_value"]) == ("usd", "week", 12.5)
+    assert (example["budget_unit"], example["budget_period"], example["limit_value"]) == ("tokens", "day", 0)
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/admin/usage-budget", "/api/admin/usage-allocations"],
+)
+def test_tenant_admin_cannot_name_another_tenant(path: str) -> None:
+    _second_tenant()
+
+    own = client.get(path, headers=_headers("user-admin", tenant_slug="example"))
+    other = client.get(path, headers=_headers("user-admin", tenant_slug="second-tenant"))
+    unknown = client.get(path, headers=_headers("user-admin", tenant_slug="missing"))
+
+    assert own.status_code == 200
+    assert other.status_code == 403
+    assert unknown.status_code == 403
+
+
+def test_allocations_report_an_unavailable_budget_store_without_internal_detail() -> None:
+    class UnavailableRepository:
+        def get_budget(self, tenant_id: str) -> None:
+            raise UsageBudgetUnavailable(f"database for {tenant_id} is down")
+
+    app.dependency_overrides[get_usage_budget_repository] = UnavailableRepository
+    try:
+        response = client.get(
+            "/api/admin/usage-allocations",
+            headers=_headers("user-owner", tenant_slug="example"),
+        )
+    finally:
+        app.dependency_overrides.pop(get_usage_budget_repository, None)
+
+    assert response.status_code == 503
+    assert "database" not in response.json()["detail"]

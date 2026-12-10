@@ -79,3 +79,40 @@ test("focusing and typing in a field dismisses tooltip overlays, including delay
   fireEvent.keyDown(input, { key: "a" });
   expect(document.querySelector(".apx-tooltip")).toHaveAttribute("aria-hidden", "true");
 });
+
+test("watches the page for an unmounted anchor only while a tooltip is shown or on its way", async () => {
+  vi.useFakeTimers();
+  const watching = new Set<MutationObserver>();
+  const RealObserver = window.MutationObserver;
+  class CountingObserver extends RealObserver {
+    observe(target: Node, options?: MutationObserverInit) {
+      watching.add(this);
+      super.observe(target, options);
+    }
+    disconnect() {
+      watching.delete(this);
+      super.disconnect();
+    }
+  }
+  vi.stubGlobal("MutationObserver", CountingObserver);
+  try {
+    function Anchored({ show }: { show: boolean }) {
+      useGlobalTooltip();
+      return show ? <button type="button" data-tooltip="Archive this chat">Archive</button> : null;
+    }
+    const view = render(<Anchored show />);
+    expect(watching.size).toBe(0);
+    fireEvent.mouseOver(screen.getByRole("button", { name: "Archive" }));
+    expect(watching.size).toBe(1);
+    act(() => vi.advanceTimersByTime(350));
+    expect(document.querySelector(".apx-tooltip")).toHaveClass("is-visible");
+    // The anchor unmounts without any mouseout: the tooltip still goes away.
+    view.rerender(<Anchored show={false} />);
+    await vi.waitFor(() => {
+      expect(document.querySelector(".apx-tooltip")).not.toHaveClass("is-visible");
+      expect(watching.size).toBe(0);
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.core.chat_read import later_read_marker
+from app.db import orm
 from app.db.engine import alembic_config, create_application_engine, upgrade_database
 from app.main import app
 from app.repositories.deps import get_store
@@ -154,6 +155,28 @@ def test_read_positions_are_personal() -> None:
     )
     assert missing.status_code == 404
     assert _listed("thread-read-private")["last_read_message_id"] is None
+
+
+def test_marking_read_loads_the_thread_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    _save("thread-read-once", [_message("u1", "user", "Question"), _message("a1", "assistant", "Answer")])
+    original = orm._canonical_chat_messages
+    checks: list[int] = []
+
+    def counted(value: object) -> object:
+        checks.append(1)
+        return original(value)
+
+    monkeypatch.setattr(orm, "_canonical_chat_messages", counted)
+    response = client.put(
+        "/api/chat/threads/thread-read-once/read",
+        json={"message_id": "a1"},
+        headers=headers("user-jane"),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"thread_id": "thread-read-once", "last_read_message_id": "a1"}
+    # One read of the stored messages answers scope, membership, and the merge.
+    assert len(checks) == 1
 
 
 def test_upgrade_marks_existing_history_read_through_its_last_message(tmp_path: Path) -> None:

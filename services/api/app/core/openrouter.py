@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from app.core.config import Settings, get_settings
+from app.core.http_pool import outbound_client
 
 logger = logging.getLogger("aperture.openrouter")
 
@@ -96,8 +97,8 @@ class OpenRouterClient:
         url = f"{self._base_url}/chat/completions"
         payload = {"model": model, "messages": messages, "stream": False}
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                response = client.post(url, headers=self._headers(), json=payload)
+            with outbound_client(self._transport) as client:
+                response = client.post(url, headers=self._headers(), json=payload, timeout=self._timeout)
                 response.raise_for_status()
                 return response.json()
         except httpx.HTTPStatusError as exc:
@@ -112,8 +113,10 @@ class OpenRouterClient:
         url = f"{self._base_url}/chat/completions"
         payload = {"model": model, "messages": messages, "stream": True}
         try:
-            with httpx.Client(timeout=self._timeout, transport=self._transport) as client:
-                with client.stream("POST", url, headers=self._headers(), json=payload) as response:
+            with outbound_client(self._transport) as client:
+                with client.stream(
+                    "POST", url, headers=self._headers(), json=payload, timeout=self._timeout
+                ) as response:
                     response.raise_for_status()
                     for line in response.iter_lines():
                         delta = _parse_stream_line(line)

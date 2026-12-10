@@ -989,8 +989,10 @@ test("a server copy whose older versions carry no metadata still decides by the 
 
 async function loadedReply(message: ChatMessage): Promise<ChatMessage | undefined> {
   vi.spyOn(api, "listChatThreads").mockResolvedValue([runThread([message])]);
+  // A reply the server still runs is followed, never finished here.
+  vi.spyOn(api, "sendChatStream").mockReturnValue(new Promise(() => {}));
   const data = firstUseData();
-  const view = renderHook(() => useChatStore("fresh-user", data, { ready: false }));
+  const view = renderHook(() => useChatStore("fresh-user", data));
   await act(async () => {});
   return view.result.current.threads.find((item) => item.id === "thread-run")?.messages[1];
 }

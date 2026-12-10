@@ -210,6 +210,7 @@ import {
 } from "./connectorIcons";
 import {
   Fragment,
+  memo,
   useId,
   useMemo,
   useCallback,
@@ -228,10 +229,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import mammoth from "mammoth";
-import { importDocxDocument } from "../lib/docxImport";
 import { importPdfDocument } from "../lib/api/documentImport";
-import { buildSourceLayoutDocx } from "../lib/docxSourceExport";
 import { relayoutDocumentTabs } from "../lib/documentTabs";
 import {
   documentSheetGeometry,
@@ -276,6 +274,8 @@ import {
   uploadChatAttachment,
   type ChatWireMessage,
 } from "../lib/api";
+import { matterTenantSlug } from "../lib/api/matters";
+import { NO_TENANT_FOR_DRAFT_SAVE, NO_TENANT_FOR_DRAFTS, tenantScopeMissing } from "../lib/tenantScope";
 import { splitAssistantThinking } from "../lib/assistantThinking";
 import { cleanAiTitle } from "../lib/aiTitle";
 import {
@@ -340,6 +340,8 @@ import {
   storeScopedDraftCache,
   createKeyAfter,
   awaitsKeyedFirstSave,
+  cachedCopyOf,
+  mayLetGoOfCopy,
   draftCreateKey,
   DOCUMENT_HISTORY_UPDATED_EVENT,
   openDraftIds,
@@ -416,7 +418,7 @@ import { isTabularFile, tabularAttachmentText, workbookFromFile } from "../lib/s
 import { computeWorkbook } from "../lib/sheet/recalc";
 import { effectiveStyle } from "../lib/sheet/sheetOps";
 import { SHEET_TEMPLATES, buildSheetTemplate } from "../lib/sheet/templates";
-import { XLSX_MIME_TYPE, buildXlsxWorkbook } from "../lib/sheet/xlsxExport";
+import { XLSX_MIME_TYPE } from "../lib/sheet/xlsxMime";
 import { describeChanges, workbookPlainText, workbookTitleFrom } from "../lib/sheet/sheetAi";
 import { type SheetRunOutcome, sheetRunFinished, sheetRunFixing, sheetRunReplied, sheetRunStart } from "../lib/sheet/sheetTrace";
 import { type DraftStepId, type DraftTraceState, type DraftTraceStep, draftRunMessage, draftRunNext, intakePaused, intakeRun, recordResearch, traceAnchorId } from "../lib/draftTrace";
@@ -494,7 +496,7 @@ import {
 } from "../lib/deck/deckThemes";
 import { parseDeckTemplate, type DeckTemplateParseResponse } from "../lib/api/deckTemplates";
 import { markdownOutlineFromDeck } from "../lib/deck/deckToDocument";
-import { PPTX_MIME_TYPE, buildPptxExportDocument } from "../lib/pptxExport";
+import { PPTX_MIME_TYPE } from "../lib/pptxMime";
 import { markdownToDocumentHtml } from "../lib/markdown";
 import {
   fillPictureSpots,
@@ -2346,6 +2348,7 @@ function DraftsWorkspaceForScope({
   actorUserId,
   parked = false,
   onWorkingChange,
+  onShowingDraftChange,
 }: {
   data: BootstrapData;
   brandName?: string | null;
@@ -2355,6 +2358,10 @@ function DraftsWorkspaceForScope({
   /** Called when the assistant starts or finishes work in this workspace
    * (a request it is reading, or a draft it is writing). */
   onWorkingChange?: (working: boolean) => void;
+  /** Called with the account draft the editor shows whenever that changes to
+   * a draft the account holds (a new draft's first save, or opening one), so
+   * the address bar can name it. */
+  onShowingDraftChange?: (draftId: string) => void;
   onCloseDraft?: () => void;
   onNavigationGuardChange?: (guard: DraftNavigationGuard | null) => void;
   initialDraft?: DraftImportPayload | null;
@@ -2379,9 +2386,10 @@ function DraftsWorkspaceForScope({
   );
   // Platform owners have no tenant of their own; the backend requires an
   // explicit X-Aperture-Tenant for their drafts, scoped to the tenant
-  // workspace they are currently viewing.
-  const draftTenantSlug =
-    data.me.role === "PLATFORM_OWNER" ? data.currentTenant.slug : undefined;
+  // workspace they are currently viewing. With several organizations the
+  // server names none, and account drafts are not asked for.
+  const draftTenantSlug = matterTenantSlug(data);
+  const noDraftTenant = tenantScopeMissing(data);
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState(0);
   const [activeSourceIds, setActiveSourceIds] = useState<string[]>([]);
   const sourceSummary = useMemo(
@@ -2905,6 +2913,10 @@ function DraftsWorkspaceForScope({
   }, [draftKind, collabBindingVersion]);
   const collabTargetRef = useRef(collabTarget);
   collabTargetRef.current = collabTarget;
+  const showingDraftId = collabTarget?.id ?? null;
+  useEffect(() => {
+    if (showingDraftId) onShowingDraftChange?.(showingDraftId);
+  }, [onShowingDraftChange, showingDraftId]);
   const collab = useDraftCollaboration({
     userId: completionUserId,
     tenantSlug: draftTenantSlug,
@@ -3342,6 +3354,10 @@ function DraftsWorkspaceForScope({
   // cache. The server copy wins whenever its revision is ahead of the cached
   // one; cache-only entries stay visible and are labelled "Local only".
   useEffect(() => {
+    if (noDraftTenant) {
+      setServerListNotice(NO_TENANT_FOR_DRAFTS);
+      return undefined;
+    }
     let active = true;
     const generation = historyMutationGenerationRef.current;
     listDrafts(completionUserId, { tenantSlug: draftTenantSlug })
@@ -3367,7 +3383,7 @@ function DraftsWorkspaceForScope({
     return () => {
       active = false;
     };
-  }, [completionUserId, draftScope, draftTenantSlug]);
+  }, [completionUserId, draftScope, draftTenantSlug, noDraftTenant]);
   const aiEditTrail = useMemo(() => aiEditTrailFromHtml(content), [content]);
   const documentPageCount = countDocumentPages(content);
   const isPaginatedDocument = documentPageCount > 0;
@@ -7886,6 +7902,8 @@ function DraftsWorkspaceForScope({
    * assignment on the server, and only an explicit user action may ever send
    * null to clear it. */
   async function sendSave(snapshot: DraftServerSyncSnapshot, payload: DraftPayload, binding: DraftServerBinding, liveVersion: boolean) {
+    // No organization in scope: there is no account to save to, so nothing is sent.
+    if (noDraftTenant) throw new ChatRequestError(NO_TENANT_FOR_DRAFT_SAVE, 400);
     if (liveVersion) return saveLiveVersionAfterCommit();
     const { title, content } = payload;
     if (binding.id && binding.revision !== null) {
@@ -8333,8 +8351,10 @@ function DraftsWorkspaceForScope({
       const snapshot = await getDraft(completionUserId, serverId, { tenantSlug: draftTenantSlug });
       if (requestId !== draftOpenRequestRef.current) return;
       if (snapshot.document.owner_user_id !== completionUserId) sharedWithMeServerIds.add(snapshot.document.id);
+      const kept = cachedCopyOf([...loadDraftDocumentHistory(draftScope), ...documentHistoryRef.current], snapshot.document.id);
       const opened: DraftDocumentHistoryItem = {
-        id: `server-${snapshot.document.id}`,
+        // A copy holding work the account lacks stays as it is, beside this one.
+        id: kept && mayLetGoOfCopy(kept) ? kept.id : `server-${snapshot.document.id}`,
         title: snapshot.document.title,
         summary: "Opened from search",
         sourceLabel: "Account draft",
@@ -8725,7 +8745,7 @@ function DraftsWorkspaceForScope({
   }
 
   useEffect(() => {
-    if (activeAssistantTool !== "history") return undefined;
+    if (activeAssistantTool !== "history" || noDraftTenant) return undefined;
     let active = true;
     listSharedWithMe(completionUserId, { tenantSlug: draftTenantSlug }).then(
       (items) => {
@@ -8738,7 +8758,7 @@ function DraftsWorkspaceForScope({
     return () => {
       active = false;
     };
-  }, [activeAssistantTool, completionUserId, draftTenantSlug]);
+  }, [activeAssistantTool, completionUserId, draftTenantSlug, noDraftTenant]);
 
   useEffect(() => {
     if (collab.live) refreshServerVersions();
@@ -17917,6 +17937,9 @@ async function readPdfDocumentForEditor(file: File, userId: string): Promise<Upl
  * cannot read falls back to the simplified semantic import, and says so. */
 async function readWordPackageHtml(file: File, warnings: string[]): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  // The converters load on first use; a failure to load them is not a
+  // failure to read this file, so it is not caught here.
+  const { importDocxDocument } = await import("../lib/docxImport");
   try {
     const imported = await importDocxDocument(bytes);
     warnings.push(...imported.warnings);
@@ -17930,6 +17953,7 @@ async function readWordPackageHtml(file: File, warnings: string[]): Promise<stri
 }
 
 async function readWordPackageWithMammoth(bytes: Uint8Array, warnings: string[]): Promise<string> {
+  const { default: mammoth } = await import("mammoth");
   const result = await mammoth.convertToHtml(
     { arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer },
     {
@@ -21267,6 +21291,7 @@ async function buildExportBlob(
     // A real SpreadsheetML package: formulas (recalculated by Excel on open),
     // cached values, styles, tables, charts, and validation. Anything Excel
     // cannot represent natively is reported, never silently dropped.
+    const { buildXlsxWorkbook } = await import("../lib/sheet/xlsxExport");
     const xlsx = buildXlsxWorkbook(workbook, { title: normalizedTitle });
     if (xlsx.warnings.length) onExportWarnings?.(xlsx.warnings);
     return new Blob([xlsx.bytes.slice().buffer], { type: XLSX_MIME_TYPE });
@@ -21287,6 +21312,7 @@ async function buildExportBlob(
     if (!deck) return null;
     // A real PresentationML .pptx mirroring the on-screen slides; media that
     // fails to embed is reported, never faked.
+    const { buildPptxExportDocument } = await import("../lib/pptxExport");
     const pptx = await buildPptxExportDocument(deck, imageProxy);
     if (pptx.warnings.length) onExportWarnings?.(pptx.warnings);
     return new Blob([pptx.bytes.slice().buffer], { type: PPTX_MIME_TYPE });
@@ -21295,6 +21321,7 @@ async function buildExportBlob(
     // A document opened from Word or PDF goes back to Word with its own page
     // setup, headers/footers, and formatting rather than the draft design.
     if (hasPageSetupMarker(contentHtml)) {
+      const { buildSourceLayoutDocx } = await import("../lib/docxSourceExport");
       const sourceDocx = await buildSourceLayoutDocx(contentHtml, imageProxy);
       if (sourceDocx.warnings.length) onExportWarnings?.(sourceDocx.warnings);
       return new Blob([sourceDocx.bytes.slice().buffer], { type: DOCX_MIME_TYPE });
@@ -22548,7 +22575,10 @@ function previewDeckLayout(layout: DeckSlideLayout): DeckSlide {
   return slide;
 }
 
-function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme }) {
+/** A slide drawn as a picture (filmstrip, sorter, previews). Memoized: it
+ * depends only on the slide and theme, and an edit replaces only the edited
+ * slide, so typing on one slide does not redraw every thumbnail. */
+const DeckSlideStatic = memo(function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme }) {
   const regions = resolvedTextRegions(slide, deckThemeDesign(theme));
   return (
     <div
@@ -22576,7 +22606,7 @@ function DeckSlideStatic({ slide, theme }: { slide: DeckSlide; theme: DeckTheme 
       })}
     </div>
   );
-}
+});
 
 /** PowerPoint's Slide Sorter: every slide as a card to review, reorder by
  * dragging, duplicate, or delete. Double-click (or Enter) opens a slide. */

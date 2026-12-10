@@ -24,6 +24,7 @@ const VIEWPORT_MARGIN = 12;
 const ANCHOR_GAP = 12;
 const MAX_PREVIEW_WIDTH = 480;
 const MAX_PREVIEW_HEIGHT = 620;
+const NO_TURNS: PreviewTurn[] = [];
 
 type PreviewTriggerProps = {
   "aria-describedby"?: string;
@@ -74,7 +75,9 @@ export function ChatPreview({
     placement: "right",
     top: VIEWPORT_MARGIN,
   });
-  const turns = useMemo(() => previewTurnsForThread(thread), [thread]);
+  // Only an open card shows turns; a closed one skips the work, which a
+  // streaming chat would otherwise repeat on every update.
+  const turns = useMemo(() => (open ? previewTurnsForThread(thread) : NO_TURNS), [open, thread]);
   const promptCount = turns.filter((turn) => turn.role === "user").length;
   const outputCount = turns.filter((turn) => turn.role === "assistant").length;
 

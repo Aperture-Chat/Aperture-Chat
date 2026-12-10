@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 from fastapi import (
@@ -165,26 +166,42 @@ async def submit_issue_report(
                 detail="The screenshot could not be read as a supported image.",
             )
 
+    # Saving, auditing, and queueing a share all touch the database.
+    return await run_in_threadpool(
+        _record_issue_report,
+        store,
+        actor,
+        diagnostics,
+        id=report_id,
+        tenant_id=tenant_id,
+        user_id=actor.id,
+        user_name=actor.display_name,
+        kind=kind,
+        priority=priority,
+        subject=normalized_subject,
+        body=normalized_body,
+        screenshot_filename=screenshot_filename,
+        screenshot_mime_type=screenshot_mime_type,
+        screenshot_size_bytes=screenshot_size_bytes,
+    )
+
+
+def _record_issue_report(
+    store: SeedStore,
+    actor: User,
+    diagnostics: str | None,
+    **fields: Any,
+) -> IssueReportRecord:
     try:
         report = store.save_issue_report(
             IssueReportRecord(
-                id=report_id,
-                tenant_id=tenant_id,
-                user_id=actor.id,
-                user_name=actor.display_name,
-                kind=kind,
-                priority=priority,
-                subject=normalized_subject,
-                body=normalized_body,
-                screenshot_filename=screenshot_filename,
-                screenshot_mime_type=screenshot_mime_type,
-                screenshot_size_bytes=screenshot_size_bytes,
-                diagnostics=_diagnostics(diagnostics, actor, store, tenant_id),
+                **fields,
+                diagnostics=_diagnostics(diagnostics, actor, store, fields["tenant_id"]),
                 created_at=clock.now(),
             )
         )
     except Exception:
-        delete_attachment_preview(report_id)
+        delete_attachment_preview(fields["id"])
         raise
 
     store.record_audit(
@@ -195,8 +212,8 @@ async def submit_issue_report(
             "title": _ticket_title(report),
             "kind": report.kind,
             "priority": report.priority,
-            "has_screenshot": screenshot_filename is not None,
-            "screenshot_size_bytes": screenshot_size_bytes,
+            "has_screenshot": fields["screenshot_filename"] is not None,
+            "screenshot_size_bytes": fields["screenshot_size_bytes"],
         },
         runtime_state_changed=False,
     )

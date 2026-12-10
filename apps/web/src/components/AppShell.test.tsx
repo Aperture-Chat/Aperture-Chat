@@ -1319,6 +1319,21 @@ test("sidebar width supports keyboard resizing within its bounds", () => {
   expect(window.localStorage.getItem("aperture-sidebar-width")).toBe("224");
 });
 
+test("dragging the sidebar edge saves the width once, where the drag ends", () => {
+  renderShell(cloneData());
+  const setItem = vi.spyOn(window.localStorage, "setItem");
+  const widthWrites = () => setItem.mock.calls.filter(([key]) => key === "aperture-sidebar-width");
+  fireEvent.mouseDown(screen.getByRole("button", { name: "Resize sidebar" }));
+  for (const clientX of [230, 250, 270, 290, 310]) fireEvent.mouseMove(window, { clientX });
+  expect(widthWrites()).toHaveLength(0);
+  fireEvent.mouseUp(window);
+  expect(widthWrites()).toEqual([["aperture-sidebar-width", "310"]]);
+  expect(screen.getByRole("button", { name: "Resize sidebar" })).toHaveAttribute(
+    "aria-description",
+    expect.stringContaining("310 pixels wide"),
+  );
+});
+
 test("switching accounts never writes the previous user's folders into the next account", () => {
   const first = cloneData();
   const second = cloneData();
