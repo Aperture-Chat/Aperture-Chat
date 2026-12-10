@@ -9,6 +9,7 @@
 
 import type { BootstrapData } from "../types";
 import { matterChangeSteps, type Matter, type MatterResourceType } from "../matters";
+import { scopedTenantSlug } from "../tenantScope";
 import { apiRequest, pathId, tenantHeaders, type ApiMutationOptions } from "./http";
 
 /** Server cap on one page of matters (MAX_DRAFT_LIST_LIMIT). */
@@ -16,9 +17,9 @@ const MATTER_PAGE_LIMIT = 200;
 
 export type MatterRequestOptions = ApiMutationOptions & { tenantSlug?: string };
 
-/** The tenant a platform owner is viewing; tenant users send none. */
-export function matterTenantSlug(data: Pick<BootstrapData, "me" | "currentTenant">): string | undefined {
-  return data.me.role === "PLATFORM_OWNER" ? data.currentTenant?.slug : undefined;
+/** The tenant a platform owner is viewing, if the server named one; tenant users send none. */
+export function matterTenantSlug(data: Pick<BootstrapData, "me" | "currentTenant" | "noTenantInScope">): string | undefined {
+  return data.me.role === "PLATFORM_OWNER" ? scopedTenantSlug(data) : undefined;
 }
 
 /** This person's matters, most recently changed first. */

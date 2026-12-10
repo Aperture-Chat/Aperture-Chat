@@ -463,3 +463,40 @@ test("matching commands ride along with search results and a backfilling index i
   expect(screen.getByText(/Indexing your workspace/)).toBeInTheDocument();
   vi.useRealTimers();
 });
+
+test("the active row is scrolled into view when it moves, not on every render of the shell behind", () => {
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: scrollIntoView });
+  try {
+    const commands = paletteCommands();
+    const onClose = vi.fn();
+    const onNavigate = vi.fn().mockReturnValue(true);
+    const palette = () => <CommandPalette userId="user-admin" tenantSlug="t" onClose={onClose} onNavigate={onNavigate} commands={commands} />;
+    const view = render(palette());
+    const afterMount = scrollIntoView.mock.calls.length;
+    for (let tick = 0; tick < 5; tick += 1) view.rerender(palette());
+    expect(scrollIntoView.mock.calls.length).toBe(afterMount);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "ArrowDown" });
+    expect(scrollIntoView.mock.calls.length).toBe(afterMount + 1);
+    expect(scrollIntoView.mock.contexts.at(-1)).toHaveAttribute("aria-selected", "true");
+  } finally {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  }
+});
+
+test("with no organization in scope the palette searches nothing and says why in plain words", async () => {
+  vi.useFakeTimers();
+  render(<CommandPalette userId="user-owner" tenantSlug="" onClose={vi.fn()} onNavigate={vi.fn()} />);
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "policy" } });
+  await act(async () => {
+    vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS + 50);
+  });
+
+  expect(mockedSearch).not.toHaveBeenCalled();
+  expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "This service has more than one organization, and saved chats, drafts, and matters belong to one of them, so they are not searched here.",
+    ),
+  ).toBeInTheDocument();
+});

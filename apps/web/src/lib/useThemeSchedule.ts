@@ -54,8 +54,10 @@ export function useThemeSchedule() {
   useEffect(() => { persist(MODE_KEY, String(darkMode)); }, [darkMode]);
 
   useEffect(() => {
+    // With no schedule on, nothing here can change the theme.
+    if (!schedule.enabled) return;
     const apply = () => {
-      if (schedule.enabled && Date.now() >= overrideUntil.current) {
+      if (Date.now() >= overrideUntil.current) {
         setDarkMode(scheduledTheme(schedule).dark);
       }
     };

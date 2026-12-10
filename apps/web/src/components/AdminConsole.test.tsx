@@ -2388,6 +2388,213 @@ test("token allocations panel manages per-user and per-group daily caps", async 
   }
 });
 
+/** One admin usage request the console sent: method, path, and the tenant it named. */
+type UsageRequest = { method: string; path: string; tenant: string | undefined };
+
+/** Answers the admin usage routes the way the API scopes them: a platform owner
+ * must name a tenant with X-Aperture-Tenant, a tenant admin is pinned to its own. */
+function mockScopedUsageApi(requests: UsageRequest[]) {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    const request = init as RequestInit | undefined;
+    const method = request?.method ?? "GET";
+    const tenant = (request?.headers as Record<string, string> | undefined)?.["X-Aperture-Tenant"];
+    if (!url.pathname.startsWith("/api/admin/usage-")) return json({ error: "offline" }, 503);
+    requests.push({ method, path: url.pathname, tenant });
+    if (url.pathname.endsWith("/usage-budget") || url.pathname.endsWith("/usage-allocations")) {
+      if (method === "GET" && tenant !== "example") {
+        return json({ detail: "Platform-owner usage requests require an explicit tenant scope." }, 400);
+      }
+    }
+    if (url.pathname.endsWith("/usage-budget")) {
+      return json({
+        tenant_id: "tenant-example",
+        budget_unit: "tokens",
+        budget_period: "day",
+        limit_value: 9000,
+        daily_token_limit: 9000,
+        spend_limit_nanos: 0,
+        updated_at: "2026-07-20T00:00:00+00:00",
+        updated_by: "user-owner",
+        usage_date: "2026-07-20",
+        period_start: "2026-07-20",
+        period_end: "2026-07-20",
+        reported_tokens: 4321,
+        reported_tokens_overflowed: false,
+        reported_cost_nanos: 0,
+        reported_cost_usd: 0,
+        reported_cost_overflowed: false,
+        metered_completions: 5,
+        unmetered_completions: 3,
+        cost_metered_completions: 0,
+        cost_unmetered_completions: 8,
+      });
+    }
+    if (method === "GET") {
+      return json({
+        usage_date: "2026-07-20",
+        budget_unit: "tokens",
+        budget_period: "day",
+        limit_value: 9000,
+        daily_token_limit: 9000,
+        allocations: [
+          {
+            principal_type: "group",
+            principal_id: "group-litigation",
+            display_name: "Litigation",
+            budget_period: "day",
+            daily_token_limit: 4000,
+            period_start: "2026-07-20",
+            period_end: "2026-07-20",
+            reported_tokens: 100,
+            metered_completions: 1,
+            updated_at: "2026-07-20T00:00:00+00:00",
+            updated_by: "user-owner",
+          },
+        ],
+      });
+    }
+    return json({ removed: true });
+  });
+}
+
+function platformOwnerData(): BootstrapData {
+  const data = cloneData();
+  const owner = data.users.find((user) => user.role === "PLATFORM_OWNER");
+  if (!owner) throw new Error("sample data has no platform owner");
+  data.me = owner;
+  return data;
+}
+
+test("the platform owner's Analytics reads the budget of the tenant it previews", async () => {
+  const requests: UsageRequest[] = [];
+  mockScopedUsageApi(requests);
+  try {
+    renderAdmin({}, platformOwnerData());
+    selectTab("Analytics");
+
+    expandPanel("Workspace Usage Budget");
+    expect(await screen.findByText("9,000 tokens")).toBeInTheDocument();
+    expect(screen.getByText("4,321")).toBeInTheDocument();
+    expect(screen.queryByText("Budget state could not be loaded")).not.toBeInTheDocument();
+
+    expandPanel("Token Allocations");
+    expect(await screen.findByText("Litigation")).toBeInTheDocument();
+    const picker = screen.getByLabelText("Allocation principal");
+    const userOption = within(picker).getAllByRole("option").find((option) =>
+      option.textContent?.startsWith("User ·"),
+    ) as HTMLOptionElement;
+    fireEvent.change(picker, { target: { value: userOption.value } });
+    fireEvent.change(screen.getByLabelText("Token cap"), { target: { value: "1500" } });
+    fireEvent.click(screen.getByRole("button", { name: "Set cap" }));
+    await waitFor(() => expect(requests.some((request) => request.method === "PUT")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Remove allocation for Litigation" }));
+    await waitFor(() => expect(requests.some((request) => request.method === "DELETE")).toBe(true));
+
+    expect(requests.length).toBeGreaterThanOrEqual(4);
+    for (const request of requests) expect(request).toMatchObject({ tenant: "example" });
+  } finally {
+    vi.mocked(globalThis.fetch).mockReset();
+  }
+});
+
+test("a tenant admin's Analytics budget requests name no tenant", async () => {
+  const requests: UsageRequest[] = [];
+  mockScopedUsageApi(requests);
+  try {
+    renderAdmin({});
+    selectTab("Analytics");
+
+    expandPanel("Workspace Usage Budget");
+    await waitFor(() =>
+      expect(requests.map((request) => request.path)).toEqual(
+        expect.arrayContaining(["/api/admin/usage-budget", "/api/admin/usage-allocations"]),
+      ),
+    );
+    for (const request of requests) expect(request.tenant).toBeUndefined();
+  } finally {
+    vi.mocked(globalThis.fetch).mockReset();
+  }
+});
+
+function ownerWithoutTenantData(): BootstrapData {
+  // Several organizations: the server names no tenant for the owner, and the
+  // bundled sample tenant only stands in for branding.
+  return { ...platformOwnerData(), noTenantInScope: true };
+}
+
+test("an owner with no organization in scope reads no budget and is told why in plain words", async () => {
+  const requests: UsageRequest[] = [];
+  mockScopedUsageApi(requests);
+  try {
+    renderAdmin({}, ownerWithoutTenantData());
+    selectTab("Analytics");
+
+    expandPanel("Workspace Usage Budget");
+    expandPanel("Token Allocations");
+    expect(await screen.findAllByText("No single organization to show")).toHaveLength(2);
+    expect(screen.queryByText("Budget state could not be loaded")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Unknown tenant slug/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set cap" })).not.toBeInTheDocument();
+    expect(requests).toEqual([]);
+  } finally {
+    vi.mocked(globalThis.fetch).mockReset();
+  }
+});
+
+test("an owner's new alert rule names the organization it previews, and none without one", async () => {
+  const createAlertRule = vi.fn(async () => undefined);
+  const adminApi: AdminConsoleApi = {
+    listAlertRules: vi.fn(async () => []),
+    createAlertRule,
+    updateAlertRule: vi.fn(async () => undefined),
+    deleteAlertRule: vi.fn(async () => undefined),
+    listAlertNotifications: vi.fn(async () => []),
+  };
+  const createFrom = async (data: BootstrapData) => {
+    const view = renderAdmin(adminApi, data);
+    selectTab("Alerts");
+    fireEvent.click(await screen.findByRole("button", { name: /Suspicious-activity template/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Create Rule" }));
+    await waitFor(() => expect(createAlertRule).toHaveBeenCalled());
+    view.unmount();
+    const context = (createAlertRule.mock.calls[0] as unknown[])[2];
+    createAlertRule.mockClear();
+    return context;
+  };
+
+  expect(await createFrom(platformOwnerData())).toMatchObject({ tenantSlug: "example" });
+  expect(await createFrom(ownerWithoutTenantData())).toMatchObject({ tenantSlug: undefined });
+  expect(await createFrom(cloneData())).toMatchObject({ tenantSlug: undefined });
+});
+
+test("an owner with no organization in scope never sends the sample organization as a new user's tenant", async () => {
+  const createUser = vi.fn(async () => undefined);
+  renderAdmin({ createUser }, ownerWithoutTenantData());
+  fireEvent.click(screen.getByRole("button", { name: "Add User" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Taylor New" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "taylor.new@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create Account" }));
+
+  await waitFor(() => expect(createUser).toHaveBeenCalled());
+  const payload = (createUser.mock.calls[0] as unknown[])[1] as { tenant_id?: string };
+  expect(payload.tenant_id).toBeUndefined();
+});
+
+test("an owner with no organization in scope never sends the sample organization as a new group's tenant", async () => {
+  const createGroup = vi.fn(async (_actor: string, payload: Partial<Group>) => ({ ...payload, id: "group-new", user_count: 0 }) as Group);
+  renderAdmin({ createGroup }, ownerWithoutTenantData());
+  selectTab("Groups");
+  fireEvent.click(await screen.findByRole("button", { name: "Add Group" }));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Trial Team" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create group" }));
+
+  await waitFor(() => expect(createGroup).toHaveBeenCalled());
+  expect(createGroup.mock.calls[0][1].tenant_id).toBeUndefined();
+});
+
 test("prompt phrase search filters exchanges and finds chats by matter number", async () => {
   const promptRecords = [
     {

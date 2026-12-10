@@ -54,6 +54,7 @@ import {
 } from "./KnowledgeFolders";
 import type { FolderSource } from "../lib/folderAccess";
 import { knowledgeFileSkipReason } from "../lib/knowledgeFiles";
+import { startVisibleInterval } from "../lib/visibleInterval";
 import {
   addKnowledgeApiSource,
   addKnowledgeWebSource,
@@ -174,6 +175,15 @@ export function KnowledgeLibrary({
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const [limits, setLimits] = useState<KnowledgeLimits | null>(null);
   const uploadControllers = useRef(new Map<string, AbortController>());
+  // Sign-in windows being watched for closing; stopped when the library unmounts.
+  const signInWatchers = useRef(new Set<number>());
+  useEffect(() => {
+    const watchers = signInWatchers.current;
+    return () => {
+      for (const watcher of watchers) window.clearInterval(watcher);
+      watchers.clear();
+    };
+  }, []);
 
   const knowledgeBases = data.knowledgeBases;
   const openBase = knowledgeBases.find((item) => item.id === openId) ?? null;
@@ -271,12 +281,12 @@ export function KnowledgeLibrary({
   }
 
   // Poll semantic indexing while the open knowledge base still has pending
-  // passages; stop as soon as it is complete or the view closes.
+  // passages; stop as soon as it is complete or the view closes. A hidden
+  // tab does not poll; coming back refreshes at once.
   const openPending = openId ? indexStatus[openId]?.pending_chunks ?? 0 : 0;
   useEffect(() => {
     if (!openId || openPending <= 0) return;
-    const interval = window.setInterval(() => void refreshIndexStatus(openId), INDEX_POLL_MS);
-    return () => window.clearInterval(interval);
+    return startVisibleInterval(() => void refreshIndexStatus(openId), INDEX_POLL_MS);
   }, [openId, openPending, refreshIndexStatus]);
 
   // ---------------------------------------------------------------- uploads
@@ -662,11 +672,13 @@ export function KnowledgeLibrary({
       const timer = window.setInterval(() => {
         if (popup.closed || Date.now() - started > 10 * 60_000) {
           window.clearInterval(timer);
+          signInWatchers.current.delete(timer);
           void loadDocuments(item.id);
           void refreshIndexStatus(item.id);
           void reloadBase(item.id);
         }
       }, 1000);
+      signInWatchers.current.add(timer);
     } catch (error) {
       popup.close();
       setNotice({ tone: "danger", message: `Sign-in could not start: ${errorText(error)}` });

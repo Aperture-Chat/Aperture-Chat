@@ -611,6 +611,8 @@ def record_run_success(
             "thread_id": thread_id,
             "draft_id": draft_id,
         },
+        # persist_automation_fields already saved the run's bookkeeping.
+        runtime_state_changed=False,
     )
     return persisted
 
@@ -652,6 +654,7 @@ def record_run_failure(
             "scheduled": scheduled,
             "trigger": record.trigger,
         },
+        runtime_state_changed=False,
     )
     if persisted is not None and scheduled and not persisted.enabled and automation.enabled:
         store.record_audit(
@@ -659,6 +662,7 @@ def record_run_failure(
             "automation.auto_paused",
             automation.id,
             {"consecutive_failures": persisted.consecutive_failures, "last_error": error},
+            runtime_state_changed=False,
         )
     return persisted
 

@@ -147,28 +147,44 @@ def _group_spans(group: re.Match[str]) -> Iterator[tuple[str, int, int]]:
         yield entry[1], min(first, last), max(first, last)
 
 
+# A citing marker group: the part it sits in, the match, and its (label, first, last) entries.
+_CitingGroup = tuple[str, re.Match[str], list[tuple[str, int, int]]]
+
+
+def _read_markers(answer: str) -> list[_CitingGroup]:
+    """Every citing marker group in the answer, read once, in order."""
+    return [(part, group, list(_group_spans(group))) for part, group in _citing_groups(answer)]
+
+
+def _label_spans(groups: Sequence[_CitingGroup], label: str) -> list[tuple[int, int]]:
+    return [
+        (first, last)
+        for _part, _group, entries in groups
+        for entry_label, first, last in entries
+        if entry_label == label
+    ]
+
+
+def _numbers_within(spans: Sequence[tuple[int, int]], known: Iterable[int | None]) -> set[int]:
+    return {
+        number
+        for number in known
+        if number is not None and any(first <= number <= last for first, last in spans)
+    }
+
+
 def marker_spans(answer: str, label: str) -> list[tuple[int, int]]:
     """Every ``label`` number range the answer cites, in order of appearance.
 
     A lone marker is a one-number range. Ranges stay as bounds so a hallucinated
     ``[K1-K999999]`` costs nothing.
     """
-    return [
-        (first, last)
-        for _part, group in _citing_groups(answer)
-        for entry_label, first, last in _group_spans(group)
-        if entry_label == label
-    ]
+    return _label_spans(_read_markers(answer), label)
 
 
 def cited_numbers(answer: str, label: str, known: Iterable[int | None]) -> set[int]:
     """The numbers in ``known`` the answer cites. Any other number does not exist."""
-    spans = marker_spans(answer, label)
-    return {
-        number
-        for number in known
-        if number is not None and any(first <= number <= last for first, last in spans)
-    }
+    return _numbers_within(marker_spans(answer, label), known)
 
 
 def _claim_before(part: str, marker_start: int) -> str:
@@ -178,12 +194,12 @@ def _claim_before(part: str, marker_start: int) -> str:
     return SENTENCE_GAP.split(fragment)[-1]
 
 
-def _knowledge_claims(answer: str, numbers: Iterable[int]) -> dict[int, list[str]]:
+def _knowledge_claims(groups: Sequence[_CitingGroup], numbers: Iterable[int]) -> dict[int, list[str]]:
     """The reply sentences carrying each knowledge number's marker."""
     claims: dict[int, list[str]] = {number: [] for number in numbers}
-    for part, group in islice(_citing_groups(answer), _MAX_CLAIM_MARKERS):
+    for part, group, entries in islice(groups, _MAX_CLAIM_MARKERS):
         claim = _claim_before(part, group.start())
-        for label, first, last in _group_spans(group):
+        for label, first, last in entries:
             for number in claims:
                 if label == "K" and first <= number <= last:
                     claims[number].append(claim)
@@ -223,11 +239,13 @@ def citations_used(
     cites some, which is what a Drafts document's source list expects.
     ``chunk_texts`` holds this turn's chunk text by id, to find each ``passage``.
     """
-    knowledge = cited_numbers(answer, "K", (citation.k_index for citation in citations))
-    web = cited_numbers(answer, "W", (citation.w_index for citation in citations))
-    fetched = cited_numbers(answer, "U", (citation.u_index for citation in citations))
+    # The reply is read once; every label and claim comes from that reading.
+    groups = _read_markers(answer)
+    knowledge = _numbers_within(_label_spans(groups, "K"), (citation.k_index for citation in citations))
+    web = _numbers_within(_label_spans(groups, "W"), (citation.w_index for citation in citations))
+    fetched = _numbers_within(_label_spans(groups, "U"), (citation.u_index for citation in citations))
     drop_uncited_web = bool(web) and not keep_consulted_web
-    claims = _knowledge_claims(answer, knowledge)
+    claims = _knowledge_claims(groups, knowledge)
     texts = chunk_texts or {}
 
     rows: list[ChatCitation | None] = []

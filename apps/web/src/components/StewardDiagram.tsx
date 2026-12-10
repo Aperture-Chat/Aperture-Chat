@@ -14,23 +14,10 @@ import { StewardDiagramCanvas } from "./StewardDiagramCanvas";
 import { StewardDiagramEditorModal } from "./StewardDiagramEditorModal";
 import { StewardDiagramStyleTray } from "./StewardDiagramStyleTray";
 import { StableLabel } from "./Primitives";
+import { useDarkTheme } from "../lib/useDarkTheme";
 
 type CopyStatus = "idle" | "copied" | "failed";
 type UpdateDiagram = (previousSource: string, nextSource: string) => Promise<boolean> | boolean;
-
-function isDarkTheme() {
-  return document.documentElement.classList.contains("theme-dark");
-}
-
-function useDarkTheme() {
-  const [dark, setDark] = useState(isDarkTheme);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setDark(isDarkTheme()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-  return dark;
-}
 
 /** The chart a fence describes: native structure JSON/YAML, a structured
  * summary, or — once a source has stayed unparseable past the streaming

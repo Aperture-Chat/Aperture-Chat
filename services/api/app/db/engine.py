@@ -41,7 +41,8 @@ SUPPORT_TICKETS_REVISION = "20261021_0027"
 SPREADSHEET_DRAFTS_REVISION = "20261029_0028"
 DRAFT_COLLABORATION_REVISION = "20261103_0029"
 DRAFT_CREATE_KEYS_REVISION = "20261203_0030"
-HEAD_REVISION = "20261203_0030"
+LOOKUP_INDEXES_REVISION = "20261209_0031"
+HEAD_REVISION = "20261209_0031"
 _API_ROOT = Path(__file__).resolve().parents[2]
 _MIGRATION_LOCK = Lock()
 
@@ -98,6 +99,20 @@ def _run_sqlite_pragmas(dbapi_connection: Any, statements: tuple[str, ...]) -> N
         dbapi_connection.autocommit = previous_autocommit
 
 
+_SQLITE_CONNECTION_PRAGMAS = (
+    "PRAGMA foreign_keys=ON",
+    "PRAGMA busy_timeout=30000",
+    "PRAGMA synchronous=NORMAL",
+)
+# File databases only: a 16 MB page cache per connection (negative = KiB;
+# SQLite defaults to 2 MB, and pooled connections each keep their own) and
+# temp tables/sorts in memory. Neither changes durability.
+_SQLITE_FILE_PRAGMAS = (
+    "PRAGMA cache_size=-16000",
+    "PRAGMA temp_store=MEMORY",
+)
+
+
 def create_application_engine(database_url: str, *, echo: bool = False) -> Engine:
     """Create a SQLAlchemy engine with safe SQLite concurrency defaults."""
     url = make_url(database_url)
@@ -107,6 +122,9 @@ def create_application_engine(database_url: str, *, echo: bool = False) -> Engin
         "pool_pre_ping": True,
     }
     if url.get_backend_name() == "sqlite":
+        # A local SQLite connection cannot go stale the way a network one
+        # can, so the per-checkout liveness probe is only a wasted SELECT 1.
+        kwargs["pool_pre_ping"] = False
         kwargs["connect_args"] = {
             "autocommit": False,
             "check_same_thread": False,
@@ -126,6 +144,8 @@ def create_application_engine(database_url: str, *, echo: bool = False) -> Engin
             if not is_memory:
                 _run_sqlite_pragmas(dbapi_connection, ("PRAGMA journal_mode=WAL",))
 
+        pragmas = _SQLITE_CONNECTION_PRAGMAS + (() if is_memory else _SQLITE_FILE_PRAGMAS)
+
         @event.listens_for(engine, "connect")
         def _configure_sqlite(dbapi_connection: Any, _connection_record: Any) -> None:
             dbapi_connection.create_function(
@@ -134,14 +154,7 @@ def create_application_engine(database_url: str, *, echo: bool = False) -> Engin
                 _sqlite_octet_length,
                 deterministic=True,
             )
-            _run_sqlite_pragmas(
-                dbapi_connection,
-                (
-                    "PRAGMA foreign_keys=ON",
-                    "PRAGMA busy_timeout=30000",
-                    "PRAGMA synchronous=NORMAL",
-                ),
-            )
+            _run_sqlite_pragmas(dbapi_connection, pragmas)
 
     return engine
 

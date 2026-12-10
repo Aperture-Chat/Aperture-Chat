@@ -20,6 +20,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from app.core.config import get_settings
+from app.core.http_pool import outbound_client
 from app.core.openrouter import map_model
 from app.models.schemas import ModelConfig, Provider
 from app.repositories.seed import SeedStore
@@ -674,10 +675,8 @@ class ModelGatewayClient:
     ) -> Any:
         """POST one non-streaming request and map failures to gateway errors."""
         try:
-            with httpx.Client(
-                timeout=self._completion_timeout(), transport=self._transport
-            ) as client:
-                response = client.post(url, **request)
+            with outbound_client(self._transport) as client:
+                response = client.post(url, timeout=self._completion_timeout(), **request)
                 response.raise_for_status()
                 return response.json()
         except httpx.HTTPStatusError as exc:
@@ -750,12 +749,13 @@ class ModelGatewayClient:
         _apply_reasoning_effort(payload, route)
         _apply_completion_token_budget(payload, route, max_tokens)
         try:
-            with httpx.Client(timeout=self._stream_timeout(), transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 with client.stream(
                     "POST",
                     _chat_completions_url(route),
                     headers=_headers(route),
                     json=payload,
+                    timeout=self._stream_timeout(),
                 ) as response:
                     if response.status_code >= 400:
                         # Read the body while the stream context is still
@@ -847,12 +847,13 @@ class ModelGatewayClient:
         _apply_reasoning_effort(payload, route)
         _apply_completion_token_budget(payload, route, max_tokens)
         try:
-            with httpx.Client(timeout=self._stream_timeout(), transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 with client.stream(
                     "POST",
                     _chat_completions_url(route),
                     headers=_headers(route),
                     json=payload,
+                    timeout=self._stream_timeout(),
                 ) as response:
                     if response.status_code >= 400:
                         # Read the body while the stream context is still
@@ -926,12 +927,13 @@ class ModelGatewayClient:
         input_tokens = 0
         tool_block_indexes: dict[int, int] = {}
         try:
-            with httpx.Client(timeout=self._stream_timeout(), transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 with client.stream(
                     "POST",
                     _anthropic_messages_url(route),
                     headers=_headers(route),
                     json=payload,
+                    timeout=self._stream_timeout(),
                 ) as response:
                     if response.status_code >= 400:
                         # Read the body while the stream context is still
@@ -1075,12 +1077,13 @@ class ModelGatewayClient:
         tool_call_indexes: dict[str, int] = {}
         saw_terminal_event = False
         try:
-            with httpx.Client(timeout=self._stream_timeout(), transport=self._transport) as client:
+            with outbound_client(self._transport) as client:
                 with client.stream(
                     "POST",
                     _openai_responses_url(route),
                     headers=_headers(route),
                     json=payload,
+                    timeout=self._stream_timeout(),
                 ) as response:
                     if response.status_code >= 400:
                         # Read the body while the stream context is still

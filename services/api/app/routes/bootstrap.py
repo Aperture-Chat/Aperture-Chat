@@ -15,7 +15,7 @@ from app.core.policy import (
     tool_authoring_allowed,
     tool_config_visible_to,
 )
-from app.models.schemas import ChatSession, KnowledgeConfig, Role, ToolConfig, User
+from app.models.schemas import KnowledgeConfig, Role, ToolConfig, User
 from app.repositories.deps import get_store
 from app.repositories.seed import SeedStore
 from app.routes.dependencies import current_user
@@ -37,22 +37,21 @@ def bootstrap(
 
 
 def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
-    snapshot = store.snapshot(current_tenant_id=actor.tenant_id)
+    # Every user's sessions are never needed here: the actor's own list
+    # replaces that slot below, so the snapshot leaves it empty in place.
+    snapshot = store.snapshot(current_tenant_id=actor.tenant_id, include_chat_sessions=False)
     snapshot["me"] = actor
     # "users" is the actor-visible directory (owner console needs owner accounts);
     # "visibleUsers" backs tenant-scoped admin surfaces and never lists platform owners.
     snapshot["users"] = store.visible_users_for(actor)
-    snapshot["visibleUsers"] = store.tenant_visible_users_for(actor)
+    snapshot["visibleUsers"] = _without_platform_owners(snapshot["users"])
     snapshot["providerKeys"] = store.provider_key_records() if actor.role == "PLATFORM_OWNER" else []
     # Read-only policy booleans: admin surfaces gate their management UI on
     # these instead of discovering restrictions through 403s.
     snapshot["platformSettings"] = store.platform_settings
     # Chat history is a personal workspace boundary. Tenant administration and
     # platform governance do not grant access to another user's chat titles.
-    snapshot["chatSessions"] = [
-        ChatSession(**thread.model_dump(exclude={"messages"}))
-        for thread in store.chat_threads_for(actor)
-    ]
+    snapshot["chatSessions"] = store.chat_sessions_for(actor)
     # Memory availability and the caller's own preference, never memory
     # content: the manager fetches that lazily and only for its owner.
     memory_state = memory_state_for(store, actor)
@@ -130,6 +129,11 @@ def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
     snapshot["automations"] = visible_automations_for(actor, store)
     snapshot["knowledgeConfigs"] = _with_matter_labels(store, snapshot.get("knowledgeConfigs", []))
     return snapshot
+
+
+def _without_platform_owners(users: list[User]) -> list[User]:
+    """What ``tenant_visible_users_for`` returns, from the list already built."""
+    return [user for user in users if user.role != Role.PLATFORM_OWNER]
 
 
 class KnowledgeConfigView(KnowledgeConfig):

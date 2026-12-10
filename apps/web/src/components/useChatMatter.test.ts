@@ -92,4 +92,19 @@ describe("useChatMatter", () => {
     renderHook(() => useChatMatter(chat(thread()), sampleData, false));
     expect(list).not.toHaveBeenCalled();
   });
+
+  it("asks for no saved numbers and saves none when no organization is in scope", async () => {
+    const owner = sampleData.users.find((user) => user.role === "PLATFORM_OWNER")!;
+    const data = { ...sampleData, me: owner, noTenantInScope: true };
+    const list = vi.spyOn(mattersApi, "listMatters").mockResolvedValue([]);
+    const create = vi.spyOn(mattersApi, "createMatter");
+    const view = renderHook(() => useChatMatter(chat(thread()), data, true));
+
+    expect(view.result.current.saved.status).toBe("ready");
+    await expect(view.result.current.saved.resolve("100234-0001")).rejects.toThrow(
+      "This service has more than one organization, and client-matter numbers belong to one of them, so numbers cannot be saved here.",
+    );
+    expect(list).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
 });

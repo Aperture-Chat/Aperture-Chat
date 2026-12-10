@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useThemeSchedule } from "./lib/useThemeSchedule";
 import { AppShell, type ViewKey } from "./components/AppShell";
-import { AdminConsole, type AdminConsoleApi } from "./components/AdminConsole";
-import { AgentWorkspaceConsole } from "./components/AgentWorkspaceConsole";
+import type { AdminConsoleApi } from "./components/AdminConsole";
 import { AUDIT_ALERT_PAGE_SIZE, AUDIT_EVENT_PAGE_SIZE } from "./components/auditSignals";
 import { AuthScreen, ForcedPasswordScreen } from "./components/AuthScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
@@ -10,12 +9,7 @@ import type { MemoryManagerApi } from "./components/MemoryManager";
 import type { MyReportsApi } from "./components/MyReportsPanel";
 import type { SupportTicketsApi } from "./components/SupportTicketsConsole";
 import type { DraftImportPayload } from "./components/DocumentAssistantWorkspace";
-import { LibraryConsole } from "./components/LibraryConsole";
-import {
-  PlatformConsole,
-  type PlatformConsoleActions,
-} from "./components/PlatformConsole";
-import { AutomationsConsole } from "./components/AutomationsConsole";
+import type { PlatformConsoleActions } from "./components/PlatformConsole";
 import { PwaInstallPrompt } from "./components/PwaInstallPrompt";
 import { SessionRestoreScreen } from "./components/SessionRestoreScreen";
 import { FirstRunWelcome } from "./components/FirstRunWelcome";
@@ -218,11 +212,28 @@ import {
 } from "./lib/brandIcon";
 import { appendChatCitationsForDraft } from "./lib/draftCitations";
 import type { DraftNavigationGuard } from "./lib/draftNavigation";
-import { keptDraftSlots, returnsToHeldDraft, sameDraftSlots, slotOnScreen, type DraftSlot } from "./lib/draftSlots";
-import { KeptDraftWorkspace } from "./components/KeptDraftWorkspace";
+import {
+  keptDraftSlots,
+  returnsToHeldDraft,
+  showingNow,
+  slotOnScreen,
+  syncedDraftSlots,
+  withShowing,
+  type DraftSlot,
+} from "./lib/draftSlots";
 import type { DraftHandoffRequest } from "./lib/draftHandoff";
 import type { DraftTransferFormat } from "./lib/draftTransfer";
 import { sampleData } from "./data/sampleData";
+import { scopedTenantId } from "./lib/tenantScope";
+import {
+  AdminConsole,
+  AgentWorkspaceConsole,
+  AutomationsConsole,
+  KeptDraftWorkspace,
+  LibraryConsole,
+  PlatformConsole,
+  ViewChunk,
+} from "./lib/viewChunks";
 
 const SESSION_STORAGE_KEY = "aperture-session-user-id";
 const PWA_INSTALL_DISMISSED_KEY = "aperture-pwa-install-dismissed";
@@ -279,8 +290,19 @@ export function App() {
   // Signing out ends every workspace: none is carried into the next session.
   const draftSlots = sessionUserId ? keptDraftSlots(keptDrafts, draftOnScreen, workingDrafts) : [];
   useEffect(() => {
-    setKeptDrafts((current) => (sameDraftSlots(current, draftSlots) ? current : draftSlots));
+    setKeptDrafts((current) => syncedDraftSlots(current, draftSlots));
   });
+  const setDraftShowing = useCallback((slotKey: string, draftId: string) => {
+    setKeptDrafts((current) => withShowing(current, slotKey, draftId));
+  }, []);
+  // The address bar names the draft on screen once the account holds it, in
+  // place, as a new chat's does: reloading reopens it, and Back does not
+  // return to a blank draft.
+  const draftShownOnScreen = showingNow(draftOnScreen);
+  useEffect(() => {
+    if (route.kind !== "drafts" || !draftShownOnScreen || route.draftId === draftShownOnScreen) return;
+    navigate({ kind: "drafts", draftId: draftShownOnScreen }, { replace: true });
+  }, [draftShownOnScreen, navigate, route]);
   const draftReturnRef = useRef({ slots: draftSlots, session: draftSessionKey });
   draftReturnRef.current = { slots: draftSlots, session: draftSessionKey };
   const closeDraft = useCallback(() => navigate(DEFAULT_ROUTE), [navigate]);
@@ -1063,7 +1085,8 @@ export function App() {
       listUsageRecords: (actorUserId, targetUserIds) =>
         listAdminUsageRecords(actorUserId, { targetUserIds, limit: 500 }),
       listAlertRules: (actorUserId) => listAdminAlertRules(actorUserId),
-      createAlertRule: (actorUserId, payload) => createAdminAlertRule(actorUserId, payload),
+      createAlertRule: (actorUserId, payload, context) =>
+        createAdminAlertRule(actorUserId, payload, { tenantSlug: context.tenantSlug }),
       updateAlertRule: (actorUserId, ruleId, patch) =>
         updateAdminAlertRule(actorUserId, ruleId, patch),
       deleteAlertRule: (actorUserId, ruleId) => deleteAdminAlertRule(actorUserId, ruleId),
@@ -1153,8 +1176,11 @@ export function App() {
   // tenant's own connector record, created on first use. The catalog flags
   // stay the platform owner's ceiling, and an owner turning a connector on
   // reopens it for the deployment.
+  // A connector record belongs to the tenant the server named; with none
+  // named (an owner on a service with several) the record names none.
+  const connectorTenantId = scopedTenantId(data);
   const connectorActions = useMemo<ConnectorsPanelApi>(() => {
-    const tenantId = data.currentTenant.id;
+    const tenantId = connectorTenantId;
     const isOwner = data.me.role === "PLATFORM_OWNER";
     const saveWorkspaceRecord = (connector: Connector, patch: AdminConnectorConfigUpdateRequest) =>
       connector.tenant_config_id
@@ -1237,7 +1263,7 @@ export function App() {
         return result.url;
       },
     };
-  }, [data.me.id, data.me.role, data.currentTenant.id]);
+  }, [data.me.id, data.me.role, connectorTenantId]);
 
   const platformActions = useMemo<PlatformConsoleActions>(
     () => ({
@@ -1408,6 +1434,7 @@ export function App() {
     if (route.kind === "drafts") return null;
     if (route.kind === "platform" && effectiveData.me.role === "PLATFORM_OWNER") {
       return (
+        <ViewChunk label="The platform console">
         <PlatformConsole
           openDocumentationRequestKey={ownerDocumentationRequestKey}
           section={route.section}
@@ -1419,6 +1446,7 @@ export function App() {
           onOpenUserHelp={openHelpDrawer}
           supportApi={supportApi}
         />
+        </ViewChunk>
       );
     }
     if (
@@ -1426,6 +1454,7 @@ export function App() {
       ["PLATFORM_OWNER", "TENANT_ADMIN"].includes(effectiveData.me.role)
     ) {
       return (
+        <ViewChunk label="The admin console">
         <AdminConsole
           data={effectiveData}
           onDataChange={setData}
@@ -1436,6 +1465,7 @@ export function App() {
           onSectionChange={(section) => navigate({ kind: "admin", section })}
           openDocumentationRequestKey={adminDocumentationRequestKey}
         />
+        </ViewChunk>
       );
     }
     if (route.kind === "agents") {
@@ -1455,6 +1485,7 @@ export function App() {
         <div className="console-page agent-workspace-shell">
           <div className="console-section-controls">{agentTabs}</div>
           {agentsSection === "automations" ? (
+          <ViewChunk label="Automations">
           <AutomationsConsole
             data={effectiveData}
             actorUserId={data.me.id}
@@ -1462,7 +1493,9 @@ export function App() {
             onOpenThread={(threadId) => navigate({ kind: "chat", threadId })}
             onOpenDraft={(draftId) => navigate({ kind: "drafts", draftId })}
           />
+          </ViewChunk>
           ) : (
+        <ViewChunk label="Agents">
         <AgentWorkspaceConsole
           data={effectiveData}
           onDataChange={setData}
@@ -1472,12 +1505,14 @@ export function App() {
             navigate(DEFAULT_ROUTE);
           }}
         />
+        </ViewChunk>
           )}
         </div>
       );
     }
     const libraryTab = route.kind === "library" ? route.section : "knowledge";
     return (
+      <ViewChunk label="The library">
       <LibraryConsole
         data={effectiveData}
         view={libraryTab}
@@ -1494,6 +1529,7 @@ export function App() {
           />
         }
       />
+      </ViewChunk>
     );
   }, [
     adminApi,
@@ -1673,8 +1709,8 @@ export function App() {
       )}
       {content}
       {draftSlots.map((slot) => (
+        <ViewChunk key={slot.key} label="Drafts">
         <KeptDraftWorkspace
-          key={slot.key}
           slot={slot}
           parked={slot.key !== draftOnScreen?.key}
           data={effectiveData}
@@ -1687,7 +1723,9 @@ export function App() {
           onCloseDraft={closeDraft}
           onNavigationGuardChange={registerDraftNavigationGuard}
           onWorkingChange={setDraftWorking}
+          onShowingDraftChange={setDraftShowing}
         />
+        </ViewChunk>
       ))}
       {modelAccessExplainerOpen && sessionHydrated && (
         <ModelAccessExplainer

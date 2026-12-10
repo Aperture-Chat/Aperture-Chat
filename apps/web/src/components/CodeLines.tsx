@@ -32,18 +32,22 @@ export function CodeLineText({ text, tokens }: { text: string; tokens?: Highligh
  * While lines stream in, the block keeps its newest line in view unless the
  * reader has scrolled up inside it. */
 export function CodeLines({
+  detectLanguage = true,
   lines,
   language,
   marked,
   preview = false,
 }: {
+  /** False while the code is still streaming in: an untagged block stays
+   * plain instead of having its language guessed on every update. */
+  detectLanguage?: boolean;
   lines: string[];
   language?: string;
   marked?: MarkedLines | null;
   preview?: boolean;
 }) {
   const text = lines.join("\n");
-  const highlighted = useCodeHighlight(text, language);
+  const highlighted = useCodeHighlight(text, language, detectLanguage);
   const blockRef = useRef<HTMLPreElement>(null);
   useFollowCodeTail(blockRef, text);
   return (

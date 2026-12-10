@@ -218,21 +218,29 @@ def retention_pass(store, now: datetime) -> dict[str, int]:
     """Bounded, rechecked disposition. Runs under the store's mutation lock."""
     result = {"deleted": 0, "reviewing": 0}
     with store._store_lock:
-        snapshot = store.identity_config_repository.load_active_snapshot()
-        if snapshot is None:
+        policies = store.identity_config_repository.load_active_collection(
+            "tenant_retention_policies"
+        )
+        if policies is None:
             return result
-        for policy in snapshot.collections["tenant_retention_policies"]:
+        for policy in policies:
             if not policy.enabled or not policy.automation_enabled:
                 continue
-            decisions = store.application_state_repository.retention_overview(policy, now=now)
-            for thread_id, info in decisions.items():
-                if result["deleted"] + result["reviewing"] >= 100:
-                    return result
-                if not info["eligible"] and info["pending_since"] is None:
-                    continue
-                outcome = store.application_state_repository.dispose_retained_thread(
-                    thread_id, policy, now
-                )
-                if outcome in result:
-                    result[outcome] += 1
+            if not _dispose_for_policy(store, policy, now, result):
+                return result
     return result
+
+
+def _dispose_for_policy(store, policy, now: datetime, result: dict[str, int]) -> bool:
+    """Dispose one policy's due threads into ``result``; False once the pass
+    has handled its 100 threads."""
+    decisions = store.application_state_repository.retention_overview(policy, now=now)
+    for thread_id, info in decisions.items():
+        if result["deleted"] + result["reviewing"] >= 100:
+            return False
+        if not info["eligible"] and info["pending_since"] is None:
+            continue
+        outcome = store.application_state_repository.dispose_retained_thread(thread_id, policy, now)
+        if outcome in result:
+            result[outcome] += 1
+    return True

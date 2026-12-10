@@ -1,8 +1,14 @@
 import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { preloadAllViewChunks } from "./lib/viewChunks";
 import { PlatformConsole } from "./components/PlatformConsole";
 import { sampleData } from "./data/sampleData";
+import { forgetServerClock } from "./lib/serverClock";
+
+// Pages that load on first visit are loaded up front, so each test draws
+// them as it did when they were part of the main bundle.
+beforeAll(() => preloadAllViewChunks(), 120_000);
 
 const CANNED = "Mocked compliance review: four key risks identified across the draft.";
 const SESSION_STORAGE_KEY = "aperture-session-user-id";
@@ -32,6 +38,8 @@ let completionCitations: Array<Record<string, unknown>> = [];
 let objectUrlSequence = 0;
 
 beforeEach(() => {
+  // Each test's fetch mock is its own platform clock.
+  forgetServerClock();
   window.localStorage.clear();
   window.localStorage.setItem(SESSION_STORAGE_KEY, "user-admin");
   chatRequests = [];
@@ -381,6 +389,27 @@ test("image-only branding keeps the wordmark in the welcome area and a separate 
   } finally {
     sampleData.currentTenant = tenant;
   }
+});
+
+test("signing in asks the server for the chat list once, after the account's workspace is known", async () => {
+  const realFetch = globalThis.fetch;
+  const order: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const path = new URL(url, "http://aperture.test").pathname;
+      if (path === "/api/chat/threads" && (init?.method ?? "GET") === "GET") order.push("threads");
+      if (path === "/api/bootstrap" || path === "/api/auth/session") order.push("workspace");
+      return realFetch(input, init);
+    }),
+  );
+  await renderApp();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(order.filter((step) => step === "threads")).toHaveLength(1);
+  expect(order.indexOf("workspace")).toBeLessThan(order.indexOf("threads"));
 });
 
 test("real chat flow: send, render assistant reply, list in Recent, and persist", async () => {

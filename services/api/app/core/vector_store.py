@@ -37,6 +37,17 @@ DENSE_BATCH_SIZE = 32
 # bases. Larger corpora fall back to streaming rows from SQLite per query.
 SEARCH_CACHE_MAX_CHUNKS = 250_000
 _EMPTY_DENSE = "[]"
+# Query embeddings remembered per store, so a review grid asking one question
+# of many documents embeds it once.
+QUERY_EMBED_CACHE_SIZE = 256
+# File databases: WAL lets retrieval read while the background indexer writes.
+_FILE_PRAGMAS = (
+    "journal_mode = wal",
+    "synchronous = normal",
+    "busy_timeout = 30000",
+    "cache_size = -32000",
+    "temp_store = memory",
+)
 QUERY_EMBED_WAIT_SECONDS = 5.0
 PROPERTIES_WEIGHT = 0.6
 # A term past this many mentions adds nothing, so naming what was asked beats repeating one word.
@@ -56,6 +67,8 @@ class _SearchIndex:
     dense: Any  # numpy (n, d) float32 matrix, zero rows where a vector is missing
     dense_norms: Any
     dense_lists: list[list[float]] | None  # pure-Python fallback when numpy is absent
+    # Each document's rows, in index order, so a one-document search scores only those.
+    rows_by_document: dict[str, list[int]]
 
 
 class LocalVectorStore:
@@ -87,6 +100,9 @@ class LocalVectorStore:
         self._embed_lock = Lock()
         self._connection = sqlite3.connect(path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+        if path != ":memory:":
+            for pragma in _FILE_PRAGMAS:
+                self._connection.execute(f"pragma {pragma}")
         self._dense_embeddings_enabled = dense_embeddings_enabled
         self._embedding_model_name = embedding_model
         self._embedding_cache_dir = embedding_cache_dir
@@ -100,6 +116,10 @@ class LocalVectorStore:
         self._dense_worker: Thread | None = None
         self._generations: dict[str, int] = {}
         self._search_cache: OrderedDict[str, _SearchIndex] = OrderedDict()
+        # Query text -> embedding, valid only for ``_query_vectors_embedder``.
+        self._query_vectors: OrderedDict[str, list[float]] = OrderedDict()
+        self._query_vectors_embedder: object | None = None
+        self._query_vectors_lock = Lock()
         self._init_schema()
 
     # ------------------------------------------------------------------ writes
@@ -658,10 +678,9 @@ class LocalVectorStore:
                     )
                 )
                 continue
-            dense_scores = _dense_scores(index, dense_query_vector)
-            for row, chunk in enumerate(index.chunks):
-                if document_id is not None and chunk.document_id != document_id:
-                    continue
+            rows, dense_scores = _rows_to_score(index, document_id, dense_query_vector)
+            for row in rows:
+                chunk = index.chunks[row]
                 if not knowledge_chunk_visible_to_user(actor, chunk):
                     continue
                 searchable = index.searchable[row]
@@ -670,7 +689,7 @@ class LocalVectorStore:
                 sparse_score = _sparse_cosine(
                     query_vector, query_norm, index.sparse[row], index.sparse_norms[row]
                 )
-                score = exact_score + lexical_score + sparse_score + 2.0 * dense_scores[row]
+                score = exact_score + lexical_score + sparse_score + 2.0 * float(dense_scores[row])
                 score *= _passage_weight(chunk)
                 scored.append((score if score > 0 else 0.1, chunk))
         ranked = [item for item in scored if item[0] > 0.1] or scored
@@ -995,6 +1014,36 @@ class LocalVectorStore:
         embedder = self._get_dense_embedder()
         if embedder is None:
             return None
+        remembered = self._remembered_query_vector(embedder, query)
+        if remembered is not None:
+            return remembered
+        vector = self._embed_query_now(embedder, query)
+        if vector is not None:
+            self._remember_query_vector(embedder, query, vector)
+        return vector
+
+    def _remembered_query_vector(self, embedder: object, query: str) -> list[float] | None:
+        with self._query_vectors_lock:
+            if self._query_vectors_embedder is not embedder:
+                return None
+            vector = self._query_vectors.get(query)
+            if vector is None:
+                return None
+            self._query_vectors.move_to_end(query)
+            return list(vector)
+
+    def _remember_query_vector(self, embedder: object, query: str, vector: list[float]) -> None:
+        with self._query_vectors_lock:
+            if self._query_vectors_embedder is not embedder:
+                # Another embedder (a replaced model) answers differently.
+                self._query_vectors.clear()
+                self._query_vectors_embedder = embedder
+            self._query_vectors[query] = list(vector)
+            self._query_vectors.move_to_end(query)
+            while len(self._query_vectors) > QUERY_EMBED_CACHE_SIZE:
+                self._query_vectors.popitem(last=False)
+
+    def _embed_query_now(self, embedder: Any, query: str) -> list[float] | None:
         # A query waits for at most one in-flight passage batch; if the embedder
         # is unexpectedly busy for longer, this query falls back to keyword
         # scoring instead of stalling chat.
@@ -1080,10 +1129,30 @@ def _build_search_index(generation: int, rows: list[sqlite3.Row]) -> _SearchInde
         dense=dense,
         dense_norms=dense_norms,
         dense_lists=dense_lists,
+        rows_by_document=_rows_by_document(chunks),
     )
 
 
-def _dense_scores(index: _SearchIndex, query_vector: list[float] | None) -> list[float]:
+def _rows_by_document(chunks: Sequence[KnowledgeChunk]) -> dict[str, list[int]]:
+    rows: dict[str, list[int]] = {}
+    for row_index, chunk in enumerate(chunks):
+        rows.setdefault(chunk.document_id, []).append(row_index)
+    return rows
+
+
+def _rows_to_score(
+    index: _SearchIndex, document_id: str | None, query_vector: list[float] | None
+) -> tuple[Sequence[int], Sequence[float]]:
+    """The rows a search scores (every row, or one document's) and every
+    row's dense score. A whole-index search converts the scores in one go."""
+    scores = _dense_scores(index, query_vector)
+    if document_id is not None:
+        return index.rows_by_document.get(document_id, ()), scores
+    return range(len(index.chunks)), scores.tolist() if hasattr(scores, "tolist") else scores
+
+
+def _dense_scores(index: _SearchIndex, query_vector: list[float] | None) -> Any:
+    """Each row's dense score: a numpy array, or a list without numpy or vectors."""
     count = len(index.chunks)
     if not query_vector:
         return [0.0] * count
@@ -1098,8 +1167,7 @@ def _dense_scores(index: _SearchIndex, query_vector: list[float] | None) -> list
         dots = dense @ query
         denominators = norms * query_norm
         with np.errstate(divide="ignore", invalid="ignore"):
-            scores = np.where((dots > 0) & (denominators > 0), dots / denominators, 0.0)
-        return [float(value) for value in scores]
+            return np.where((dots > 0) & (denominators > 0), dots / denominators, 0.0)
     return [
         max(0.0, _cosine_similarity(query_vector, vector)) if vector else 0.0
         for vector in (index.dense_lists or [[] for _row in range(count)])
