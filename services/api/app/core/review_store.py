@@ -33,6 +33,14 @@ class ReviewLimitExceeded(ReviewStoreError):
     """The bounded review queue is full."""
 
 
+_FILE_PRAGMAS = (
+    "synchronous = normal",
+    "busy_timeout = 30000",
+    "cache_size = -16000",
+    "temp_store = memory",
+)
+
+
 class ReviewStore:
     def __init__(self, path: str, *, max_queued_runs: int = 4) -> None:
         if path != ":memory:":
@@ -42,6 +50,10 @@ class ReviewStore:
         self._lock = RLock()
         self._connection = sqlite3.connect(path, check_same_thread=False)
         self._connection.row_factory = sqlite3.Row
+        if path != ":memory:":
+            # WAL itself is set with the schema; these size its writes and caches.
+            for pragma in _FILE_PRAGMAS:
+                self._connection.execute(f"pragma {pragma}")
         self._closed = False
         self._init_schema()
         self._interrupt_unfinished_runs()

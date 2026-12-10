@@ -308,8 +308,11 @@ class DraftPdfExportService:
                 job.holds_slot = True
                 self._move(job, "rendering")
                 source = await asyncio.to_thread(_taken_back, job.workdir, job.title, lang)
-                document_html = print_document_html(source, self._font_css())
-                headings = heading_texts(source.body_html)
+                # Building the print page parses and rewrites the whole
+                # document; keep that CPU work off the event loop.
+                document_html, headings = await asyncio.to_thread(
+                    _print_ready, source, self._font_css
+                )
                 del source
                 rendered = job.workdir / "render.pdf"
                 # The renderer lets the document go once it has written it out.
@@ -375,6 +378,13 @@ class DraftPdfExportService:
             await on_ready(self._view(job).model_copy(update={"status": "ready"}))
         except Exception:  # noqa: BLE001 - the file is good; only the record failed
             logger.exception("Draft PDF export %s finished but its follow-up failed", job.id)
+
+
+def _print_ready(
+    source: DraftPdfSource, font_css: Callable[[], str]
+) -> tuple[str, tuple[str, ...]]:
+    """The page the renderer prints, and the headings that become bookmarks."""
+    return print_document_html(source, font_css()), heading_texts(source.body_html)
 
 
 def _put_away(source: DraftPdfSource, folder: Path) -> None:

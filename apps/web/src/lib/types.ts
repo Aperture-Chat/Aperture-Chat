@@ -1937,7 +1937,12 @@ export type AgentRun = {
 
 export type BootstrapData = {
   me: User;
+  /** The tenant the server named; a branding stand-in when it named none (see noTenantInScope). */
   currentTenant: Tenant;
+  /** True when the server named no tenant for this session: a platform owner
+   * in a deployment with more than one organization. Read it through
+   * lib/tenantScope, never as a reason to fall back to sample data. */
+  noTenantInScope?: boolean;
   providers: Provider[];
   models: ModelConfig[];
   groups: Group[];

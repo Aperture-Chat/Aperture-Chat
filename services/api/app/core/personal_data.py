@@ -706,11 +706,17 @@ class StreamingConcealer:
     buffer, and the cut never falls inside a whitespace-free run (a JWT or
     key still arriving) shorter than ``MAX_TOKEN_RUN``. The joined output
     equals ``conceal`` of the full text.
+
+    The held text is scanned once per ``STRIDE`` new characters, not on every
+    delta: a reply streamed a few characters at a time would otherwise be
+    rescanned hundreds of times. The stream therefore holds back at most
+    ``STRIDE - 1`` characters more than ``HOLD``.
     """
 
     HOLD = 320
     # Longest whitespace-free run held back whole (JWTs reach ~1,200 chars).
     MAX_TOKEN_RUN = 2048
+    STRIDE = 64
     _CONTEXT = 64
 
     def __init__(self, categories: Iterable[str] | None = None) -> None:
@@ -719,12 +725,16 @@ class StreamingConcealer:
         # Absolute offset of _buffer[0] and of the first unreleased character.
         self._base = 0
         self._released = 0
+        # Absolute end of the text when it was last scanned.
+        self._scanned_to = 0
         self.counts: Counter[str] = Counter()
 
     def feed(self, delta: str) -> str:
         if not delta:
             return ""
         self._buffer += delta
+        if self._base + len(self._buffer) - self._scanned_to < self.STRIDE:
+            return ""
         return self._drain(final=False)
 
     def flush(self) -> str:
@@ -735,26 +745,14 @@ class StreamingConcealer:
         cut = end if final else end - self.HOLD
         if cut <= self._released:
             return ""
+        self._scanned_to = end
         offset = self._released - self._base
         findings = [
             finding
             for finding in find_personal_data(self._buffer, self._categories)
             if finding.start >= offset
         ]
-        cut_local = cut - self._base
-        for finding in findings:
-            if finding.end > cut_local and finding.start < cut_local:
-                cut_local = finding.start
-        if not final and 0 < cut_local < len(self._buffer):
-            # Tokens such as JWTs can outgrow HOLD before their pattern can
-            # match, so never cut inside a whitespace-free run of plausible
-            # secret length; release it once it is complete.
-            if not self._buffer[cut_local - 1].isspace() and not self._buffer[cut_local].isspace():
-                run_start = max(self._buffer.rfind(char, offset, cut_local) for char in " \n\t\r") + 1
-                if run_start > offset and len(self._buffer) - run_start <= self.MAX_TOKEN_RUN:
-                    cut_local = run_start
-                elif run_start <= offset and len(self._buffer) - offset <= self.MAX_TOKEN_RUN:
-                    cut_local = offset
+        cut_local = self._settled_cut(cut - self._base, offset, findings, final=final)
         if cut_local <= offset:
             return ""
         inside = [
@@ -770,6 +768,40 @@ class StreamingConcealer:
         self._buffer = self._buffer[keep_from:]
         self._base += keep_from
         return released.text
+
+    def _settled_cut(self, cut: int, offset: int, findings: list[Finding], *, final: bool) -> int:
+        """Pull the cut back until it splits neither a finding nor a token
+        still arriving. Moving it out of a token can land it inside a value
+        with a space in it ("(415) 555-0134"), so both rules apply again
+        until neither moves it."""
+        while True:
+            settled = _cut_before_findings(cut, findings)
+            if not final:
+                settled = self._cut_before_token_run(settled, offset)
+            if settled == cut:
+                return cut
+            cut = settled
+
+    def _cut_before_token_run(self, cut: int, offset: int) -> int:
+        # Tokens such as JWTs can outgrow HOLD before their pattern can
+        # match, so never cut inside a whitespace-free run of plausible
+        # secret length; release it once it is complete.
+        buffer = self._buffer
+        if not 0 < cut < len(buffer) or buffer[cut - 1].isspace() or buffer[cut].isspace():
+            return cut
+        run_start = max(buffer.rfind(char, offset, cut) for char in " \n\t\r") + 1
+        if run_start > offset and len(buffer) - run_start <= self.MAX_TOKEN_RUN:
+            return run_start
+        if run_start <= offset and len(buffer) - offset <= self.MAX_TOKEN_RUN:
+            return offset
+        return cut
+
+
+def _cut_before_findings(cut: int, findings: list[Finding]) -> int:
+    for finding in findings:
+        if finding.end > cut and finding.start < cut:
+            cut = finding.start
+    return cut
 
 
 def detector_catalog() -> list[dict[str, object]]:

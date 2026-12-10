@@ -47,6 +47,7 @@ import { ModelAccessRequestsPanel } from "./ModelAccessRequestsPanel";
 import { UserModelAccessTrace } from "./UserModelAccessTrace";
 
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
+import { useOpenedSections } from "../lib/useOpenedSections";
 
 const AdminDocumentationModal = lazyWithReload("admin-documentation", () =>
   import("./AdminTrainingVideos").then((module) => ({ default: module.AdminDocumentationModal })),
@@ -68,7 +69,7 @@ import { RuntimeRecordList } from "./RuntimeRecordList";
 import { FeedbackConversationPreview, PromptActivityList } from "./PromptActivityList";
 import { renderConcealed } from "./ConcealedText";
 import { IssueReportPreview } from "./IssueReportPreview";
-import { markdownToPreviewText } from "../lib/markdown";
+import { modelNameLookup, previewTextByItem } from "../lib/consoleLookups";
 import { RetentionPanel, RetentionTagsView } from "./RetentionPanel";
 import { PersonalDataProtectionPanel } from "./PersonalDataProtectionPanel";
 import { TrainingDatasetsConsole } from "./TrainingDatasetsConsole";
@@ -140,10 +141,17 @@ import {
   setAdminUsageAllocation,
   type UsageAllocationsSnapshot,
   mapToolConfigRecordToDisplay,
+  matterTenantSlug,
   ssoInitiateLoginUri,
   ssoRedirectUri,
   UsageBudgetRequestError,
 } from "../lib/api";
+import {
+  NO_TENANT_IN_SCOPE_DETAIL,
+  NO_TENANT_IN_SCOPE_TITLE,
+  scopedTenantId,
+  tenantScopeMissing,
+} from "../lib/tenantScope";
 import {
   CHAT_FEEDBACK_UPDATED_EVENT,
   loadChatFeedback,
@@ -320,7 +328,8 @@ type AdminGroupCreateInput = Pick<
 type AdminGroupUpdateInput = Partial<
   Pick<Group, "name" | "distinguished_name" | "entra_object_id" | "synced" | "user_count" | "permissions">
 >;
-type AdminMutationContext = { actor: User; tenantId: string };
+/** `tenantSlug` names the tenant an owner previews; undefined for tenant admins and when none is in scope. */
+type AdminMutationContext = { actor: User; tenantId: string; tenantSlug?: string };
 type ActionTone = "info" | "success" | "warning" | "danger";
 type ActionStatus = { tone: ActionTone; message: string };
 type AdminMutationOptions<T> = {
@@ -592,6 +601,13 @@ export function AdminConsole({
 }) {
   const [localSection, setLocalSection] = useState<AdminSection>(section ?? "users");
   const activeSection: AdminSection = section ?? localSection;
+  // Analytics, Audit, and Policies read their lists the first time they open,
+  // then keep them fresh the same way as before.
+  const openedSections = useOpenedSections(activeSection);
+  const analyticsOpened = openedSections.has("analytics");
+  const auditOpened = openedSections.has("audit");
+  const activityOpened = analyticsOpened || auditOpened;
+  const policiesOpened = openedSections.has("policies");
   /** User whose per-model access trace is open, if any. */
   const [traceUser, setTraceUser] = useState<{ id: string; name: string } | null>(null);
   // Mirrors the committed data so a mutation can capture the pre-optimistic
@@ -680,9 +696,10 @@ export function AdminConsole({
   // memory available, so admins are never offered a control that cannot act.
   const memoryTabVisible = Boolean(data.platformSettings?.memory_enabled);
 
+  const previewTenantSlug = matterTenantSlug(data);
   const mutationContext = useMemo<AdminMutationContext>(
-    () => ({ actor: data.me, tenantId: data.currentTenant.id }),
-    [data.currentTenant.id, data.me],
+    () => ({ actor: data.me, tenantId: data.currentTenant.id, tenantSlug: previewTenantSlug }),
+    [data.currentTenant.id, data.me, previewTenantSlug],
   );
   const filterDialogApi = useMemo<ModelFilterDialogApi | null>(() => {
     const api = adminApi;
@@ -891,14 +908,15 @@ export function AdminConsole({
     return (threadIds: string[]) => listThreadTitles(data.me.id, threadIds, mutationContext);
   }, [adminApi?.listThreadTitles, data.me.id, mutationContext]);
   const runtimeThreadTitles = useThreadTitles(runtimeThreadList, listRuntimeThreadTitles);
+  const modelName = useMemo(() => modelNameLookup(data.models), [data.models]);
   const runtimeAuditRows = useMemo(
     () =>
       runtimeRecordsFromAudit(adminVisibleAuditTrailRows, {
         threadTitles: runtimeThreadTitles,
-        modelName: (modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId,
+        modelName,
         formatTime: formatAdminAuditTimestamp,
       }),
-    [adminVisibleAuditTrailRows, data.models, runtimeThreadTitles],
+    [adminVisibleAuditTrailRows, modelName, runtimeThreadTitles],
   );
   const filteredRuntimeAuditRows = useMemo(
     () => runtimeAuditRows.filter((item) => sectionScopeMatch(runtimeScope, item.executedAt, item.actorId)),
@@ -907,6 +925,7 @@ export function AdminConsole({
   // Server records (every user and device) win; the browser-local trail is
   // a fallback when the endpoint is not connected.
   const feedbackSource: FeedbackDisplayItem[] = serverFeedback ?? chatFeedback;
+  const feedbackPreviewText = useMemo(() => previewTextByItem(feedbackSource), [feedbackSource]);
   const scopedChatFeedback = useMemo(
     () => feedbackSource.filter((item) => adminVisibleUserIds.has(item.user_id)),
     [adminVisibleUserIds, feedbackSource],
@@ -1062,7 +1081,7 @@ export function AdminConsole({
 
   useEffect(() => {
     const listChatFeedback = adminApi?.listChatFeedback;
-    if (!listChatFeedback) return;
+    if (!listChatFeedback || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listChatFeedback(data.me.id, mutationContext))
       .then((records) => {
@@ -1074,11 +1093,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listChatFeedback, auditTrailRefreshToken, data.me, feedbackRefreshTick, mutationContext]);
+  }, [adminApi?.listChatFeedback, analyticsOpened, auditTrailRefreshToken, data.me, feedbackRefreshTick, mutationContext]);
 
   useEffect(() => {
     const listIssueReports = adminApi?.listIssueReports;
-    if (!listIssueReports) return;
+    if (!listIssueReports || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listIssueReports(data.me.id, mutationContext))
       .then((records) => {
@@ -1090,11 +1109,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listIssueReports, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [adminApi?.listIssueReports, analyticsOpened, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const listAuditEvents = adminApi?.listAuditEvents;
-    if (!listAuditEvents) return;
+    if (!listAuditEvents || !activityOpened) return;
     let active = true;
     listAuditEvents(data.me.id, { actor: data.me, tenantId: data.currentTenant.id })
       .then((events) => {
@@ -1109,11 +1128,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listAuditEvents, data.currentTenant.id, data.me, auditTrailRefreshToken]);
+  }, [activityOpened, adminApi?.listAuditEvents, data.currentTenant.id, data.me, auditTrailRefreshToken]);
 
   useEffect(() => {
     const listPromptActivity = adminApi?.listPromptActivity;
-    if (!listPromptActivity) return;
+    if (!listPromptActivity || !activityOpened) return;
     let active = true;
     Promise.resolve(listPromptActivity(data.me.id, undefined, mutationContext))
       .then((records) => {
@@ -1128,11 +1147,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listPromptActivity, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [activityOpened, adminApi?.listPromptActivity, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const listSecurityAlerts = adminApi?.listSecurityAlerts;
-    if (!listSecurityAlerts) return;
+    if (!listSecurityAlerts || !auditOpened) return;
     let active = true;
     Promise.resolve(listSecurityAlerts(data.me.id, undefined, mutationContext))
       .then((alerts) => {
@@ -1147,11 +1166,11 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listSecurityAlerts, auditTrailRefreshToken, data.me, mutationContext]);
+  }, [adminApi?.listSecurityAlerts, auditOpened, auditTrailRefreshToken, data.me, mutationContext]);
 
   useEffect(() => {
     const getUsageSummary = adminApi?.getUsageSummary;
-    if (!getUsageSummary) return;
+    if (!getUsageSummary || !analyticsOpened) return;
     let active = true;
     Promise.resolve(
       getUsageSummary(
@@ -1178,6 +1197,7 @@ export function AdminConsole({
     };
   }, [
     adminApi?.getUsageSummary,
+    analyticsOpened,
     auditTrailRefreshToken,
     data.me,
     mutationContext,
@@ -1187,7 +1207,7 @@ export function AdminConsole({
 
   useEffect(() => {
     const listUsageRecords = adminApi?.listUsageRecords;
-    if (!listUsageRecords) return;
+    if (!listUsageRecords || !analyticsOpened) return;
     let active = true;
     Promise.resolve(listUsageRecords(data.me.id, selectedUsageUserIds, mutationContext))
       .then((records) => {
@@ -1201,10 +1221,10 @@ export function AdminConsole({
     return () => {
       active = false;
     };
-  }, [adminApi?.listUsageRecords, auditTrailRefreshToken, data.me, mutationContext, selectedUsageUserIds]);
+  }, [adminApi?.listUsageRecords, analyticsOpened, auditTrailRefreshToken, data.me, mutationContext, selectedUsageUserIds]);
 
   useEffect(() => {
-    if (!memoryTabVisible) return;
+    if (!memoryTabVisible || !policiesOpened) return;
     const getMemoryPolicy = adminApi?.getMemoryPolicy;
     const getMemoryStats = adminApi?.getMemoryStats;
     if (!getMemoryPolicy && !getMemoryStats) return;
@@ -1233,12 +1253,13 @@ export function AdminConsole({
     memoryRefreshToken,
     memoryTabVisible,
     mutationContext,
+    policiesOpened,
   ]);
 
   useEffect(() => {
     const getRetentionPolicy = adminApi?.getRetentionPolicy;
     const listRetentionThreads = adminApi?.listRetentionThreads;
-    if (!getRetentionPolicy && !listRetentionThreads) return;
+    if ((!getRetentionPolicy && !listRetentionThreads) || !auditOpened) return;
     let active = true;
     Promise.all([
       getRetentionPolicy ? getRetentionPolicy(data.me.id, mutationContext) : Promise.resolve(undefined),
@@ -1262,6 +1283,7 @@ export function AdminConsole({
   }, [
     adminApi?.getRetentionPolicy,
     adminApi?.listRetentionThreads,
+    auditOpened,
     data.me,
     retentionRefreshToken,
     mutationContext,
@@ -1389,7 +1411,7 @@ export function AdminConsole({
       return;
     }
     const payload: AdminUserCreateInput = {
-      tenant_id: data.currentTenant.id,
+      tenant_id: scopedTenantId(data),
       email,
       display_name: name,
       role: invite.role,
@@ -1634,7 +1656,7 @@ export function AdminConsole({
     try {
       const createdGroup = await createGroup(
         data.me.id,
-        { ...groupDraft, name, tenant_id: data.currentTenant.id, add_me: addMe },
+        { ...groupDraft, name, tenant_id: scopedTenantId(data), add_me: addMe },
         mutationContext,
       );
       if (!createdGroup) throw new Error("The admin API did not return the created group.");
@@ -2118,7 +2140,7 @@ export function AdminConsole({
             createSsoConfig(
               data.me.id,
               {
-                tenant_id: data.currentTenant.id,
+                tenant_id: scopedTenantId(data),
                 provider: draft.provider,
                 issuer_url: protocolFields.issuer,
                 client_id: draft.clientId.trim(),
@@ -2868,7 +2890,7 @@ export function AdminConsole({
           <ModelAccessRequestsPanel
             actorUserId={data.me.id}
             groups={data.groups}
-            tenantSlug={data.me.role === "PLATFORM_OWNER" ? data.currentTenant.slug : undefined}
+            tenantSlug={matterTenantSlug(data)}
             onResolved={() =>
               onDataChange((current) => ({
                 ...current,
@@ -3493,7 +3515,7 @@ export function AdminConsole({
                           <small>
                             {item.thread_title} · {item.model_id} · {item.user_name}
                           </small>
-                          <p>{renderConcealed(markdownToPreviewText(item.message_preview), item.id)}</p>
+                          <p>{renderConcealed(feedbackPreviewText(item), item.id)}</p>
                           {item.comment ? (
                             <p className="feedback-comment">“{renderConcealed(item.comment, `${item.id}-comment`)}”</p>
                           ) : null}
@@ -3982,8 +4004,7 @@ export function AdminConsole({
               )}
             </Panel>
 
-            <TenantDailyBudgetPanel userId={data.me.id} />
-            <UsageAllocationsPanel data={data} />
+            <UsageBudgetPanels data={data} />
           </div>
         </Tabs.Content>
 
@@ -4051,7 +4072,7 @@ export function AdminConsole({
                 alerts={securityAlertRows}
                 formatTimestamp={formatAdminAuditTimestamp}
                 formatRole={formatAdminAuditRole}
-                modelName={(modelId) => data.models.find((model) => model.id === modelId)?.name ?? modelId}
+                modelName={modelName}
                 eventLimit={AUDIT_EVENT_PAGE_SIZE}
                 alertLimit={AUDIT_ALERT_PAGE_SIZE}
               />
@@ -5689,12 +5710,66 @@ function budgetErrorMessage(error: unknown): string {
   return errorMessage(error);
 }
 
+const TENANT_BUDGET_TITLE = (
+  <>
+    <DatabaseZap size={18} /> Workspace Usage Budget
+  </>
+);
+const TENANT_BUDGET_SUBTITLE =
+  "Read-only view of the service-managed workspace ceiling and its current UTC accounting period.";
+const ALLOCATIONS_TITLE = (
+  <>
+    <DatabaseZap size={18} /> Token Allocations
+  </>
+);
+const ALLOCATIONS_SUBTITLE =
+  "Set per-user and per-group token caps with daily, weekly, or monthly UTC resets. The most restrictive applicable cap wins.";
+
+/** Analytics' budget and allocations for the tenant in scope. Budgets belong
+ * to one organization: an owner on a service with several has none in scope,
+ * so nothing is read and each panel says why. */
+function UsageBudgetPanels({ data }: { data: BootstrapData }) {
+  if (!tenantScopeMissing(data)) {
+    return (
+      <>
+        <TenantDailyBudgetPanel userId={data.me.id} tenantSlug={matterTenantSlug(data)} />
+        <UsageAllocationsPanel data={data} />
+      </>
+    );
+  }
+  return (
+    <>
+      {[
+        { className: "tenant-budget-panel", title: TENANT_BUDGET_TITLE, subtitle: TENANT_BUDGET_SUBTITLE },
+        { className: "usage-allocations-panel", title: ALLOCATIONS_TITLE, subtitle: ALLOCATIONS_SUBTITLE },
+      ].map((panel) => (
+        <Panel
+          key={panel.className}
+          className={`model-activity-panel ${panel.className}`}
+          title={panel.title}
+          subtitle={panel.subtitle}
+          defaultCollapsed
+        >
+          <div className="audit-empty-state">
+            <DatabaseZap size={20} />
+            <span>
+              <strong>{NO_TENANT_IN_SCOPE_TITLE}</strong>
+              <small>{NO_TENANT_IN_SCOPE_DETAIL}</small>
+            </span>
+          </div>
+        </Panel>
+      ))}
+    </>
+  );
+}
+
 /**
  * Read-only view of this tenant's live UTC token-budget state from
  * `GET /api/admin/usage-budget`. Tenant admins cannot change the limit here —
- * only platform owners can, so no edit control is rendered.
+ * only platform owners can, so no edit control is rendered. A platform owner
+ * passes `tenantSlug` for the tenant whose console it is previewing.
  */
-function TenantDailyBudgetPanel({ userId }: { userId: string }) {
+function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenantSlug: string | undefined }) {
   const [budget, setBudget] = useState<TenantUsageBudgetSnapshot | null>(null);
   const [budgetError, setBudgetError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -5702,7 +5777,7 @@ function TenantDailyBudgetPanel({ userId }: { userId: string }) {
   useEffect(() => {
     let active = true;
     setBudgetError(null);
-    getAdminUsageBudget(userId)
+    getAdminUsageBudget(userId, { tenantSlug })
       .then((snapshot) => {
         if (!active) return;
         setBudget(snapshot);
@@ -5715,17 +5790,13 @@ function TenantDailyBudgetPanel({ userId }: { userId: string }) {
     return () => {
       active = false;
     };
-  }, [userId, refreshToken]);
+  }, [userId, tenantSlug, refreshToken]);
 
   return (
     <Panel
       className="model-activity-panel tenant-budget-panel"
-      title={
-        <>
-          <DatabaseZap size={18} /> Workspace Usage Budget
-        </>
-      }
-      subtitle="Read-only view of the service-managed workspace ceiling and its current UTC accounting period."
+      title={TENANT_BUDGET_TITLE}
+      subtitle={TENANT_BUDGET_SUBTITLE}
       defaultCollapsed
       actions={
         <button
@@ -6339,6 +6410,7 @@ function SsoConfigCard({
  * most restrictive applicable cap denies requests at admission time. */
 function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   const userId = data.me.id;
+  const tenantSlug = matterTenantSlug(data);
   const [snapshot, setSnapshot] = useState<UsageAllocationsSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState(0);
@@ -6351,7 +6423,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   useEffect(() => {
     let active = true;
     setLoadError(null);
-    getAdminUsageAllocations(userId)
+    getAdminUsageAllocations(userId, { tenantSlug })
       .then((next) => {
         if (active) setSnapshot(next);
       })
@@ -6363,7 +6435,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
     return () => {
       active = false;
     };
-  }, [userId, refreshToken]);
+  }, [userId, tenantSlug, refreshToken]);
 
   const memberUsers = data.users.filter((user) => user.role !== "PLATFORM_OWNER");
   const allocationKeys = new Set(
@@ -6410,7 +6482,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
         principal_id: principalId,
         budget_period: periodDraft,
         daily_token_limit: parsed,
-      });
+      }, { tenantSlug });
       setPrincipalKey("");
       setLimitDraft("");
       setPeriodDraft("day");
@@ -6424,7 +6496,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
 
   async function removeAllocation(principalType: "user" | "group", principalId: string) {
     try {
-      await deleteAdminUsageAllocation(userId, principalType, principalId);
+      await deleteAdminUsageAllocation(userId, principalType, principalId, { tenantSlug });
       setRefreshToken((token) => token + 1);
     } catch (error) {
       setLoadError(budgetErrorMessage(error));
@@ -6434,12 +6506,8 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
   return (
     <Panel
       className="model-activity-panel usage-allocations-panel"
-      title={
-        <>
-          <DatabaseZap size={18} /> Token Allocations
-        </>
-      }
-      subtitle="Set per-user and per-group token caps with daily, weekly, or monthly UTC resets. The most restrictive applicable cap wins."
+      title={ALLOCATIONS_TITLE}
+      subtitle={ALLOCATIONS_SUBTITLE}
       defaultCollapsed
       actions={
         <button

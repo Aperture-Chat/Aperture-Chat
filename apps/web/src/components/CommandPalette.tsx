@@ -47,6 +47,7 @@ import {
 import type { ChatThread } from "../lib/types";
 import { ChatPreview } from "./ChatPreview";
 import { DraftPreview } from "./DraftPreview";
+import { NO_TENANT_FOR_SEARCH } from "../lib/tenantScope";
 
 export type PaletteFolderOption = {
   depth: number;
@@ -168,6 +169,9 @@ export function CommandPalette({
   const commandQuery = commandMode ? rawTrimmed.slice(1).trim() : rawTrimmed;
   const trimmed = commandMode ? "" : rawTrimmed;
   const searchScope = JSON.stringify([userId, tenantSlug]);
+  // An empty slug: no organization is in scope (an owner on a service with
+  // several), so there is nothing the server can search.
+  const noTenant = !tenantSlug.trim();
 
   // Focus the input on open and hand focus back to the opener on close.
   useEffect(() => {
@@ -178,7 +182,7 @@ export function CommandPalette({
 
   // Debounced remote search; aborts stale in-flight requests.
   useEffect(() => {
-    if (!trimmed) {
+    if (!trimmed || noTenant) {
       setSections([]);
       setResultsQuery("");
       setError(null);
@@ -208,7 +212,7 @@ export function CommandPalette({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [tenantSlug, trimmed, userId]);
+  }, [noTenant, tenantSlug, trimmed, userId]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -221,7 +225,7 @@ export function CommandPalette({
   const resultsAreCurrent = resultsQuery === trimmed && resultsScope === searchScope;
   const showSections = trimmed && resultsAreCurrent ? sections : [];
   const resultItems = showSections.flatMap((section) => section.results);
-  const searching = Boolean(trimmed) && !resultsAreCurrent && !error;
+  const searching = Boolean(trimmed) && !noTenant && !resultsAreCurrent && !error;
   // Commands shown alongside results: everything in command mode or on the
   // empty palette (top few), otherwise only those whose label matches.
   const visibleCommands = useMemo(() => {
@@ -239,12 +243,13 @@ export function CommandPalette({
 
   const itemId = (index: number) => `${baseId}-item-${index}`;
 
-  // Keep the active row visible while arrowing through a scrolled list.
+  // Keep the active row visible while arrowing through a scrolled list, and
+  // when the list itself changes; not on every render of the shell behind.
   // (Optional call: jsdom has no scrollIntoView.)
   useEffect(() => {
     if (boundedActive < 0) return;
-    document.getElementById(itemId(boundedActive))?.scrollIntoView?.({ block: "nearest" });
-  });
+    document.getElementById(`${baseId}-item-${boundedActive}`)?.scrollIntoView?.({ block: "nearest" });
+  }, [baseId, boundedActive, itemCount, sections, visibleCommands, visibleRecent.length]);
 
   const openHit = (hit: { id: string; kind: string; title: string; navigation: SearchNavigation }) => {
     if (onNavigate(hit.navigation)) {
@@ -565,6 +570,11 @@ export function CommandPalette({
           {error && (
             <p role="alert" style={statusLineStyle}>
               {error}
+            </p>
+          )}
+          {Boolean(trimmed) && noTenant && (
+            <p role="status" style={statusLineStyle}>
+              {NO_TENANT_FOR_SEARCH}
             </p>
           )}
           {showSections.map((section) => (

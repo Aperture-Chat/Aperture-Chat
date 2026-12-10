@@ -38,7 +38,9 @@ import { CodeBlockEditor, CodeEditButtons, CodeSaveNotice } from "./CodeBlockEdi
 import { useCodeAiEdit, useCodeEditAssist } from "./CodeAiEdit";
 import { useCodeBlockEditing, type CodeSave } from "./useCodeBlockEditing";
 import { useCopyFeedback, type CopyStatus } from "../lib/useCopyFeedback";
-import { isDarkTheme } from "../lib/workspaceTheme";
+import { useDarkTheme } from "../lib/useDarkTheme";
+import { hasOpenCodeFence } from "../lib/codeArtifacts";
+import { memo } from "react";
 
 const GENERATED_IMAGE_PREFIX = "/api/chat/generated-images/";
 const PREVIEW_PAGE_BUDGET = 2300;
@@ -102,6 +104,9 @@ const INLINE_TOKENS = [
   "_([^_]+)_",
 ].join("|");
 const MARKER_IN_EMPHASIS = new RegExp(String.raw`(${MARKER_BRACKET})(\((?:${LINK_TARGET})\))?`, "g");
+/** Compiled once. renderInline never runs inside itself, and it resets
+ * lastIndex before every use. */
+const INLINE_PATTERN = new RegExp(`(${INLINE_TOKENS})`, "g");
 
 /** The words before a marker. A dropped marker takes its leading space along. */
 function textBefore(text: string, from: number, to: number, bracket: RenderedBracket | null) {
@@ -145,7 +150,8 @@ function renderInline(
 ): ReactNode[] {
   const nodes: ReactNode[] = [];
   const inlineCitations = { ...citations, preview };
-  const regex = new RegExp(`(${INLINE_TOKENS})`, "g");
+  const regex = INLINE_PATTERN;
+  regex.lastIndex = 0;
   let lastIndex = 0;
   let key = 0;
   let match: RegExpExecArray | null;
@@ -234,7 +240,7 @@ function orderedListNumbering(start: number, count: number) {
   };
 }
 
-export function Markdown({
+function MarkdownView({
   content,
   deferDiagrams = false,
   onUpdateCode,
@@ -260,6 +266,9 @@ export function Markdown({
 }) {
   const blocks = parseMarkdownBlocks(content);
   const renderedBlocks = preview && previewPageLimit ? previewPageBlocks(blocks) : blocks;
+  // The fence a streaming reply is still writing. It is drawn without
+  // guessing its language or drawing its diagram until it closes.
+  const openFence = streaming && hasOpenCodeFence(content) ? blocks[blocks.length - 1] : undefined;
   const headingHints = precedingHeadings(renderedBlocks);
   const occurrences = codeOccurrences(renderedBlocks);
   const saveTable = tableSaver(renderedBlocks, { onUpdateTable, streaming, preview });
@@ -339,6 +348,7 @@ export function Markdown({
                 defer={deferDiagrams}
                 key={index}
                 notes={diagram.notes}
+                open={block === openFence}
                 onUpdate={onUpdateDiagram}
                 originalSource={diagram.converted ? block.text : undefined}
                 preview={preview}
@@ -354,6 +364,7 @@ export function Markdown({
               language={block.language}
               occurrence={occurrences[index]}
               onUpdateCode={onUpdateCode}
+              open={block === openFence}
               preview={preview}
               streaming={streaming}
               text={block.text}
@@ -389,6 +400,9 @@ export function Markdown({
     </div>
   );
 }
+
+/** Rendered markdown, drawn again only when its props change. */
+export const Markdown = memo(MarkdownView);
 
 const HERMES_ARTIFACT_LABELS: Record<string, string> = {
   memory: "Hermes memory saved for this agent profile",
@@ -445,6 +459,7 @@ function MarkdownCodeBlock({
   language,
   occurrence = 0,
   onUpdateCode,
+  open = false,
   preview = false,
   streaming = false,
   text,
@@ -457,6 +472,8 @@ function MarkdownCodeBlock({
   /** Identical code blocks above this one, so a save finds this copy. */
   occurrence?: number;
   onUpdateCode?: CodeSave;
+  /** The fence is still being written: its language is not guessed yet. */
+  open?: boolean;
   preview?: boolean;
   streaming?: boolean;
   text: string;
@@ -515,7 +532,7 @@ function MarkdownCodeBlock({
       {editing ? (
         <CodeBlockEditor language={fenceLanguage} marked={ai.marked} value={code} onChange={edit.setCode} onDone={edit.finish} />
       ) : (
-        <CodeLines language={fenceLanguage} lines={lines} marked={ai.marked} preview={preview} />
+        <CodeLines detectLanguage={!open} language={fenceLanguage} lines={lines} marked={ai.marked} preview={preview} />
       )}
       {ai.layer}
 
@@ -583,6 +600,7 @@ function MermaidDiagram({
   defer = false,
   notes,
   onUpdate,
+  open = false,
   originalSource,
   preview = false,
   source,
@@ -591,6 +609,9 @@ function MermaidDiagram({
   /** Prose that came with a converted text drawing, shown under the figure. */
   notes?: string[];
   onUpdate?: (previousSource: string, nextSource: string) => Promise<boolean> | boolean;
+  /** The fence is still being written: Mermaid does not draw a partial
+   * source; the figure keeps its last drawing or the quick fallback. */
+  open?: boolean;
   /** What the model actually wrote when Aperture converted it (Graphviz,
    * PlantUML, a text drawing); Code and Copy show this, Edit works on the
    * Mermaid translation. */
@@ -600,7 +621,7 @@ function MermaidDiagram({
 }) {
   const deferredRef = useRef<HTMLElement | null>(null);
   const [shouldRender, setShouldRender] = useState(!defer);
-  const [dark, setDark] = useState(isDarkTheme);
+  const dark = useDarkTheme();
   const fallbackSvg = useMemo(() => renderMermaidFallbackSvg(source, dark), [source, dark]);
   const [mermaidSvg, setMermaidSvg] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(true);
@@ -635,12 +656,6 @@ function MermaidDiagram({
     return () => observer.disconnect();
   }, [defer, shouldRender]);
 
-  useEffect(() => {
-    const observer = new MutationObserver(() => setDark(isDarkTheme()));
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
-    return () => observer.disconnect();
-  }, []);
-
   // The fallback SVG is synchronous so the figure is a visual on the first
   // paint. A finished Mermaid drawing stays on screen while a newer source
   // renders (a streaming reply grows the diagram instead of flickering back
@@ -648,7 +663,7 @@ function MermaidDiagram({
   // source has settled. Code view is opt-in; this figure never becomes a
   // code panel.
   useEffect(() => {
-    if (!shouldRender) return;
+    if (!shouldRender || open) return;
     let cancelled = false;
     let settleTimer: number | undefined;
     setWaiting(true);
@@ -675,7 +690,7 @@ function MermaidDiagram({
       window.clearTimeout(timer);
       if (settleTimer !== undefined) window.clearTimeout(settleTimer);
     };
-  }, [source, dark, shouldRender]);
+  }, [source, dark, shouldRender, open]);
 
   async function copySource() {
     try {

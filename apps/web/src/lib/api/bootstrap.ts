@@ -393,7 +393,10 @@ export function normalizeBootstrap(data: BootstrapWireData): BootstrapData {
 
   return {
     me: data.me ?? sampleData.me,
+    // Branding stand-in only: with no tenant named, tenant-scoped calls read
+    // noTenantInScope (lib/tenantScope) and never send this sample tenant.
     currentTenant: data.currentTenant ?? sampleData.currentTenant,
+    noTenantInScope: data.currentTenant ? undefined : true,
     providers: data.providers ?? sampleData.providers,
     models: (data.models ?? sampleData.models).map(mapModelConfigRecordToDisplay),
     groups,

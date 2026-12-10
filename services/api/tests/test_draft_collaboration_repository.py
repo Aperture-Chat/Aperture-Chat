@@ -461,3 +461,27 @@ def test_an_unknown_version_is_not_found(repo) -> None:
 
     with pytest.raises(PrivateResourceNotFound):
         repo.get_version(draft_id, 7, tenant_id=TENANT, owner_user_id=OWNER)
+
+
+def test_a_live_save_reads_and_checks_the_current_version_once(repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stored version cannot change inside the save's own transaction, so
+    the live copy it returns is built from the version it already checked."""
+    draft_id = _memo(repo)
+    reads: list[str] = []
+    real = DraftCollaborationRepository._draft_snapshot
+
+    def counting(self, session, **scope):
+        reads.append(scope["draft_id"])
+        return real(self, session, **scope)
+
+    monkeypatch.setattr(DraftCollaborationRepository, "_draft_snapshot", counting)
+    for expected_seq, content in ((0, "<p>Owner typed.</p>"), (1, "<p>Owner typed more.</p>"), (2, "<p>Owner typed more.</p>")):
+        saved = repo.put_live(
+            draft_id, tenant_id=TENANT, owner_user_id=OWNER, actor_user_id=OWNER, client_id="client-owner",
+            expected_seq=expected_seq, content=content, now=BASE_TIME,
+        )
+        assert len(reads) == 1
+        reads.clear()
+        assert repo.get_live(draft_id, tenant_id=TENANT, owner_user_id=OWNER) == saved
+        reads.clear()
+    assert (saved.seq, saved.content, saved.current_revision) == (2, "<p>Owner typed more.</p>", 1)

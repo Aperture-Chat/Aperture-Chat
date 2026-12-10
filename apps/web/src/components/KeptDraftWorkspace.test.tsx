@@ -29,6 +29,7 @@ function props(overrides: Partial<Parameters<typeof KeptDraftWorkspace>[0]> = {}
     onCloseDraft: vi.fn(),
     onNavigationGuardChange: vi.fn(),
     onWorkingChange: vi.fn(),
+    onShowingDraftChange: vi.fn(),
     ...overrides,
   };
 }
@@ -103,5 +104,14 @@ describe("KeptDraftWorkspace", () => {
     (latest().onWorkingChange as (working: boolean) => void)(true);
 
     expect(given.onWorkingChange).toHaveBeenCalledWith("0:draft-7", true);
+  });
+
+  it("reports the account draft it shows under the workspace's own key", () => {
+    const given = props();
+    render(<KeptDraftWorkspace {...given} />);
+
+    (latest().onShowingDraftChange as (draftId: string) => void)("draft-8");
+
+    expect(given.onShowingDraftChange).toHaveBeenCalledWith("0:", "draft-8");
   });
 });

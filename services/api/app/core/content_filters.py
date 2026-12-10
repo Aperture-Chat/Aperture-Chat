@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Iterable
+from functools import lru_cache
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from app.core.personal_data import VALIDATORS, original_span, shadow_text, validated_subspan
 from app.models.schemas import ContentFilter, ContentFilterRule, ModelConfig
@@ -247,7 +248,17 @@ class FilterEvaluation:
     redactions: list[ContentRuleMatch] = field(default_factory=list)
 
 
-def _rule_spans(compiled: re.Pattern[str], rule: ContentFilterRule, text: str) -> list[tuple[int, int]]:
+@lru_cache(maxsize=512)
+def _compiled(pattern: str) -> re.Pattern[str]:
+    """A rule's compiled pattern; a broken one raises ``re.error`` every time."""
+    return re.compile(pattern)
+
+
+def _rule_spans(
+    compiled: re.Pattern[str],
+    rule: ContentFilterRule,
+    shadowed: tuple[str, list[int] | None],
+) -> list[tuple[int, int]]:
     """Validated match spans in ``text`` coordinates.
 
     Matching runs on the personal-data engine's shadow copy, so zero-width
@@ -255,28 +266,32 @@ def _rule_spans(compiled: re.Pattern[str], rule: ContentFilterRule, text: str) -
     past a rule; spans map back to the original text, invisible characters
     included. A rule's validator (when set) must accept the named ``value``
     group, or the whole match when the pattern has no such group.
+    ``shadowed`` is ``shadow_text`` of the text the rule runs over.
     """
-    shadow, index = shadow_text(text)
+    shadow, index = shadowed
     validator = VALIDATORS.get(rule.validator) if rule.validator else None
     spans: list[tuple[int, int]] = []
     for match in compiled.finditer(shadow):
         if match.start() == match.end():
             continue
-        start, end = match.start(), match.end()
-        if validator is not None:
-            if "value" in compiled.groupindex and match.group("value"):
-                if not validator(match.group("value")):
-                    continue
-            elif not validator(match.group(0)):
-                # A greedy number pattern can swallow an expiry date or CVV
-                # after a card; keep the longest run of whole digit groups
-                # that still passes instead of dropping the match.
-                span = validated_subspan(shadow, start, end, validator)
-                if span is None:
-                    continue
-                start, end = span
-        spans.append(original_span(index, start, end))
+        span = _validated_span(match, shadow, validator) if validator is not None else match.span()
+        if span is not None:
+            spans.append(original_span(index, *span))
     return spans
+
+
+def _validated_span(
+    match: re.Match[str], shadow: str, validator: Callable[[str], bool]
+) -> tuple[int, int] | None:
+    """The part of a match its rule's validator accepts, or None."""
+    if "value" in match.re.groupindex and match.group("value"):
+        return match.span() if validator(match.group("value")) else None
+    if validator(match.group(0)):
+        return match.span()
+    # A greedy number pattern can swallow an expiry date or CVV after a card;
+    # keep the longest run of whole digit groups that still passes instead of
+    # dropping the match.
+    return validated_subspan(shadow, match.start(), match.end(), validator)
 
 
 def evaluate_content_filters(
@@ -295,15 +310,17 @@ def evaluate_content_filters(
     evaluation = FilterEvaluation(text=text)
     if not text:
         return evaluation
+    # The shadow copy changes only when a redaction rewrites the text.
+    shadowed = shadow_text(text)
     for content_filter in filters:
         for rule in content_filter.rules:
             if rule.applies_to != "both" and rule.applies_to != scope:
                 continue
             try:
-                compiled = re.compile(rule.pattern)
+                compiled = _compiled(rule.pattern)
             except re.error:
                 continue
-            spans = _rule_spans(compiled, rule, evaluation.text)
+            spans = _rule_spans(compiled, rule, shadowed)
             if not spans:
                 continue
             match = ContentRuleMatch(
@@ -317,17 +334,21 @@ def evaluate_content_filters(
             if rule.action == "block":
                 evaluation.blocked.append(match)
             else:
-                marker = _REDACTION_TEMPLATE.format(label=rule.label)
-                parts: list[str] = []
-                cursor = 0
-                for start, end in spans:
-                    parts.append(evaluation.text[cursor:start])
-                    parts.append(marker)
-                    cursor = end
-                parts.append(evaluation.text[cursor:])
-                evaluation.text = "".join(parts)
+                evaluation.text = _redacted(evaluation.text, spans, _REDACTION_TEMPLATE.format(label=rule.label))
+                shadowed = shadow_text(evaluation.text)
                 evaluation.redactions.append(match)
     return evaluation
+
+
+def _redacted(text: str, spans: list[tuple[int, int]], marker: str) -> str:
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(marker)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
 
 
 def resolve_model_content_filters(store: "SeedStore", model: ModelConfig) -> list[ContentFilter]:

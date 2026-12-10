@@ -236,6 +236,99 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.33
+
+This release makes the workspace quicker and fixes three faults. Nothing a
+person does changes, except that a newly saved draft now keeps its own
+address. There is one small database migration that adds two indexes.
+
+- **The workspace opens with less to download.** Drafts, the Admin,
+  Platform, Library, Agents, and Automations consoles, and the Word, Excel,
+  and PowerPoint import and export tools now load the first time they are
+  opened. Shared libraries ship in their own files that browsers keep from
+  one release to the next. In our build the first download fell from about
+  1.28 MB to about 0.55 MB (gzip). The order of the style sheets is
+  unchanged.
+- **Consoles ask only for what is on screen.** The Admin and Platform
+  consoles fetch each section's data when that section is first opened,
+  instead of every section's data on open (10 and 11 requests became 1 and
+  2).
+- **Long chats stay smooth while a reply is written.** Earlier messages are
+  no longer redrawn with every word or keystroke, each reply's text is read
+  once and shared, a diagram is drawn once its block is complete, untagged
+  code is coloured once its block is complete, and following the reply to
+  the bottom of the page reacts to its growth instead of checking every
+  frame. Scrolling up still stops following, and returning to the bottom
+  resumes it.
+- **Fewer requests and writes in the browser.** The chat list is fetched
+  once at sign-in instead of twice. During a reply the browser saves its
+  copy of the chat about every two seconds instead of on every update, and
+  at once when the reply ends or the page is hidden or closed. The server
+  clock is read once and refreshed in the background, so sending a message
+  no longer waits for it. Pollers pause while the tab is hidden.
+- **Less work on the server.** Page loads and the chat list read only chat
+  titles and dates, not every message (on a test store, building the page
+  load went from about 740 ms to under 1 ms). Routine audit events, such as
+  each chat turn, no longer rewrite the whole settings store. Following a
+  reply no longer holds one of the server's worker threads, so many open
+  replies cannot starve other requests. Calls to model providers,
+  OpenRouter, and web search reuse connections. The privacy filter checks a
+  streamed reply in steps instead of on every word. Review grids reuse
+  query embeddings and score only the document asked about, with the same
+  results. Uploads, dictation, issue reports, and PDF preparation no longer
+  block other requests while they work.
+- **A newly saved draft keeps its address.** After the first save of a new
+  document, deck, or spreadsheet the address stayed `/drafts`, so a reload
+  opened a blank draft. It now becomes `/drafts/<id>`. Opening another
+  draft from **Document history** updates the address too, and opening a
+  draft by its address no longer adds a second history card for it.
+- **The platform owner can read a workspace's usage budget.** Under
+  **Admin → Analytics** the budget panel always failed for the platform
+  owner. The usage budget and token allocation routes, and creating an
+  alert rule, now accept the `X-Aperture-Tenant` header that other owner routes use, and
+  fall back to the only workspace when there is one. A workspace
+  administrator who names another workspace is refused.
+- **Sample data is never used as the owner's workspace.** On a deployment
+  with more than one workspace, the platform owner has none in scope, and
+  the browser used to fill that gap with built-in sample data. Matters,
+  drafts, budgets, and search could then fail with "Unknown tenant slug" or,
+  where the demo seed created a matching workspace, act on that workspace.
+  Those places now say plainly that no single organization is in scope.
+- **Privacy filter fix.** While a reply streamed, the privacy filter could
+  release part of a value that contains a space, such as a phone number
+  written as "(415) 555-0134", before concealing the rest. The streamed text
+  now matches what the filter produces for the whole reply.
+- **For operators.**
+  - Database migration `20261209_0031` adds two indexes: one on
+    `chat_feedback (thread_id)` and one on
+    `draft_shares (tenant_id, owner_user_id)`. It changes no data and runs
+    at start-up like earlier migrations. Going back to v0.5.33 needs the
+    database from before the upgrade, or a downgrade to `20261203_0030` run
+    with this release first, because older code does not know the new
+    revision.
+  - There is no new environment variable, no new Compose service, and no
+    new Python or npm dependency.
+  - The web image's nginx keeps connections to the API open, caches
+    `/brand/`, `/training/`, `/docs/`, and the favicon for an hour with
+    revalidation, and compresses more file types. Files under those folders
+    can be up to an hour old after an upgrade. A proxy in front of the API
+    (such as the Caddy file in `infra/`) is unchanged.
+  - The vector and review databases now use write-ahead logging, so
+    `-wal` and `-shm` files appear beside them in the data volume. Back up
+    the data volume as a whole, as before.
+  - SQLite connections no longer run a liveness query on each use and keep
+    a 16 MB page cache each.
+- **Not shown or tried yet.** The speed figures above come from builds and
+  synthetic data on a development machine, not from a large production
+  workspace. The behaviour on a deployment with more than one workspace was
+  tested automatically but not on a live multi-workspace server. Three
+  things on such a deployment still need a decision: new chats the platform
+  owner starts are filed under the sample workspace's id, Platform console
+  branding writes to whichever workspace the browser treats as current, and
+  the owner's memory, retention, privacy, and training settings apply to
+  the first workspace. Pictures and training lessons
+  are unchanged.
+
 ## New Since v0.5.32
 
 This release changes how a chat looks, and nothing else. The two speakers

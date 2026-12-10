@@ -21,6 +21,8 @@ type KeptDraftWorkspaceProps = Pick<
    * sight and out of reach of the keyboard, the pointer and screen readers. */
   parked: boolean;
   onWorkingChange: (slotKey: string, working: boolean) => void;
+  /** Says which account draft the workspace shows, once the account holds it. */
+  onShowingDraftChange: (slotKey: string, draftId: string) => void;
 };
 
 /**
@@ -37,6 +39,7 @@ export function KeptDraftWorkspace({
   onCloseDraft,
   onNavigationGuardChange,
   onWorkingChange,
+  onShowingDraftChange,
   ...workspace
 }: KeptDraftWorkspaceProps) {
   // What a workspace opens with is read once: a later transfer belongs to a
@@ -45,6 +48,10 @@ export function KeptDraftWorkspace({
   const reportWorking = useCallback(
     (working: boolean) => onWorkingChange(slot.key, working),
     [onWorkingChange, slot.key],
+  );
+  const reportShowing = useCallback(
+    (draftId: string) => onShowingDraftChange(slot.key, draftId),
+    [onShowingDraftChange, slot.key],
   );
   return (
     <div className="draft-slot" data-parked={parked ? "true" : undefined} inert={parked} aria-hidden={parked || undefined}>
@@ -57,6 +64,7 @@ export function KeptDraftWorkspace({
         onCloseDraft={parked ? undefined : onCloseDraft}
         onNavigationGuardChange={parked ? undefined : onNavigationGuardChange}
         onWorkingChange={reportWorking}
+        onShowingDraftChange={reportShowing}
       />
     </div>
   );

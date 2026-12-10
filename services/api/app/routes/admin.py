@@ -6,7 +6,7 @@ from urllib.parse import unquote, urlencode
 from uuid import uuid4
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 
 from app.core import clock, connector_auth, hermes, oidc, workos
@@ -3384,6 +3384,7 @@ def tenant_usage_records(
 
 @router.get("/usage-budget")
 def tenant_usage_budget(
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
     repository: TenantUsageBudgetRepository = Depends(get_usage_budget_repository),
@@ -3392,10 +3393,7 @@ def tenant_usage_budget(
 
     require_admin_or_owner(actor)
     try:
-        tenant_id = resolve_usage_tenant_id(
-            actor,
-            known_tenant_ids=store.tenants.keys(),
-        )
+        tenant_id = _usage_scope_tenant_id(actor, store, tenant_slug)
         budget = repository.get_budget(tenant_id)
         if budget is None:
             raise UsageBudgetUnavailable("Tenant usage budget is not provisioned.")
@@ -3447,18 +3445,42 @@ def tenant_usage_budget(
     }
 
 
-def _usage_scope_tenant_id(actor: User, store: SeedStore) -> str:
+def _usage_scope_tenant_id(actor: User, store: SeedStore, tenant_slug: str | None) -> str:
     """Tenant scope for admin usage routes. Tenant admins use their own
-    tenant; a platform owner inherits the deployment's sole tenant
-    (single-tenant posture) and gets an explicit error when ambiguous."""
+    tenant and may not name another. A platform owner previews one tenant's
+    console: it names that tenant with ``X-Aperture-Tenant``, inherits the
+    deployment's sole tenant (single-tenant posture), and gets an explicit
+    error when the scope is ambiguous."""
 
-    explicit = None
-    if actor.role == Role.PLATFORM_OWNER and not actor.tenant_id and len(store.tenants) == 1:
-        explicit = next(iter(store.tenants.keys()))
     return resolve_usage_tenant_id(
         actor,
-        explicit_tenant_id=explicit,
+        explicit_tenant_id=_requested_usage_tenant_id(actor, store, tenant_slug),
         known_tenant_ids=store.tenants.keys(),
+    )
+
+
+def _requested_usage_tenant_id(
+    actor: User, store: SeedStore, tenant_slug: str | None
+) -> str | None:
+    slug = (tenant_slug or "").strip()
+    if not slug:
+        if actor.role == Role.PLATFORM_OWNER and not actor.tenant_id and len(store.tenants) == 1:
+            return next(iter(store.tenants.keys()))
+        return None
+    tenant = store.tenant_by_slug(slug)
+    if tenant is not None:
+        return tenant.id
+    if actor.role == Role.PLATFORM_OWNER:
+        raise UsageTenantScopeError(
+            code="unknown_tenant",
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Unknown tenant slug.",
+        )
+    # A tenant admin learns nothing about which other slugs exist.
+    raise UsageTenantScopeError(
+        code="tenant_scope_mismatch",
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Explicit tenant scope does not match the authenticated actor.",
     )
 
 
@@ -3540,6 +3562,7 @@ def _allocation_rows(
 
 @router.get("/usage-allocations")
 def tenant_usage_allocations(
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
     repository: TenantUsageBudgetRepository = Depends(get_usage_budget_repository),
@@ -3548,7 +3571,7 @@ def tenant_usage_allocations(
 
     require_admin_or_owner(actor)
     try:
-        tenant_id = _usage_scope_tenant_id(actor, store)
+        tenant_id = _usage_scope_tenant_id(actor, store, tenant_slug)
         ceiling = repository.get_budget(tenant_id)
         allocations, usage_date = _allocation_rows(store, repository, tenant_id)
     except UsageTenantScopeError as exc:
@@ -3573,13 +3596,14 @@ def tenant_usage_allocations(
 @router.put("/usage-allocations")
 def set_tenant_usage_allocation(
     payload: PrincipalUsageBudgetUpdateRequest,
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
     repository: TenantUsageBudgetRepository = Depends(get_usage_budget_repository),
 ) -> dict[str, object]:
     require_admin_or_owner(actor)
     try:
-        tenant_id = _usage_scope_tenant_id(actor, store)
+        tenant_id = _usage_scope_tenant_id(actor, store, tenant_slug)
     except UsageTenantScopeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     _require_allocation_principal(store, tenant_id, payload.principal_type, payload.principal_id)
@@ -3614,6 +3638,7 @@ def set_tenant_usage_allocation(
 def delete_tenant_usage_allocation(
     principal_type: str,
     principal_id: str,
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
     repository: TenantUsageBudgetRepository = Depends(get_usage_budget_repository),
@@ -3624,7 +3649,7 @@ def delete_tenant_usage_allocation(
             status_code=status.HTTP_404_NOT_FOUND, detail="Unknown allocation type."
         )
     try:
-        tenant_id = _usage_scope_tenant_id(actor, store)
+        tenant_id = _usage_scope_tenant_id(actor, store, tenant_slug)
     except UsageTenantScopeError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     removed = repository.delete_principal_budget(
@@ -3645,8 +3670,18 @@ def delete_tenant_usage_allocation(
     return {"removed": True}
 
 
-def _admin_alert_rule_tenant_id(actor: User, store: SeedStore) -> str:
-    return _tenant_id_for_config(actor, None, store)
+def _named_tenant_id(actor: User, store: SeedStore, tenant_slug: str | None) -> str | None:
+    """The tenant an ``X-Aperture-Tenant`` header names, under the usage
+    routes' rules: an owner may name any tenant, a tenant admin only their own."""
+
+    try:
+        return _requested_usage_tenant_id(actor, store, tenant_slug)
+    except UsageTenantScopeError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _admin_alert_rule_tenant_id(actor: User, store: SeedStore, tenant_slug: str | None) -> str:
+    return _tenant_id_for_config(actor, _named_tenant_id(actor, store, tenant_slug), store)
 
 
 def _apply_alert_rule_payload(
@@ -3734,6 +3769,7 @@ def tenant_alert_rules(
 @router.post("/alert-rules", status_code=status.HTTP_201_CREATED)
 def create_tenant_alert_rule(
     payload: AlertRuleCreateRequest,
+    tenant_slug: str | None = Header(default=None, alias="X-Aperture-Tenant"),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> AlertRule:
@@ -3741,7 +3777,7 @@ def create_tenant_alert_rule(
     rule = AlertRule(
         id=f"alertrule-{uuid4()}",
         scope="tenant",
-        tenant_id=_admin_alert_rule_tenant_id(actor, store),
+        tenant_id=_admin_alert_rule_tenant_id(actor, store, tenant_slug),
         name=payload.name.strip(),
         created_by=actor.id,
         created_by_name=actor.display_name,
@@ -4993,6 +5029,11 @@ def _normalize_identity_value(value: str | None) -> str | None:
     return normalized or None
 
 
+_NO_TENANT_NAMED = (
+    "This service has more than one organization, so this change must name the one it is for."
+)
+
+
 def _tenant_id_for_user(
     actor: User,
     requested_tenant_id: str | None,
@@ -5019,7 +5060,7 @@ def _tenant_id_for_user(
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="tenant_id is required when the platform has multiple tenants.",
+            detail=_NO_TENANT_NAMED,
         )
     if tenant_id not in store.tenants:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown tenant.")
@@ -5057,7 +5098,7 @@ def _tenant_id_for_config(
         else:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="tenant_id is required when the platform has multiple tenants.",
+                detail=_NO_TENANT_NAMED,
             )
     else:
         if actor.tenant_id is None:

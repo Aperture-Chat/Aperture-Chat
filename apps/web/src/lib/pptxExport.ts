@@ -54,9 +54,9 @@ import {
 } from "./deck/deckModel";
 import { deckFitAutofitAttributes, deckRegionFit } from "./deck/deckTextFit";
 import { deckPictureFit, wholePictureBox } from "./deck/deckPictureFit";
+import { PPTX_MIME_TYPE } from "./pptxMime";
 
-export const PPTX_MIME_TYPE =
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+export { PPTX_MIME_TYPE } from "./pptxMime";
 
 const XMLNS_A = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const XMLNS_P = "http://schemas.openxmlformats.org/presentationml/2006/main";

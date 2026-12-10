@@ -5,12 +5,17 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { preloadAllViewChunks } from "./lib/viewChunks";
 import { AuthScreen } from "./components/AuthScreen";
 import { sampleData } from "./data/sampleData";
 import { mapConnectorConfigRecordToConnector, setSessionToken } from "./lib/api";
 import type { ConnectorConfigRecord } from "./lib/types";
+
+// Pages that load on first visit are loaded up front, so each test draws
+// them as it did when they were part of the main bundle.
+beforeAll(() => preloadAllViewChunks(), 120_000);
 
 const SESSION_STORAGE_KEY = "aperture-session-user-id";
 const DARK_MODE_STORAGE_KEY = "aperture-dark-mode";

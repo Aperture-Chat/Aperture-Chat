@@ -596,6 +596,12 @@ export function mergeServerDraftsIntoCache<T extends CacheEntryBase>(
   );
 }
 
+/** The cached copy that speaks for account draft `serverId`, if this browser
+ * keeps one: opening that draft again updates it, so it keeps one card. */
+export function cachedCopyOf<T extends CacheEntryBase>(cached: T[], serverId: string): T | undefined {
+  return cachedCopyPerServerDraft(cached).get(serverId);
+}
+
 /** For each server draft, the cached copy that speaks for it: unsent edits
  * first, then the newest. */
 function cachedCopyPerServerDraft<T extends CacheEntryBase>(cached: T[]): Map<string, T> {

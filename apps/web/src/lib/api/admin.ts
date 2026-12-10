@@ -1,4 +1,4 @@
-import { apiRequest, pathId, type ApiMutationOptions } from "./http";
+import { apiRequest, pathId, tenantHeaders, type ApiMutationOptions } from "./http";
 import { mapModelConfigRecordToDisplay } from "./bootstrap";
 import { usageBudgetRequest, type TenantUsageBudgetSnapshot } from "./platform";
 import type {
@@ -429,15 +429,18 @@ export function listAdminAlertRules(userId: string, options: ApiMutationOptions 
   return apiRequest<AlertRule[]>(userId, "/api/admin/alert-rules", { signal: options.signal });
 }
 
+/** A platform owner names the tenant the rule is for with `tenantSlug`
+ * (sent as `X-Aperture-Tenant`); a tenant admin's rule is always their own tenant's. */
 export function createAdminAlertRule(
   userId: string,
   payload: AlertRuleCreateRequest,
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<AlertRule> {
   return apiRequest<AlertRule>(userId, "/api/admin/alert-rules", {
     method: "POST",
     body: payload,
     signal: options.signal,
+    headers: tenantHeaders(options.tenantSlug),
   });
 }
 
@@ -810,18 +813,36 @@ export function deleteAdminSkillFile(
 }
 
 /**
- * Read-only tenant budget view for tenant admins. The tenant scope comes from
- * the signed-in admin's own account server-side; no tenant header is sent.
- * Shares the platform snapshot shape and Retry-After-aware error handling so
- * 429 semantics surface honestly instead of triggering client retries.
+ * Admin usage routes take their tenant from a tenant admin's own account. A
+ * platform owner previewing a tenant's console names it with `tenantSlug`
+ * (sent as `X-Aperture-Tenant`); the server refuses an owner request that
+ * names no tenant when more than one exists.
+ */
+export type AdminUsageRequestOptions = ApiMutationOptions & { tenantSlug?: string };
+
+function adminUsageRequest<ResponseBody>(
+  userId: string,
+  path: string,
+  options: AdminUsageRequestOptions,
+  init: { method?: "PUT" | "DELETE"; body?: unknown } = {},
+): Promise<ResponseBody> {
+  return usageBudgetRequest<ResponseBody>(userId, path, {
+    ...init,
+    signal: options.signal,
+    tenantSlug: options.tenantSlug,
+  });
+}
+
+/**
+ * Read-only tenant budget view. Shares the platform snapshot shape and
+ * Retry-After-aware error handling so 429 semantics surface honestly instead
+ * of triggering client retries.
  */
 export function getAdminUsageBudget(
   userId: string,
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<TenantUsageBudgetSnapshot> {
-  return usageBudgetRequest<TenantUsageBudgetSnapshot>(userId, "/api/admin/usage-budget", {
-    signal: options.signal,
-  });
+  return adminUsageRequest<TenantUsageBudgetSnapshot>(userId, "/api/admin/usage-budget", options);
 }
 
 /** One user/group token allocation inside the workspace ceiling. */
@@ -850,11 +871,9 @@ export type UsageAllocationsSnapshot = {
 
 export function getAdminUsageAllocations(
   userId: string,
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<UsageAllocationsSnapshot> {
-  return usageBudgetRequest<UsageAllocationsSnapshot>(userId, "/api/admin/usage-allocations", {
-    signal: options.signal,
-  });
+  return adminUsageRequest<UsageAllocationsSnapshot>(userId, "/api/admin/usage-allocations", options);
 }
 
 export function setAdminUsageAllocation(
@@ -865,25 +884,22 @@ export function setAdminUsageAllocation(
     budget_period: "day" | "week" | "month";
     daily_token_limit: number;
   },
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<unknown> {
-  return usageBudgetRequest(userId, "/api/admin/usage-allocations", {
-    method: "PUT",
-    body: payload,
-    signal: options.signal,
-  });
+  return adminUsageRequest(userId, "/api/admin/usage-allocations", options, { method: "PUT", body: payload });
 }
 
 export function deleteAdminUsageAllocation(
   userId: string,
   principalType: "user" | "group",
   principalId: string,
-  options: ApiMutationOptions = {},
+  options: AdminUsageRequestOptions = {},
 ): Promise<unknown> {
-  return usageBudgetRequest(
+  return adminUsageRequest(
     userId,
     `/api/admin/usage-allocations/${principalType}/${encodeURIComponent(principalId)}`,
-    { method: "DELETE", signal: options.signal },
+    options,
+    { method: "DELETE" },
   );
 }
 
