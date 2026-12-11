@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ADMIN_FOCUS_REGIONS, ADMIN_TRAINING_VIDEOS } from "./trainingDecks/admin";
 import { OWNER_FOCUS_REGIONS } from "./trainingDecks/owner";
 import { USER_FOCUS_REGIONS } from "./trainingDecks/user";
-import { activeCardStep, layoutForRect, TrainingComposition, TRAINING_HEIGHT, TRAINING_WIDTH, TRAINING_LEFT_RAIL_CARD, type FocusRect, type FocusRegion, type TrainingVideoBase } from "./trainingVideoKit";
+import { activeCardStep, trainingCamera, TrainingCaptionTarget, TrainingComposition, TRAINING_HEIGHT, TRAINING_WIDTH, type FocusRegion, type TrainingVideoBase } from "./trainingVideoKit";
 
 const playback = vi.hoisted(() => ({ frame: 30 }));
 vi.mock("remotion", async (importOriginal) => {
@@ -15,9 +15,8 @@ vi.mock("remotion", async (importOriginal) => {
     useCurrentFrame: () => playback.frame,
     useVideoConfig: () => ({ fps: 30 }),
     AbsoluteFill: ({ children, ...props }: import("react").HTMLAttributes<HTMLDivElement>) => createElement("div", props, children),
-    Img: (props: import("react").ImgHTMLAttributes<HTMLImageElement>) => createElement("img", props),
+    Img: ({ pauseWhenLoading, ...props }: import("remotion").ImgProps) => createElement("img", { ...props, "data-wait": pauseWhenLoading }),
     Audio: () => null,
-    Sequence: ({ children }: { children: import("react").ReactNode }) => children,
     staticFile: (file: string) => file,
   };
 });
@@ -62,79 +61,25 @@ describe("recorded image fit", () => {
     expect(USER_FOCUS_REGIONS.mobileInstall.fit).toBe("contain");
   });
 
-  it("keeps desktop fill and zoom while retaining portrait containment during a crossfade", () => {
-    playback.frame = 61;
-    const desktopRect = { x: 300, y: 300, w: 300, h: 100 };
-    const regions: Record<string, FocusRegion> = {
-      portrait: { frame: "phone.png", rect: { x: 400, y: 20, w: 300, h: 200 }, fit: "contain" },
-      desktop: { frame: "desktop.png", rect: desktopRect, zoom: 4 / 3 },
-    };
-    const { container } = render(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
-    const images = container.querySelectorAll<HTMLImageElement>(".training-recorded-image");
-    expect(images).toHaveLength(2);
-    expect(images[0].style.objectFit).toBe("contain");
-    expect(images[1].style.objectFit).toBe("fill");
-    expect(images[1].style.transform).toBe(`scale(${4 / 3})`);
-    const highlight = container.querySelector<HTMLDivElement>(".training-highlight")!;
-    expect(highlight.style.left).toBe("300px");
-    expect(highlight.style.top).toBe("300px");
-    expect(highlight.style.width).toBe("300px");
-    expect(highlight.style.height).toBe("100px");
+  it("includes both speakers when the learner follows the line between avatars", () => {
+    const overview = USER_FOCUS_REGIONS.chatEdited.rect;
+    const pencil = USER_FOCUS_REGIONS.chatPencil.rect;
+    expect(overview.y).toBeLessThan(pencil.y);
+    expect(overview.y + overview.h).toBeGreaterThan(pencil.y + pencil.h);
   });
 
-  it("keeps a long policy callout in the sidebar beside an unzoomed console panel", () => {
-    playback.frame = 30;
-    const policyVideo: TrainingVideoBase = {
-      ...video,
-      scenes: [{
-        title: "Owner-managed shared connectors", durationSeconds: 10,
-        caption: "Org Settings → Connectors is the owner-only home for shared configuration, credentials, connection tests, and workspace authorization.",
-        narration: "", focus: "policy", calloutPlacement: "left-rail",
-      }],
-    };
-    const rect = { x: 261, y: 0, w: 889, h: 855 };
-    const { container } = render(createElement(TrainingComposition, {
-      video: policyVideo, badge: "Owner guide", regions: { policy: { frame: "policy.png", rect } },
-    }));
-    const card = container.querySelector<HTMLDivElement>(".training-title-card")!;
-    expect(card.style.left).toBe(`${TRAINING_LEFT_RAIL_CARD.x}px`);
-    expect(card.style.width).toBe(`${TRAINING_LEFT_RAIL_CARD.w}px`);
-    expect(Number.parseFloat(card.style.left) + Number.parseFloat(card.style.width) + 14).toBeLessThan(rect.x);
-    expect(card.textContent).toContain("workspace authorization");
-  });
-
-  it("lets dense scenes place captions above low controls while preserving automatic placement", () => {
-    playback.frame = 30;
-    const scene = {
-      title: "Permission grid", caption: "Read every permission before changing it.",
-      narration: "", durationSeconds: 10, focus: "permissions",
-      calloutPlacement: "left-rail" as const,
-    };
-    const regions = { permissions: ADMIN_FOCUS_REGIONS.groupsPermGrid };
-    const { container, rerender } = render(createElement(TrainingComposition, {
-      video: { ...video, scenes: [{ ...scene, captionPlacement: "top" }] }, regions, badge: "Admin guide",
-    }));
-    expect(container.querySelector(".training-caption")?.className).toContain("placement-top");
-    rerender(createElement(TrainingComposition, {
-      video: { ...video, scenes: [scene] }, regions, badge: "Admin guide",
-    }));
-    expect(container.querySelector(".training-caption")?.className).toContain("placement-bottom");
-  });
-
-  it("fits the side card beside a centered dialog without covering its leading text", () => {
-    playback.frame = 30;
-    const { container } = render(createElement(TrainingComposition, {
-      video: {
-        ...video,
-        scenes: [{ ...video.scenes[0], focus: "dialog", calloutPlacement: "left-rail" }],
-      },
-      regions: { dialog: ADMIN_FOCUS_REGIONS.feedbackConversation }, badge: "Admin guide",
-    }));
-    const card = container.querySelector<HTMLDivElement>(".training-title-card")!;
-    expect(Number.parseFloat(card.style.left)).toBeGreaterThanOrEqual(8);
-    expect(Number.parseFloat(card.style.width)).toBeGreaterThanOrEqual(150);
-    expect(Number.parseFloat(card.style.left) + Number.parseFloat(card.style.width) + 14)
-      .toBeLessThanOrEqual(ADMIN_FOCUS_REGIONS.feedbackConversation.rect.x);
+  it("keeps the whole focus in the picture and clear of the caption throughout the zoom", () => {
+    for (const regions of [USER_FOCUS_REGIONS, ADMIN_FOCUS_REGIONS, OWNER_FOCUS_REGIONS]) {
+      for (const { rect } of Object.values(regions)) {
+        for (const seconds of [0, 1.15, 2.5]) {
+          const { scale, x, y } = trainingCamera(rect, seconds);
+          expect(x + rect.x * scale).toBeGreaterThanOrEqual(-0.01);
+          expect(y + rect.y * scale).toBeGreaterThanOrEqual(-0.01);
+          expect(x + (rect.x + rect.w) * scale).toBeLessThanOrEqual(TRAINING_WIDTH + 0.01);
+          expect(y + (rect.y + rect.h) * scale).toBeLessThanOrEqual(707.01);
+        }
+      }
+    }
   });
 });
 
@@ -174,75 +119,7 @@ describe("instruction cards", () => {
   });
 });
 
-/* Card placement mirror of the .training-title-card CSS, expanded a touch so
- * the root-inset arrow start always counts as "under the card". */
-const CARD_BOUNDS = {
-  "upper-left": { x: 292, y: 112, w: 470, h: 200 },
-  "upper-right": { x: TRAINING_WIDTH - 68 - 470, y: 112, w: 470, h: 200 },
-  "lower-left": { x: 292, y: TRAINING_HEIGHT - 96 - 200, w: 740, h: 200 },
-  "lower-right": { x: TRAINING_WIDTH - 72 - 520, y: TRAINING_HEIGHT - 96 - 200, w: 520, h: 200 },
-} as const;
-
-function insideRect(point: { x: number; y: number }, rect: FocusRect, pad = 0): boolean {
-  return (
-    point.x >= rect.x - pad &&
-    point.x <= rect.x + rect.w + pad &&
-    point.y >= rect.y - pad &&
-    point.y <= rect.y + rect.h + pad
-  );
-}
-
-const QUADRANT_CASES: Array<{ name: string; rect: FocusRect; placement: keyof typeof CARD_BOUNDS }> = [
-  { name: "target upper-left", rect: { x: 60, y: 60, w: 180, h: 40 }, placement: "lower-right" },
-  { name: "target upper-right", rect: { x: 940, y: 60, w: 180, h: 40 }, placement: "lower-left" },
-  { name: "target lower-left", rect: { x: 60, y: 700, w: 180, h: 40 }, placement: "upper-right" },
-  { name: "target lower-right", rect: { x: 940, y: 700, w: 180, h: 40 }, placement: "upper-left" },
-];
-
-describe("layoutForRect", () => {
-  for (const { name, rect, placement } of QUADRANT_CASES) {
-    it(`${name}: card sits opposite and the arrow lands aimed at the rect`, () => {
-      const layout = layoutForRect(rect);
-      expect(layout.placement).toBe(placement);
-      expect(layout.arrowStart).not.toBeNull();
-      expect(layout.arrowEnd).not.toBeNull();
-      expect(layout.arrowAim).not.toBeNull();
-
-      const start = layout.arrowStart!;
-      const end = layout.arrowEnd!;
-      const aim = layout.arrowAim!;
-
-      // The root hides under the callout card.
-      expect(insideRect(start, CARD_BOUNDS[placement])).toBe(true);
-
-      // The tip stops just outside the highlight: never inside, never far.
-      expect(insideRect(end, rect)).toBe(false);
-      expect(insideRect(end, rect, 15)).toBe(true);
-
-      // The head points at the rect center as a unit vector.
-      expect(Math.hypot(aim.x, aim.y)).toBeCloseTo(1, 5);
-      const center = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
-      const toCenter = Math.hypot(center.x - end.x, center.y - end.y);
-      const along = { x: end.x + aim.x * toCenter, y: end.y + aim.y * toCenter };
-      expect(along.x).toBeCloseTo(center.x, 4);
-      expect(along.y).toBeCloseTo(center.y, 4);
-
-      // Everything stays on the canvas.
-      for (const point of [start, end]) {
-        expect(point.x).toBeGreaterThanOrEqual(0);
-        expect(point.x).toBeLessThanOrEqual(TRAINING_WIDTH);
-        expect(point.y).toBeGreaterThanOrEqual(0);
-        expect(point.y).toBeLessThanOrEqual(TRAINING_HEIGHT);
-      }
-    });
-  }
-
-  it("skips the arrow when the focus rect covers most of the screen", () => {
-    const layout = layoutForRect({ x: 268, y: 100, w: 876, h: 600 });
-    expect(layout.arrowStart).toBeNull();
-    expect(layout.arrowEnd).toBeNull();
-  });
-
+describe("measured console targets", () => {
   it("keeps every close-up policy outline inside the readable console viewport", () => {
     const ownerRegions = [
       OWNER_FOCUS_REGIONS.policyCollapsed,
@@ -291,43 +168,97 @@ describe("layoutForRect", () => {
     }
   });
 
-  it("reserves the left rail for narration and omits a stub arrow beside a nearby panel", () => {
-    const rect = OWNER_FOCUS_REGIONS.policyToggles.rect;
-    const layout = layoutForRect(rect, "left-rail");
-
-    expect(layout.placement).toBe("left-rail");
-    expect(rect.x).toBeGreaterThan(TRAINING_LEFT_RAIL_CARD.x + TRAINING_LEFT_RAIL_CARD.w + 14);
-    if (layout.arrowStart && layout.arrowEnd) {
-      expect(layout.arrowStart.x).toBeLessThan(rect.x);
-      expect(layout.arrowEnd.x).toBeLessThan(rect.x);
-      expect(Math.hypot(layout.arrowEnd.x - layout.arrowStart.x, layout.arrowEnd.y - layout.arrowStart.y)).toBeGreaterThanOrEqual(64);
-    } else {
-      expect(layout.arrowStart).toBeNull();
-      expect(layout.arrowEnd).toBeNull();
-    }
-  });
-
   it("keeps the hidden service-operator role out of every admin video surface", () => {
     expect(JSON.stringify(ADMIN_TRAINING_VIDEOS)).not.toMatch(/platform[- ]owner|owner[- ]only|owner ceiling|owner boundary/i);
   });
 
-  it("skips the arrow when the focus rect sits right next to the card", () => {
-    // Just above the lower-left card: too close for a readable arrow.
-    const layout = layoutForRect({ x: 320, y: 560, w: 400, h: 60 });
-    if (layout.arrowStart && layout.arrowEnd) {
-      const length = Math.hypot(
-        layout.arrowEnd.x - layout.arrowStart.x,
-        layout.arrowEnd.y - layout.arrowStart.y,
-      );
-      expect(length).toBeGreaterThanOrEqual(64);
-    } else {
-      expect(layout.arrowStart).toBeNull();
+});
+
+describe("walkthrough playback", () => {
+  const regions = {
+    top: { frame: "start.png", rect: { x: 50, y: 30, w: 140, h: 40 } },
+    bottom: { frame: "start.png", rect: { x: 940, y: 720, w: 120, h: 36 } },
+  };
+  const video = {
+    id: "switch", title: "Switch", description: "", outcomes: [],
+    scenes: ["top", "bottom"].map((focus) => ({ title: focus, focus, durationSeconds: 4, caption: "Choose this control.", narration: "" })),
+  };
+  it("keeps zoom and pan in sync even on the first and last controls on screen", () => {
+    for (const { rect } of Object.values(regions)) {
+      const path = Array.from({ length: 91 }, (_, f) => trainingCamera(rect, f / 30));
+      const first = path[0];
+      const last = path[90];
+      for (const [i, point] of path.entries()) {
+        const progress = (point.scale - first.scale) / (last.scale - first.scale);
+        expect(point.x).toBeCloseTo(first.x + progress * (last.x - first.x), 6);
+        expect(point.y).toBeCloseTo(first.y + progress * (last.y - first.y), 6);
+        if (i) {
+          expect(point.scale).toBeGreaterThanOrEqual(path[i - 1].scale);
+          expect(point.scale - path[i - 1].scale).toBeLessThan(0.03);
+        }
+      }
     }
   });
 
-  it("keeps the caption clear of low targets under an upper card", () => {
-    const layout = layoutForRect({ x: 80, y: 640, w: 300, h: 120 });
-    expect(layout.placement).toBe("upper-right");
-    expect(layout.caption).toBe("top");
+  it("eases back to the overview before the next scene instead of snapping at the cut", () => {
+    playback.frame = 119;
+    const { container, rerender } = render(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    const shot = () => container.querySelector<HTMLElement>(".training-recorded-frame")!.style.transform;
+    const end = shot();
+    playback.frame = 120;
+    rerender(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    expect(shot()).toBe(end);
+  });
+
+  it("centers a small control, preserves context around a panel and clamps to the edges", () => {
+    const centered = trainingCamera({ x: 500, y: 320, w: 100, h: 60 }, 3);
+    expect(centered.scale).toBe(1.65);
+    expect(centered.x + 550 * centered.scale).toBeCloseTo(1185 / 2);
+    expect(centered.y + 350 * centered.scale).toBeCloseTo(707 / 2);
+    expect(trainingCamera({ x: 0, y: 0, w: 1000, h: 100 }, 3).scale).toBeCloseTo(1185 / 1096);
+    expect(trainingCamera({ x: 0, y: 0, w: 100, h: 600 }, 3).scale).toBeCloseTo(707 / 688);
+    expect(trainingCamera(regions.top.rect, 3)).toEqual({ x: 0, y: 0, scale: 1.65 });
+  });
+
+  it("renders one synchronized, unscaled caption in the player when the picture is shrunk", () => {
+    const outside = document.createElement("div");
+    const content = () => createElement(TrainingCaptionTarget.Provider, { value: outside },
+      createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    playback.frame = 0;
+    const { container, rerender } = render(content());
+    expect(container.querySelector(".training-caption")).toBeNull();
+    expect(outside.querySelector("strong")).toHaveTextContent("top");
+    playback.frame = 120;
+    rerender(content());
+    expect(outside.querySelector("strong")).toHaveTextContent("bottom");
+    expect(outside.querySelectorAll(".training-caption")).toHaveLength(1);
+  });
+
+  it("resets the view at a cut, preloads the next image and serves versioned media", () => {
+    playback.frame = 15;
+    const { container, rerender } = render(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    const shot = () => container.querySelector<HTMLElement>(".training-recorded-frame")!.style.transform;
+    const first = shot();
+    expect(container.querySelector(".training-step-heading span")).toHaveTextContent("1 / 2");
+    expect(document.querySelector('link[as="image"]')?.getAttribute("href")).toMatch(/^start.png\?v=/);
+    expect(container.querySelector("img")?.getAttribute("src")).toMatch(/^start.png\?v=/);
+    playback.frame = 120;
+    rerender(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    expect(shot()).toBe(first);
+    expect(container.querySelector(".training-step-heading span")).toHaveTextContent("2 / 2");
+    playback.frame = 180;
+    rerender(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    expect(shot()).not.toBe(first);
+  });
+
+  it.each([[0, 50], [120, 940]])("points only at the named control from frame %i", (frame, left) => {
+    playback.frame = frame;
+    const { container } = render(createElement(TrainingComposition, { video, regions, badge: "Guide" }));
+    const highlight = container.querySelector<HTMLElement>(".training-highlight")!;
+    expect(highlight.style.left).toBe(left + "px");
+    expect(container.querySelector("img")?.getAttribute("data-wait")).toBe("true");
+    expect(highlight.style.opacity).not.toBe("0");
+    expect(container.querySelectorAll(".training-caption")).toHaveLength(1);
+    expect(container.querySelectorAll(".training-title-card")).toHaveLength(0);
   });
 });

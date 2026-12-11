@@ -4,13 +4,13 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { parseDeck } = require("./training-catalog.cjs");
 
-test("caption-only lessons own their narration and receive a distinct output path", () => {
+test("automation and chat preview lessons have distinct navigation and narration", () => {
   const source = fs.readFileSync(path.join(__dirname, "../src/components/trainingDecks/user.tsx"), "utf8");
   const lessons = parseDeck(source, "user");
   const scheduled = lessons.find((lesson) => lesson.id === "scheduled-automations");
   const preview = lessons.find((lesson) => lesson.id === "chat-previews");
-  assert.equal(scheduled.scenes.length, 15);
-  assert.equal(preview.scenes.length, 2);
+  assert.deepEqual(scheduled.scenes.slice(0, 2).map((scene) => scene.focus), ["entryAgents", "entryAutomations"]);
+  assert.deepEqual(preview.scenes.map((scene) => scene.focus), ["entryChats", "entryPreview", "previewAllChats"]);
   assert.equal(preview.audio_src, "training/user/chat-previews.mp3");
   assert.ok(!scheduled.scenes.some((scene) => scene.narration.includes("Pause over any chat name")));
 });
