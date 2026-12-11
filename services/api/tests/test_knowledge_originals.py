@@ -275,13 +275,42 @@ def test_stale_work_left_by_a_crash_is_swept(store: KnowledgeOriginalStore, tmp_
         assert fresh.exists()
 
 
-def test_startup_removes_what_a_crash_left_in_the_work_area(store: KnowledgeOriginalStore) -> None:
+def test_startup_removes_crashed_work_but_preserves_another_workers_output(
+    store: KnowledgeOriginalStore,
+) -> None:
+    store.save(REF, b"original")
     with store.work_directory() as work:
-        (work / "input.docx").write_bytes(b"a full copy of a document")
-        leftover = work
-        store.reconcile(set())
-        assert not leftover.exists()
-        leftover.mkdir(parents=True)
+        output = work / "output.pdf"
+        output.write_bytes(b"%PDF-ready")
+        crashed = work.parent / "convert-crashed"
+        crashed.mkdir()
+        (crashed / "input.docx").write_bytes(b"abandoned")
+        KnowledgeOriginalStore(store.root).reconcile({(REF.tenant_id, REF.config_id)})
+        assert not crashed.exists()
+        assert store.publish(REF, "rendition.pdf", output)
+    assert store.derived(REF, "rendition.pdf").read_bytes() == b"%PDF-ready"
+    assert not work.exists()
+
+
+def test_startup_preserves_a_write_in_progress(store: KnowledgeOriginalStore, monkeypatch) -> None:
+    from app.core import knowledge_originals
+
+    write = knowledge_originals._write_private
+
+    def during_upload(path, source):
+        write(path, source)
+        KnowledgeOriginalStore(store.root).reconcile(set())
+
+    monkeypatch.setattr(knowledge_originals, "_write_private", during_upload)
+    store.save(REF, b"upload")
+    assert store.path(REF).read_bytes() == b"upload"
+
+
+def test_a_slow_live_conversion_survives_the_age_sweep(store: KnowledgeOriginalStore) -> None:
+    with store.work_directory() as work:
+        os.utime(work, (1, 1))
+        store.save(REF, b"another upload")
+        assert work.is_dir()
 
 
 def test_startup_removes_folders_no_knowledge_base_owns(store: KnowledgeOriginalStore) -> None:
