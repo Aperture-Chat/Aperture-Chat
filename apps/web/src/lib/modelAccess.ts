@@ -1,3 +1,4 @@
+import { connectorSwitchedOn } from "./connectors";
 import type { BootstrapData, ModelConfig } from "./types";
 
 function providerForModel(data: BootstrapData, model: ModelConfig) {
@@ -7,6 +8,7 @@ function providerForModel(data: BootstrapData, model: ModelConfig) {
 function userCanAccessModel(data: BootstrapData, model: ModelConfig) {
   if (!model.platform_enabled) return false;
   if (data.me.role === "PLATFORM_OWNER") return true;
+  if (isAgentProfile(model) && !agentProfileVisibleToUser(data, model)) return false;
   return model.group_ids.some((groupId) => data.me.group_ids.includes(groupId));
 }
 
@@ -86,12 +88,7 @@ export function usableModels(data: BootstrapData) {
 }
 
 export function approvedWorkspaceModels(data: BootstrapData) {
-  return data.models.filter((model) => {
-    if (!providerForModel(data, model)?.connected) return false;
-    if (!model.platform_enabled) return false;
-    if (data.me.role === "PLATFORM_OWNER") return true;
-    return model.group_ids.some((groupId) => data.me.group_ids.includes(groupId));
-  });
+  return usableModels(data);
 }
 
 export function isAgentProfile(model: ModelConfig) {
@@ -107,10 +104,15 @@ export function isAgentProfile(model: ModelConfig) {
   );
 }
 
+function canUseAgents({ groups, me }: BootstrapData) {
+  // Grants are additive. Existing groups without an explicit setting retain access.
+  return groups.some((group) => me.group_ids.includes(group.id) && group.permissions.agents_access !== false);
+}
+
 export function agentProfileVisibleToUser(data: BootstrapData, model: ModelConfig) {
   if (!isAgentProfile(model)) return false;
-  if (data.me.role === "PLATFORM_OWNER" || data.me.role === "TENANT_ADMIN") return true;
-  if (data.me.active && data.me.group_ids.length === 0) return false;
+  if (["PLATFORM_OWNER", "TENANT_ADMIN"].includes(data.me.role)) return true;
+  if (data.me.role === "TEMP_USER" || !canUseAgents(data)) return false;
   const visibility = model.visibility ?? "tenant";
   if (visibility === "organization" || visibility === "tenant") return Boolean(data.me.tenant_id || data.currentTenant.id);
   if (visibility === "private") return agentProfileCreatorMatches(data, model);
@@ -272,12 +274,15 @@ export function webSearchSupportedForModel(
   model: Pick<ModelConfig, "id" | "provider_id" | "provider_name" | "upstream_model_id"> | undefined,
 ): boolean {
   if (!model) return false;
-  const webConnector = data.connectors.find((connector) => connector.id === "web");
-  if (webConnector && (!webConnector.platform_enabled || !webConnector.tenant_enabled)) return false;
+  const web = data.connectors.find((connector) => connector.id === "web");
+  if (!web || !connectorSwitchedOn(web)) return false;
   const webSearchTool = data.tools.find((tool) => tool.id === "tool-web-search");
   if (!webSearchTool) return true;
   if (!webSearchTool.enabled || webSearchTool.status !== "ready") return false;
-  const connectedModelIds = webSearchTool.connected_model_ids ?? [];
+  return webToolSupportsModel(webSearchTool.connected_model_ids ?? [], model);
+}
+
+function webToolSupportsModel(connectedModelIds: string[], model: Pick<ModelConfig, "id" | "upstream_model_id">) {
   return (
     connectedModelIds.length === 0 ||
     connectedModelIds.includes(model.id) ||

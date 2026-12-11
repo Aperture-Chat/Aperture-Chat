@@ -61,10 +61,11 @@ def mock_completion(monkeypatch: pytest.MonkeyPatch, content: str, seen: list) -
             },
         )
 
-    monkeypatch.setattr(
-        "app.routes.chat.get_model_gateway_client",
-        lambda: ModelGatewayClient(transport=httpx.MockTransport(handler)),
-    )
+    for route in ("chat", "automations"):
+        monkeypatch.setattr(
+            f"app.routes.{route}.get_model_gateway_client",
+            lambda: ModelGatewayClient(transport=httpx.MockTransport(handler)),
+        )
 
 
 def enable_privacy(**overrides: object) -> dict:
@@ -196,6 +197,98 @@ def test_model_can_be_allowed_to_read_values_that_are_still_concealed_in_storage
     assert response.status_code == 200
     assert SSN in json.dumps(seen[0])
     assert response.json()["concealed_prompt"] == "Fill the form with SSN ⟦SSN⟧."
+
+
+@pytest.mark.parametrize("hide_from_model", [True, False])
+def test_automation_screens_instructions_context_and_followup_steps(monkeypatch, hide_from_model):
+    activate_provider("provider-azure")
+    enable_privacy(conceal_from_model=hide_from_model)
+    seen = []
+    mock_completion(monkeypatch, f"Use card {CARD}.", seen)
+    store = get_store()
+    store.models["gpt-4o"].system_prompt = f"Refer to SSN {SSN}."
+    actor = headers("user-jane")
+    instruction = f"Verify card {CARD}."
+    created = client.post("/api/automations", headers=actor, json={
+        "name": "Two steps", "trigger_type": "daily", "time_of_day": "09:00",
+        "prompt": f"Review SSN {SSN}.",
+        "steps": [{"model_id": "gpt-4o", "instruction": instruction}, {"model_id": "gpt-4o"}],
+    })
+    assert created.status_code == 201, created.text
+    key = created.json()["id"]
+    run = client.post(f"/api/automations/{key}/run", headers=actor)
+    assert run.status_code == 200, run.text
+    assert len(seen) == 2
+    for request in seen:
+        system = next(m["content"] for m in request["messages"] if m["role"] == "system")
+        assert ("⟦SSN⟧" if hide_from_model else SSN) in system
+    first = json.dumps(seen[0]["messages"], ensure_ascii=False)
+    assert ("⟦CARD NUMBER⟧" if hide_from_model else CARD) in first
+    assert (SSN in first) is not hide_from_model
+    assert (CARD in first) is not hide_from_model
+    assert seen[1]["messages"][-1]["content"] == "Use card ⟦CARD NUMBER⟧."
+    assert run.json()["transcript"][0]["instruction"] == "Verify card ⟦CARD NUMBER⟧."
+    assert run.json()["final_output"] == "Use card ⟦CARD NUMBER⟧."
+    assert store.automations[key].steps[0].instruction == instruction
+
+
+@pytest.mark.parametrize("surface", ["chat", "draft"])
+def test_automation_delivery_conceals_the_name_without_renaming_the_definition(monkeypatch, surface):
+    from app.repositories.matters import MatterDraftRepository
+
+    activate_provider("provider-azure")
+    enable_privacy(conceal_from_model=False)
+    mock_completion(monkeypatch, "Done.", [])
+    actor = headers("user-jane")
+    name = f"Check SSN {SSN}"
+    created = client.post("/api/automations", headers=actor, json={
+        "name": name, "surface": surface, "trigger_type": "daily", "time_of_day": "09:00",
+        "prompt": "Review.", "steps": [{"model_id": "gpt-4o"}],
+    })
+    assert created.status_code == 201, created.text
+    key = created.json()["id"]
+    run = client.post(f"/api/automations/{key}/run", headers=actor, json={"deliver": True})
+    assert run.status_code == 200, run.text
+    store = get_store()
+    assert store.automations[key].name == name
+    if surface == "draft":
+        repository = MatterDraftRepository(store.application_state_repository.engine)
+        snapshot = repository.get_draft(
+            run.json()["draft_id"], tenant_id="tenant-example", owner_user_id="user-jane"
+        )
+        title = snapshot.document.title
+    else:
+        thread = store.chat_threads[run.json()["thread_id"]]
+        assert {row.metadata["automation_name"] for row in thread.messages} == {"Check SSN ⟦SSN⟧"}
+        title = thread.title
+    assert title.startswith("Check SSN ⟦SSN⟧")
+    assert SSN not in title
+
+
+def test_shortcut_thread_screens_automation_metadata_before_storage():
+    enable_privacy()
+    reply = message("response", "assistant", "Done.")
+    reply["metadata"] = {"automation_name": f"Check {SSN}", "automation_id": "unchanged"}
+    saved = save_thread("user-jane", "shortcut", [message("start", "user", "Review."), reply])
+    expected = {"automation_name": "Check ⟦SSN⟧", "automation_id": "unchanged"}
+    assert saved["messages"][1]["metadata"] == expected
+    assert get_store().chat_threads["shortcut"].messages[1].metadata == expected
+
+
+def test_followup_screens_values_joined_by_removing_citations(monkeypatch):
+    activate_provider("provider-azure")
+    enable_privacy()
+    seen = []
+    mock_completion(monkeypatch, "Ref 123-45-[K1]6789", seen)
+    actor = headers("user-jane")
+    created = client.post("/api/automations", headers=actor, json={
+        "name": "Cited", "trigger_type": "daily", "time_of_day": "09:00",
+        "prompt": "Review.", "steps": [{"model_id": "gpt-4o"}] * 2,
+    })
+    assert created.status_code == 201
+    run = client.post(f"/api/automations/{created.json()['id']}/run", headers=actor)
+    assert run.status_code == 200, run.text
+    assert seen[1]["messages"][-1]["content"] == "Ref ⟦SSN⟧"
 
 
 def test_streamed_reply_is_concealed_with_a_privacy_event(monkeypatch: pytest.MonkeyPatch) -> None:

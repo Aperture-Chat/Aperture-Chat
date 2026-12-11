@@ -350,7 +350,7 @@ class ReviewRunner:
         model = self.seed_store.models.get(matrix.model_id)
         if model is None:
             raise ReviewRunConfigurationError(f"Unknown model '{matrix.model_id}'.")
-        assert_model_access(actor, model)
+        assert_model_access(actor, model, groups=self.seed_store.groups)
         if model.tenant_id is not None and model.tenant_id != matrix.tenant_id:
             raise ReviewRunConfigurationError(
                 "The selected model is not available in the review matrix tenant."

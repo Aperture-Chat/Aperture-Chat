@@ -142,8 +142,8 @@ class ModelAccessGate:
 class ModelAccessDecision:
     """Explainable model-access outcome shared by the policy and both consoles.
 
-    ``allowed`` is byte-for-byte the historical :func:`model_access_allowed`
-    verdict. ``usable`` additionally requires the provider behind the model to
+    ``allowed`` is the :func:`model_access_allowed` verdict. ``usable``
+    additionally requires the provider behind the model to
     be connected; that gate is informational and never changes ``allowed``.
     ``reason_code`` names the first failing gate (or ``provider_connected``
     when everything else passed but the model cannot run right now).
@@ -172,6 +172,7 @@ GATE_EXPLICIT_DENY = "explicit_deny"
 GATE_TENANT_SCOPE = "tenant_scope"
 GATE_TEMP_USER_CONTRACT = "temp_user_contract"
 GATE_AGENT_PROFILE_VISIBILITY = "agent_profile_visibility"
+GATE_AGENTS_ACCESS = "agents_access"
 GATE_PLATFORM_ENABLED = "platform_enabled"
 GATE_ACCOUNT_PENDING = "account_pending"
 GATE_GROUP_GRANT = "group_grant"
@@ -190,11 +191,34 @@ MODEL_ACCESS_REASONS: dict[str, str] = {
     GATE_TENANT_SCOPE: "This model belongs to another organization.",
     GATE_TEMP_USER_CONTRACT: "Temporary accounts can use only the designated temporary-access models.",
     GATE_AGENT_PROFILE_VISIBILITY: "This agent is private or shared with groups you are not in.",
+    GATE_AGENTS_ACCESS: "Agent access is disabled for your platform groups by tenant policy.",
     GATE_PROVIDER_CONNECTED: "The provider behind this model is not connected right now.",
 }
 
 # Gates a person can ask an administrator to change; the rest are structural.
 REQUESTABLE_REASON_CODES = frozenset({GATE_GROUP_GRANT, GATE_ACCOUNT_PENDING, GATE_PLATFORM_ENABLED})
+
+
+def _agent_gates(
+    user: User, model: ModelConfig, groups: Mapping[str, Group]
+) -> tuple[ModelAccessGate, ...]:
+    # Sharing the profile and granting the ability to run agents are
+    # separate decisions. Check visibility first, as for the catalog.
+    visible = agent_profile_access_allowed(user, model)
+    sharing = ModelAccessGate(
+        GATE_AGENT_PROFILE_VISIBILITY,
+        visible,
+        "Agent is shared with you." if visible else "Agent visibility excludes your account.",
+    )
+    if not visible:
+        return (sharing,)
+    granted = group_permission_allowed(user, groups, GATE_AGENTS_ACCESS)
+    access = ModelAccessGate(
+        GATE_AGENTS_ACCESS,
+        granted,
+        "Agent access is enabled." if granted else MODEL_ACCESS_REASONS[GATE_AGENTS_ACCESS],
+    )
+    return sharing, access
 
 
 def explain_model_access(
@@ -203,6 +227,7 @@ def explain_model_access(
     *,
     provider: Provider | None = None,
     explicit_deny: bool = False,
+    groups: Mapping[str, Group] | None = None,
 ) -> ModelAccessDecision:
     """Evaluate every model-access gate in the historical order and say why.
 
@@ -263,13 +288,10 @@ def explain_model_access(
         return finish(temp_ok, None if temp_ok else GATE_TEMP_USER_CONTRACT)
 
     if is_workspace_agent_profile(model):
-        agent_ok = agent_profile_access_allowed(user, model)
-        record(
-            GATE_AGENT_PROFILE_VISIBILITY,
-            agent_ok,
-            "Agent is shared with you." if agent_ok else "Agent visibility excludes your account.",
-        )
-        return finish(agent_ok, None if agent_ok else GATE_AGENT_PROFILE_VISIBILITY)
+        # Without group data a regular user's grant cannot be established.
+        gates.extend(_agent_gates(user, model, groups or {}))
+        last = gates[-1]
+        return finish(last.passed, None if last.passed else last.key)
 
     if not record(
         GATE_PLATFORM_ENABLED,
@@ -302,15 +324,28 @@ def explain_model_access(
     return finish(granted, None if granted else GATE_GROUP_GRANT)
 
 
-def model_access_allowed(user: User, model: ModelConfig, explicit_deny: bool = False) -> bool:
-    return explain_model_access(user, model, explicit_deny=explicit_deny).allowed
+def model_access_allowed(
+    user: User,
+    model: ModelConfig,
+    explicit_deny: bool = False,
+    *,
+    groups: Mapping[str, Group] | None = None,
+) -> bool:
+    return explain_model_access(user, model, explicit_deny=explicit_deny, groups=groups).allowed
 
 
-def assert_model_access(user: User, model: ModelConfig, explicit_deny: bool = False) -> None:
-    if not model_access_allowed(user, model, explicit_deny=explicit_deny):
+def assert_model_access(
+    user: User, model: ModelConfig, explicit_deny: bool = False, *, groups: Mapping[str, Group]
+) -> None:
+    decision = explain_model_access(user, model, explicit_deny=explicit_deny, groups=groups)
+    if not decision.allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Model access is restricted by platform, tenant, group, or explicit deny policy.",
+            detail=(
+                decision.reason
+                if decision.reason_code == GATE_AGENTS_ACCESS
+                else "Model access is restricted by platform, tenant, group, or explicit deny policy."
+            ),
         )
 
 
@@ -349,12 +384,15 @@ def agent_profile_access_allowed(user: User, model: ModelConfig) -> bool:
     return bool(set(user.group_ids).intersection(model.group_ids))
 
 
-def assert_agent_profile_access(user: User, model: ModelConfig) -> None:
-    if not agent_profile_access_allowed(user, model):
+def assert_agent_profile_access(
+    user: User, model: ModelConfig, *, groups: Mapping[str, Group]
+) -> None:
+    if not is_workspace_agent_profile(model):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Agent profile access is restricted by tenant, group, or private visibility policy.",
         )
+    assert_model_access(user, model, groups=groups)
 
 
 def _agent_profile_created_by_user(user: User, model: ModelConfig) -> bool:

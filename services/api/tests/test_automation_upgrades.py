@@ -537,18 +537,16 @@ def test_scheduled_failures_pause_the_automation_after_three_in_a_row(monkeypatc
         )
 
     monkeypatch.setattr("app.core.scheduler.get_model_gateway_client", failing)
+    now = datetime(2026, 7, 6, 8, 0, tzinfo=UTC)
+    monkeypatch.setattr(scheduler.clock, "now", lambda: now)
     created = client.post(
         "/api/automations",
         json=_payload(trigger_type="cron", cron_expression="* * * * *"),
         headers=headers(),
     ).json()
     store = get_store()
-    for _ in range(3):
-        automation = store.automations[created["id"]]
-        # Rewind the fire marker so every pass has an occurrence due.
-        store.automations[created["id"]] = automation.model_copy(
-            update={"last_scheduled_fire_at": "2026-01-01T00:00:00+00:00"}
-        )
+    for minute in (1, 2, 3):
+        now = now.replace(minute=minute)
         scheduler.scheduler_pass(store, Settings())
     automation = store.automations[created["id"]]
     assert automation.enabled is False

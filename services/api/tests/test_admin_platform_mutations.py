@@ -861,6 +861,64 @@ def test_concurrent_role_demotion_atomically_preserves_last_active_account(
         ]
 
 
+@pytest.mark.parametrize("action", ["update", "deactivate", "sessions/revoke", "delete"])
+def test_role_changes_during_account_checks_report_the_admin_change(monkeypatch, action):
+    from app.routes import admin as admin_routes
+
+    store = get_store()
+    actor = store.users["user-admin"]
+    target = store.users["user-jane"]
+    before = target.display_name
+    check = "_assert_user_delete_allowed" if action == "delete" else "assert_can_modify_user"
+    original = getattr(admin_routes, check)
+
+    def change_roles(*args, **kwargs):
+        with store._store_lock:
+            actor.role = Role.USER
+            target.role = Role.TENANT_ADMIN
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(admin_routes, check, change_roles)
+    url = f"/api/admin/users/{target.id}"
+    if action == "update":
+        response = client.patch(url, headers=headers(actor.id), json={"display_name": "Changed"})
+    elif action == "delete":
+        response = client.delete(url, headers=headers(actor.id))
+    else:
+        response = client.post(f"{url}/{action}", headers=headers(actor.id))
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Administrator authorization changed. Retry the request."}
+    assert store.users[target.id].display_name == before
+    assert target.active
+
+
+def test_admin_role_changes_during_precheck_report_changed_authorization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routes import admin as admin_routes
+
+    store = get_store()
+    actor = store.users["user-admin"]
+    target = store.users["user-jane"]
+    before = target.model_dump()
+    check = admin_routes._assert_role_change_allowed
+
+    def change_acting_role(user, role, observed_store) -> None:
+        check(user, role, observed_store)
+        with store._store_lock:
+            actor.role = Role.USER
+
+    monkeypatch.setattr(admin_routes, "_assert_role_change_allowed", change_acting_role)
+    response = client.patch(
+        f"/api/admin/users/{target.id}",
+        json={"display_name": "Revised name"},
+        headers=headers(actor.id),
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "Administrator authorization changed. Retry the request."}
+    assert target.model_dump() == before
+
+
 def test_role_and_tenant_scope_changes_revoke_old_sessions() -> None:
     store = get_store()
     target = store.users["user-jane"]
@@ -1486,6 +1544,36 @@ def test_user_deletion_role_boundaries() -> None:
     store = get_store()
     assert "user-drew" not in store.users
     assert "user-casey" not in store.users
+
+
+@pytest.mark.parametrize("change", ["demotion", "duplicate_id", "duplicate_name"])
+def test_group_creation_rechecks_admin_and_identity_before_inserting(monkeypatch, change):
+    from app.routes import admin as admin_routes
+
+    store = get_store()
+    actor = store.users["user-admin"]
+    payload = {"id": "group-overlap", "name": "Overlapping group"}
+    normalize = admin_routes.normalize_group_permissions
+    original = next(group for group in store.groups.values() if group.tenant_id == actor.tenant_id)
+
+    def while_preparing(permissions):
+        result = normalize(permissions)
+        with store._store_lock:
+            if change == "demotion":
+                actor.role = Role.USER
+            else:
+                other = original.model_copy(update={
+                    "id": payload["id"] if change == "duplicate_id" else "group-winner",
+                    "name": payload["name"] if change == "duplicate_name" else "Winner",
+                    "entra_object_id": "existing-winner",
+                })
+                store.groups[other.id] = other
+        return result
+
+    monkeypatch.setattr(admin_routes, "normalize_group_permissions", while_preparing)
+    response = client.post("/api/admin/groups", headers=headers(actor.id), json=payload)
+    assert response.status_code == (403 if change == "demotion" else 409)
+    assert not any(group.id == payload["id"] and group.name == payload["name"] for group in store.groups.values())
 
 
 def test_patching_one_group_permission_leaves_the_others_alone() -> None:

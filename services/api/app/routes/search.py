@@ -23,12 +23,12 @@ from pydantic import BaseModel, Field
 from app.core.privacy import conceal_thread, privacy_policy_for
 from app.core.config import get_settings
 from app.core.policy import (
-    agent_profile_access_allowed,
     group_permission_allowed,
     is_platform_owner,
     is_tenant_admin,
     is_workspace_agent_profile,
     knowledge_access_allowed,
+    model_access_allowed,
 )
 from app.core.review_store import ReviewStore
 from app.core.search_index import draft_plain_text
@@ -602,13 +602,8 @@ def _search_agent_profiles(
 ) -> list[GlobalSearchHit]:
     results: list[GlobalSearchHit] = []
     for model in store.models.values():
-        if not is_workspace_agent_profile(model) or not agent_profile_access_allowed(actor, model):
-            continue
-        model_tenant_id = getattr(model, "tenant_id", None)
-        if (
-            model_tenant_id is not None
-            and not is_platform_owner(actor)
-            and model_tenant_id != actor.tenant_id
+        if not is_workspace_agent_profile(model) or not model_access_allowed(
+            actor, model, groups=store.groups
         ):
             continue
         searchable = "\n".join(

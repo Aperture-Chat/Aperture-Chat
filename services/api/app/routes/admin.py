@@ -333,30 +333,27 @@ def update_user(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> User:
-    require_admin_or_owner(actor)
-    expected_actor_role = actor.role
-    expected_actor_tenant_id = actor.tenant_id
-    target = _get_user(user_id, store)
-    expected_role = target.role
-    expected_tenant_id = target.tenant_id
-    expected_group_ids = tuple(target.group_ids)
-    expected_active = target.active
-    if payload.active is False and target.id == actor.id:
-        _assert_deactivation_allowed(actor, target, store)
+    precheck_actor, precheck_target, target = _user_mutation_snapshot(actor, user_id, store)
+    expected_role = precheck_target.role
+    expected_tenant_id = precheck_target.tenant_id
+    expected_group_ids = tuple(precheck_target.group_ids)
+    expected_active = precheck_target.active
+    if payload.active is False and precheck_target.id == precheck_actor.id:
+        _assert_deactivation_allowed(precheck_actor, precheck_target, store)
     assert_can_modify_user(
-        actor,
-        target,
+        precheck_actor,
+        precheck_target,
         tenant_admins_can_create_admins=store.platform_settings.tenant_admins_can_create_admins,
     )
     requested_role = payload.role or expected_role
-    _assert_role_change_allowed(target, requested_role, store)
+    _assert_role_change_allowed(precheck_target, requested_role, store)
     assert_can_create_role(
-        actor,
+        precheck_actor,
         requested_role,
         tenant_admins_can_create_admins=store.platform_settings.tenant_admins_can_create_admins,
     )
     if payload.tenant_id is not None:
-        _assert_tenant_update_allowed(actor, payload.tenant_id, store)
+        _assert_tenant_update_allowed(precheck_actor, payload.tenant_id, store)
     if requested_role == Role.PLATFORM_OWNER:
         effective_tenant_id = None
     elif payload.tenant_id is not None:
@@ -367,7 +364,7 @@ def update_user(
         # Platform owners have no tenant binding. A demotion must resolve the
         # sole available tenant or fail with the same explicit multi-tenant
         # error used by account creation.
-        effective_tenant_id = _tenant_id_for_user(actor, None, requested_role, store)
+        effective_tenant_id = _tenant_id_for_user(precheck_actor, None, requested_role, store)
     effective_group_ids = (
         list(payload.group_ids) if payload.group_ids is not None else list(expected_group_ids)
     )
@@ -376,18 +373,18 @@ def update_user(
     if effective_tenant_id != expected_tenant_id and payload.group_ids is None:
         default_group = store.default_group_for_tenant(effective_tenant_id or "")
         effective_group_ids = [default_group.id] if default_group is not None else []
-    _assert_group_scope(actor, effective_group_ids, store, tenant_id=effective_tenant_id)
+    _assert_group_scope(precheck_actor, effective_group_ids, store, tenant_id=effective_tenant_id)
     if payload.email is not None or payload.entra_object_id is not None:
         _assert_unique_user_identity(
             store,
             email=payload.email,
             entra_object_id=payload.entra_object_id,
-            exclude_user_id=target.id,
+            exclude_user_id=precheck_target.id,
         )
     deactivating = payload.active is False
     final_active = payload.active if payload.active is not None else expected_active
     if payload.active is False:
-        _assert_deactivation_allowed(actor, target, store)
+        _assert_deactivation_allowed(precheck_actor, precheck_target, store)
     updates = payload.model_dump(exclude_unset=True)
     scope_changing = requested_role != expected_role or effective_tenant_id != expected_tenant_id
     identity_security_changing = any(
@@ -397,8 +394,8 @@ def update_user(
         _assert_current_admin_actor(
             actor,
             store,
-            expected_role=expected_actor_role,
-            expected_tenant_id=expected_actor_tenant_id,
+            expected_role=precheck_actor.role,
+            expected_tenant_id=precheck_actor.tenant_id,
         )
         assert_can_modify_user(
             actor,
@@ -505,26 +502,23 @@ def deactivate_user(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, str]:
-    require_admin_or_owner(actor)
-    expected_actor_role = actor.role
-    expected_actor_tenant_id = actor.tenant_id
-    target = _get_user(user_id, store)
-    expected_role = target.role
-    expected_tenant_id = target.tenant_id
-    if target.id == actor.id:
-        _assert_deactivation_allowed(actor, target, store)
+    precheck_actor, precheck_target, target = _user_mutation_snapshot(actor, user_id, store)
+    expected_role = precheck_target.role
+    expected_tenant_id = precheck_target.tenant_id
+    if precheck_target.id == precheck_actor.id:
+        _assert_deactivation_allowed(precheck_actor, precheck_target, store)
     assert_can_modify_user(
-        actor,
-        target,
+        precheck_actor,
+        precheck_target,
         tenant_admins_can_create_admins=store.platform_settings.tenant_admins_can_create_admins,
     )
-    _assert_deactivation_allowed(actor, target, store)
+    _assert_deactivation_allowed(precheck_actor, precheck_target, store)
     with store._store_lock:
         _assert_current_admin_actor(
             actor,
             store,
-            expected_role=expected_actor_role,
-            expected_tenant_id=expected_actor_tenant_id,
+            expected_role=precheck_actor.role,
+            expected_tenant_id=precheck_actor.tenant_id,
         )
         assert_can_modify_user(
             actor,
@@ -567,23 +561,20 @@ def revoke_user_sessions(
 ) -> dict[str, str | int]:
     """Invalidate every browser session issued before this administrator action."""
 
-    require_admin_or_owner(actor)
-    expected_actor_role = actor.role
-    expected_actor_tenant_id = actor.tenant_id
-    target = _get_user(user_id, store)
-    expected_role = target.role
-    expected_tenant_id = target.tenant_id
+    precheck_actor, precheck_target, target = _user_mutation_snapshot(actor, user_id, store)
+    expected_role = precheck_target.role
+    expected_tenant_id = precheck_target.tenant_id
     assert_can_modify_user(
-        actor,
-        target,
+        precheck_actor,
+        precheck_target,
         tenant_admins_can_create_admins=store.platform_settings.tenant_admins_can_create_admins,
     )
     with store._store_lock:
         _assert_current_admin_actor(
             actor,
             store,
-            expected_role=expected_actor_role,
-            expected_tenant_id=expected_actor_tenant_id,
+            expected_role=precheck_actor.role,
+            expected_tenant_id=precheck_actor.tenant_id,
         )
         assert_can_modify_user(
             actor,
@@ -621,20 +612,17 @@ def delete_user(
 ) -> dict[str, str]:
     """Permanently remove an account. Owners may delete admins and users;
     tenant admins may delete regular users in their own tenant."""
-    require_admin_or_owner(actor)
-    expected_actor_role = actor.role
-    expected_actor_tenant_id = actor.tenant_id
-    target = _get_user(user_id, store)
-    expected_role = target.role
-    expected_tenant_id = target.tenant_id
-    expected_active = target.active
-    _assert_user_delete_allowed(actor, target)
+    precheck_actor, precheck_target, target = _user_mutation_snapshot(actor, user_id, store)
+    expected_role = precheck_target.role
+    expected_tenant_id = precheck_target.tenant_id
+    expected_active = precheck_target.active
+    _assert_user_delete_allowed(precheck_actor, precheck_target)
     with store._store_lock:
         _assert_current_admin_actor(
             actor,
             store,
-            expected_role=expected_actor_role,
-            expected_tenant_id=expected_actor_tenant_id,
+            expected_role=precheck_actor.role,
+            expected_tenant_id=precheck_actor.tenant_id,
         )
         _assert_user_delete_allowed(actor, target)
         try:
@@ -4155,6 +4143,14 @@ def _assert_user_mutation_scope_or_503(
         ) from exc
 
 
+def _user_mutation_snapshot(actor: User, user_id: str, store: SeedStore) -> tuple[User, User, User]:
+    """Check both roles at one instant. Keep the live target for the locked write."""
+    with store._store_lock:
+        require_admin_or_owner(actor)
+        target = _get_user(user_id, store)
+        return actor.model_copy(deep=True), target.model_copy(deep=True), target
+
+
 def _assert_current_admin_actor(
     actor: User,
     store: SeedStore,
@@ -4202,35 +4198,32 @@ def _admin_can_see_alert(actor: User, alert: SecurityAlert, store: SeedStore) ->
 
 
 def _create_group(payload: GroupCreateRequest, actor: User, store: SeedStore) -> Group:
-    if payload.add_me and is_platform_owner(actor):
+    with store._store_lock:
+        precheck_actor = actor.model_copy()
+    if payload.add_me and is_platform_owner(precheck_actor):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=PLATFORM_OWNER_NOT_GROUP_MEMBER
         )
-    expected_actor_role = actor.role
-    expected_actor_tenant_id = actor.tenant_id
-    tenant_id = _tenant_id_for_config(actor, payload.tenant_id, store)
+    tenant_id = _tenant_id_for_config(precheck_actor, payload.tenant_id, store)
     name = payload.name.strip()
     if not name:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Group name is required."
         )
-    group_id = _group_id_for_payload(payload, store)
-    if group_id in store.groups:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group already exists.")
-    _assert_unique_group_identity(
-        store, tenant_id, name=name, entra_object_id=payload.entra_object_id
-    )
     permissions = normalize_group_permissions(payload.permissions)
     with store._store_lock:
-        if payload.add_me:
-            # The creator's own membership changes, so recheck them under the
-            # lock exactly as set_own_group_membership does.
-            _assert_current_admin_actor(
-                actor,
-                store,
-                expected_role=expected_actor_role,
-                expected_tenant_id=expected_actor_tenant_id,
-            )
+        _assert_current_admin_actor(
+            actor,
+            store,
+            expected_role=precheck_actor.role,
+            expected_tenant_id=precheck_actor.tenant_id,
+        )
+        group_id = _group_id_for_payload(payload, store)
+        if group_id in store.groups:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group already exists.")
+        _assert_unique_group_identity(
+            store, tenant_id, name=name, entra_object_id=payload.entra_object_id
+        )
         _assert_downstream_api_group_grant_allowed(
             store,
             current_enabled=False,

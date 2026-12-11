@@ -111,7 +111,9 @@ def _catalog_model(model: ModelConfig) -> ModelCatalogModel:
 
 
 def _explain(store: SeedStore, user: User, model: ModelConfig) -> ModelAccessDecision:
-    return explain_model_access(user, model, provider=store.providers.get(model.provider_id))
+    return explain_model_access(
+        user, model, provider=store.providers.get(model.provider_id), groups=store.groups
+    )
 
 
 def _in_tenant_scope(model: ModelConfig, tenant_id: str | None) -> bool:

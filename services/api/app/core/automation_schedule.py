@@ -42,6 +42,12 @@ class Schedule:
     cron_expression: str | None = None
     timezone: str | None = None
 
+    def one_time_run(self) -> datetime | None:
+        if self.trigger_type != "once":
+            return None
+        zone = resolve_zone(self.timezone)
+        return parse_instant(self.run_at, zone) if zone is not None else None
+
     @classmethod
     def of(cls, automation: object) -> Schedule:
         return cls(
@@ -95,6 +101,30 @@ def parse_instant(value: str | None, zone: tzinfo = UTC) -> datetime | None:
     return parsed
 
 
+def _next_cron(expression: str, after: datetime) -> datetime | None:
+    # A syntactically valid cron can still have no matching date (February 31).
+    # Old records must remain listable and editable even in that case.
+    if len(expression.split()) != 5:
+        return None
+    try:
+        return croniter(expression, after).get_next(datetime)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _cron_problem(expression: str) -> str | None:
+    if not expression:
+        return "Enter a cron expression, for example 0 9 * * 1-5."
+    # Five-field expressions have no year. Use a fixed start so a leap day
+    # can match regardless of the year in which this is checked.
+    if _next_cron(expression, datetime(2000, 1, 1, tzinfo=UTC)) is None:
+        return (
+            f"'{expression}' is not a valid five-field cron expression "
+            "(minute hour day-of-month month day-of-week). Choose a date that can occur."
+        )
+    return None
+
+
 def validate_schedule(schedule: Schedule) -> str | None:
     """A human-readable reason the schedule can never fire, or None if valid."""
     if schedule.trigger_type not in VALID_TRIGGERS:
@@ -106,30 +136,26 @@ def validate_schedule(schedule: Schedule) -> str | None:
         if parse_instant(schedule.run_at, zone) is None:
             return "Choose a date and time for a one-time run."
         return None
-    if schedule.trigger_type in {"daily", "weekly"}:
-        if parse_time_of_day(schedule.time_of_day) is None:
-            return "Choose a time of day (HH:MM, 24-hour)."
-        if schedule.trigger_type == "weekly" and (
-            (schedule.weekly_day or "").strip().lower() not in WEEKDAY_INDEX
-        ):
-            return "Choose a day of the week."
-        return None
-    expression = (schedule.cron_expression or "").strip()
-    if not expression:
-        return "Enter a cron expression, for example 0 9 * * 1-5."
-    if len(expression.split()) != 5 or not croniter.is_valid(expression):
-        return (
-            f"'{expression}' is not a valid five-field cron expression "
-            "(minute hour day-of-month month day-of-week)."
-        )
+    if schedule.trigger_type == "cron":
+        return _cron_problem((schedule.cron_expression or "").strip())
+    return _recurring_problem(schedule)
+
+
+def _recurring_problem(schedule: Schedule) -> str | None:
+    if parse_time_of_day(schedule.time_of_day) is None:
+        return "Choose a time of day (HH:MM, 24-hour)."
+    if schedule.trigger_type == "weekly" and (
+        (schedule.weekly_day or "").strip().lower() not in WEEKDAY_INDEX
+    ):
+        return "Choose a day of the week."
     return None
 
 
 def _local_at(day: datetime, hour: int, minute: int, zone: tzinfo) -> datetime:
     """Wall-clock `hour:minute` on `day`'s date in `zone`, as an aware datetime.
 
-    A wall time skipped by a spring-forward gap resolves to the first valid
-    instant after it (fold handling via UTC round trip), so it still fires once.
+    A skipped wall time moves forward by the spring gap. In autumn the
+    first occurrence wins, so a repeated wall time only fires once.
     """
     naive = datetime(day.year, day.month, day.day, hour, minute)
     local = naive.replace(tzinfo=zone)
@@ -137,43 +163,24 @@ def _local_at(day: datetime, hour: int, minute: int, zone: tzinfo) -> datetime:
     return local.astimezone(UTC).astimezone(zone)
 
 
-def latest_occurrence(schedule: Schedule, now: datetime) -> datetime | None:
-    """The most recent scheduled occurrence at or before `now` (daily/weekly)."""
-    zone = resolve_zone(schedule.timezone)
-    time_of_day = parse_time_of_day(schedule.time_of_day)
-    if zone is None or time_of_day is None:
-        return None
-    local_now = now.astimezone(zone)
-    if schedule.trigger_type == "daily":
-        for back in range(0, 3):
-            candidate = _local_at(local_now - timedelta(days=back), *time_of_day, zone)
-            if candidate <= now:
-                return candidate
-        return None
-    if schedule.trigger_type == "weekly":
-        day = WEEKDAY_INDEX.get((schedule.weekly_day or "").strip().lower())
-        if day is None:
-            return None
-        offset = (local_now.weekday() - day) % 7
-        for back in (offset, offset + 7):
-            candidate = _local_at(local_now - timedelta(days=back), *time_of_day, zone)
-            if candidate <= now:
-                return candidate
-        return None
-    return None
-
-
 def next_occurrence(schedule: Schedule, after: datetime) -> datetime | None:
     """The first scheduled occurrence strictly after `after`."""
-    zone = resolve_zone(schedule.timezone)
-    if zone is None or validate_schedule(schedule) is not None:
-        return None
+    # Local comparisons within one zone ignore fold during the repeated hour.
+    after = after.astimezone(UTC)
     if schedule.trigger_type == "once":
-        run_at = parse_instant(schedule.run_at, zone)
+        run_at = schedule.one_time_run()
         return run_at if run_at is not None and run_at > after else None
+    zone = resolve_zone(schedule.timezone)
+    if zone is None:
+        return None
     if schedule.trigger_type == "cron":
-        expression = (schedule.cron_expression or "").strip()
-        return croniter(expression, after.astimezone(zone)).get_next(datetime)
+        return _next_cron((schedule.cron_expression or "").strip(), after.astimezone(zone))
+    if validate_schedule(schedule) is not None:
+        return None
+    return _next_wall_time(schedule, after, zone)
+
+
+def _next_wall_time(schedule: Schedule, after: datetime, zone: tzinfo) -> datetime | None:
     time_of_day = parse_time_of_day(schedule.time_of_day)
     assert time_of_day is not None
     local_after = after.astimezone(zone)
@@ -214,25 +221,17 @@ def is_due(
 
     Fires at most once per occurrence: `last_fire` is the marker, so restarts
     and long passes never double-fire, and missed occurrences collapse into a
-    single catch-up run rather than a storm. `baseline` (last fire, else last
-    edit, else creation) keeps an edited schedule from firing for an
+    single catch-up run rather than a storm. `baseline` (the later of the last
+    fire and the last edit) keeps an edited schedule from firing for an
     occurrence that passed before the edit.
     """
-    zone = resolve_zone(schedule.timezone)
-    if zone is None:
-        return False
+    now = now.astimezone(UTC)
     if schedule.trigger_type == "once":
-        run_at = parse_instant(schedule.run_at, zone)
+        run_at = schedule.one_time_run()
         return run_at is not None and run_at <= now and last_fire is None
     if baseline is None:
         return False
-    if schedule.trigger_type in {"daily", "weekly"}:
-        occurrence = latest_occurrence(schedule, now)
-        return occurrence is not None and occurrence > baseline
-    if schedule.trigger_type == "cron":
-        expression = (schedule.cron_expression or "").strip()
-        if not expression or not croniter.is_valid(expression):
-            return False
-        next_fire = croniter(expression, baseline.astimezone(zone)).get_next(datetime)
-        return next_fire <= now
-    return False
+    # Use the preview's next instant after the last edit or fire. A long
+    # outage still results in a single claim stamped at the current time.
+    next_fire = next_occurrence(schedule, baseline)
+    return next_fire is not None and next_fire <= now

@@ -73,7 +73,8 @@ def is_due(automation: Automation, now: datetime) -> bool:
     if not automation.enabled or not automation.steps:
         return False
     last_fire = _parse_iso(automation.last_scheduled_fire_at)
-    baseline = last_fire or _parse_iso(automation.updated_at) or _parse_iso(automation.created_at)
+    edited = _parse_iso(automation.updated_at) or _parse_iso(automation.created_at)
+    baseline = max((stamp for stamp in (edited, last_fire) if stamp is not None), default=None)
     return automation_schedule.is_due(
         automation_schedule.Schedule.of(automation),
         now,
@@ -82,16 +83,22 @@ def is_due(automation: Automation, now: datetime) -> bool:
     )
 
 
+def _claim_fire(current: Automation, now: datetime) -> dict[str, object] | None:
+    # Re-evaluate the winning record on every snapshot retry. Someone may
+    # have paused, rescheduled, or already claimed this occurrence.
+    if not is_due(current, now):
+        return None
+    fields: dict[str, object] = {"last_scheduled_fire_at": now.isoformat()}
+    if current.trigger_type == "once":
+        fields["enabled"] = False
+    return fields
+
+
 def run_scheduled_automation(store: SeedStore, automation: Automation) -> None:
     """Fire one due automation with the creator as the acting identity."""
     # Stamp the fire before executing so a crash mid-run cannot double-fire.
-    # persist_automation_fields survives snapshot write races and returns None
-    # if a concurrent writer deleted the automation — nothing to fire then.
-    fire_fields: dict[str, object] = {"last_scheduled_fire_at": clock.now_iso()}
-    if automation.trigger_type == "once":
-        # One-time schedules fire exactly once, then disarm honestly.
-        fire_fields["enabled"] = False
-    stamped = persist_automation_fields(store, automation.id, fire_fields)
+    now = clock.now()
+    stamped = persist_automation_fields(store, automation.id, lambda current: _claim_fire(current, now))
     if stamped is None:
         return
     automation = stamped

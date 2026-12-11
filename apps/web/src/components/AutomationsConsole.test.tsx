@@ -133,6 +133,60 @@ test("shows the scheduler's preview of upcoming runs and its validation errors",
   );
 });
 
+test("a legacy job without a zone or steps can be repaired without shifting its schedule", async () => {
+  const existing = automation({ steps: [], time_of_day: "13:45" });
+  vi.mocked(updateAutomation).mockResolvedValue(automation({ time_of_day: "13:45" }));
+  renderConsole({ ...sampleData, automations: [existing] });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Weekly digest" }));
+  fireEvent.change(screen.getByLabelText("Step 1 instruction"), { target: { value: "Summarize." } });
+  fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+  await waitFor(() => expect(updateAutomation).toHaveBeenCalledWith(
+    "user-admin", existing.id, expect.objectContaining({
+      trigger_type: "weekly", time_of_day: "13:45", timezone: "UTC", run_at: null,
+      steps: [{ model_id: modelId, instruction: "Summarize." }],
+    }),
+  ));
+});
+
+test("one-time summaries preserve local clock values and assume UTC for legacy timestamps", () => {
+  expect(scheduleSummary({
+    trigger_type: "once", run_at: "2027-05-01T09:30", timezone: "Asia/Tokyo",
+  })).toBe("Once on 2027-05-01 at 9:30 AM · Asia/Tokyo");
+  expect(scheduleSummary({
+    trigger_type: "once", run_at: "2027-05-01T01:30:00+02:00",
+  })).toBe("Once on 2027-04-30 at 11:30 PM · UTC");
+});
+
+test("renaming a one-time job preserves its instant, including the second 1:30 AM in autumn", async () => {
+  const run_at = "2026-11-01T06:30:42Z";
+  const existing = automation({ trigger_type: "once", run_at, timezone: "America/New_York" });
+  vi.mocked(updateAutomation).mockResolvedValue(existing);
+  renderConsole({ ...sampleData, automations: [existing] });
+  expect(scheduleSummary(existing)).toBe("Once on 2026-11-01 at 1:30 AM · America/New York");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Weekly digest" }));
+  expect(screen.getByLabelText("Run at")).toHaveValue("2026-11-01T01:30");
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Morning digest" } });
+  fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+  await waitFor(() => expect(updateAutomation).toHaveBeenCalledWith(
+    "user-admin", existing.id, expect.objectContaining({ name: "Morning digest", run_at }),
+  ));
+});
+
+test("changing the zone keeps the displayed time and sends it to the preview and save", async () => {
+  const existing = automation({
+    trigger_type: "once", run_at: "2027-01-02T02:00:00+01:00", timezone: "America/New_York",
+  });
+  vi.mocked(updateAutomation).mockResolvedValue(existing);
+  renderConsole({ ...sampleData, automations: [existing] });
+  fireEvent.click(screen.getByRole("button", { name: "Edit Weekly digest" }));
+  fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "UTC" } });
+  expect(screen.getByLabelText("Run at")).toHaveValue("2027-01-01T20:00");
+  const expected = expect.objectContaining({ run_at: "2027-01-01T20:00", timezone: "UTC" });
+  await waitFor(() => expect(previewAutomationSchedule).toHaveBeenCalledWith("user-admin", expected));
+  fireEvent.click(screen.getByRole("button", { name: /Save changes/ }));
+  await waitFor(() => expect(updateAutomation).toHaveBeenCalledWith("user-admin", existing.id, expected));
+});
+
 test("a recipe pre-fills a two-step chain delivered to drafts", async () => {
   vi.mocked(createAutomation).mockImplementation(async (_user, payload) => automation({ ...payload, id: "automation-new" } as Partial<Automation>));
   renderConsole({ ...sampleData, automations: [] });

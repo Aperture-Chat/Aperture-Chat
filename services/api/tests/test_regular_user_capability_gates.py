@@ -207,6 +207,101 @@ def test_revoking_the_api_grant_pauses_sync_but_keeps_content(
     )
 
 
+@pytest.fixture
+def shared_agent():
+    profile = ModelConfig(
+        id="agent-briefing",
+        tenant_id="tenant-example",
+        provider_id="provider-openai",
+        provider_name="OpenAI",
+        name="Lighthouse briefing",
+        upstream_model_id="gpt-4o",
+        visibility="tenant",
+        is_custom=True,
+        meta_prompt="Summarize this document.",
+    )
+    get_store().models[profile.id] = profile
+    return profile
+
+
+@pytest.mark.parametrize("restriction", ["revoked", "private", "different_tenant"])
+def test_knowledge_search_rechecks_agent_access_even_for_readable_sources(shared_agent, restriction):
+    shared_agent.knowledge_config_ids = [_own_knowledge_base().id]
+    body = {"query": "Brief", "agent_profile_id": shared_agent.id}
+    actor = headers(USER_ID)
+    allowed = client.post("/api/knowledge/search", headers=actor, json=body)
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["knowledge_config_ids"] == shared_agent.knowledge_config_ids
+    if restriction == "revoked":
+        _grant(USER_ID, "agents_access", False)
+    elif restriction == "private":
+        shared_agent.visibility = "private"
+        shared_agent.created_by = ADMIN_ID
+    else:
+        shared_agent.tenant_id = "tenant-other"
+    denied = client.post("/api/knowledge/search", headers=actor, json=body)
+    assert denied.status_code == 403, denied.text
+    assert client.post("/api/knowledge/search", headers=actor, json={"query": "Brief"}).status_code == 200
+
+
+def test_agent_grant_matches_discovery_and_leaves_plain_models_available(shared_agent) -> None:
+    actor = headers(USER_ID)
+    _grant(USER_ID, "agents_access", False)
+    workspace = client.get("/api/bootstrap", headers=actor).json()
+    ids = {model["id"] for model in workspace["models"]}
+    assert "gpt-4o" in ids
+    assert shared_agent.id not in ids
+    assert workspace["agentRuns"] == []
+    results = client.get("/api/search", params={"q": "Lighthouse"}, headers=actor).json()
+    assert not next(section for section in results["sections"] if section["kind"] == "agent")["results"]
+    url = f"/api/me/model-access/{shared_agent.id}"
+    decision = client.get(url, headers=actor).json()
+    assert not decision["allowed"]
+    assert decision["reason_code"] == "agents_access"
+    assert client.get(url, headers=headers(ADMIN_ID)).json()["allowed"]
+
+    store = get_store()
+    store.groups[store.users[USER_ID].group_ids[0]].permissions["agents_access"] = True
+    assert client.get(url, headers=actor).json()["allowed"]
+    models = client.get("/api/bootstrap", headers=actor).json()["models"]
+    assert shared_agent.id in {model["id"] for model in models}
+
+
+@pytest.mark.parametrize("explicit_profile", [False, True])
+def test_agent_grant_applies_to_direct_and_selected_profiles(shared_agent, explicit_profile) -> None:
+    _grant(USER_ID, "agents_access", False)
+    response = client.post(
+        "/api/chat/complete",
+        headers=headers(USER_ID),
+        json={
+            "model": "gpt-4o" if explicit_profile else shared_agent.id,
+            "agent_profile_id": shared_agent.id if explicit_profile else None,
+            "agent_enabled": True,
+            "messages": [{"role": "user", "content": "Write a briefing."}],
+        },
+    )
+    assert response.status_code == 403
+    assert "Agent access" in response.json()["detail"]
+
+
+def test_automation_rechecks_agent_grant_after_creation(shared_agent) -> None:
+    actor = headers(USER_ID)
+    payload = {
+        "name": "Recurring briefing", "trigger_type": "daily", "time_of_day": "09:00",
+        "steps": [{"model_id": shared_agent.id}], "enabled": True,
+    }
+    created = client.post("/api/automations", json=payload, headers=actor)
+    assert created.status_code == 201, created.text
+    _grant(USER_ID, "agents_access", False)
+    url = f"/api/automations/{created.json()['id']}"
+    refused = client.post(f"{url}/run", headers=actor)
+    assert refused.status_code == 403
+    assert "Agent access" in refused.json()["detail"]
+    assert client.post("/api/automations", json=payload, headers=actor).status_code == 403
+    assert client.patch(url, json={"enabled": False}, headers=actor).status_code == 200
+    assert client.patch(url, json={"enabled": True}, headers=actor).status_code == 403
+
+
 def test_standard_user_cannot_open_a_hermes_agent_without_the_grant() -> None:
     profile = _hermes_profile()
     resp = client.post(
