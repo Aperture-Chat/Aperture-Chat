@@ -71,7 +71,12 @@ from defusedxml.common import DefusedXmlException
 import pypdfium2
 
 from app.core.document_view import match_key
-from app.core.knowledge_originals import DocumentRef, KnowledgeOriginalStore
+from app.core.knowledge_originals import (
+    DocumentRef,
+    KnowledgeOriginalStore,
+    lock_directory,
+    temporary_work,
+)
 from app.core.pdfium_lock import PDFIUM_LOCK
 from app.models.schemas import KnowledgeDocumentViewMode, KnowledgeDocumentViewNotice
 
@@ -1024,19 +1029,21 @@ def run_sandboxed(
 @contextmanager
 def _scratch_directory() -> Iterator[Path]:
     """Outside the data volume, whose 0700 tree the account must not be able to enter."""
-    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH_PREFIX))
-    try:
+    with temporary_work(_SCRATCH_PREFIX) as scratch:
         (scratch / "tmp").mkdir()
         (scratch / "out").mkdir()
         yield scratch
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def clear_scratch() -> None:
-    """Startup, with nothing in flight: a crash leaves a full copy of a document."""
+    """Remove crashed conversions without disturbing another worker's live jobs."""
     for leftover in Path(tempfile.gettempdir()).glob(f"{_SCRATCH_PREFIX}*"):
-        shutil.rmtree(leftover, ignore_errors=True)
+        try:
+            with lock_directory(leftover):
+                shutil.rmtree(leftover, ignore_errors=True)
+        except OSError:
+            # In use, already removed, or inaccessible to this worker.
+            continue
 
 
 def _hand_over(scratch: Path, account: SandboxAccount | None) -> None:
@@ -1166,10 +1173,14 @@ def _ensure_rendition(
     if not _conversion_queue.acquire(blocking=False):
         return "conversion_unavailable"
     try:
-        with _conversion_lock:
+        # Workers sharing the sandbox account must not reap each other's
+        # processes. A busy worker is temporary, so leave the failure cache clear.
+        with _conversion_lock, lock_directory(originals.root):
             if originals.derived(ref, RENDITION_NAME) is not None:
                 return None
             return _convert_and_publish(originals, ref, convert)
+    except (BlockingIOError, FileNotFoundError):
+        return "conversion_unavailable"
     finally:
         _conversion_queue.release()
 

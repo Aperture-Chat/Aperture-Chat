@@ -5,6 +5,7 @@ from app.core.connector_availability import connector_enabled_for_tenant
 from app.core.memory import memory_state_for
 from app.core.policy import (
     api_source_authoring_allowed,
+    group_permission_allowed,
     hermes_locked_for,
     is_platform_owner,
     is_tenant_admin,
@@ -88,11 +89,15 @@ def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
         # The snapshot's groups already carry live member counts; only the
         # tenant filter is applied here, so a sharing choice shows real numbers.
         snapshot["groups"] = [group for group in snapshot["groups"] if group.tenant_id == actor.tenant_id]
-        snapshot["models"] = [model for model in store.models.values() if model_access_allowed(actor, model)]
-    if actor.role != "PLATFORM_OWNER":
-        snapshot["agentRuns"] = [
-            run for run in store.agent_runs.values() if run.tenant_id == actor.tenant_id
+        snapshot["models"] = [
+            model for model in store.models.values()
+            if model_access_allowed(actor, model, groups=store.groups)
         ]
+    if actor.role != "PLATFORM_OWNER":
+        snapshot["agentRuns"] = (
+            [run for run in store.agent_runs.values() if run.tenant_id == actor.tenant_id]
+            if group_permission_allowed(actor, store.groups, "agents_access") else []
+        )
         snapshot["connectorConfigs"] = [
             record for record in store.connector_configs.values() if record.tenant_id == actor.tenant_id
         ]

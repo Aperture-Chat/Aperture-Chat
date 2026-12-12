@@ -64,14 +64,13 @@ Requests to configured model providers, cloud connectors, and web search leave
 your deployment when those features are used. Choose providers and access
 policies appropriate for your organization's data.
 
-> **Current release: [v0.5.34](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.34)**:
-> This release makes the workspace quicker: it downloads less when it opens,
-> stays still while a reply is written, and asks the server for less on every
-> page load and reply. It also gives a newly saved draft its own address, so a
-> reload reopens it.
-> v0.5.33 set your own messages apart in a shallow well, drew a line between
-> speakers, and gave initials avatars a five-blade shutter.
-> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0533) and
+> **Current release [v0.5.35](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.35)**
+> The new walkthroughs show where to start each task, and automations now
+> follow the schedule preview across clock changes and apply your workspace’s
+> personal data settings at each step.
+> v0.5.34 made the workspace quicker to open and gave each newly saved draft
+> its own address.
+> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0534) and
 > [all releases](https://github.com/Aperture-Chat/Aperture-Chat/releases).
 
 ## Features
@@ -180,6 +179,7 @@ policies appropriate for your organization's data.
 <sub>The model named in this picture (<code>qa-stub</code>) is a scripted stand-in that was not asked for anything; the slide text was typed by hand and the menu is the application's own. See <a href="docs/images/README.md">how the pictures were made</a>.</sub>
 
 - **Share and edit together.** Every draft starts private. **Share** offers **Only me**, **My group**, or **Specific people**; group shares follow current group membership, and a draft in a matter is shared only with people on that matter. A shared draft saves itself into one live copy, two people can edit at once, and their changes merge (documents by paragraph and word, decks by slide, spreadsheets by cell) while colored initials show who else is in it. Only the owner changes sharing, archives, or deletes it. If your access to a shared draft is removed, the editor says so on screen and stops saving, so nothing more is sent.
+- **Pictures in saved versions.** When a picture finishes loading into the document, you can choose **Save version** right away. The saved version includes the embedded picture.
 - **Versions you can trust.** Save versions, compare and return to versions while a draft is open, preview history, and archive drafts. On a shared draft every saved version records who saved it and **Bring back** restores it for everyone. Entries marked **Local only** stay in the browser, so export a copy before switching devices. After its first save, a new draft has its own address, so a reload or a bookmark opens it again.
 - **Academic formatting.** MLA-aware layout with double spacing, first-line indents, and reference formatting.
 - **Export.** Download Word (`.docx`), Markdown (`.md`), PowerPoint (`.pptx`), or Excel (`.xlsx`), build an archival PDF/A file, or print. Pictures, charts, and diagrams go into the Word, PDF, and PowerPoint files; when one cannot be included, the export says so and names what was left out.
@@ -211,9 +211,12 @@ policies appropriate for your organization's data.
 | ![Agents page with three agents, their models, audiences, knowledge, and readiness](docs/images/agents-light.png) | ![Automations page with weekly, weekday, and one-time automations and their next runs](docs/images/automations-light.png) |
 
 - **Agents** bundle instructions, a model, knowledge, tools, prompts, and skills into a reusable assistant. Choose who can use each one, check its readiness, and start from a template or duplicate an existing agent. Templates fold away under **Start from a template** and include **Contract Reviewer**, **Deposition Summarizer**, **Financial Analyst**, and **Client Memo Writer**.
+- **Who can use an agent.** Share the agent with the people who need it. For regular users, an administrator must also turn on **Can use agents** in at least one of their groups. This applies in chat, search and automations. People who lose access can still pause a saved automation.
 - **Models that write.** The **AI model** list on an agent's profile leaves out models that only make pictures, because an agent needs a model that writes. Its answers can still include pictures. An agent saved on a picture model says so and asks you to choose another model before saving.
 - **Long prompts and skills.** An agent receives each attached prompt or skill up to 65,000 characters, in chat and in automations. The Library editor counts the characters against that limit.
 - **Automations** run a prompt through one or more models or agents, once, weekly, or on a cron schedule in the time zone you choose. A live preview lists the next runs, and invalid schedules are rejected before they are saved. Recipes such as **Weekly matter status**, **Month-end variance commentary**, and **Regulatory watch** fill in a starting prompt and schedule.
+- **Run at** shows the time in the time zone you chose. Renaming a one-time automation keeps the original time, even when the clocks go back. To schedule a completed job again, choose a new time.
+- **Personal data in automations.** When protection is on, run history masks protected values in instructions, answers and cited source names. Later steps receive the masked answer. Turn on **Hide values from the model too** to screen the prompt, instructions and context before they reach the model. The saved instructions remain editable in their original form.
 - **Delivered where you work.** Each run arrives as a new chat or a new draft, and the last 10 runs, including **Run now**, are kept in the run history. Scheduled automations pause after three failures in a row.
 
 ### Library: knowledge and tools
@@ -230,6 +233,7 @@ policies appropriate for your organization's data.
 - **Folders.** Drag in whole folders, several at once, or choose one. Each file keeps its subfolder, and uploading the same folder again adds new files, updates changed ones in place, and skips the rest; files you delete in Aperture stay out. Turn on **Keep in sync** to add new and changed files every few minutes while Aperture is open in that browser (Chrome and Edge; other browsers ask you to choose the folder again with **Sync now**). Files deleted on the computer are never deleted in Aperture.
 - **Client-matter numbers.** Give a knowledge base an optional client-matter number when you create it or in its settings. The number shows on the card and in the header, and searching for it lists every base filed under it.
 - **Sync** re-fetches web pages and API sources and never touches uploaded files. API requests pass the outbound guards and refuse redirects.
+- **Hide a connection** to remove it from attachment menus while keeping linked knowledge up to date. If the platform owner disables the connector, refreshes stop and the existing index stays in place.
 - **Cloud sources.** Connect Google Drive, Box, SharePoint, OneDrive, or iManage with the provider's credentials and permissions. A successful connection does not grant every user access to every document. A source the workspace has switched off is left out of the attach menus in chat and in Drafts. A sign-in address must be an ordinary web address (`https://` or `http://`); anything else is refused.
 - **Tools** hold MCP connections, prompt templates, and skills. Connections are tested before they are saved, and tool use remains subject to workspace policy: access is checked when a tool is approved and again at the moment it runs.
 - **Only me.** An administrator sets who can use an MCP connection under **Who can use it**: **Only me**, **Everyone**, or **Specific groups**. With **Only me**, other workspace administrators cannot see it, open it, or read its audit events. Platform owners still see every connection. Only the person who created the connection, or a platform owner, can choose **Only me**. When that person stops being an administrator, the connection returns to the administrators' view and the sign-in saved on it is removed. The same happens when someone else takes it out of **Only me**.
@@ -257,13 +261,21 @@ policies appropriate for your organization's data.
 | **User** | Granted chat, drafting, agent, knowledge, and tool workflows. |
 
 - **Sign-in.** OIDC with Entra ID, Google Workspace, Okta, or a custom provider; optional [WorkOS AuthKit](docs/WORKOS_SSO.md) with your own WorkOS account; SCIM 2.0 provisioning with its bearer token; local accounts with temporary-password rotation, authenticator setup, and recovery.
+- **Account changes.** If someone changes your administrative role while you are updating an account or creating a group, Aperture checks your access again before saving.
 - **Groups you created.** A workspace administrator can join or leave a group they created. Turn on **Add me to this group** when creating it, or use your own switch in the group's **Member** column later. Adding other administrators to a group stays with the platform owner.
 - **Secrets.** Provider and connector secrets are encrypted at rest and masked in the UI and API. Managing or revealing provider secrets requires platform-owner authorization; workspace admins can replace their own connectors' credentials but never read them back.
 - **Personal data.** Optionally conceal Social Security, card, and account numbers, contact details, health identifiers, and secrets wherever chats are stored, shown, or exported, and keep them from the model. Detection runs inside your deployment.
 - **Training datasets.** Optionally capture de-identified ratings and corrections, route them by practice area and department, review them, and download fine-tuning datasets for an open-weight model.
 - **Oversight.** Administrative actions and chat activity feed audit and analytics views that fit the window you have. Filter each section to one person or several, export what you see as an Excel workbook or a CSV file, and open the conversation behind a runtime record. Audit dashboards group signals by what needs attention and chart trends, and every number opens its records. The row for a reply another model finished names both models, the reason, and the provider's HTTP status, and a web search that failed has its own row; both are rated as warnings. Alert rules can email on matching activity, including chosen prompt detections such as prompt injection. Owners can send audit, usage, chats, documents, and users to Elastic for Kibana. Tenant administrators see prompt activity only for the users they administer.
 - **Support tickets.** Problem reports become tickets that admins work in a Reports tab and reporters follow in **Help › My reports**. Owners can share a redacted copy with the maintainers, who track it as a GitHub issue. See [support tickets](docs/SUPPORT_TICKETS.md).
-- **Training.** Role-specific Help includes narrated walkthroughs and downloadable guides, with fullscreen playback on desktop and mobile.
+- **Learn your way around.** Choose **Watch the access walkthrough** before signing in. Open **Help** › **Learn** for 32 more lessons. Administrators and platform owners can open **Documentation** in their consoles for 18 and 20 lessons respectively.
+- **Follow along.** Each step highlights the control to use or shows a short checklist. Captions sit above the playback controls. Expand the video, open **Transcript** or use **Step by step** alongside it. All three downloadable guides now show how to follow a chat exchange and check an agent’s citations.
+
+<p align="center">
+  <img src="docs/images/access-walkthrough-light.png" alt="The sign-in walkthrough highlights Request access, with step 3 of 15 above the playback controls and written instructions alongside" width="760">
+</p>
+
+<sub>The walkthrough uses a sample workspace. No model was called. See <a href="docs/images/README.md">how the picture was made</a>.</sub>
 
 ## Get started
 
@@ -276,7 +288,7 @@ then open a terminal in the extracted directory:
 ```bash
 cp .env.example .env
 # Edit .env before continuing:
-#   APERTURE_IMAGE_TAG=v0.5.34
+#   APERTURE_IMAGE_TAG=v0.5.35
 #   APERTURE_SECRET_KEY=<a unique, high-entropy secret of at least 32 characters>
 docker compose -f docker-compose.release.yml --profile local pull
 docker compose -f docker-compose.release.yml --profile local up -d
@@ -297,7 +309,7 @@ With Docker Compose, Python 3, a DNS hostname, and ports 80/443 available, run
 the installer from a reviewed release bundle:
 
 ```bash
-python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.34 --start
+python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.35 --start
 ```
 
 Replace the domain and version. The installer writes private configuration, a
@@ -332,10 +344,10 @@ to `ghcr.io/aperture-chat/aperture-chat-api` and
 
 | Tag | Use |
 | --- | --- |
-| `v0.5.34` | Reviewed stable release. Prefer a specific version for deployments. |
+| `v0.5.35` | Reviewed stable release. Prefer a specific version for deployments. |
 | `latest` | Moving alias for the newest stable release. |
 | `dev`, `test`, `main` | Moving image pairs for each release branch. |
-| `v0.5.34-dev`, `v0.5.34-test`, `v0.5.34-main` | Moving branch aliases for commits carrying that version. |
+| `v0.5.35-dev`, `v0.5.35-test`, `v0.5.35-main` | Moving branch aliases for commits carrying that version. |
 | `<branch>-<full-commit-sha>` | Commit-addressed builds. Record manifest digests for exact reproducibility. |
 
 Changes are promoted **dev → test → main**. Both test images must be inspectable

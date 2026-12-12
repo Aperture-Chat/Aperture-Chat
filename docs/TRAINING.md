@@ -1,17 +1,17 @@
 # Training content and publication
 
-Training ships with the web application. Help opens the user library; Documentation in each console opens its role library. These are browser-rendered narrated walkthroughs assembled from captured PNGs, MP3 narration, captions, transcripts, and scene timelines. They are not standalone MP4 files.
+Training ships with the web application. Help contains 32 signed-in lessons. The sign-in page offers a separate access walkthrough. Documentation in the Admin console contains 18 lessons and Documentation in the Platform owner console contains 20. The player combines real screen captures with timed MP3 narration, captions and transcripts.
 
 ## Current inventory
 
-The training set contains **71 lessons, 862 scenes, 71 MP3 tracks, and 12,913 seconds of narration timelines (215 minutes 13 seconds)**. Its 792 measured focus-map entries comprise 394 user targets and 398 administrator/owner targets. Scene counts and reusable focus-map entries are counted independently.
+The training set contains **71 lessons, 1034 scenes, 71 MP3 tracks, and 13,964 seconds of narration timelines (232 minutes 44 seconds)**. Its 857 measured focus-map entries comprise 422 user targets and 435 administrator/owner targets. Scene counts and reusable focus-map entries are counted independently.
 
 | Audience | Lessons | Scenes | Measured focus entries | MP3s | Seconds | Guide sections |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| User | 33 | 412 | 394 | 33 | 5948 | 35 |
-| Administrator | 18 | 227 | 216 | 18 | 3244 | 54 |
-| Platform owner | 20 | 223 | 182 | 20 | 3721 | 75 |
-| Total | 71 | 862 | 792 | 71 | 12913 | — |
+| User | 33 | 460 | 422 | 33 | 6232 | 35 |
+| Administrator | 18 | 284 | 235 | 18 | 3620 | 54 |
+| Platform owner | 20 | 290 | 200 | 20 | 4112 | 75 |
+| Total | 71 | 1034 | 857 | 71 | 13964 | — |
 
 All three downloadable guides have byte-identical copies in `apps/web/public/docs/` and `docs/`: `aperture-user-guide.pdf`, `aperture-admin-guide.pdf`, and `aperture-owner-guide.pdf`. The 35/54/75 section counts are role-filtered: administrator guides include user sections, and the owner guide includes both user and administrator sections.
 
@@ -37,7 +37,7 @@ Each lesson object in `apps/web/src/components/trainingDecks/{user,admin,owner}.
 | `troubleshooting` | Real messages and symptoms, quoted from the product, each with its fix. Shown as **Troubleshooting**. |
 | `scenes` | The video: one idea per scene, each tied to a measured control on a real capture or to an instruction card. |
 
-Scenes follow a consistent arc: an optional opening checklist card, where to find the feature, one scene per step with the exact control highlighted, the verified result, and where useful a real error or refusal the learner may meet.
+Show the route into the task before the destination. In console lessons, show the account card, the console choice and the tab. Introduce a role change when the learner needs to switch between the requester and the administrator. Keep failed example requests in troubleshooting. Label deliberate denial tests, recovery examples and alternate paths before showing them.
 
 ### Coverage
 
@@ -56,7 +56,7 @@ Scenes follow a consistent arc: an optional opening checklist card, where to fin
 
 ### Narration and captions
 
-Narration is second person, imperative, and present tense, and says each label exactly as it appears. Scenes run 8 to 25 seconds. Acronyms that text-to-speech misreads are spelled out in the narration ("S S O", "I D"), never in captions or guides. Captions summarize the scene in one sentence; the renderer check flags any caption, title card, or highlight that collides.
+Narration is second person, imperative, and present tense, and says each label exactly as it appears. Allow short navigation steps to finish as soon as their narration and closing beat are complete. Acronyms that text-to-speech misreads are spelled out in the narration ("S S O", "I D"), never in captions or guides. The player uses a 1185 × 707 picture. It lays out the step number, title and caption separately so the text stays readable when the picture shrinks. The caption sits beside the picture on landscape phones. Standalone frame exports include the caption in the lower 148 pixels of the 1185 × 855 frame. The player starts with an overview, then zooms the capture and its outline together. It preloads the next image and pauses when narration or a visible capture buffers. Update the media revision in `trainingVideoKit.tsx` whenever the underlying files change.
 
 ### Capturing a complete walkthrough
 
@@ -68,7 +68,7 @@ Narration is second person, imperative, and present tense, and says each label e
 | --- | --- |
 | `apps/web/src/components/trainingDecks/{user,admin,owner}.tsx` | Lesson content, setup steps, narration, timing, and measured frame targets. |
 | `apps/web/src/components/TrainingVideoLibrary.tsx` | Role libraries, player, transcript, and guide downloads. |
-| `apps/web/src/components/trainingVideoKit.tsx` | 1185 × 855 composition at 30 fps; image fit, highlights, callouts, and captions. |
+| `apps/web/src/components/trainingVideoKit.tsx` | 30 fps playback with measured highlights, camera position and synchronized captions. |
 | `apps/web/scripts/training-catalog.cjs` and `audit-training.cjs` | Inventory, media/timing checks, capture contracts, and PDF-copy checks. |
 | `apps/web/scripts/capture-walkthroughs.cjs` and `walkthroughs/*.cjs` | Complete, path-by-path walkthroughs performed for real against an isolated instance, with measured focus regions. |
 | `apps/web/scripts/training-focus-measurement.cjs` and `apply-training-focus.cjs` | DOM measurements and imports verified against the exact public PNG bytes. |
@@ -84,77 +84,77 @@ Lessons are listed in each library's curriculum order. Seconds are the sum of ea
 
 | Audience | Track | Title | Lesson ID | Scenes | Cards | Seconds |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| User | Get started | Request access and enter your workspace | `access-and-sign-in` | 16 | 2 | 230 |
-| User | Get started | Start chatting | `chat-basics` | 8 | 0 | 116 |
-| User | Get started | Choose models and request access | `model-access` | 8 | 0 | 118 |
-| User | Get started | Protect your account and recover access | `account-security` | 12 | 1 | 177 |
-| User | Chat | Symbol shortcuts: / @ # $ > | `composer-commands` | 12 | 0 | 132 |
-| User | Chat | Knowledge, Web, Agent, and reply settings | `send-options` | 12 | 0 | 186 |
-| User | Chat | Attach files and sources | `attachments` | 9 | 1 | 129 |
-| User | Chat | Dictation, images, and diagrams | `dictation-images` | 6 | 0 | 106 |
-| User | Chat | Follow the work trace and act on replies | `work-traces` | 13 | 0 | 199 |
-| User | Chat | Work with code in chat | `code-in-chat` | 16 | 0 | 213 |
-| User | Chat | Edit tables and diagrams in a reply | `edit-replies` | 13 | 0 | 180 |
-| User | Chat | Session details and context | `session-details` | 4 | 0 | 62 |
-| User | Chat | Check a source: open the cited document | `check-sources` | 17 | 0 | 257 |
-| User | Chat | Preview chats at a glance | `chat-previews` | 2 | 0 | 34 |
-| User | Chat | Personal data in your chats | `personal-data` | 5 | 0 | 74 |
-| User | Drafts, decks, and spreadsheets | Draft documents | `drafts` | 23 | 0 | 373 |
-| User | Drafts, decks, and spreadsheets | Hand a chat request to Drafts | `chat-to-drafts` | 9 | 0 | 153 |
-| User | Drafts, decks, and spreadsheets | Open a Word or PDF file and keep its formatting | `draft-word-pdf` | 10 | 0 | 138 |
-| User | Drafts, decks, and spreadsheets | Start from a template and set the page layout | `document-templates` | 9 | 0 | 126 |
-| User | Drafts, decks, and spreadsheets | Build a slide deck | `deck-basics` | 17 | 0 | 238 |
-| User | Drafts, decks, and spreadsheets | Edit slides: layouts, pictures, and text | `deck-editing` | 17 | 0 | 242 |
-| User | Drafts, decks, and spreadsheets | Build a spreadsheet with the assistant | `spreadsheet-basics` | 22 | 1 | 362 |
-| User | Drafts, decks, and spreadsheets | Work in a spreadsheet: formulas, tables, charts, and files | `spreadsheet-editing` | 28 | 0 | 468 |
-| User | Drafts, decks, and spreadsheets | Save, organize, and recover your drafts | `save-and-recover-work` | 13 | 0 | 186 |
-| User | Agents, knowledge, and automations | Agent profiles | `agents` | 11 | 0 | 151 |
-| User | Agents, knowledge, and automations | Knowledge bases | `knowledge` | 17 | 0 | 262 |
-| User | Agents, knowledge, and automations | Tools and the Library | `tools-automations` | 7 | 0 | 83 |
-| User | Agents, knowledge, and automations | Scheduled automations | `scheduled-automations` | 15 | 0 | 162 |
-| User | Organize and personalize | Organize and find your work | `organize` | 9 | 0 | 96 |
-| User | Organize and personalize | Search, commands, and workspace links | `search-and-commands` | 7 | 0 | 80 |
-| User | Organize and personalize | Personalization memory | `personalization-memory` | 7 | 0 | 96 |
-| User | Organize and personalize | Personalize, use mobile, and get help | `account-mobile-help` | 20 | 1 | 273 |
-| User | Organize and personalize | Report a problem and follow it up | `report-and-follow-up` | 18 | 2 | 246 |
-| Administrator | Accounts and access | Approve access and finish sign-in | `admin-access-onboarding` | 17 | 1 | 211 |
-| Administrator | Accounts and access | Users and accounts | `admin-users` | 12 | 0 | 160 |
-| Administrator | Accounts and access | Groups and permissions | `admin-groups` | 10 | 0 | 125 |
-| Administrator | Accounts and access | Tenant model access | `admin-model-access` | 8 | 0 | 111 |
-| Administrator | Accounts and access | Review model requests and explain access | `admin-model-requests` | 8 | 0 | 97 |
-| Administrator | Sign-in | Tenant SSO and provisioning | `admin-sso` | 20 | 2 | 293 |
-| Administrator | Workspace controls | Policies and memory governance | `admin-policies` | 10 | 0 | 158 |
-| Administrator | Workspace controls | Manage workspace connectors | `admin-connectors` | 21 | 5 | 350 |
-| Administrator | Workspace controls | Response actions and Library connections | `admin-tools` | 12 | 0 | 158 |
-| Administrator | Privacy and training data | Protect personal data | `admin-personal-data` | 13 | 0 | 210 |
-| Administrator | Privacy and training data | Build training datasets from ratings and corrections | `admin-training-datasets` | 18 | 0 | 276 |
-| Administrator | Privacy and training data | Wall off documents and read file properties | `admin-ethical-walls` | 20 | 1 | 323 |
-| Administrator | Oversight and compliance | Tenant analytics | `admin-analytics` | 9 | 0 | 128 |
-| Administrator | Oversight and compliance | Tenant audit | `admin-audit` | 7 | 0 | 94 |
-| Administrator | Oversight and compliance | Alerts and delivery | `admin-alerts` | 9 | 1 | 133 |
-| Administrator | Oversight and compliance | Data retention and tagging | `admin-retention` | 10 | 0 | 136 |
-| Administrator | Oversight and compliance | Review feedback and reported issues | `admin-feedback-issues` | 7 | 0 | 93 |
-| Administrator | Oversight and compliance | Work reported problems in Reports | `admin-reports` | 16 | 0 | 188 |
-| Platform owner | Get started | Set up the first workspace | `owner-first-workspace` | 13 | 1 | 233 |
-| Platform owner | Get started | Providers and connections | `provider-setup` | 23 | 7 | 391 |
-| Platform owner | Get started | API Key Vault and replacement | `api-key-vault` | 7 | 0 | 111 |
-| Platform owner | Get started | Organization model availability | `model-availability` | 8 | 0 | 125 |
-| Platform owner | People and access | Users and role boundaries | `users-roles` | 8 | 0 | 130 |
-| Platform owner | Single sign-on | Single sign-on, start to finish | `sso-setup` | 20 | 1 | 327 |
-| Platform owner | Single sign-on | Single sign-on with Microsoft Entra ID | `sso-entra` | 9 | 4 | 158 |
-| Platform owner | Single sign-on | Single sign-on with Okta | `sso-okta` | 8 | 5 | 126 |
-| Platform owner | Single sign-on | Single sign-on with Google Workspace | `sso-google` | 6 | 4 | 98 |
-| Platform owner | Single sign-on | Single sign-on with WorkOS | `sso-workos` | 15 | 4 | 250 |
-| Platform owner | Single sign-on | Go live: groups, MFA, and enforcement | `sso-security` | 7 | 1 | 128 |
-| Platform owner | Policies and branding | Policies, budget, and the connector ceiling | `policies-connectors` | 15 | 1 | 239 |
-| Platform owner | Policies and branding | Platform branding | `branding` | 11 | 0 | 198 |
-| Platform owner | Policies and branding | Review workspace search readiness | `search-index` | 4 | 0 | 62 |
-| Platform owner | Monitoring and compliance | Analytics: runtime, activity, and usage | `runtime-analytics` | 9 | 0 | 133 |
-| Platform owner | Monitoring and compliance | Share reports with the Aperture Chat maintainers | `owner-reports-sharing` | 17 | 2 | 318 |
-| Platform owner | Monitoring and compliance | Owner audit signals | `owner-audit` | 9 | 0 | 139 |
-| Platform owner | Monitoring and compliance | Alerts and email delivery | `owner-alerts` | 12 | 3 | 215 |
-| Platform owner | Monitoring and compliance | Elastic Analytics export | `elastic-analytics` | 12 | 2 | 184 |
-| Platform owner | Monitoring and compliance | Data retention and tagging | `owner-retention` | 10 | 0 | 156 |
+| User | Get started | Request access and enter your workspace | `access-and-sign-in` | 15 | 2 | 215 |
+| User | Get started | Start chatting | `chat-basics` | 10 | 0 | 113 |
+| User | Get started | Choose models and request access | `model-access` | 9 | 0 | 123 |
+| User | Get started | Protect your account and recover access | `account-security` | 14 | 1 | 190 |
+| User | Chat | Symbol shortcuts: / @ # $ > | `composer-commands` | 14 | 0 | 148 |
+| User | Chat | Knowledge, Web, Agent, and reply settings | `send-options` | 14 | 0 | 199 |
+| User | Chat | Attach files and sources | `attachments` | 11 | 1 | 143 |
+| User | Chat | Dictation, images, and diagrams | `dictation-images` | 8 | 1 | 111 |
+| User | Chat | Follow the work trace and act on replies | `work-traces` | 15 | 0 | 215 |
+| User | Chat | Work with code in chat | `code-in-chat` | 18 | 0 | 229 |
+| User | Chat | Edit tables and diagrams in a reply | `edit-replies` | 15 | 0 | 194 |
+| User | Chat | Session details and context | `session-details` | 5 | 0 | 71 |
+| User | Chat | Check a source: open the cited document | `check-sources` | 19 | 0 | 270 |
+| User | Chat | Preview chats at a glance | `chat-previews` | 3 | 0 | 33 |
+| User | Chat | Personal data in your chats | `personal-data` | 6 | 0 | 81 |
+| User | Drafts, decks, and spreadsheets | Draft documents | `drafts` | 24 | 0 | 381 |
+| User | Drafts, decks, and spreadsheets | Hand a chat request to Drafts | `chat-to-drafts` | 11 | 0 | 167 |
+| User | Drafts, decks, and spreadsheets | Open a Word or PDF file and keep its formatting | `draft-word-pdf` | 12 | 0 | 152 |
+| User | Drafts, decks, and spreadsheets | Start from a template and set the page layout | `document-templates` | 11 | 0 | 140 |
+| User | Drafts, decks, and spreadsheets | Build a slide deck | `deck-basics` | 19 | 0 | 256 |
+| User | Drafts, decks, and spreadsheets | Edit slides: layouts, pictures, and text | `deck-editing` | 19 | 0 | 258 |
+| User | Drafts, decks, and spreadsheets | Build a spreadsheet with the assistant | `spreadsheet-basics` | 24 | 1 | 376 |
+| User | Drafts, decks, and spreadsheets | Work in a spreadsheet: formulas, tables, charts, and files | `spreadsheet-editing` | 30 | 0 | 482 |
+| User | Drafts, decks, and spreadsheets | Save, organize, and recover your drafts | `save-and-recover-work` | 15 | 0 | 204 |
+| User | Agents, knowledge, and automations | Agent profiles | `agents` | 10 | 0 | 129 |
+| User | Agents, knowledge, and automations | Knowledge bases | `knowledge` | 17 | 0 | 260 |
+| User | Agents, knowledge, and automations | Tools and the Library | `tools-automations` | 9 | 0 | 95 |
+| User | Agents, knowledge, and automations | Scheduled automations | `scheduled-automations` | 17 | 0 | 176 |
+| User | Organize and personalize | Organize and find your work | `organize` | 10 | 0 | 101 |
+| User | Organize and personalize | Search, commands, and workspace links | `search-and-commands` | 8 | 0 | 86 |
+| User | Organize and personalize | Personalization memory | `personalization-memory` | 8 | 0 | 103 |
+| User | Organize and personalize | Personalize, use mobile, and get help | `account-mobile-help` | 21 | 1 | 280 |
+| User | Organize and personalize | Report a problem and follow it up | `report-and-follow-up` | 19 | 2 | 251 |
+| Administrator | Accounts and access | Approve access and finish sign-in | `admin-access-onboarding` | 20 | 1 | 233 |
+| Administrator | Accounts and access | Users and accounts | `admin-users` | 15 | 0 | 182 |
+| Administrator | Accounts and access | Groups and permissions | `admin-groups` | 13 | 0 | 145 |
+| Administrator | Accounts and access | Tenant model access | `admin-model-access` | 11 | 0 | 125 |
+| Administrator | Accounts and access | Review model requests and explain access | `admin-model-requests` | 12 | 0 | 125 |
+| Administrator | Sign-in | Tenant SSO and provisioning | `admin-sso` | 23 | 2 | 314 |
+| Administrator | Workspace controls | Policies and memory governance | `admin-policies` | 13 | 0 | 179 |
+| Administrator | Workspace controls | Manage workspace connectors | `admin-connectors` | 23 | 5 | 348 |
+| Administrator | Workspace controls | Response actions and Library connections | `admin-tools` | 15 | 0 | 179 |
+| Administrator | Privacy and training data | Protect personal data | `admin-personal-data` | 16 | 0 | 234 |
+| Administrator | Privacy and training data | Build training datasets from ratings and corrections | `admin-training-datasets` | 21 | 0 | 297 |
+| Administrator | Privacy and training data | Wall off documents and read file properties | `admin-ethical-walls` | 24 | 1 | 352 |
+| Administrator | Oversight and compliance | Tenant analytics | `admin-analytics` | 12 | 0 | 149 |
+| Administrator | Oversight and compliance | Tenant audit | `admin-audit` | 10 | 0 | 114 |
+| Administrator | Oversight and compliance | Alerts and delivery | `admin-alerts` | 12 | 1 | 153 |
+| Administrator | Oversight and compliance | Data retention and tagging | `admin-retention` | 13 | 0 | 156 |
+| Administrator | Oversight and compliance | Review feedback and reported issues | `admin-feedback-issues` | 11 | 0 | 121 |
+| Administrator | Oversight and compliance | Work reported problems in Reports | `admin-reports` | 20 | 0 | 214 |
+| Platform owner | Get started | Set up the first workspace | `owner-first-workspace` | 14 | 1 | 240 |
+| Platform owner | Get started | Providers and connections | `provider-setup` | 21 | 7 | 315 |
+| Platform owner | Get started | API Key Vault and replacement | `api-key-vault` | 11 | 0 | 141 |
+| Platform owner | Get started | Organization model availability | `model-availability` | 11 | 0 | 146 |
+| Platform owner | People and access | Users and role boundaries | `users-roles` | 12 | 0 | 159 |
+| Platform owner | Single sign-on | Single sign-on, start to finish | `sso-setup` | 26 | 1 | 373 |
+| Platform owner | Single sign-on | Single sign-on with Microsoft Entra ID | `sso-entra` | 15 | 4 | 204 |
+| Platform owner | Single sign-on | Single sign-on with Okta | `sso-okta` | 14 | 5 | 172 |
+| Platform owner | Single sign-on | Single sign-on with Google Workspace | `sso-google` | 11 | 4 | 140 |
+| Platform owner | Single sign-on | Single sign-on with WorkOS | `sso-workos` | 21 | 4 | 296 |
+| Platform owner | Single sign-on | Go live: groups, MFA, and enforcement | `sso-security` | 10 | 1 | 148 |
+| Platform owner | Policies and branding | Policies, budget, and the connector ceiling | `policies-connectors` | 18 | 1 | 262 |
+| Platform owner | Policies and branding | Platform branding | `branding` | 14 | 0 | 209 |
+| Platform owner | Policies and branding | Review workspace search readiness | `search-index` | 7 | 0 | 85 |
+| Platform owner | Monitoring and compliance | Analytics: runtime, activity, and usage | `runtime-analytics` | 12 | 0 | 155 |
+| Platform owner | Monitoring and compliance | Share reports with the Aperture Chat maintainers | `owner-reports-sharing` | 20 | 2 | 339 |
+| Platform owner | Monitoring and compliance | Owner audit signals | `owner-audit` | 12 | 0 | 160 |
+| Platform owner | Monitoring and compliance | Alerts and email delivery | `owner-alerts` | 14 | 3 | 218 |
+| Platform owner | Monitoring and compliance | Elastic Analytics export | `elastic-analytics` | 14 | 2 | 173 |
+| Platform owner | Monitoring and compliance | Data retention and tagging | `owner-retention` | 13 | 0 | 177 |
 
 ## Rebuild workflow
 
@@ -175,6 +175,7 @@ Run from the repository root with the intended synthetic role session. Read each
 | Capture task | Scripts under `apps/web/scripts/` |
 | --- | --- |
 | Every lesson's complete walkthrough (current library) | `capture-walkthroughs.cjs` with the modules in `walkthroughs/` (one file per role and topic) |
+| Workspace, account and console entry screens | `capture-walkthroughs.cjs user-navigation,admin-navigation,owner-navigation` |
 | User chat and navigation | `capture-training-frames.cjs` |
 | Session details, its Symbol shortcuts list, and the five composer symbol menus | `capture-training-refresh.cjs symbols` |
 | Admin and owner audit signals, Audit Insights, a chart drill-down, security alerts or prompts, and the trail | `capture-training-refresh.cjs audit` |
@@ -199,7 +200,7 @@ SSO footage depends on actual service policy. The editable `sso-form.png` must c
 
 Baseline scripts stage complete batches under ignored `tmp/training-captures/` before copying declared frames to public assets; failed batches retain the prior files. Auth and support captures remain in review storage until publication. Inspect every image before release for synthetic data, hidden secrets, hover tooltips, current styling, and the narrated controls. Retain image hashes and measured targets together.
 
-Retention captures require owner/admin synthetic session files, an inactive Forever policy, a configured synthetic source, and a matching saved conversation. The script allows scan and preview requests only; it does not save a finite policy or delete records. It stages ten frames per role under `tmp/retention-capture/` with centered, measured targets for review before publication. Both consoles group retention under Audit → Data Retention, with Schedule and rules and Tags and holds views. The two retention lessons start with a measured Audit-tab navigation shot and a written sidebar-link checklist. Location captions identify the view and control, and arrows target the actual source-entry fields, duration slider, label actions, hold form, and Preview/Save buttons. They teach review of suggested labels, explicit activation, minimum review periods, and the limits of chat-only cleanup.
+Retention captures require owner/admin synthetic session files, an inactive Forever policy, a configured synthetic source, and a matching saved conversation. The script allows scan and preview requests only; it does not save a finite policy or delete records. It stages ten frames per role under `tmp/retention-capture/` with centered, measured targets for review before publication. Both consoles group retention under Audit → Data Retention, with Schedule and rules and Tags and holds views. The two retention lessons start with a measured Audit-tab navigation shot and a written sidebar-link checklist. Location captions identify the view and control, and outlines identify the source-entry fields, duration slider, label actions, hold form, and Preview/Save buttons. They teach review of suggested labels, explicit activation, minimum review periods, and the limits of chat-only cleanup.
 
 ### 3. Regenerate narration without concurrent source edits
 
@@ -239,7 +240,7 @@ node apps/web/scripts/training-catalog.cjs admin --include-drafts
 node apps/web/scripts/training-catalog.cjs owner --include-drafts
 node apps/web/scripts/training-focus-measurement.cjs
 python3 apps/web/scripts/test_training_narration.py
-node --test apps/web/scripts/training-catalog.test.cjs apps/web/scripts/training-capture-run.test.cjs apps/web/scripts/training-focus-measurement.test.cjs apps/web/scripts/apply-training-focus.test.cjs
+node --test apps/web/scripts/walkthrough-registry.test.cjs apps/web/scripts/lesson-coverage.test.cjs apps/web/scripts/training-catalog.test.cjs apps/web/scripts/training-capture-run.test.cjs apps/web/scripts/training-focus-measurement.test.cjs apps/web/scripts/apply-training-focus.test.cjs
 node apps/web/scripts/audit-training.cjs --check
 npm --workspace apps/web run typecheck
 npm --workspace apps/web run test -- --run
@@ -248,6 +249,24 @@ git diff --check
 ```
 
 Exercise every role playlist: start narration, seek through every scene, check image/audio requests, captions and transcripts, use keyboard/back/close controls, and download each PDF. Check desktop and mobile layouts and compare downloaded guide bytes with repository copies. Inventory and unit checks do not certify playback or visual quality. Follow [promotion and releases](RELEASING.md) for release promotion, then verify deployed assets and playback again.
+
+## Chat examples and player refinements — December 2026
+
+- Replaced 58 captures in nine lessons, including the first completed reply during administrator and platform owner onboarding. Measured the highlight positions against the new images. Unchanged scenes still use their existing captures.
+- Separated the optional stop demonstration from the editing example. *Start chatting* now shows the pencil, the open editor, then both sides of the completed exchange. *Agent profiles* follows the connecting line to the cited bullets and explains why the additional diagram goes beyond the requested format.
+- Re-recorded four narration segments in those two lessons. Both running times stayed the same. Compared the encoded audio with the source speech at all 1,034 scene offsets.
+- Reduced caption padding and reserved enough space for the longest steps at each breakpoint. Tested all captions at 24 widths, plus phone rotation and fullscreen controls. The picture and highlight pan and zoom together over 1.8 seconds and return to the overview before each cut.
+- Rendered all 1,034 scenes and checked highlight and caption bounds. Rebuilt all three PDFs with examples of a normal reply and an agent reply, using the same captures as the videos. Checked all 538 pages for empty content, page-edge clipping and footer numbering. The two examples are on pages 22 and 93 in the user and administrator guides and pages 23 and 94 in the owner guide.
+- Started all 71 lessons in the published player and used the seek bar to check every step. Verified captions, images and transcripts. The signed-in checks used isolated sample accounts. Checked all three guide downloads against their reviewed copies.
+
+## Navigation and playback review — December 2026
+
+- Added 20 navigation and setup captures across the three audiences. Re-recorded the Help screens after finalizing playback times. The access lesson remains on the sign-in page and first-owner setup starts on a new installation.
+- Replaced failed sample tests in connector, provider, alert email and Elastic setup. The examples distinguish entering settings from verifying access. Dictation shows the microphone and recording, followed by an instruction card for checking the transcript. Cloud accounts and transcription require their own services.
+- Checked 1,033 rendered scenes for visible controls and caption clearance. Compared the encoded audio at every scene boundary with the corresponding narration segment. Transcribed the 90 new segments for review.
+- Separated playback controls from captions after finding an overlap while paused. Checked all caption texts at eight widths and exercised fullscreen and phone rotation for each audience.
+- Started playback in all 71 lessons. Used the seek bar to check each step against its expected capture or instruction card, step number and caption. Compared each transcript with the narration script. Signed-in checks used isolated sample accounts.
+- Regenerated all three guides from the same procedures. Checked contents pagination and rasterized each page. The user guide has 119 pages, the administrator guide has 177 and the platform owner guide has 239.
 
 ## September 2026 coverage refresh
 

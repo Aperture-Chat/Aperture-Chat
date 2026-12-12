@@ -115,8 +115,9 @@ const userAgents = {
     await page.waitForTimeout(600);
     await box.press("End");
     await page.waitForTimeout(200);
-    await box.pressSequentially("What should our responsive pleadings preserve?", { delay: 15 });
-    if (!/Assistant What should our responsive pleadings preserve\?$/.test((await box.inputValue()).trim())) {
+    const question = "According to the Litigation Playbook, what should a responsive pleading preserve? Give three short bullets with inline source citations. Use text only and answer directly from the playbook.";
+    await box.pressSequentially(question, { delay: 15 });
+    if (!(await box.inputValue()).trim().endsWith(`@${AGENT.name} ${question}`)) {
       throw new Error(`The question was not typed after the mention: ${await box.inputValue()}`);
     }
     await page.waitForTimeout(300);
@@ -129,14 +130,15 @@ const userAgents = {
     if (!/Agent worked for/.test(text) || !text.includes(`Working as ${AGENT.name}`) || !/in workspace knowledge/.test(text)) {
       throw new Error(`The trace does not show the agent and its knowledge search: ${text.slice(0, 400)}`);
     }
+    if (/Not met:|\b[1-9]\d* flags?\b/i.test(text)) throw new Error("Review the flagged agent response before recording.");
     const bullets = await reply.locator(".message-rendered-response .md-list").first().locator("> li").count();
     if (bullets !== 3) throw new Error(`The reply has ${bullets} bullet points, not the three the agent asks for.`);
     if (!(await reply.locator(".message-citation-action").count())) throw new Error("The agent's reply has no citations.");
     await scrollBelowHeader(page, reply, 70);
     await shot("agent-trace");
-    // Folded, the trace is one line and the reply fits below it.
+    // Return to the question so the speaker line and cited bullets are visible together.
     await foldTrace(reply);
-    await scrollBelowHeader(page, reply, 70);
+    await scrollBelowHeader(page, page.locator("article.user-message"), 100);
     await shot("agent-reply");
   },
 };

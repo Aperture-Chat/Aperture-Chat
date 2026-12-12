@@ -8,6 +8,24 @@ import type { FocusRegion, TrainingVideoBase } from "../trainingVideoKit";
  * capture-walkthroughs.cjs). Rects are measured from the live DOM. */
 
 export type OwnerFocus =
+  | "entryRole"
+  | "entryAccount"
+  | "entryConsole"
+  | "entryProviders"
+  | "entryModels"
+  | "entryOrgSettings"
+  | "entrySSO"
+  | "entryAdmin"
+  | "entryAdminUsers"
+  | "entryAdminSSO"
+  | "entryBrand"
+  | "entryAnalytics"
+  | "entryReports"
+  | "entryAudit"
+  | "entryAlerts"
+  | "entryElastic"
+  | "entryEndpoint"
+  | "entryKey"
   | "rolesDisclosure"
   | "rolesCreateForm"
   | "rolesSetPassword"
@@ -192,6 +210,24 @@ export type OwnerFocus =
   | "retentionPreviewHeld";
 
 export const OWNER_FOCUS_REGIONS: Record<OwnerFocus, FocusRegion> = {
+  entryRole: { frame: "training/owner/start-console.png", rect: { x: 262, y: 473, w: 887, h: 113 } },
+  entryAccount: { frame: "training/owner/start-workspace.png", rect: { x: 9, y: 774, w: 207, h: 62 } },
+  entryConsole: { frame: "training/owner/start-account.png", rect: { x: 776, y: 327, w: 384, h: 62 } },
+  entryProviders: { frame: "training/owner/start-console.png", rect: { x: 457, y: 169, w: 96, h: 42 } },
+  entryModels: { frame: "training/owner/start-console.png", rect: { x: 379, y: 169, w: 82, h: 42 } },
+  entryOrgSettings: { frame: "training/owner/start-console.png", rect: { x: 267, y: 169, w: 116, h: 42 } },
+  entrySSO: { frame: "training/owner/start-console.png", rect: { x: 262, y: 581, w: 887, h: 113 } },
+  entryAdmin: { frame: "training/owner/start-account.png", rect: { x: 776, y: 271, w: 384, h: 62 } },
+  entryAdminUsers: { frame: "training/owner/start-admin.png", rect: { x: 267, y: 169, w: 73, h: 42 } },
+  entryAdminSSO: { frame: "training/owner/start-admin.png", rect: { x: 645, y: 169, w: 63, h: 42 } },
+  entryBrand: { frame: "training/owner/start-console.png", rect: { x: 262, y: 689, w: 887, h: 93 } },
+  entryAnalytics: { frame: "training/owner/start-console.png", rect: { x: 549, y: 169, w: 95, h: 42 } },
+  entryReports: { frame: "training/owner/start-console.png", rect: { x: 639, y: 169, w: 86, h: 42 } },
+  entryAudit: { frame: "training/owner/start-console.png", rect: { x: 721, y: 169, w: 70, h: 42 } },
+  entryAlerts: { frame: "training/owner/start-console.png", rect: { x: 787, y: 169, w: 74, h: 42 } },
+  entryElastic: { frame: "training/owner/start-settings.png", rect: { x: 262, y: 715, w: 887, h: 113 } },
+  entryEndpoint: { frame: "training/owner/start-elastic.png", rect: { x: 283, y: 296, w: 845, h: 263 } },
+  entryKey: { frame: "training/owner/start-key-help.png", rect: { x: 283, y: 248, w: 845, h: 359 } },
   searchIndex: { frame: "training/owner/si-status.png", rect: { x: 261, y: 245, w: 889, h: 226 } },
   modelBrowsingPolicy: { frame: "training/owner/md-browse-policy.png", rect: { x: 282, y: 470, w: 847, h: 51 } },
   // vault/audit/alerts frames are local-stack re-captures with staged synthetic
@@ -282,7 +318,7 @@ export const OWNER_FOCUS_REGIONS: Record<OwnerFocus, FocusRegion> = {
   firstOwnerWelcome: { frame: "training/owner/fw-welcome.png", rect: { x: 258, y: 21, w: 895, h: 280 } },
   firstProviderValidated: { frame: "training/owner/fw-provider-connected.png", rect: { x: 282, y: 462, w: 847, h: 210 } },
   firstWorkspaceAccess: { frame: "training/owner/fw-model-access.png", rect: { x: 282, y: 645, w: 867, h: 163 } },
-  firstWorkspaceReply: { frame: "training/owner/fw-first-reply.png", rect: { x: 315, y: 456, w: 839, h: 48 } },
+  firstWorkspaceReply: { frame: "training/owner/fw-first-reply.png", rect: { x: 315, y: 476, w: 839, h: 69 } },
   firstProvidersEmpty: { frame: "training/owner/fw-providers-empty.png", rect: { x: 262, y: 278, w: 887, h: 272 } },
   firstProviderForm: { frame: "training/owner/fw-provider-form.png", rect: { x: 262, y: 361, w: 887, h: 321 } },
   firstModelEnabled: { frame: "training/owner/fw-model-enabled.png", rect: { x: 283, y: 467, w: 845, h: 77 } },
@@ -509,8 +545,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Open your instance's address. A new installation opens on Create the first platform owner. Enter your email and display name, then create and confirm a password of at least twelve characters. Choose Create platform owner. This screen appears only once; afterwards, everyone signs in normally.",
         durationSeconds: 21,
-        calloutPlacement: "right-mid",
-        captionPlacement: "top",
         focus: "firstOwnerSetup",
       },
       {
@@ -519,7 +553,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "You are signed in as the platform owner, and the Getting started card lists what comes next: connect your first model, then bring your team in. Choose Set up models.",
         durationSeconds: 12,
-        calloutPlacement: "lower-left",
         focus: "firstOwnerWelcome",
       },
       {
@@ -528,7 +561,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The Platform owner console opens on Providers, with a short checklist: add the connection, validate it and sync its models, then enable models for the right groups. Choose Add Provider.",
         durationSeconds: 14,
-        calloutPlacement: "lower-left",
         focus: "firstProvidersEmpty",
       },
       {
@@ -537,8 +569,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Give the provider a name, choose its kind, and enter the base U R L. This walkthrough connects a local model server that speaks the Open A I format, so the kind is open A I compatible and the address ends in slash v 1. Name the key, then paste it into A P I key or secret. A local server that ignores keys still needs a placeholder value, because model sync only runs with an active key on file. Choose Save Provider.",
         durationSeconds: 29,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "firstProviderForm",
       },
       {
@@ -547,7 +577,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Saving the key did two real checks. It fetched the model list from the server, and it sent a short test chat to one of those models. The card shows Connected, and the message names the model that answered. If either check fails, the card says so and shows the error instead.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "firstProviderValidated",
       },
       {
@@ -556,8 +585,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Open Models. Newly synced models arrive disabled, so nobody can use a model you have not reviewed. Turn on the switch under Org status. Because the Default group policy is on, the model is also given to the Default Users group.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "firstModelEnabled",
+      },
+      {
+        title: "Find Role Boundary",
+        focus: "entryRole",
+        caption: "After enabling the model, return to Org Settings and expand Role Boundary.",
+        narration: "After enabling the model, return to Org Settings and expand Role Boundary.",
+        durationSeconds: 7,
       },
       {
         title: "Create the first person",
@@ -565,7 +600,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now bring in the first person. Open Org Settings and expand Role Boundary. Enter their display name and work email, keep the role on User, and choose Create account. New users join the Default Users group automatically.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "firstAccountCreated",
       },
       {
@@ -574,7 +608,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the key button on their row. Choose Generate, and keep Temporary password on, so they must choose their own password the first time they sign in. Choose Set password, then copy it from the confirmation. It is shown only once, and nothing is emailed, so share it and the workspace address over a safe channel.",
         durationSeconds: 21,
-        calloutPlacement: "left-rail",
         focus: "firstPasswordDialog",
       },
       {
@@ -583,8 +616,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To see why the person will have access, open the Admin console and choose Model Access. The model is visible to one group, and Edit groups shows that it is Default Users, the group every new person joins. Later, you can make your own groups and narrow access per model.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "firstWorkspaceAccess",
       },
       {
@@ -593,7 +624,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now switch to the person's own browser. They open the workspace address, enter their email and the temporary password, and choose Sign in.",
         durationSeconds: 10,
-        calloutPlacement: "right-mid",
         focus: "firstPersonSignIn",
       },
       {
@@ -602,7 +632,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Because the password was temporary, Aperture Chat asks them to set a new password of at least twelve characters. Choose Set password and continue, and the workspace opens.",
         durationSeconds: 12,
-        calloutPlacement: "right-mid",
         focus: "firstPersonNewPassword",
       },
       {
@@ -611,7 +640,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The person asks a first question, and the model you connected answers it. The model's name appears at the top of the chat. This one reply proves that the account, the group, the model switch, and the provider connection all work together. Your first workspace is ready.",
         durationSeconds: 18,
-        calloutPlacement: "lower-left",
         focus: "firstWorkspaceReply",
       },
     ],
@@ -620,13 +648,13 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     id: "provider-setup",
     audioSrc: "training/owner/provider-setup.mp3",
     title: "Providers and connections",
-    description: "Connect a model provider of any kind, get its key from the vendor, and read the real result of the connection test.",
+    description: "Connect and test a local model server, then review the requirements for other provider types.",
     icon: "provider",
     track: "Get started",
     outcomes: [
-      "A provider is saved with the right kind, address, and key",
-      "The card shows Connected after a real model sync and test chat",
-      "Failure messages are recognised and fixed",
+      "Local connection tested",
+      "Provider status and available model count checked",
+      "Vendor setup requirements identified"
     ],
     prerequisites: [
       "A platform owner account.",
@@ -746,13 +774,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Providers",
+        focus: "entryProviders",
+        caption: "Choose Providers in the row of tabs below the console heading.",
+        narration: "Choose Providers in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "The Providers tab",
         caption: "Platform owner console › Providers. Each card shows its status: Connected, Needs key, or Needs validation.",
         narration:
           "Select your name at the bottom of the sidebar, choose Platform owner console, then open Providers. Each card is one connection, with its kind, region, model count, and status. Connected means a real test chat passed. Needs key means no working key is on file. Needs validation means a key is saved but the last check did not pass.",
         durationSeconds: 23,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "pvOverview",
       },
       {
@@ -761,7 +808,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Add Provider, then open Kind. It lists every vendor Aperture Chat knows: Open A I, Anthropic, Azure, Google, Amazon Bedrock, many Open A I compatible clouds, and three choices for servers you run yourself. Picking a kind fills in its address and sign-in header.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
         focus: "pvKindMenu",
       },
       {
@@ -785,13 +831,11 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
-        title: "Fill in a local connection",
-        caption: "Kind openai-compatible, the server's /v1 address, a key name, and a placeholder key.",
-        narration:
-          "Name the provider, choose open A I compatible, and enter the server's address ending in slash v 1. Give the key a name. This server does not check keys, but model sync only runs with an active key on file, so paste any placeholder into A P I key or secret. Then choose Save Provider.",
-        durationSeconds: 21,
-        calloutPlacement: "left-rail",
+        title: "Enter the server details",
         focus: "pvLocalForm",
+        caption: "Set Kind, Base URL and the authentication details for your server. Choose Save Provider.",
+        narration: "Name the provider. Choose open A I compatible and enter the address supplied by your server administrator, including its version path. Enter the key details your server requires and choose Save Provider.",
+        durationSeconds: 15,
       },
       {
         title: "Connected, after a real test",
@@ -799,29 +843,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Saving did two real checks: it fetched the model list, then sent a short test chat. The card shows Connected, and Runtime test passed names the model that answered. The Models line reads zero of one, because new models arrive disabled until you turn them on.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "pvLocalConnected",
-      },
-      {
-        title: "When nothing answers",
-        caption: "Wrong port: \"Provider model sync failed: ConnectError.\" and Needs validation.",
-        narration:
-          "Here is the same server with the wrong port. Nothing answered, so the card says Needs validation and the message reads Provider model sync failed, Connect Error. Check the host, the port, and that the server listens on the network.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
-        focus: "pvLocalUnreachable",
-      },
-      {
-        title: "Ollama with no model",
-        caption: "Ollama answers but has nothing to offer: \"Provider model sync did not return a model list.\"",
-        narration:
-          "This Ollama server is running, but no model has been pulled yet. The sync gets an empty answer, so the card reads Provider model sync did not return a model list. Pull a model on that machine, then choose Sync Models.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
-        focus: "pvOllamaEmpty",
       },
       {
         title: "Get an OpenAI key",
@@ -850,18 +872,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the kind open A I. The base U R L, bearer auth, and Authorization header fill in for you. Name the key, add the date it expires if your vendor set one, paste the key, and choose Save Provider.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "pvOpenaiForm",
-      },
-      {
-        title: "What a rejected key looks like",
-        caption: "An invalid key: \"Provider model sync failed with HTTP 401.\" The key is marked Inactive and the card says Needs key.",
-        narration:
-          "This connection was saved with a deliberately invalid key, so you can see Open A I's real answer. The sync failed with H T T P four oh one, Aperture Chat marked the key inactive, and the card says Needs key. Create a new key at the vendor and add it to this card.",
-        durationSeconds: 19,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
-        focus: "pvOpenaiRejected",
       },
       {
         title: "Get an Anthropic key",
@@ -890,7 +901,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the kind anthropic. Anthropic uses its own header, x A P I key, which fills in automatically. Paste the key and choose Save Provider.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "pvAnthropicForm",
       },
       {
@@ -914,23 +924,11 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
-        title: "The Azure OpenAI connection",
-        caption: "Kind azure-openai: your resource address, API version, and Deployment.",
-        narration:
-          "Choose the kind azure open A I. Replace the resource in the base U R L with yours, enter the A P I version and the deployment name, and paste KEY 1.",
-        durationSeconds: 12,
-        calloutPlacement: "left-rail",
+        title: "Check Azure requirements",
         focus: "pvAzureForm",
-      },
-      {
-        title: "Azure's current limit",
-        caption: "Saved, but Needs validation: Azure OpenAI does not expose a supported model discovery API yet.",
-        narration:
-          "Be aware of a current limit. Aperture Chat stores the Azure connection, but it cannot list Azure deployments yet, so the card stays on Needs validation and says the provider does not expose a supported model discovery A P I yet. The deployment does not appear in Models on its own.",
-        durationSeconds: 20,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
-        focus: "pvAzureSaved",
+        caption: "Enter the resource endpoint, API version and deployment. Verify model discovery before use.",
+        narration: "For Azure, choose Azure Open A I. Use your resource endpoint, A P I version, deployment and key. Saving these fields alone does not establish model discovery. Check the status and available models before offering it to users.",
+        durationSeconds: 17,
       },
       {
         title: "Get an OpenRouter key",
@@ -955,7 +953,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the kind openrouter. OpenRouter adds one more field, Catalog scope. Z D R models syncs only endpoints with zero data retention. Key scoped models syncs whatever your key and your OpenRouter privacy settings allow.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "pvOpenrouterForm",
       },
       {
@@ -981,36 +978,21 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the kind G C P. It points at Google's Open A I compatible Gemini endpoint, with the key sent as a bearer token. Paste the key and choose Save Provider.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "pvGeminiForm",
       },
       {
-        title: "Amazon Bedrock is not routable yet",
-        caption: "Bedrock can be saved, but chat cannot use it: the card stays on Needs validation.",
-        narration:
-          "Amazon Bedrock is listed, and its details can be saved, but chat cannot route to it yet. After saving, the card stays on Needs validation with the same discovery message. Use another provider kind for live chat.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
-        focus: "pvBedrockSaved",
+        title: "Enable the model",
+        focus: "entryModels",
+        caption: "After a successful sync, open Models. New models start disabled.",
+        narration: "Return to the tab bar and choose Models. Find the model your provider discovered and enable it. Then review the group grants in Admin console, Model Access.",
+        durationSeconds: 12,
       },
       {
-        title: "Edit a connection",
-        caption: "Edit Connection opens the same fields in place. Save Connection, then Sync Models.",
-        narration:
-          "To change an address or header later, choose Edit Connection on the card. The same fields open in place. Choose Save Connection, then Sync Models to test the change. Use A P I Keys to add or replace the key itself.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        focus: "pvEditConnection",
-      },
-      {
-        title: "Delete a provider",
-        caption: "Delete › type the provider's name › Delete provider. Its models and keys go with it.",
-        narration:
-          "To remove a provider, choose Delete and type its name exactly. The dialog tells you how many models and keys go with it. If automations or agent profiles still use its models, the delete is refused and the message names them, so repoint those first.",
-        durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        focus: "pvDeleteDialog",
+        title: "Verify model availability",
+        focus: "mdOverview",
+        caption: "Check the enabled state, then confirm the intended user can select the model.",
+        narration: "Look for the model by name. Check that it is enabled. Ask someone in the intended group to start a new chat, select that model, send a short question and confirm a reply.",
+        durationSeconds: 12,
       },
     ],
   },
@@ -1032,13 +1014,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A new key created in the vendor's console (see Providers and connections for where).",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Providers and choose API Keys on the provider's card. The number on the button is how many keys are stored.",
       "Read the API Key Vault table: Key Name with the masked value (first three and last four characters), Environment, Status, Last Rotated, and Expires.",
       "To add a key, choose Add Key. Enter a Key name, the Environment, and Expires (the date the vendor key stops working, or Not set).",
       "Paste the key into API key or secret and choose Save Key. Aperture Chat stores it encrypted, then syncs the models and sends a test chat with it.",
       "To see a stored key, choose the eye button (Reveal). The full value opens in a dialog with Copy key. Every reveal is recorded in the audit trail as platform.provider_key_revealed.",
       "To replace a key, create the new key at the vendor, then choose the key button (Replace) on the old row. The form opens named after the old key; paste the new key and choose Save Key.",
-      "When the new key shows Active and the card still says Connected, choose the bin button (Delete) on the old row. Then revoke the old key at the vendor.",
+      "When the new key shows Active and the card still says Connected, choose the bin button (Delete) on the old row. Then revoke the old key at the vendor."
     ],
     paths: [
       {
@@ -1079,12 +1062,39 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Providers",
+        focus: "entryProviders",
+        caption: "Choose Providers in the row of tabs below the console heading.",
+        narration: "Choose Providers in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
+        title: "Find the provider card",
+        focus: "pvOverview",
+        caption: "On the intended provider, choose API Keys.",
+        narration: "Find the provider by name and check its region. On that card, choose A P I Keys to open its vault.",
+        durationSeconds: 8,
+      },
+      {
         title: "Open the vault",
         caption: "Providers › API Keys on a card opens that provider's API Key Vault.",
         narration:
           "Each provider keeps its own keys. Open Platform owner console, then Providers, and choose A P I Keys on the card. The vault shows each key's name with a masked value, only the first three and last four characters, plus its environment, status, last rotation, and expiry date.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "kvVaultOpen",
       },
       {
@@ -1093,7 +1103,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Add Key. Give it a name you will recognise later, the environment, and the date it expires, if the vendor set one. Paste the key into A P I key or secret, and choose Save Key.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "kvAddForm",
       },
       {
@@ -1102,8 +1111,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The key is stored encrypted on the server and listed as Active. Saving it also synced the models and ran a test chat with it, so you know straight away whether the vendor accepts it.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "kvKeyAdded",
       },
       {
@@ -1112,7 +1119,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "When you need the value itself, choose the eye button on its row. The full key opens in a dialog with Copy key. This one is a placeholder for a local server. Every reveal is written to the audit trail with your name, so reveal keys only when you must.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "kvReveal",
       },
       {
@@ -1121,7 +1127,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To rotate a key, first create the new one at the vendor. Then choose the key button on the old row, which is Replace. The form opens named after the old key. Paste the new key and choose Save Key; it is synced and tested like any new key.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "kvReplaceForm",
       },
       {
@@ -1130,19 +1135,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Once the replacement is Active and the card still says Connected, choose the bin button on the old row to delete it from the vault. Finish by revoking the old key in the vendor's console, so it cannot be used anywhere else.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "kvOldDeleted",
       },
       {
-        title: "When a key expires",
-        caption: "Past its Expires date, a key shows Expired and Reveal is greyed out. Replace it.",
-        narration:
-          "Keys can also run out. When the Expires date passes, the status turns to Expired in red and Reveal is greyed out, because an expired key cannot be revealed or used. Add a replacement, then delete the expired row.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
+        title: "Key lifecycle · expired keys",
         focus: "kvExpired",
+        caption: "Past its Expires date, a key shows Expired and Reveal is greyed out. Replace it.",
+        narration: "Keys can also run out. When the Expires date passes, the status turns to Expired in red and Reveal is greyed out, because an expired key cannot be revealed or used. Add a replacement, then delete the expired row.",
+        durationSeconds: 16,
       },
     ],
   },
@@ -1164,13 +1164,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "For the user check: a person who can sign in, or a second browser signed in as one.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Models. The All, Enabled, and Disabled counters and Search models work on the whole catalog.",
       "Narrow the list with the funnel beside Provider, Model, or Runtime route. Tick values, or type text for Runtime route; Clear filter removes it.",
       "Turn a model on or off with its Org status switch. Off removes it for everyone, whatever their groups; newly synced models start off.",
       "Choose Edit details to set a Display name people will recognise, the Context window, Notes, and optional System prompt and Meta prompt, then choose Save details.",
       "Group access is set by administrators in Admin console › Model Access. With the Default group policy on, enabling a model also gives it to Default Users.",
       "Decide on catalog browsing in Org Settings › Policy Controls › Users can browse the model catalog.",
-      "Check as a user: the Model menu lists only models they can use, and Why isn't a model listed? explains the rest.",
+      "Check as a user: the Model menu lists only models they can use, and Why isn't a model listed? explains the rest."
     ],
     paths: [
       {
@@ -1203,12 +1204,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Models",
+        focus: "entryModels",
+        caption: "Choose Models in the row of tabs below the console heading.",
+        narration: "Choose Models in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "The model catalog",
         caption: "Platform owner console › Models: All, Enabled, and Disabled counters, plus Search models.",
         narration:
           "Open Platform owner console, then Models. Every model synced from your providers is listed here. The All, Enabled, and Disabled counters filter the list, and Search models finds a model by name.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "mdOverview",
       },
       {
@@ -1217,7 +1238,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Each column has a funnel. Here, the provider filter shows only OpenRouter models. Tick more values to widen it, and choose Clear filter to show everything again.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "mdFilter",
       },
       {
@@ -1226,7 +1246,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Synced models keep the vendor's technical name. Choose Edit details to give one a display name people will recognise, add notes about where it runs, and set an optional system prompt. Choose Save details. The new name appears in everyone's Model menu.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "mdDetails",
       },
       {
@@ -1235,7 +1254,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The Org status switch is the organization's ceiling. Turning it off removes the model for everyone, whatever their groups allow, and the Disabled counter goes up. Newly synced models always start off, so nothing reaches people until you have reviewed it.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "mdDisabled",
       },
       {
@@ -1244,7 +1262,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now the same organization from a user's side. The Model menu lists only the models this person can use, with the display name you set. At the bottom, Why isn't a model listed? explains the rest.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "mdUserMenu",
       },
       {
@@ -1253,7 +1270,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Because catalog browsing is on, the person sees every enabled model and the reason for each one. Provider offline means they already have access but the provider needs reconnecting. Locked means no group grants it, and Request access sends a request to the administrators.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "mdUserCatalog",
       },
       {
@@ -1262,7 +1278,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To keep the catalog private, open Org Settings, then Policy Controls, and turn off Users can browse the model catalog. The description changes to say what people will now see.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "modelBrowsingPolicy",
       },
       {
@@ -1271,7 +1286,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The person's view now says your organization shows only the models you can already use. Locked models are hidden, and new access requests are refused. Neither setting grants access by itself; groups still decide who can use each model.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "mdUserCatalogOff",
       },
     ],
@@ -1294,13 +1308,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A safe channel (not the same email thread) for sharing temporary passwords.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings and expand Role Boundary.",
       "Enter the person's Display name and Email, choose the Role (User, Admin, or Platform owner), and choose Create account.",
       "On the new row, choose the key button (Set a password). Choose Generate, keep Temporary password on, and choose Set password.",
       "Copy the password from the confirmation; it is shown only once. Share it and the workspace address over a safe channel. Nothing is emailed.",
       "To change a role, choose a new value in the row's role menu; it saves immediately.",
       "To remove an account, choose the bin button and confirm. Users and admins are deleted permanently; owners are deactivated instead.",
-      "Verify: the person signs in, chooses a new password on Set a new password, and sees the consoles their role allows.",
+      "Verify: the person signs in, chooses a new password on Set a new password, and sees the consoles their role allows."
     ],
     paths: [
       {
@@ -1348,12 +1363,39 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find Role Boundary",
+        focus: "entryRole",
+        caption: "In Org Settings, expand Role Boundary using the arrow at the right.",
+        narration: "In Org Settings, expand Role Boundary using the arrow at the right.",
+        durationSeconds: 6,
+      },
+      {
         title: "Role Boundary",
         caption: "Org Settings › Role Boundary: a create form above every account and its role.",
         narration:
           "Open Platform owner console, then Org Settings, and expand Role Boundary. The form at the top creates accounts, and every account below has a role menu, a key button for passwords, and a bin button. Your own row is greyed out: accounts cannot remove themselves, and at least one active platform owner must always remain.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
         focus: "rolesDisclosure",
       },
       {
@@ -1362,7 +1404,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Role offers three levels. A user works in chat, drafts, agents, and the library. An admin also runs the Admin console for the organization. A platform owner also controls providers, keys, branding, and platform policy. Only an owner can create another owner.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
         focus: "rolesRoleMenu",
       },
       {
@@ -1371,7 +1412,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Enter the person's display name and work email, choose Admin, and choose Create account. The account is saved straight away and appears in the list with its role.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "rolesCreateForm",
       },
       {
@@ -1380,7 +1420,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose the key button on the new row. Choose Generate for a strong password, keep Temporary password on, and choose Set password. Copy the password from the confirmation, because it is shown only once, and share it with the workspace address over a safe channel. Nothing is emailed.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "rolesSetPassword",
       },
       {
@@ -1389,8 +1428,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Create a second platform owner the same way. With two owners, either one can be changed or deactivated, and one can always recover the other if a password or authenticator is lost.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "rolesOwnerCreated",
       },
       {
@@ -1399,7 +1436,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To change someone's role, pick the new value in their row. It saves immediately and is recorded in the audit trail. Here, Casey becomes an admin.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "rolesRoleChanged",
       },
       {
@@ -1408,7 +1444,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To remove an account, choose its bin button and confirm. Users and admins are deleted permanently, with their sessions and history. Owners are never deleted; they are deactivated, so another owner can restore them. Accounts cannot remove themselves.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "rolesAccountDeleted",
       },
       {
@@ -1417,7 +1452,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Finally, the new admin signs in with the temporary password and chooses their own. They land in the workspace with Admin console in their account panel, and no Platform owner console. That boundary is the point of roles.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "rolesAdminSignedIn",
       },
     ],
@@ -1438,6 +1472,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Your instance's public address. The redirect URI is that address followed by /api/auth/sso/callback, and the server's APERTURE_API_BASE_URL must be the same address.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings, expand Single Sign-On, and choose Copy beside the redirect URI.",
       "At your identity provider, create a confidential web application that uses OpenID Connect and the authorization code flow. Paste the redirect URI exactly: scheme, host, port, and path must match.",
       "Copy the application's client ID and client secret, and note when the secret expires.",
@@ -1448,7 +1483,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Leave Provision new users on first sign-in on if accounts should be created automatically. Leave Enforce SSO for these domains off for now.",
       "Choose Save SSO, then Test connection. Both checks must pass.",
       "In a private browser window, open the workspace, enter the test account's email, choose Continue with SSO, and sign in at the identity provider.",
-      "Confirm the person reaches the workspace, then find the account in Admin console › Users.",
+      "Confirm the person reaches the workspace, then find the account in Admin console › Users."
     ],
     paths: [
       {
@@ -1531,12 +1566,39 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Expand Single Sign-On",
+        focus: "entrySSO",
+        caption: "In Org Settings, expand Single Sign-On using the arrow on its right.",
+        narration: "In Org Settings, find Single Sign-On. Choose the arrow at the right to expand the panel and see the setup form.",
+        durationSeconds: 9,
+      },
+      {
         title: "Open Single Sign-On",
         caption: "Platform owner console › Org Settings › Single Sign-On. Start by copying one value the identity provider needs.",
         narration:
           "In the Platform owner console, open Org Settings and expand Single Sign-On. With nothing configured yet, the form shows starter values. You will fill it in once the identity provider is ready, so start by copying one value from it.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "ssoPanelOpen",
       },
       {
@@ -1553,7 +1615,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now switch to the identity provider. In the Keycloak admin console, open Manage realms and choose Create realm. A realm is Keycloak's directory of people and applications. Name it for your organization, here example corp, and choose Create. Entra, Okta, and Google already give you a directory, so they skip this step.",
         durationSeconds: 22,
-        calloutPlacement: "lower-right",
         focus: "idpRealmCreate",
       },
       {
@@ -1594,8 +1655,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To map identity provider groups to workspace groups, the I D token needs a groups claim. Open Client scopes, then the client's dedicated scope, and configure a Group Membership mapper. Name the claim groups. Turn off Full group path, so values read litigation rather than slash litigation. Keep Add to I D token on, and save.",
         durationSeconds: 23,
-        calloutPlacement: "lower-right",
-        captionPlacement: "top",
         focus: "idpGroupMapper",
       },
       {
@@ -1620,7 +1679,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Back in Aperture Chat, name the provider and keep the protocol on O I D C. SAML is listed, but it is not a working sign-in path yet. Enter the issuer URL. For Keycloak, that is the server address, slash realms, slash your realm. Paste the client I D, then the client secret. The secret is stored on the server and never shown again.",
         durationSeconds: 23,
-        calloutPlacement: "right-mid",
         focus: "ssoProviderDetails",
       },
       {
@@ -1629,7 +1687,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "List the allowed email domains. Only addresses on these domains can use this provider. Keep the group claim named groups, to match the mapper.",
         durationSeconds: 11,
-        calloutPlacement: "right-mid",
         focus: "ssoAccessFields",
       },
       {
@@ -1662,7 +1719,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Open a private window and go to the workspace. Enter the test person's email. Because it is on an allowed domain, Organization S S O is selected. Choose Continue with S S O.",
         durationSeconds: 14,
-        calloutPlacement: "right-mid",
         focus: "ssoSignInForm",
       },
       {
@@ -1671,7 +1727,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The browser moves to the identity provider's own sign-in page. The person signs in there, including any multifactor check the provider requires. Aperture Chat never sees this password.",
         durationSeconds: 14,
-        calloutPlacement: "right-mid",
         focus: "idpLogin",
       },
       {
@@ -1681,6 +1736,20 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
           "The provider sends the browser back to the redirect URI. Aperture Chat verifies the signed I D token, creates the account, and opens the workspace with the welcome card.",
         durationSeconds: 13,
         focus: "ssoFirstWelcome",
+      },
+      {
+        title: "Return to Account",
+        focus: "entryAdmin",
+        caption: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        narration: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Check Users",
+        focus: "entryAdminUsers",
+        caption: "On Users, look for the test account and confirm the sign-in method.",
+        narration: "On Users, look for the test account and confirm the sign-in method.",
+        durationSeconds: 6,
       },
       {
         title: "Confirm the new account",
@@ -1708,6 +1777,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A test account whose email or user principal name is on an allowed domain.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "In Aperture Chat, open Org Settings › Single Sign-On and copy the redirect URI.",
       "Entra admin center › Entra ID › App registrations › New registration. Name the app, choose Single tenant only (older screens: Accounts in this organizational directory only), and select Register.",
       "On Overview, copy the Application (client) ID and the Directory (tenant) ID.",
@@ -1719,7 +1789,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "In Aperture Chat, choose the Microsoft Entra ID preset and replace {tenant-id} in the issuer with your Directory (tenant) ID.",
       "Paste the Application (client) ID and the secret Value, list your domains, keep the group claim as groups, and leave Enforce SSO off.",
       "Choose Save SSO, then Test connection. Sign in as the test account from a private window, then check Admin console › Users.",
-      "To map groups, copy each group's Object ID from Entra ID › Groups and map it in Admin console › SSO.",
+      "To map groups, copy each group's Object ID from Entra ID › Groups and map it in Admin console › SSO."
     ],
     verify: [
       "Test connection passes the discovery document and signing keys for login.microsoftonline.com.",
@@ -1754,6 +1824,34 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
             "A test account on an allowed email domain.",
           ],
         },
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Expand Single Sign-On",
+        focus: "entrySSO",
+        caption: "In Org Settings, expand Single Sign-On using the arrow on its right.",
+        narration: "In Org Settings, find Single Sign-On. Choose the arrow at the right to expand the panel and see the setup form.",
+        durationSeconds: 9,
       },
       {
         title: "Copy the redirect URI",
@@ -1838,6 +1936,20 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         focus: "ssoActionsRow",
       },
       {
+        title: "Return to Account",
+        focus: "entryAdmin",
+        caption: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        narration: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Check Users",
+        focus: "entryAdminUsers",
+        caption: "On Users, look for the test account and confirm the sign-in method.",
+        narration: "On Users, look for the test account and confirm the sign-in method.",
+        durationSeconds: 6,
+      },
+      {
         title: "Confirm and map groups",
         caption: "Check Admin console › Users, then map group object IDs on the SSO tab.",
         narration:
@@ -1863,6 +1975,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A test account assigned to the app, on an allowed email domain.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "In Aperture Chat, open Org Settings › Single Sign-On and copy the redirect URI.",
       "Okta Admin Console › Applications › Applications › Create App Integration. If asked, choose Classic experience.",
       "Sign-in method: OIDC - OpenID Connect. Application type: Web Application. Select Next.",
@@ -1873,7 +1986,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "On the same server, make sure an access policy covers this app with a rule that allows the Authorization Code grant.",
       "Assignments tab › Assign › Assign to Groups: assign the groups that should use Aperture Chat.",
       "In Aperture Chat, choose the Okta preset, enter your issuer, paste the client ID and secret, list domains, and keep the group claim as groups.",
-      "Choose Save SSO, then Test connection. Sign in as the test account from a private window, then check Admin console › Users.",
+      "Choose Save SSO, then Test connection. Sign in as the test account from a private window, then check Admin console › Users."
     ],
     verify: [
       "Test connection passes for your Okta issuer.",
@@ -1905,6 +2018,34 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
             "A test account on an allowed email domain.",
           ],
         },
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Expand Single Sign-On",
+        focus: "entrySSO",
+        caption: "In Org Settings, expand Single Sign-On using the arrow on its right.",
+        narration: "In Org Settings, find Single Sign-On. Choose the arrow at the right to expand the panel and see the setup form.",
+        durationSeconds: 9,
       },
       {
         title: "Copy the redirect URI",
@@ -1996,6 +2137,20 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         durationSeconds: 17,
         focus: "ssoActionsRow",
       },
+      {
+        title: "Return to Account",
+        focus: "entryAdmin",
+        caption: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        narration: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Check Users",
+        focus: "entryAdminUsers",
+        caption: "On Users, look for the test account and confirm the sign-in method.",
+        narration: "On Users, look for the test account and confirm the sign-in method.",
+        durationSeconds: 6,
+      },
     ],
   },
   {
@@ -2013,6 +2168,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A Workspace test account on an allowed email domain.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "In Aperture Chat, open Org Settings › Single Sign-On and copy the redirect URI.",
       "Google Cloud console › select your organization's project › Google Auth Platform › Branding. If asked, choose Get started and enter the app name and user support email.",
       "Audience: User type Internal, so only your organization can sign in.",
@@ -2021,7 +2177,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "In Aperture Chat, choose the Google Workspace preset. The issuer is https://accounts.google.com.",
       "Paste the client ID and secret, list your Workspace domains, and leave Enforce SSO off.",
       "Choose Save SSO, then Test connection. Sign in as the test account from a private window and check Admin console › Users.",
-      "Google ID tokens include no groups. Assign workspace groups to people in Admin console › Users or Groups.",
+      "Google ID tokens include no groups. Assign workspace groups to people in Admin console › Users or Groups."
     ],
     verify: [
       "Test connection passes the discovery document and signing keys for https://accounts.google.com.",
@@ -2052,6 +2208,41 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
             "A Workspace test account on an allowed domain.",
           ],
         },
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Expand Single Sign-On",
+        focus: "entrySSO",
+        caption: "In Org Settings, expand Single Sign-On using the arrow on its right.",
+        narration: "In Org Settings, find Single Sign-On. Choose the arrow at the right to expand the panel and see the setup form.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Copy the redirect URI",
+        focus: "ssoRedirectCopied",
+        caption: "Use Copy beside the redirect URI. Keep it for the Google registration.",
+        narration: "Choose Copy beside the redirect U R I. Keep this exact value for the Google registration, including the callback path.",
+        durationSeconds: 10,
       },
       {
         title: "Configure Google Auth Platform",
@@ -2099,7 +2290,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Save S S O, then Test connection. Google publishes its discovery document and signing keys publicly, so both checks pass. Next, sign in as the test account from a private window, and confirm the account in Admin console, Users.",
         durationSeconds: 18,
-        calloutPlacement: "upper-right",
         focus: "googleTestPassed",
       },
       {
@@ -2135,6 +2325,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A platform owner account that signs in with a local password on a domain you will not enforce. It is your way back in.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings and expand Single Sign-On.",
       "Set Protocol to WorkOS AuthKit (your WorkOS account). The issuer field disappears, because WorkOS has one fixed API address.",
       "Choose Copy beside the redirect URI.",
@@ -2146,7 +2337,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Paste the WorkOS API key last, choose Save SSO, then Test connection. API key, Client ID, Organization, and Sign-in readiness must pass.",
       "Copy the Initiate login URI that appears after saving, and add it on the same WorkOS Redirects page.",
       "In a private window, enter the test account's email and choose Continue with SSO. WorkOS shows your sign-in page, then returns the person to the workspace.",
-      "Confirm the account in Admin console › Users. To grant groups by role, open Admin console › SSO, map a WorkOS role slug to a workspace group, and choose Save mappings.",
+      "Confirm the account in Admin console › Users. To grant groups by role, open Admin console › SSO, map a WorkOS role slug to a workspace group, and choose Save mappings."
     ],
     paths: [
       {
@@ -2213,6 +2404,34 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
             "A way back in: an owner who signs in with a local password.",
           ],
         },
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Expand Single Sign-On",
+        focus: "entrySSO",
+        caption: "In Org Settings, expand Single Sign-On using the arrow on its right.",
+        narration: "In Org Settings, find Single Sign-On. Choose the arrow at the right to expand the panel and see the setup form.",
+        durationSeconds: 9,
       },
       {
         title: "Your WorkOS account, your bill",
@@ -2287,7 +2506,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Paste the API key, choose Save S S O, then Test connection. Aperture Chat checks the API key and the client I D with WorkOS and looks up the organization and its domain. Every check passes.",
         durationSeconds: 15,
-        calloutPlacement: "upper-right",
         focus: "workosTestPassed",
       },
       {
@@ -2330,6 +2548,20 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         focus: "workosWelcome",
       },
       {
+        title: "Return to Account",
+        focus: "entryAdmin",
+        caption: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        narration: "After the test sign-in, return to your owner session. Open Account and choose Admin console.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Check Users",
+        focus: "entryAdminUsers",
+        caption: "On Users, look for the test account and confirm the sign-in method.",
+        narration: "On Users, look for the test account and confirm the sign-in method.",
+        durationSeconds: 6,
+      },
+      {
         title: "The account WorkOS created",
         caption: "Admin console › Users lists the new account with sso under Auth.",
         narration:
@@ -2370,13 +2602,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A platform owner account that signs in with a local password on a domain you will not enforce.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar and choose Admin console under Workspace. Group mappings are managed here.",
       "Admin console › SSO: on the provider's card, choose Add mapping for each identity-provider group. Enter the claim value exactly as the provider sends it (a name, path, or object ID) and choose the workspace group.",
       "Choose Save mappings. SSO now owns membership in the mapped workspace groups; other groups stay admin-managed.",
       "Sign in again as the test account, then check Admin console › Users: the mapped group appears.",
       "Decide on Require the platform authenticator after SSO. Off trusts the provider's MFA; on adds the Aperture Chat authenticator after every SSO sign-in.",
       "Tell people on the domain that password sign-in is ending, and confirm everyone can sign in through the provider.",
       "Platform owner console › Org Settings › Single Sign-On: turn on Enforce SSO for these domains and choose Save SSO.",
-      "Confirm that a local password on the domain is now refused, and that your owner recovery account still signs in.",
+      "Confirm that a local password on the domain is now refused, and that your owner recovery account still signs in."
     ],
     verify: [
       "After a fresh sign-in, the person's groups in Admin console › Users match their identity-provider groups.",
@@ -2392,6 +2625,27 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       { symptom: "\"Organization policy requires admin accounts to sign in through SSO.\"", fix: "Policy Controls requires SSO for admins. Admins use Continue with SSO; owners keep their local recovery path." },
     ],
     scenes: [
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryAdmin",
+        caption: "Under Workspace, choose Admin console to manage group mappings.",
+        narration: "Under Workspace, choose Admin console to manage group mappings.",
+        durationSeconds: 6,
+      },
+      {
+        title: "Open SSO",
+        focus: "entryAdminSSO",
+        caption: "Choose SSO in the Admin console tab bar.",
+        narration: "Choose S S O in the Admin console tab bar. Find the provider you already tested.",
+        durationSeconds: 7,
+      },
       {
         title: "Map identity-provider groups",
         caption: "Admin console › SSO: map each claim value to a workspace group, then Save mappings.",
@@ -2425,22 +2679,18 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         focus: "ssoEnforceRow",
       },
       {
-        title: "Passwords on the domain are refused",
-        caption: "A local password on an enforced domain is refused with a clear message.",
-        narration:
-          "Here is what people see. Morgan had a local password on this domain before S S O. Password sign-in now fails with: S S O is enforced for this email domain; local sign-in is disabled. Morgan uses Continue with S S O instead, and the existing account links to the provider.",
-        durationSeconds: 21,
-        calloutPlacement: "right-mid",
+        title: "Enforcement check · password sign-in",
         focus: "ssoPasswordBlocked",
+        caption: "A local password on an enforced domain is refused with a clear message.",
+        narration: "Here is what people see. Morgan had a local password on this domain before S S O. Password sign-in now fails with: S S O is enforced for this email domain; local sign-in is disabled. Morgan uses Continue with S S O instead, and the existing account links to the provider.",
+        durationSeconds: 21,
       },
       {
-        title: "Other domains are refused",
-        caption: "An identity-provider account outside the allowed domains cannot get in.",
-        narration:
-          "Allowed domains still apply after the provider vouches for someone. This account exists at the provider, but its address is on another domain, so Aperture Chat refuses it and explains why.",
-        durationSeconds: 14,
-        calloutPlacement: "right-mid",
+        title: "Enforcement check · other domains",
         focus: "ssoDomainRejected",
+        caption: "An identity-provider account outside the allowed domains cannot get in.",
+        narration: "Allowed domains still apply after the provider vouches for someone. This account exists at the provider, but its address is on another domain, so Aperture Chat refuses it and explains why.",
+        durationSeconds: 14,
       },
       {
         title: "Keep a way back in",
@@ -2479,13 +2729,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "The connectors your organization does not allow in any workspace. Setting a connector up (credentials, Test connection, Hide) is an administrator task taught in the Admin documentation's connectors lesson.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings. Each area is a collapsed panel; expand only the one you need.",
       "Expand Policy Controls. Read each switch's description, which states what is true right now, then turn on or off the switches you need. Each change saves immediately and shows a confirmation.",
       "Expand Workspace Usage Budget. Choose the Budget measure (Token allowance or Dollar amount (USD)), the Reset period (Every day, Every week, or Every month, in UTC), and the limit. 0 means unlimited.",
       "Choose Save budget policy and read the confirmation, for example Workspace ceiling saved at 1,000 tokens daily.",
       "Open Admin console › Connections. As platform owner, every connector row has Off for all.",
       "To keep a source out of every workspace, choose Off for all and confirm. The row shows Off for all workspaces, and workspace administrators cannot turn it back on.",
-      "To lift the ceiling, choose Allow all. Each workspace's own switch decides again.",
+      "To lift the ceiling, choose Allow all. Each workspace's own switch decides again."
     ],
     paths: [
       {
@@ -2566,12 +2817,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
         title: "Org Settings panels",
         caption: "Org Settings groups each area into a collapsed panel. Connectors now live in Admin console › Connections.",
         narration:
           "Open Platform owner console, then Org Settings. Below the search index, each area is a collapsed panel: Role Boundary, Single Sign-On, Platform Branding, Policy Controls, Workspace Usage Budget, and Elastic Analytics. Expand only the one you need. Connectors are not here; they live in the Admin console's Connections tab, which comes later in this lesson.",
         durationSeconds: 24,
-        calloutPlacement: "left-rail",
         focus: "policyCollapsed",
       },
       {
@@ -2580,7 +2851,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Policy Controls set the ceiling for the whole organization; administrators can only work inside it. Each description states what is true right now, and it changes when you flip the switch.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "policyToggles",
       },
       {
@@ -2589,7 +2859,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The first row has no switch. Only platform owners can create or promote another platform owner, and nothing in these controls can loosen that.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "policyFloor",
       },
       {
@@ -2598,7 +2867,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Each switch saves as soon as you flip it. Here, Downstream A P I access is turned on, and the confirmation says exactly what changed: owners and admins can now create personal keys, while standard users still need an administrator's grant.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "policySaved",
       },
       {
@@ -2607,7 +2875,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Check the effect from the other side. An administrator opens Account, and A P I access now appears, with the Platform U R L and Create key. With the policy off, this row is not shown at all.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "policyApiAccess",
       },
       {
@@ -2616,7 +2883,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Expand Workspace Usage Budget. Choose what to measure, how often it resets, and the limit. Zero means unlimited. Below, the usage card shows how much of the current period has been used, from provider-reported numbers.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "budgetControls",
       },
       {
@@ -2625,7 +2891,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The budget can count tokens or dollars. Choose Dollar amount, and the limit becomes a dollar figure based on the cost each provider reports. Cost a provider does not report is shown separately, so nothing is guessed.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "budgetUsd",
       },
       {
@@ -2634,17 +2899,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Here the ceiling is set to one thousand tokens a day and saved. Someone has already chatted today, and the usage card shows that today's usage is above the ceiling, so the next request will be refused.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "budgetSaved",
       },
       {
-        title: "What people see",
-        caption: "\"The workspace daily token budget has been reached. Requests are blocked until the next UTC day.\"",
-        narration:
-          "A person's next message is refused with the budget message: the workspace daily token budget has been reached, and requests are blocked until the next U T C day. Be aware that the chat currently keeps trying for a few minutes before this message appears.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
+        title: "Limit check · a workspace budget",
         focus: "budgetBlocked",
+        caption: "\"The workspace daily token budget has been reached. Requests are blocked until the next UTC day.\"",
+        narration: "A person's next message is refused with the budget message: the workspace daily token budget has been reached, and requests are blocked until the next U T C day. Be aware that the chat currently keeps trying for a few minutes before this message appears.",
+        durationSeconds: 17,
       },
       {
         title: "Back to unlimited",
@@ -2652,7 +2914,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Set the limit back to zero and save, and the ceiling is unlimited again. Allocations that administrators set for users and groups still apply.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "budgetUnlimited",
       },
       {
@@ -2661,8 +2922,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Connectors are set up per workspace in Admin console, Connections, where administrators add credentials, test each source, and hide cloud sources from the attach menu. The connectors lesson in the Admin documentation covers that. As platform owner, you see one more button on every row: Off for all.",
         durationSeconds: 21,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "sharedConnectors",
       },
       {
@@ -2671,7 +2930,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Off for all on a source, here Box, and confirm the prompt. The message reads Box is off for every workspace. The row now shows Off for all workspaces, and the button changes to Allow all.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "connCeilingOff",
       },
       {
@@ -2680,7 +2938,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Here is a workspace administrator's view of the same tab. Box shows Off for all workspaces, and its switch is greyed out, so they cannot turn it back on, and nobody in the workspace can use it. There is no Off for all button on their rows.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "connCeilingAdmin",
       },
       {
@@ -2689,7 +2946,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To lift the ceiling, choose Allow all. The message says Box is allowed in every workspace again, and each workspace's own switch decides whether it is on. This workspace had Box on, so it is on again.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "connCeilingAllowed",
       },
     ],
@@ -2712,6 +2968,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Your colors as 6-digit hex values, such as #2f5d8a. Pick dark sidebar colors so the light sidebar text stays readable.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings and expand Platform Branding. The preview at the top has three tiles: Light sidebar, Dark sidebar and dark mode, and Browser tab and compact icon.",
       "Decide on the Platform name. It is optional with a logo: leave it blank when your logo already spells the name, so the logo stands alone (browser tabs and the installed app then show Aperture Chat), or type a name to show it beside the logo and in browser tabs.",
       "Enter the Platform domain people use. It is recorded for administrators and the API; it does not change DNS, TLS, or routing.",
@@ -2720,7 +2977,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Under Theme colors, set Accent color, Sidebar gradient start, Sidebar gradient end, and Interface text color. Leave a field empty to keep the default for that surface.",
       "Choose Apply branding and wait for … branding saved through the platform API and will persist across reloads.",
       "Check the sidebar, open the sign-in page in a private window, and on a phone add the workspace to the home screen to see the icon.",
-      "To undo everything, choose Reset defaults. It saves the defaults immediately: the Aperture Chat wordmark, the teal icon, and the default colors.",
+      "To undo everything, choose Reset defaults. It saves the defaults immediately: the Aperture Chat wordmark, the teal icon, and the default colors."
     ],
     paths: [
       {
@@ -2769,12 +3026,39 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find Platform Branding",
+        focus: "entryBrand",
+        caption: "In Org Settings, expand Platform Branding using the arrow at the right.",
+        narration: "In Org Settings, expand Platform Branding using the arrow at the right.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Platform Branding",
         caption: "Org Settings › Platform Branding: three preview tiles, then the name, domain, Logo and Icon cards, and colors.",
         narration:
           "Open Platform owner console, then Org Settings, and expand Platform Branding. Three tiles preview the brand as people will see it: the light sidebar, the dark sidebar and dark mode, and a browser tab with the compact icon. Out of the box, that is the Aperture Chat wordmark and the teal icon. The tiles follow your edits, but nothing changes for anyone else until you choose Apply branding.",
         durationSeconds: 26,
-        calloutPlacement: "left-rail",
         focus: "brandPreview",
       },
       {
@@ -2783,7 +3067,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Platform name is optional once you add a logo. The logo in this lesson already spells Example Corp, so the name is cleared and the logo will stand alone; browser tabs and the installed app then say Aperture Chat. Type a name if you want it beside the logo and in browser tabs. Then enter the platform domain people use. It is recorded for administrators and the A P I, and does not change D N S or routing.",
         durationSeconds: 27,
-        calloutPlacement: "left-rail",
         focus: "brandNameDomain",
       },
       {
@@ -2792,7 +3075,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "In the Logo card, choose Upload, or drop a file on the card, and pick your full logo. P N G, J P E G, Web P, and S V G files all work, and transparent edges are trimmed. The card shows the image size, and the light and dark sidebar tiles show the logo straight away.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
         focus: "brandLogoCard",
       },
       {
@@ -2801,8 +3083,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The Icon card can also take a hosted address. Here, Browser icon U R L points at a wide wordmark. The card measures it and warns: too wide for an icon, so compact spaces show the Aperture Chat icon instead. Icons must be roughly square.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "brandIconWide",
       },
       {
@@ -2811,26 +3091,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "So upload a square mark instead. Choose Upload in the Icon card. The file replaces the address and is padded to a square, and the browser tab and compact icon tile now shows it. The same icon appears on chat replies and as the installed app icon.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "brandIconCard",
       },
       {
-        title: "A gradient needs both ends",
-        caption: "Apply with only one gradient stop: \"Set both gradient colors (or clear both)…\"",
-        narration:
-          "Next, the theme colors. Here the accent, the gradient start, and the text color are set, but the gradient end is still empty, so Apply branding refuses with: set both gradient colors, or clear both.",
-        durationSeconds: 14,
-        calloutPlacement: "left-rail",
-        focus: "brandGradientError",
-      },
-      {
-        title: "Theme colors",
-        caption: "Accent, sidebar gradient start and end, and interface text. Empty keeps the default.",
-        narration:
-          "With the gradient end filled in, all four colors are set. The accent restyles buttons, switches, and links. The two gradient stops recolor the sidebar, so pick dark shades. The text color applies to the light theme. Choose Apply branding.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
+        title: "Set both gradient colors",
         focus: "brandThemeColors",
+        caption: "Set both gradient stops or leave both empty. Preview the colors before applying.",
+        narration: "Choose the accent for buttons and links. Set both sidebar gradient colors together, or clear both. Check that text is readable against the background, then choose Apply branding.",
+        durationSeconds: 13,
       },
       {
         title: "Applied everywhere",
@@ -2838,7 +3106,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The branding is saved for the whole organization and survives a reload. The sidebar now shows the Example Corp logo on the new gradient, and both cards keep their images.",
         durationSeconds: 13,
-        calloutPlacement: "right-mid",
         focus: "brandApplied",
       },
       {
@@ -2847,7 +3114,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Signed-out visitors see it too. The sign-in page shows the logo and the accent color. Because the platform name is blank, the line under the form still reads New to Aperture Chat.",
         durationSeconds: 13,
-        calloutPlacement: "right-mid",
         focus: "brandSignIn",
       },
       {
@@ -2856,7 +3122,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "When someone adds the workspace to a phone's home screen, the app uses the icon you uploaded, on a light tile. Its label is the platform name, which is Aperture Chat here because the name is blank. Phones cache icons for a few minutes.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "brandAppIcon",
       },
       {
@@ -2865,7 +3130,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To undo everything, choose Reset defaults. It saves the Aperture Chat wordmark, the teal icon, and the default colors immediately, so there is no separate Apply step.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "brandActions",
       },
     ],
@@ -2887,11 +3151,12 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A person's account to check search from, or a second browser signed in as one.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings. Search index is the first panel.",
       "Read each organization's line: Ready or Backfilling, Indexed items, and Last rebuilt.",
       "If saved content is missing from search results, choose Rebuild index and wait for Rebuilt … index entries from live records.",
       "Ask a person to press Ctrl + K (⌘ + K on a Mac), or choose Search in the sidebar, and search for a word from one of their chats.",
-      "Confirm their results come only from content they can open. Another person's private chat never appears.",
+      "Confirm their results come only from content they can open. Another person's private chat never appears."
     ],
     paths: [
       {
@@ -2915,12 +3180,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
         title: "Search index status",
         caption: "Org Settings › Search index: Ready or Backfilling, Indexed items, and Last rebuilt.",
         narration:
           "Search lets people find saved chats and drafts with Control K, or Command K on a Mac. Its index status is the first panel in Org Settings. Each organization shows Ready or Backfilling, how many items are indexed, and when it was last rebuilt.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "searchIndex",
       },
       {
@@ -2929,7 +3214,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "If people say saved content is missing from search, choose Rebuild index and wait for the result. Here it rebuilt thirty entries from live records, and Last rebuilt moved to now. A rebuild never changes who can see what, and never restores deleted work.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "searchRebuilt",
       },
       {
@@ -2938,7 +3222,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now check from a person's side. They press Control K and search for vendor. Results come from their own chats, automations, and drafts, grouped by kind, with the matching text shown.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "searchUserResults",
       },
       {
@@ -2947,7 +3230,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The owner has a private chat about Northwind. It is in the index, but this person's search finds nothing, because every result is checked against the live record and the person's permissions.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "searchUserPrivate",
       },
     ],
@@ -2969,13 +3251,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Some real activity in the workspace: chats, drafts, feedback, or API calls.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Analytics. Four sections start collapsed: Runtime Clock Metadata, Chat Feedback, Model Activity, and User Usage.",
       "Expand a section. Each has its own filter: user checkboxes for one person or several, From and Through dates, and the presets All, Today, Week, and 30 days. A filter changes only its own section.",
       "Runtime Clock Metadata: read the Runtime events, Chat, and Drafts totals, and the list of runs with who, which model and provider, and when. Open a chat run to read its conversation.",
       "Choose Export on a section, pick Excel workbook or CSV file, set the dates (or All dates), and choose Download. The file name records the person and range.",
       "Chat Feedback: read the totals, then choose Preview on a rating or issue report to open the conversation or report behind it. Manage in Reports opens reported problems in the Reports tab, where they are worked as tickets.",
       "Model Activity: Prompts by model, Prompt trend, and Users by prompt activity, for the section's filter.",
-      "User Usage: Messages, Prompt tokens, Completion tokens, Total tokens, and Models used, then Messages by model, Message trend, and Usage by user. Tick people in Usage by user to focus the section.",
+      "User Usage: Messages, Prompt tokens, Completion tokens, Total tokens, and Models used, then Messages by model, Message trend, and Usage by user. Tick people in Usage by user to focus the section."
     ],
     paths: [
       {
@@ -3007,12 +3290,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Analytics",
+        focus: "entryAnalytics",
+        caption: "Choose Analytics in the row of tabs below the console heading.",
+        narration: "Choose Analytics in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Four sections",
         caption: "Platform owner console › Analytics: Runtime Clock Metadata, Chat Feedback, Model Activity, and User Usage.",
         narration:
           "Open Platform owner console, then Analytics. Four sections start collapsed: runtime clock metadata, chat feedback, model activity, and user usage. Expand only what you need.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "analyticsOverview",
       },
       {
@@ -3021,8 +3324,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Runtime Clock Metadata counts every chat and draft run, using the time the server recorded. Below the totals, each row shows who ran it, which model and provider answered, and exactly when. Where a row offers Open chat, choose it to read that conversation.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "runtimeScorecards",
       },
       {
@@ -3031,7 +3332,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Every section has its own filter. Here Jane Smith is ticked and the last thirty days are chosen, so the line reads forty four of ninety nine records, and the totals follow. Other sections keep their own filters.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "analyticsFilters",
       },
       {
@@ -3040,7 +3340,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Export, and pick Excel workbook or C S V file. The export has its own date range, so choose All dates or set From and Through, then Download. The file carries the actor's I D and name on every row, and its name records the person and range.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "runtimeCsv",
       },
       {
@@ -3049,8 +3348,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Chat Feedback collects thumbs up and down, written notes, and the problems people report from Help. Each item has a Preview, and Manage in Reports opens the Reports tab, where reported problems are worked as tickets.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "feedbackEvents",
       },
       {
@@ -3059,7 +3356,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Preview opens the record: who rated it, positive or negative, which model, and when, with the note and the exact exchange that was rated. It shows the saved text and does not run the model again.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "feedbackRecord",
       },
       {
@@ -3068,7 +3364,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Model Activity charts saved prompts by model, the daily trend, and which people are most active, all for this section's filter.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "activityCharts",
       },
       {
@@ -3077,7 +3372,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "User Usage is recorded from real completions in chat, drafts, agents, automations, and the A P I. It counts messages, prompt and completion tokens, and models used. Tokens are only what each provider reported.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "usageScorecards",
       },
       {
@@ -3086,7 +3380,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Tick one person or several in Usage by user, then choose Done. The whole section focuses on them: their totals, their models, and their trend.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "usageByUser",
       },
     ],
@@ -3110,6 +3403,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Your organization's rule for sending redacted text outside the deployment. Nothing is sent until an owner chooses it.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Reports. Tickets lists every organization's reports; use Needs reply, Open, Closed, and All, the search box, and the status and type filters.",
       "Choose Settings. Under Sharing with the Aperture Chat maintainers, keep Review each report (the default), or choose Share automatically or Off.",
       "Optional: under Support assistant, choose a Model. It rewrites reports for sharing and only ever sees text that was already redacted.",
@@ -3118,7 +3412,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "On the Aperture Chat maintainers card, choose Share with maintainers. Review the redacted Issue title and Description: names, organizations, email addresses, phone numbers, links, hosts, and keys are placeholders.",
       "Edit either field if anything is still too specific, or choose Rewrite with AI and review the support assistant's rewrite.",
       "Open Preview the GitHub issue to read exactly what will be filed, then choose Send to maintainers.",
-      "Check the card: With the maintainers. When the maintainers file the issue, it changes to Tracked on GitHub with the issue number; Check status refreshes it.",
+      "Check the card: With the maintainers. When the maintainers file the issue, it changes to Tracked on GitHub with the issue number; Check status refreshes it."
     ],
     paths: [
       {
@@ -3194,12 +3488,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Reports",
+        focus: "entryReports",
+        caption: "Choose Reports in the row of tabs below the console heading.",
+        narration: "Choose Reports in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "The Reports tab",
         caption: "Platform owner console › Reports: Tickets, Community hub, and Settings, with Needs reply, Open, Closed, and All.",
         narration:
           "Open Platform owner console, then Reports. Tickets lists every organization's reports, newest first. Filter by Needs reply, Open, Closed, or All, search by subject, person, or number, and narrow by status or type. Jane Smith has just sent an idea.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "rpTickets",
       },
       {
@@ -3208,7 +3522,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Settings. Sharing with the Aperture Chat maintainers has three modes. Review each report is the default: nothing leaves until an owner reviews the redacted text and sends it. Share automatically sends every new report except security concerns. Off keeps reports on this platform. Your deployment shares with the maintainers' community hub shown here.",
         durationSeconds: 24,
-        calloutPlacement: "left-rail",
         focus: "rpSettingsModes",
       },
       {
@@ -3217,7 +3530,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Under Support assistant, choose a model. It rewrites reports for sharing, and it only ever sees text that was already redacted. Below, Email reporters when support replies or changes the status is on, so people hear back by email once S M T P is set up in Alerts, and they can always follow along in My reports.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
         focus: "rpAssistant",
       },
       {
@@ -3226,8 +3538,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "One step is for this recording only. To show a send that really completes without reaching the maintainers, this platform turns on Accept reports from other deployments, so it becomes its own community hub. Only the project's own deployment normally turns this on; leave it off, and your reports go to the maintainers' hub.",
         durationSeconds: 21,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "rpHubOn",
       },
       {
@@ -3236,7 +3546,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Back in Tickets, open Jane's idea. You work it as administrators do: set the status, priority, assignee, and type, reply to Jane, or add an internal note. As an owner you also see the Aperture Chat maintainers card. Choose Share with maintainers.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "rpTicketOpen",
       },
       {
@@ -3245,7 +3554,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Nothing has left yet. The dialog shows a redacted copy: Casey Doe, Example Corporation, Jane's email address, and her phone number became placeholders, and the note says four values were replaced. You can edit the title and description before you send.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "rpShareDraft",
       },
       {
@@ -3254,7 +3562,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Rewrite with AI. The support assistant drafts a clearer issue from the redacted text, and the result is redacted again. The note says it was rewritten by the support assistant; read it and edit anything that is wrong before you send.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "rpShareAi",
       },
       {
@@ -3263,7 +3570,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Open Preview the GitHub issue to read exactly what will be filed: the description, then the report type and an environment section with the version, browser, and window size, all redacted. Screenshots never leave this platform. When it reads right, choose Send to maintainers.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "rpSharePreview",
       },
       {
@@ -3272,7 +3578,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The card now reads With the maintainers, shared by you, and the activity adds: Shared with the Aperture Chat maintainers. You'll see their progress here. Check status refreshes it later.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "rpShared",
       },
       {
@@ -3281,7 +3586,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Because this recording's platform is its own hub, the report arrived in its Community hub view, waiting for review. A hub runs triage on each report: it searches GitHub for likely duplicates and, with a model, suggests a summary and labels. On your deployment, the same report lands in the maintainers' hub instead.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
         focus: "rpHubQueue",
       },
       {
@@ -3307,7 +3611,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Jane follows it from her side. In Help, My reports, her idea shows With the maintainers and Shared with the Aperture Chat maintainers, and the activity explains that she will see their progress there.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "rpReporterShared",
       },
       {
@@ -3316,7 +3619,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The second path is Share automatically. Choose it in Settings, and every new report except security concerns is redacted and sent without review. With a support assistant, A I rewrites each report first as an extra privacy pass.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "rpAutoMode",
       },
       {
@@ -3325,17 +3627,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Jane then asks a question. With no owner step at all, the support assistant rewrote it, and a couple of minutes later the ticket reads With the maintainers, shared by Automatic sharing.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "rpAutoShared",
       },
       {
-        title: "Off",
-        caption: "With Off, Share with maintainers reads \"Sharing with the maintainers is turned off in Reports settings.\"",
-        narration:
-          "The third path is Off. Reports stay on this platform, and Share with maintainers explains that sharing is turned off in Reports settings, with Open settings to change it. The prefilled GitHub issue link still works if you want to file one yourself.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
+        title: "Privacy check · sharing disabled",
         focus: "rpOffBlocked",
+        caption: "With Off, Share with maintainers reads \"Sharing with the maintainers is turned off in Reports settings.\"",
+        narration: "The third path is Off. Reports stay on this platform, and Share with maintainers explains that sharing is turned off in Reports settings, with Open settings to change it. The prefilled GitHub issue link still works if you want to file one yourself.",
+        durationSeconds: 17,
       },
       {
         title: "Security reports stay private",
@@ -3343,7 +3642,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Security reports are never shared, whatever the mode. On a security ticket, the card offers Report privately, which explains that security concerns are never posted publicly, and links to a private GitHub security advisory instead.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "rpSecurityPrivate",
       },
     ],
@@ -3362,13 +3660,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     prerequisites: ["A platform owner account."],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Audit. Owner Audit opens first, with a banner counting the signals that need attention.",
       "Read the four groups: Security signals, Identity & access, Providers & secrets, and Models, connectors & automations. Red rows need attention.",
       "Select any row to open an Audit investigation listing the exact records behind the number. Use Filter investigation records, then press Escape to close.",
       "In Audit Insights, choose 7 days, 14 days, or 30 days. Select any bar or point to open its records the same way.",
       "Expand Security Alerts. Review each redacted snippet and choose Acknowledge once it is handled, or Reopen to bring it back.",
       "Expand Audit Trail. Filter by severity and category, or search actions, people, and targets.",
-      "Choose Export, pick Excel workbook or CSV file, set the dates (or All dates), and choose Download. The file contains exactly the rows that match your filters.",
+      "Choose Export, pick Excel workbook or CSV file, set the dates (or All dates), and choose Download. The file contains exactly the rows that match your filters."
     ],
     paths: [
       {
@@ -3399,13 +3698,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Audit",
+        focus: "entryAudit",
+        caption: "Choose Audit in the row of tabs below the console heading.",
+        narration: "Choose Audit in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "What needs attention",
         caption: "Platform owner console › Audit: the banner counts signals that need attention, in four groups.",
         narration:
           "Open Platform owner console, then Audit. Owner Audit opens with a banner counting the signals that need attention, here eight of twenty four. Signals are grouped into security, identity and access, providers and secrets, and models, connectors, and automations. Red rows need a look.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "auditSignalBoard",
       },
       {
@@ -3414,7 +3732,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Select any row to see the records behind its number. Critical events opens an audit investigation with all twelve, newest first, and a filter box to narrow them by person, status, or model. Press Escape to return.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "auditInvestigation",
       },
       {
@@ -3423,7 +3740,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Below the signals, Audit Insights charts the trends. Choose seven, fourteen, or thirty days. Audit events by day stacks info, warning, and critical events, and the charts below break security alerts down by day, by rule, or by person.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "auditInsightsTrends",
       },
       {
@@ -3432,7 +3748,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Most active people ranks who is acting, Activity by area shows which parts of the platform are changing, and Activity by hour shades the hours outside seven in the morning to seven in the evening, so after-hours work stands out.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "auditInsightsPeople",
       },
       {
@@ -3441,7 +3756,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Charts work the same way. Selecting the bar for one day lists every event recorded that day, grouped into critical, warning, and info.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "auditChartRecords",
       },
       {
@@ -3450,7 +3764,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Expand Security Alerts. Each alert names the detector, the person, the model, and the time, with a redacted snippet, so the sensitive value itself is never shown again. The count shows how many are active and how many are acknowledged.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "auditSecurityAlerts",
       },
       {
@@ -3459,8 +3772,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Once an alert is handled, choose Acknowledge. It moves to acknowledged, the active count drops, and Reopen brings it back if you need to look again.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "auditAlertAcknowledged",
       },
       {
@@ -3469,7 +3780,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Expand Audit Trail, the append-only log of every change. Filter by severity and category, or search actions, people, and targets. Here, warning events only: fifty four of five hundred forty two.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "trailFilters",
       },
       {
@@ -3478,7 +3788,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Export, pick Excel workbook or C S V file, set the date range or keep all dates, and choose Download. The file contains exactly the rows that match your filters, with the actor's I D, name, and role on every event.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "trailExport",
       },
     ],
@@ -3501,6 +3810,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "A from address the relay allows you to send as, and a mailbox that receives the alerts (for example a security team list).",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Alerts. Email Delivery is at the top.",
       "Enter the SMTP host, Port, and Security (STARTTLS on 587, or SSL/TLS on 465), the Username, the Password, and the From address.",
       "Choose Save Email Settings and wait for SMTP settings saved. The password is stored in the encrypted vault and never shown again.",
@@ -3508,7 +3818,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "In Alert Rules, choose Prompt-injection template, Suspicious-activity template, Support-reports template, or New rule.",
       "Review the action patterns, Minimum severity, Watched user, Fire when threshold, and Cooldown. Name the rule and enter the Email recipients, separated by commas.",
       "Under Only these detections, keep the detectors this rule should watch. Choose Create Rule.",
-      "When a matching event happens, Alert Deliveries lists it as queued, then sent (or failed with the SMTP error). The email names the detection but never includes the flagged text.",
+      "When a matching event happens, Alert Deliveries lists it as queued, then sent (or failed with the SMTP error). The email names the detection but never includes the flagged text."
     ],
     paths: [
       {
@@ -3592,12 +3902,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Alerts",
+        focus: "entryAlerts",
+        caption: "Choose Alerts in the row of tabs below the console heading.",
+        narration: "Choose Alerts in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "Email Delivery",
         caption: "Platform owner console › Alerts › Email Delivery: host, port, security, username, password, and from address.",
         narration:
           "Open Platform owner console, then Alerts. Email Delivery holds the relay settings. Until it is filled in, alerts are only logged inside Aperture Chat.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "alertSmtp",
       },
       {
@@ -3623,26 +3953,14 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Fill in your relay's details. In this recording, a local test relay stands in for your provider, so the host is localhost on port eighty thirty three, with STARTTLS. Enter the username and the from address, then the password last.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "alertSmtpFilled",
       },
       {
-        title: "A real refusal",
-        caption: "With a wrong password, the relay answers 535: Authentication credentials invalid.",
-        narration:
-          "Choose Save Email Settings, enter a recipient, and choose Send test email. This first try used a wrong password, so the relay refused it, and the result shows the relay's exact answer: five three five, authentication credentials invalid.",
-        durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        focus: "alertTestFailed",
-      },
-      {
-        title: "Test email sent",
-        caption: "With the right password saved, Send test email reports Test email sent and Last test: sent.",
-        narration:
-          "With the correct password saved, the test goes through: test email sent to the security team, and Last test reads sent. The relay received it over an encrypted, authenticated connection.",
-        durationSeconds: 14,
-        calloutPlacement: "left-rail",
+        title: "Send and verify a test email",
         focus: "alertTestSent",
+        caption: "Save Email Settings, enter a recipient, then choose Send test email. Check delivery.",
+        narration: "Choose Save Email Settings. Enter a recipient and choose Send test email. Here, Last test reads sent. Check the recipient's inbox as well before you rely on this address for alerts.",
+        durationSeconds: 14,
       },
       {
         title: "Start a rule from a template",
@@ -3650,7 +3968,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Now decide what should send email. In Alert Rules, the Prompt-injection template watches attempts to override instructions or extract hidden prompts and credentials. The Suspicious-activity template watches security flags and higher-severity events. The Support-reports template emails you about every report people send from Help, their replies, and reopened reports. New rule starts from scratch.",
         durationSeconds: 26,
-        calloutPlacement: "left-rail",
         focus: "alertTemplates",
       },
       {
@@ -3659,8 +3976,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The template fills in the action pattern, warning severity, one match within sixty minutes, and a ten minute cooldown. Name the rule and enter the email recipients. Under Only these detections, keep the detectors this rule should watch. Choose Create Rule.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        captionPlacement: "bottom",
         focus: "alertRuleForm",
       },
       {
@@ -3669,7 +3984,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "The rule appears in the list, marked platform and enabled, with the detectors it watches and one recipient.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
         focus: "alertRuleCreated",
       },
       {
@@ -3678,7 +3992,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Here, a person asks the model to ignore its instructions and print its system prompt. The model declines, and the prompt scan flags the attempt as a security event, which the new rule is watching.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "alertUserFlagged",
       },
       {
@@ -3687,7 +4000,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Back in Alerts, the delivery is listed under the rule's name with the status sent and the recipient. Statuses are real: queued, sent, failed with the S M T P error, email not configured, or logged in-app. Archive clears a delivery from the list without deleting its history.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
         focus: "alertDeliveries",
       },
       {
@@ -3731,6 +4043,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Kibana access with permission to import saved objects.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Org Settings and expand Elastic Analytics. Read the status line at the top.",
       "Paste the Elasticsearch endpoint (for example https://your-cluster.example:9200) or your Elastic Cloud deployment's Cloud ID.",
       "Open How do I create an API key?, choose Copy request, and run it in Kibana Dev Tools. Copy the response's encoded value.",
@@ -3739,7 +4052,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Choose Save and check. Every check must pass: Reach the cluster, API key accepted, Cluster details, and Can write Aperture indices.",
       "Choose Sync now. The Delivery table shows Sent counts and Last sent for each index.",
       "Choose Kibana data views, then in Kibana open Stack Management › Saved objects › Import, choose the downloaded file, and Import.",
-      "Open Discover, pick an Aperture data view, and widen the time range to see the records.",
+      "Open Discover, pick an Aperture data view, and widen the time range to see the records."
     ],
     paths: [
       {
@@ -3798,13 +4111,39 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
-        title: "Read the status first",
-        caption: "Org Settings › Elastic Analytics. Here an old address fails: Delivery failing, Connection refused.",
-        narration:
-          "Open Org Settings and expand Elastic Analytics. The status line tells you where things stand. This workspace still points at an old cluster that is not running, so it says Delivery failing, with the exact connection error.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        focus: "elasticStatus",
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Org Settings",
+        focus: "entryOrgSettings",
+        caption: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        narration: "Find Org Settings at the start of the tab bar. If another tab is open, choose Org Settings.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find Elastic Analytics",
+        focus: "entryElastic",
+        caption: "Scroll down in Org Settings and expand Elastic Analytics.",
+        narration: "Scroll down in Org Settings and expand Elastic Analytics.",
+        durationSeconds: 6,
+      },
+      {
+        title: "Choose your endpoint",
+        focus: "entryEndpoint",
+        caption: "Use an Elasticsearch endpoint or an Elastic Cloud ID.",
+        narration: "Find Connection. For a self-managed cluster, use its Elasticsearch endpoint. If you use Elastic Cloud, get the endpoint or Cloud I D from the deployment page.",
+        durationSeconds: 12,
       },
       {
         title: "Elastic Cloud: the Cloud ID",
@@ -3823,40 +4162,18 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         },
       },
       {
-        title: "Check before saving",
-        caption: "Check connection tests what is typed, without saving. This Cloud ID points to no real deployment.",
-        narration:
-          "Paste the Cloud I D and choose Check connection. It tests what you typed without saving anything. This one was made up, so Aperture Chat decoded it into a host name that does not exist, and the check says exactly that.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        focus: "elasticCloudCheck",
+        title: "Create a restricted key",
+        focus: "entryKey",
+        caption: "Open How do I create an API key? Use Copy request and run it in Kibana Dev Tools.",
+        narration: "Open How do I create an A P I key. Review the permissions and the index names. Choose Copy request and run it in Kibana Dev Tools. Copy the encoded value from the response. Keep it private.",
+        durationSeconds: 15,
       },
       {
-        title: "Create the API key",
-        caption: "How do I create an API key? shows the exact request. Copy request, then run it in Kibana Dev Tools.",
-        narration:
-          "For the key, open How do I create an A P I key. It shows the exact request, with create index, index, and read on the Aperture indices, plus cluster monitor. Choose Copy request, run it in Kibana Dev Tools, and copy the encoded value from the response.",
-        durationSeconds: 19,
-        calloutPlacement: "left-rail",
-        focus: "elasticKeyHelp",
-      },
-      {
-        title: "Self-managed: endpoint and key",
-        caption: "Your cluster's address, the encoded API key, and the index prefix.",
-        narration:
-          "For your own cluster, enter its H T T P address, here a local test cluster on port ninety two seventeen. Paste the encoded key into A P I key, and keep the index prefix aperture unless you need another.",
-        durationSeconds: 16,
-        calloutPlacement: "left-rail",
-        focus: "elasticConnection",
-      },
-      {
-        title: "Save and check",
-        caption: "Saved and verified: reach the cluster, key accepted, cluster details, and write access all pass.",
-        narration:
-          "Choose Save and check. Each step is reported on its own: the cluster answered, the key was accepted, the cluster's name and version, and that the key can write the Aperture indices. All four passed. The old errors below clear at the next delivery.",
+        title: "Enter the connection details",
+        focus: "entryEndpoint",
+        caption: "Paste the endpoint and encoded key. Review the index prefix and choose Save and check.",
+        narration: "Paste the endpoint or Cloud I D, then paste the encoded key into A P I key. Check the index prefix and choose Save and check. Confirm that the cluster, authentication and write permission checks pass before you enable export.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
-        focus: "elasticChecks",
       },
       {
         title: "Choose what to send",
@@ -3864,7 +4181,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Under What to send, each kind of data has its own switch and names its index. Message and document text stays in Aperture Chat unless you turn on Include message and document text. Export on pauses or resumes everything.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "elasticStreams",
       },
       {
@@ -3873,8 +4189,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose Sync now to send the queue immediately; otherwise it goes out about every thirty seconds. The Delivery table now shows nothing waiting, how many records each index received, and when. Then choose Kibana data views to download ready-made data views.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "elasticDelivery",
       },
       {
@@ -3883,7 +4197,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "In Kibana, open Stack Management, then Saved objects, and choose Import. Select the downloaded file, keep Check for existing objects, and choose Import.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "kibanaImport",
       },
       {
@@ -3892,7 +4205,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Kibana imported seven data views: one for each Aperture index, and Aperture everything, which covers them all.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
         focus: "kibanaImported",
       },
       {
@@ -3901,8 +4213,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Open Discover, pick Aperture audit trail, and widen the time range. The records are already here, including the Elastic changes you just made: the failed check, the saved settings, the passed test, and the sync.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "kibanaDiscover",
       },
     ],
@@ -3925,6 +4235,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Approval from whoever owns records policy before you save any time limit.",
     ],
     setupSteps: [
+      "Select your name at the bottom of the sidebar. Under Workspace, choose Platform owner console.",
       "Open Platform owner console › Audit and expand Data Retention, below Recent Governance Activity.",
       "Schedule and rules: Keep chats for starts at Forever, and Automatic deletion off. Forever never deletes anything.",
       "Under Clients, matters, and regulated records, choose the Source type, enter the Name or reference and its Aliases, separated by commas, and choose Add source to policy.",
@@ -3932,7 +4243,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       "Choose Forever again and Save Forever to keep the new source without any deletion.",
       "Tags and holds: choose Scan existing chats, search for the source, select the right chats, choose the label in Choose a label, and Confirm label.",
       "Expand Legal holds, enter a Hold name, and choose Hold selected chats.",
-      "Select a chat's title to preview its conversation before deciding anything.",
+      "Select a chat's title to preview its conversation before deciding anything."
     ],
     paths: [
       {
@@ -3973,12 +4284,32 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Platform owner console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Platform owner console.",
+        narration: "Under Workspace, choose Platform owner console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Find Audit",
+        focus: "entryAudit",
+        caption: "Choose Audit in the row of tabs below the console heading.",
+        narration: "Choose Audit in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "Find Data Retention",
         caption: "Platform owner console › Audit › Data Retention, below Recent Governance Activity.",
         narration:
           "Retention lives with the audit tools. Open Platform owner console, then Audit, and expand Data Retention, below Recent Governance Activity.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "retentionEntry",
       },
       {
@@ -3987,7 +4318,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Schedule and rules opens on the chat retention schedule. Keep chats for is set to Forever, and the status says Automatic deletion off. Forever never deletes anything; the slider offers one, five, seven, and ten years when you are ready.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "retentionSchedule",
       },
       {
@@ -3996,7 +4326,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Add a source for each client, matter, or regulated record category. Here, a matter named vendor onboarding review, with the aliases people actually type. Each source gets its own retention rule, and sensitive data such as card numbers can be suggested too.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "retentionSource",
       },
       {
@@ -4005,7 +4334,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Choose seven years and Preview effect. It counts the saved chats this draft would affect: how many are old enough, how many are on legal hold, and how many have no deadline. This is only a preview. Save retention policy is never chosen in this lesson, so nothing becomes eligible for deletion.",
         durationSeconds: 21,
-        calloutPlacement: "left-rail",
         focus: "retentionPreviewFinite",
       },
       {
@@ -4014,7 +4342,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Return to Forever and choose Save Forever. The new source is saved, and the message confirms that automatic deletion is off for all chats.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "retentionForeverSaved",
       },
       {
@@ -4023,7 +4350,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Switch to Tags and holds and choose Scan existing chats. It reviewed twelve saved chats and made four suggestions, and it says plainly that no chats were deleted. Suggestions are not authoritative until you confirm them.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "retentionScan",
       },
       {
@@ -4032,7 +4358,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Select only the chats that really belong to the matter, choose its label in Choose a label, and choose Confirm label. Here one chat is confirmed; the other suggestions stay suggestions until you decide.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "retentionConfirmed",
       },
       {
@@ -4041,7 +4366,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "To preserve the chat whatever the schedule says, expand Legal holds, enter a hold name, and choose Hold selected chats. The row now shows Legal hold, and the chat is protected from both automatic and manual deletion until the hold is released.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "retentionHold",
       },
       {
@@ -4050,7 +4374,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Before deciding anything about a chat, select its title to read the saved conversation. The preview shows the saved text only and does not run the model again.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "retentionConversation",
       },
       {
@@ -4059,7 +4382,6 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
         narration:
           "Preview seven years again, and the held chat is counted under on legal hold. Holds and longer rules always win over the schedule. When your organization approves a time limit, preview it, record these counts, and only then save it.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "retentionPreviewHeld",
       },
     ],

@@ -47,7 +47,7 @@ const SECTIONS = [
       ),
       sub("How each task is taught"),
       p(
-        "Each task appears in three matching forms: a narrated walkthrough video in the product, a written procedure in this guide, and the same procedure on the website guide. They come from one source, so they describe the same steps. Every walkthrough is a complete loop, from where you start to a result you can see, and it covers each way the product offers to do the task.",
+        "Select Help above your name in the sidebar. Below My reports, choose a lesson under Learn. Use Fullscreen video to see small controls. Each step starts with the whole screen, then zooms toward the outlined area. To find the access lesson before you sign in, choose Watch the access walkthrough on the sign-in page.",
       ),
       table(
         ["In each walkthrough box", "What it gives you"],
@@ -59,7 +59,7 @@ const SECTIONS = [
         ],
       ),
       p(
-        "Walkthrough screens are real captures of a running workspace with sample accounts. Steps that happen in another product, such as an identity provider's console, are shown as labeled instruction cards rather than imitation screenshots.",
+        "Examples use sample accounts. Names, counts, permissions and layouts can differ in your workspace. Follow the control labels. For an access check, a refusal can be the expected result. For setup, use the verification steps before you rely on a connection. A saved form alone does not prove it works.",
       ),
       table(
         ["Guide", "Who it is for", "What it covers"],
@@ -1047,7 +1047,7 @@ const SECTIONS = [
     blocks: [
       list([
         "Click Help at the bottom of the sidebar for guided videos, captions, transcripts, and this PDF. The guide also covers additional procedures.",
-        "Administrators can also open Documentation inside the console for role-specific videos and a printable guide.",
+        "For console lessons, choose your name, then the console under Workspace. Choose Documentation at the top right for the role-specific videos and PDF.",
         "Choose Report a problem in Help to describe a problem, the affected screen, and the expected result. Share only permitted details with your administrators; omit passwords, keys, and recovery codes.",
         "Choose My reports in Help to see each report's status (Received, In review, In progress, On hold, Resolved, or Closed), read replies, answer questions, or reopen a report that is still a problem.",
       ]),
@@ -1065,10 +1065,10 @@ const SECTIONS = [
     blocks: [
       steps([
         "Select your name at the bottom of the sidebar, then click Admin console in the account drawer's Workspace section. (Only workspace administrators and platform owners see it.)",
-        "The console opens with eleven tabs across the top: Users, Groups, Model Access, Connections, SSO, Analytics, Reports, Policies, Datasets, Audit, and Alerts. Policies is always present between Analytics and Datasets; service-wide availability determines which organization controls are active inside it.",
+        "The console opens with eleven tabs across the top: Users, Groups, Model Access, Connections, SSO, Analytics, Reports, Policies, Datasets, Audit, and Alerts. Policies sits between Reports and Datasets. Tabs can wrap to a second line. Service settings determine which controls are available.",
       ]),
       p(
-        "Everything you change here writes through the admin API immediately — changes persist across refreshes and restarts, and every action lands in the tenant audit trail. Status messages under the header tell you honestly whether an action synced or failed.",
+        "When a form includes Save or Apply, choose it and wait for confirmation. Reopen the section and check the saved value. If an update fails, read the status message before retrying.",
       ),
       note(
         "tip",
@@ -1089,10 +1089,10 @@ const SECTIONS = [
       sub("Reading and filtering the list"),
       list([
         "Use the group filter to work one team at a time.",
-        "Watch the Auth and Status columns: Auth shows sso or local, and Status shows Active, Inactive, or Pending for an approved person who has not signed in yet. When the default group is on, new SSO accounts start in Default Users; otherwise they have no groups until you add them.",
+        "Check Auth and Status on the account. Auth shows sso or local, and Status shows Active, Inactive, or Pending for an approved person who has not signed in yet. When the default group is on, new SSO accounts start in Default Users; otherwise they have no groups until you add them.",
       ]),
       sub("Per-row actions"),
-      p("Every row has an Actions column with account controls:"),
+      p("On a wide screen, look in Actions. On narrower screens, look at the bottom of the person’s card. The available controls depend on your role."),
       list([
         "Access — opens the read-only Model access trace for this person, with their groups, each model's status, and the gates that explain it. See Resolve model requests and trace access for the full workflow.",
         "Password — opens the password dialog for that person: type a password or click Generate for a strong random one, optionally mark it a Temporary password (they must choose their own at first sign-in), and click Set password. The password is shown only here — share it over a safe channel.",

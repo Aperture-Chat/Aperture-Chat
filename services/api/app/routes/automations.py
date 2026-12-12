@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import UTC
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import ValidationError
 
 from app.core import clock
 from app.core.automation_runner import (
@@ -129,7 +131,7 @@ def _validate_shape(
     actor: User,
     store: SeedStore,
     tenant_id: str,
-    check_hermes: bool = True,
+    check_step_access: bool = True,
 ) -> None:
     if surface not in VALID_SURFACES:
         raise HTTPException(
@@ -141,6 +143,10 @@ def _validate_shape(
         )
     if not steps:
         raise HTTPException(status_code=400, detail="An automation needs at least one model step.")
+    if not check_step_access:
+        # Pausing or renaming a saved chain must still work after losing a
+        # grant or retiring a model. Execution always checks the current grants.
+        return
     for index, step in enumerate(steps, start=1):
         model = store.models.get(step.model_id)
         if model is None:
@@ -154,11 +160,8 @@ def _validate_shape(
                 detail=f"Step {index} references a model outside the automation tenant.",
             )
         # Only models the actor is approved to use may be chained in.
-        assert_model_access(actor, model)
-        if check_hermes:
-            # A user without the Hermes grant can't add or re-enable a Hermes
-            # step; pausing or renaming one they already have stays possible.
-            assert_hermes_agent_unlocked(actor, store.groups, model)
+        assert_model_access(actor, model, groups=store.groups)
+        assert_hermes_agent_unlocked(actor, store.groups, model)
 
 
 @router.get("")
@@ -195,18 +198,13 @@ def preview_schedule(
     return {"valid": True, "error": None, "next_runs": [run.isoformat() for run in runs]}
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
-def create_automation(
-    payload: AutomationCreateRequest,
-    actor: User = Depends(current_user),
-    store: SeedStore = Depends(get_store),
-) -> Automation:
+def _creation_tenant(actor: User, store: SeedStore, requested: str | None) -> str:
     if is_platform_owner(actor):
         # Owners may name a tenant explicitly, but saving must also just work
         # without one: fall back to the owner's own tenant, then to the sole
         # tenant on single-tenant deployments. Only a genuinely ambiguous
         # multi-tenant platform still requires an explicit tenant_id.
-        tenant_id = payload.tenant_id or actor.tenant_id
+        tenant_id = requested or actor.tenant_id
         if tenant_id is None and len(store.tenants) == 1:
             tenant_id = next(iter(store.tenants))
         if tenant_id is None:
@@ -222,6 +220,16 @@ def create_automation(
         tenant_id = actor.tenant_id
     if tenant_id not in store.tenants:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown tenant.")
+    return tenant_id
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_automation(
+    payload: AutomationCreateRequest,
+    actor: User = Depends(current_user),
+    store: SeedStore = Depends(get_store),
+) -> Automation:
+    tenant_id = _creation_tenant(actor, store, payload.tenant_id)
     _validate_shape(
         surface=payload.surface,
         trigger_type=payload.trigger_type,
@@ -241,10 +249,6 @@ def create_automation(
         )
     )
     automation_id = payload.id or f"automation-{uuid4()}"
-    if automation_id in store.automations:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Automation already exists."
-        )
     automation = Automation(
         id=automation_id,
         tenant_id=tenant_id,
@@ -263,15 +267,57 @@ def create_automation(
         created_at=clock.now_iso(),
         updated_at=clock.now_iso(),
     )
-    store.automations[automation.id] = automation
-    store.record_audit(
-        actor,
-        "automation.created",
-        automation.id,
-        {"surface": automation.surface, "created_at": automation.created_at},
-    )
-    store.save_runtime_state()
+    with store._store_lock:
+        if automation_id in store.automations:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail="Automation already exists."
+            )
+        store.automations[automation.id] = automation
+        store.record_audit(
+            actor,
+            "automation.created",
+            automation.id,
+            {"surface": automation.surface, "created_at": automation.created_at},
+        )
+        store.save_runtime_state()
     return with_next_run(automation)
+
+
+def _update_schedule(original: Automation, merged: Automation) -> None:
+    schedule = Schedule.of(merged)
+    _assert_valid_schedule(schedule)
+    if merged.trigger_type != "once" or not original.last_scheduled_fire_at:
+        return
+    previous = Schedule.of(original).one_time_run()
+    requested = schedule.one_time_run()
+    assert requested is not None  # Validated one-time schedule.
+    # In a repeated hour, datetime equality can reject the same instant
+    # expressed in UTC and local time. Compare elapsed time instead.
+    if previous is None or requested.astimezone(UTC) != previous.astimezone(UTC):
+        # A new instant is a new occurrence. Keep the previous run history.
+        merged.last_scheduled_fire_at = None
+    elif merged.enabled:
+        raise HTTPException(
+            status_code=400, detail="This one-time run already fired. Choose a new date or time."
+        )
+
+
+def _merge_update(
+    automation: Automation, payload: AutomationUpdateRequest
+) -> tuple[Automation, dict[str, object]]:
+    updates = payload.model_dump(exclude_unset=True)
+    if "timezone" in updates:
+        updates["timezone"] = (updates["timezone"] or "").strip() or None
+    if "steps" in updates and payload.steps is None:
+        # An explicit null keeps the current steps.
+        updates.pop("steps")
+    # A PATCH can clear optional schedule fields, but not required fields.
+    # Validate the whole record before it can enter the shared store.
+    try:
+        return Automation.model_validate({**automation.model_dump(), **updates}), updates
+    except ValidationError as exc:
+        field = exc.errors()[0]["loc"][0]
+        raise HTTPException(status_code=400, detail=f"Invalid automation field: {field}.") from exc
 
 
 @router.patch("/{automation_id}")
@@ -281,43 +327,34 @@ def update_automation(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> Automation:
-    automation = _get_manageable(automation_id, actor, store)
-    updates = payload.model_dump(exclude_unset=True)
-    if "timezone" in updates:
-        updates["timezone"] = (updates["timezone"] or "").strip() or None
-    if "steps" in updates and payload.steps is None:
-        # An explicit null keeps the current steps.
-        updates.pop("steps")
-    # model_copy does not validate, so hand it the steps as models rather than
-    # the plain dicts model_dump produced (those stay in the audit record).
-    merged = automation.model_copy(
-        update={**updates, "steps": payload.steps} if "steps" in updates else updates
-    )
-    _validate_shape(
-        surface=merged.surface,
-        trigger_type=merged.trigger_type,
-        steps=merged.steps,
-        actor=actor,
-        store=store,
-        tenant_id=automation.tenant_id,
-        # The edit form always echoes the steps, so only a real change to them
-        # (or switching the automation on) re-checks the Hermes grant.
-        check_hermes=merged.steps != automation.steps or updates.get("enabled") is True,
-    )
-    # A schedule is checked when it changes or is switched on, so a schedule
-    # that can never fire is refused rather than left silently idle. Pausing
-    # or renaming an older record with an unusable schedule stays possible.
-    if SCHEDULE_FIELDS.intersection(updates) or updates.get("enabled") is True:
-        _assert_valid_schedule(Schedule.of(merged))
-    if updates.get("enabled") is True and not automation.enabled:
-        # Turning an automation back on starts a fresh failure streak.
-        merged.consecutive_failures = 0
-    merged.updated_at = clock.now_iso()
-    store.automations[automation.id] = merged
-    store.record_audit(
-        actor, "automation.updated", automation.id, {**updates, "updated_at": merged.updated_at}
-    )
-    store.save_runtime_state()
+    with store._store_lock:
+        automation = _get_manageable(automation_id, actor, store)
+        merged, updates = _merge_update(automation, payload)
+        _validate_shape(
+            surface=merged.surface,
+            trigger_type=merged.trigger_type,
+            steps=merged.steps,
+            actor=actor,
+            store=store,
+            tenant_id=automation.tenant_id,
+            # The edit form always echoes the steps, so only a real change to them
+            # (or switching the automation on) re-checks the grants.
+            check_step_access=merged.steps != automation.steps or updates.get("enabled") is True,
+        )
+        # A schedule is checked when it changes or is switched on, so a schedule
+        # that can never fire is refused rather than left silently idle. Pausing
+        # or renaming an older record with an unusable schedule stays possible.
+        if SCHEDULE_FIELDS.intersection(updates) or updates.get("enabled") is True:
+            _update_schedule(automation, merged)
+        if updates.get("enabled") is True and not automation.enabled:
+            # Turning an automation back on starts a fresh failure streak.
+            merged.consecutive_failures = 0
+        merged.updated_at = clock.now_iso()
+        store.automations[automation.id] = merged
+        store.record_audit(
+            actor, "automation.updated", automation.id, {**updates, "updated_at": merged.updated_at}
+        )
+        store.save_runtime_state()
     return with_next_run(merged)
 
 
@@ -327,10 +364,11 @@ def delete_automation(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
 ) -> None:
-    automation = _get_manageable(automation_id, actor, store)
-    del store.automations[automation.id]
-    store.record_audit(actor, "automation.deleted", automation.id, {})
-    store.save_runtime_state()
+    with store._store_lock:
+        automation = _get_manageable(automation_id, actor, store)
+        del store.automations[automation.id]
+        store.record_audit(actor, "automation.deleted", automation.id, {})
+        store.save_runtime_state()
 
 
 @router.post("/{automation_id}/run")

@@ -27,6 +27,14 @@ the placeholder. Turn it off when the work needs the model to read the value
 (for example, filling a form). The value is still concealed everywhere it is
 stored or shown.
 
+In automations, **Hide values from the model too** covers the initial prompt,
+each step's instructions, and the context assembled for that step. With
+protection enabled, the run transcript masks instructions, outputs, and cited
+source names. Each later step receives the masked output of the previous one.
+Protection also covers delivered draft titles, chat titles and the automation
+name stored with each chat message. The saved automation definition keeps
+the original text for editing.
+
 Administrators choose the categories to conceal:
 
 - government IDs (SSN, ITIN, passport, driver's license, date of birth, VIN);

@@ -3530,12 +3530,16 @@ function DraftsWorkspaceForScope({
     const after = editor.innerHTML;
     if (contentRef.current === before && !hasUnsavedEditsRef.current) pictureSaveDueRef.current = binding;
     if (normalizedLayoutHtmlRef.current === before) normalizedLayoutHtmlRef.current = after;
+    // The DOM already shows the embedded image. An immediate Save version
+    // must capture that same HTML, even before React's next batched render.
     skipNextEditorSyncRef.current = true;
-    setContent(after);
-    setVersions((current) => reflowSavedVersions(current, before, after));
     const withKept = (steps: string[]) => steps.map((html) => swapKeptPicturesInHtml(html, kept));
-    setUndoStack(withKept);
-    setRedoStack(withKept);
+    flushSync(() => {
+      setContent(after);
+      setVersions((current) => reflowSavedVersions(current, before, after));
+      setUndoStack(withKept);
+      setRedoStack(withKept);
+    });
   }
 
   /** Saves the stored pictures to the account copy, or waits (an older

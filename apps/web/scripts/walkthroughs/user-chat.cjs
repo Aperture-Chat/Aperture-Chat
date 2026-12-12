@@ -19,7 +19,7 @@ const userChat = {
   externalOrigins: () => [],
   frames: [
     "user/chat-starter", "user/chat-typed", "user/chat-running", "user/chat-stopped",
-    "user/chat-edit", "user/trace-running-folded", "user/chat-edited", "user/chat-copied", "user/chat-feedback", "user/chat-feedback-sent",
+    "user/chat-pencil", "user/chat-edit", "user/trace-running-folded", "user/chat-edited", "user/chat-copied", "user/chat-feedback", "user/chat-feedback-sent",
     "user/trace-expanded", "user/chat-branched", "user/transfer-menu", "user/chat-transferred", "user/chat-transferred-deck",
   ],
   async run(kit) {
@@ -51,10 +51,19 @@ const userChat = {
     await page.waitForTimeout(600);
     await shot("chat-stopped");
 
-    // 3. A stopped reply has no actions; resend by editing your message.
+    // 3. Start the editing example with a completed reply. Keep the stop
+    // notice confined to the optional interruption example.
+    await page.goto(kit.APP + "/chat");
+    await composer(page).waitFor();
+    const firstReply = await sendChat(page, PROMPT);
+    await waitForReply(page, firstReply, { timeout: 2400000 });
+    if (firstReply !== 0) throw new Error("The editing example needs a fresh conversation.");
     const mine = page.locator("article.user-message").first();
     await mine.hover();
-    await mine.getByRole("button", { name: "Edit message" }).click();
+    const pencil = mine.getByRole("button", { name: "Edit message" });
+    await pencil.waitFor();
+    await shot("chat-pencil", { keepPointer: true });
+    await pencil.click();
     const editor = page.locator("article.user-message textarea[aria-label='Edit message']");
     await editor.fill(EDITED);
     await shot("chat-edit", { keepFocus: true });

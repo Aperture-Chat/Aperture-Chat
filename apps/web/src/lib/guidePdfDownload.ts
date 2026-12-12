@@ -21,7 +21,7 @@ function isCompletePdf(bytes: Uint8Array) {
  * window in every host, and stops the app page (the server's fallback for a
  * missing file) from being saved as a .pdf. */
 export async function saveCompleteGuidePdf(href: string) {
-  const response = await fetch(href);
+  const response = await fetch(href, { cache: "no-cache" });
   if (!response.ok) throw new Error(`Guide request failed with status ${response.status}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (!isCompletePdf(bytes)) throw new Error("Guide response was not a complete PDF");

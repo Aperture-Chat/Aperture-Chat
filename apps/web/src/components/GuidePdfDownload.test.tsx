@@ -58,7 +58,7 @@ test("the guide is saved only once every byte has arrived", async () => {
   const leftToBrowser = fireEvent.click(link);
 
   expect(leftToBrowser).toBe(false);
-  expect(fetchMock).toHaveBeenCalledWith("/docs/aperture-admin-guide.pdf");
+  expect(fetchMock).toHaveBeenCalledWith("/docs/aperture-admin-guide.pdf", { cache: "no-cache" });
   expect(link).toHaveAttribute("aria-busy", "true");
   expect(screen.getByText("Downloading…")).toBeInTheDocument();
   expect(saved).toEqual([]);

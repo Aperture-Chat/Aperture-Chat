@@ -101,30 +101,35 @@ def _concealed_citation_rows(items: Any, categories: list[str], counts: Counter[
 
 
 def _conceal_metadata(metadata: dict[str, Any], categories: list[str], counts: Counter[str]) -> dict[str, Any]:
-    """Earlier regenerated answers live in ``responseVersions``; conceal them too."""
+    """Screen names from automation shortcuts and earlier regenerated answers."""
+    if isinstance(name := metadata.get("automation_name"), str):
+        metadata = {**metadata, "automation_name": _text(name, categories, counts)}
     versions = metadata.get("responseVersions")
     if not isinstance(versions, list):
         return metadata
-    updated = []
-    for version in versions:
-        if isinstance(version, MutableMapping):
-            version = dict(version)
-            if isinstance(version.get("content"), str):
-                version["content"] = _text(version["content"], categories, counts)
-            if "activityTrace" in version:
-                version["activityTrace"] = _conceal_trace(version["activityTrace"], categories, counts)
-            if "citations" in version:
-                version["citations"] = _concealed_citation_rows(version["citations"], categories, counts)
-            if "attachments" in version:
-                version["attachments"] = _conceal_dict_fields(
-                    version["attachments"], _ATTACHMENT_FIELDS, categories, counts
-                )
-            if "memorySaved" in version:
-                version["memorySaved"] = _conceal_dict_fields(
-                    version["memorySaved"], _MEMORY_NOTE_FIELDS, categories, counts
-                )
-        updated.append(version)
+    updated = [_conceal_version(version, categories, counts) for version in versions]
     return {**metadata, "responseVersions": updated}
+
+
+def _conceal_version(version: Any, categories: list[str], counts: Counter[str]) -> Any:
+    if not isinstance(version, MutableMapping):
+        return version
+    version = dict(version)
+    if isinstance(version.get("content"), str):
+        version["content"] = _text(version["content"], categories, counts)
+    if "activityTrace" in version:
+        version["activityTrace"] = _conceal_trace(version["activityTrace"], categories, counts)
+    if "citations" in version:
+        version["citations"] = _concealed_citation_rows(version["citations"], categories, counts)
+    if "attachments" in version:
+        version["attachments"] = _conceal_dict_fields(
+            version["attachments"], _ATTACHMENT_FIELDS, categories, counts
+        )
+    if "memorySaved" in version:
+        version["memorySaved"] = _conceal_dict_fields(
+            version["memorySaved"], _MEMORY_NOTE_FIELDS, categories, counts
+        )
+    return version
 
 
 def _concealed_steps(message: ChatMessage, categories: list[str], counts: Counter[str]) -> list[Any]:

@@ -236,6 +236,71 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.34
+
+Aperture Chat v0.5.35 refreshes all three training libraries and guides.
+It also fixes when automations run, which agents and sources people can
+use, and how protected values pass from one step to the next.
+
+- **Learn a task from the start.** The sign-in walkthrough, 32 signed-in
+  lessons, 18 administrator lessons and 20 platform owner lessons now show
+  how to reach the controls they explain. The player keeps the caption
+  above the controls, moves the highlight with the picture and provides
+  fullscreen playback from the control bar. The chat lesson shows the
+  pencil before the editor opens. The agent example shows how to check a
+  citation against the answer. Downloads check for the current PDF before
+  saving it. All three guides include those examples.
+- **Answer a question right away.** If you choose **Always decide for me**
+  as soon as a question appears, the assistant continues the current reply
+  and remembers your preference. Previously, a quick click could save the
+  preference but leave the reply waiting.
+- **Schedule an automation.** The preview and scheduler now calculate the
+  same next run. One-time jobs display in the selected time zone. Renaming
+  keeps the exact time, including the repeated hour in autumn. To run a
+  completed job on a schedule again, choose a different instant. Daily
+  and weekly jobs move forward through a spring gap and use the first
+  occurrence of a repeated time. Resuming a recurring job skips times
+  missed while it was paused. A concurrent edit triggers another check.
+- **Correct an invalid schedule.** A custom schedule needs five cron
+  fields and a date that can occur. You can still open an older invalid
+  schedule to fix it. The API rejects duplicate automation IDs, unknown
+  workspaces and invalid edits before saving. A user who loses access
+  to a step can still pause the job.
+- **Protect personal data throughout a run.** With protection on, run
+  history masks instructions, outputs and cited source names. Later steps
+  get the masked answer. Protection also covers delivered titles and the
+  automation name saved with a chat message. Turn on **Hide values from
+  the model too** to screen the initial prompt, step instructions and
+  assembled context before sending them. The original automation definition
+  remains available to edit. Review saved instructions separately.
+- **Check agent permissions.** Regular users need both access to the
+  profile and **Can use agents** in at least one group. Check those grants
+  if an agent disappears after the update. The same rule applies in the
+  model list, chat, search, knowledge lookups and automations. Ordinary
+  models retain their own access rules. Account changes and group creation
+  also recheck the administrator’s authority before saving.
+- **Keep connected knowledge current.** Hiding a source in attachment
+  menus leaves sync available. Disabling the connector at platform level
+  stops live refreshes and preserves the existing index. Sync ignores
+  links to another workspace. Web search uses an active engine for the
+  workspace even when an older, disabled configuration appears first.
+  Search and cloud sync still need their respective services configured.
+- **Keep pictures and document work.** Saving a version just after a
+  picture is embedded captures the picture. Startup cleanup leaves
+  another worker’s active uploads and conversions alone. A busy converter
+  can be tried again without a cached failure.
+
+**Upgrade.** Follow the usual backup and update steps. There is no new
+migration, environment variable, Compose service or dependency. The changes
+require no extra model calls. The walkthroughs and guides ship with the web
+image and work without a model.
+
+**Coverage.** The README shows the updated sign-in walkthrough. The other
+pictures and product tour were not recaptured. Some lesson screens still
+come from earlier versions. The examples do not demonstrate a live identity
+provider, a real cloud connection or every clock change and concurrent edit.
+Automated model checks use scripted responses.
+
 ## New Since v0.5.33
 
 This release makes the workspace quicker and fixes three faults. Nothing a

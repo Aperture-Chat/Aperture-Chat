@@ -3,7 +3,11 @@ import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { UserGuidePlaylist } from "./trainingDecks/user";
 import { AuthScreen } from "./AuthScreen";
 
-vi.mock("@remotion/player", () => ({ Player: () => <div data-testid="player" /> }));
+vi.mock("@remotion/player", () => ({
+  Player: ({ renderCustomControls }: { renderCustomControls?: () => React.ReactNode }) => (
+    <div data-testid="player">{renderCustomControls?.()}</div>
+  ),
+}));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -44,6 +48,7 @@ test("the workspace Help playlist starts with chatting and excludes pre-sign-in 
 
 test("fullscreen falls back to an expanded player when the browser rejects it and can be exited", async () => {
   const card = openVideo();
+  expect(screen.getByTestId("player")).toContainElement(screen.getByRole("button", { name: "Fullscreen video" }));
   const request = vi.fn().mockRejectedValue(new Error("Gesture required"));
   Object.defineProperty(card, "requestFullscreen", { configurable: true, value: request });
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fullscreen video" })));

@@ -18,7 +18,7 @@ const LESSONS = Object.fromEntries(["user", "admin", "owner"].map((role) => {
 const WATCH_IN = {
   user: "Help › Learn",
   admin: "Admin console › Documentation",
-  owner: "Platform console › Documentation",
+  owner: "Platform owner console › Documentation",
 };
 
 function lessonFor(role, id) {
@@ -29,12 +29,15 @@ function lessonFor(role, id) {
 
 function renderLesson(block) {
   const lesson = lessonFor(block.role, block.id);
+  const location = lesson.id === "access-and-sign-in"
+    ? "Sign-in page › Watch the access walkthrough"
+    : WATCH_IN[block.role];
   const seconds = lesson.scenes.reduce((sum, scene) => sum + scene.duration, 0);
   const minutes = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   const list = (items, className = "plain") => `<ul class="${className}">${items.map((item) => `<li>${richText(item)}</li>`).join("")}</ul>`;
   const steps = (items) => `<ol class="steps">${items.map((item) => `<li>${richText(item)}</li>`).join("")}</ol>`;
   const parts = [
-    `<div class="lesson-head"><span class="lesson-kicker">Walkthrough · ${minutes} · ${escapeHtml(WATCH_IN[block.role])}</span><strong>${escapeHtml(lesson.title)}</strong><span>${escapeHtml(lesson.description || "")}</span></div>`,
+    `<div class="lesson-head"><span class="lesson-kicker">Walkthrough · ${minutes} · ${escapeHtml(location)}</span><strong>${escapeHtml(lesson.title)}</strong><span>${escapeHtml(lesson.description || "")}</span></div>`,
   ];
   if (lesson.prerequisites.length) parts.push(`<h4>Before you begin</h4>${list(lesson.prerequisites)}`);
   if (lesson.setup_steps.length) parts.push(`<h4>Step by step</h4>${steps(lesson.setup_steps)}`);
@@ -50,12 +53,18 @@ function renderLesson(block) {
 // Orientation images share the reviewed training assets, so guides cannot
 // silently retain a separate set of screenshots after the interface changes.
 const SECTION_FIGURES = {
-  layout: ["user/chat-home.png", "The chat workspace: navigation on the left, model selection above, and the message composer in the main area."],
-  drafts: ["user/drafts.png", "Drafts combines the document editor with a separate assistant and document controls."],
-  "settings-account": ["user/account-overview.png", "Your account includes profile settings, password controls, and two-step verification."],
-  "admin-overview": ["admin/users-list.png", "The Admin console opens the workspace controls available to your administrator account."],
+  agents: ["user/agent-reply.png", "Follow the line to the agent’s reply. Each of the three bullets has a citation. The extra diagram shows why it helps to check the requested format, too."],
+  "chat-basics": ["user/chat-edited.png", "Your message is set in a shaded box. Follow the line between the two avatars to the reply. The work trace appears above the answer."],
+  layout: ["user/start-workspace.png", "The chat workspace: navigation on the left, model selection above, and the message composer in the main area."],
+  drafts: ["user/start-drafts.png", "Drafts combines the document editor with a separate assistant and document controls."],
+  "settings-account": ["user/start-account.png", "Your account includes profile settings, password controls, and two-step verification."],
+  "admin-overview": ["admin/start-account.png", "Open Account from your name at bottom left. Under Workspace, select Admin console."],
+  help: ["user/help-drawer.png", "Open Help above your name. Scroll below My reports to find the User guide (PDF) and lessons by topic."],
+  "admin-users": ["admin/start-console.png", "Open Users to find an account. Access and Password appear on the user card in this layout."],
   "admin-connectors": ["admin/cn-panel.png", "Admin console → Connections → Connectors: each source's switch, Configure, Hide, and test results for this workspace."],
   "admin-reports": ["admin/rp-queue.png", "Admin console → Reports lists the tickets people send from Help, with Needs reply first."],
+  "owner-overview": ["owner/start-account.png", "Select Platform owner console under Workspace. Use Admin console for user groups and workspace access."],
+  "owner-org-users": ["owner/start-console.png", "Org Settings opens the organization panels. Expand Role Boundary to manage roles."],
   "owner-providers": ["owner/pv-overview.png", "Provider cards show the actual connection and model-catalog state."],
   "owner-connectors": ["owner/pc-ceiling-off.png", "Off for all in Admin console → Connections switches a connector off for every workspace; Allow all lifts it."],
 };

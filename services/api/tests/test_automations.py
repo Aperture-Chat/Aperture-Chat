@@ -107,6 +107,62 @@ def test_automation_edit_form_payload_updates_steps() -> None:
     assert kept.json()["steps"] == [{"model_id": model_id, "instruction": "Use bullet points."}]
 
 
+@pytest.mark.parametrize("field", ["prompt", "name", "enabled", "surface", "trigger_type"])
+def test_null_patch_does_not_corrupt_required_automation_fields(field) -> None:
+    payload = _base_payload(_approved_model_id())
+    created = client.post("/api/automations", json=payload, headers=headers()).json()
+    key = created["id"]
+    response = client.patch(f"/api/automations/{key}", json={field: None}, headers=headers())
+    assert response.status_code == 400
+    assert getattr(get_store().automations[key], field) == payload[field]
+    assert client.get("/api/automations", headers=headers()).status_code == 200
+
+
+def test_edit_form_validates_changed_steps_even_while_paused() -> None:
+    payload = _base_payload(_approved_model_id())
+    created = client.post("/api/automations", json=payload, headers=headers()).json()
+    url = f"/api/automations/{created['id']}"
+    changed = {"steps": [*payload["steps"], {"model_id": "missing-model"}], "enabled": False}
+    response = client.patch(url, json=changed, headers=headers())
+    assert response.status_code == 404
+    assert "Step 2" in response.json()["detail"]
+    assert get_store().automations[created["id"]].enabled
+
+
+def test_edit_form_checks_new_schedule_and_preserves_recurring_marker() -> None:
+    payload = _base_payload(_approved_model_id())
+    created = client.post("/api/automations", json=payload, headers=headers()).json()
+    key = created["id"]
+    url = f"/api/automations/{key}"
+    fired_at = "2026-07-06T09:00:00Z"
+    get_store().automations[key].last_scheduled_fire_at = fired_at
+    invalid = client.patch(url, json={"weekly_day": "unknown"}, headers=headers())
+    assert invalid.status_code == 400
+    assert get_store().automations[key].weekly_day == "monday"
+    moved = client.patch(url, json={"weekly_day": "friday"}, headers=headers())
+    assert moved.status_code == 200
+    assert moved.json()["last_scheduled_fire_at"] == fired_at
+
+
+def test_rescheduling_cannot_replay_the_same_instant_during_the_repeated_hour() -> None:
+    payload = {
+        **_base_payload(_approved_model_id()),
+        "trigger_type": "once",
+        "timezone": "America/New_York",
+        "run_at": "2026-11-01T01:30",
+        "enabled": False,
+    }
+    key = client.post("/api/automations", json=payload, headers=headers()).json()["id"]
+    url = f"/api/automations/{key}"
+    get_store().automations[key].last_scheduled_fire_at = "2026-11-01T05:30:30Z"
+    assert client.patch(url, json={"enabled": True}, headers=headers()).status_code == 400
+    same = client.patch(url, json={"run_at": "2026-11-01T05:30Z", "enabled": True}, headers=headers())
+    assert same.status_code == 400
+    later = client.patch(url, json={"run_at": "2026-11-01T06:30Z", "enabled": True}, headers=headers())
+    assert later.status_code == 200
+    assert later.json()["last_scheduled_fire_at"] is None
+
+
 def test_automation_requires_at_least_one_step() -> None:
     model_id = _approved_model_id()
     payload = _base_payload(model_id)
@@ -114,6 +170,21 @@ def test_automation_requires_at_least_one_step() -> None:
     response = client.post("/api/automations", json=payload, headers=headers())
     assert response.status_code == 400
     assert "at least one model step" in response.json()["detail"]
+
+
+def test_duplicate_automation_id_cannot_replace_a_saved_job() -> None:
+    payload = {**_base_payload(_approved_model_id()), "id": "weekly-digest"}
+    assert client.post("/api/automations", json=payload, headers=headers()).status_code == 201
+    changed = {**payload, "name": "Competing job"}
+    assert client.post("/api/automations", json=changed, headers=headers()).status_code == 409
+    assert get_store().automations[payload["id"]].name == payload["name"]
+
+
+def test_owner_creation_rejects_an_unknown_tenant() -> None:
+    payload = {**_base_payload(_approved_model_id()), "tenant_id": "missing-workspace"}
+    response = client.post("/api/automations", json=payload, headers=headers())
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Unknown tenant."
 
 
 def test_owner_automation_binds_to_sole_tenant_without_explicit_tenant_id() -> None:

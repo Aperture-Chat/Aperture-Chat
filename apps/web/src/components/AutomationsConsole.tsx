@@ -231,6 +231,24 @@ function zoneLabel(zone: string | null | undefined): string {
   return zone.replace(/_/g, " ");
 }
 
+/** A datetime-local field needs wall time in the job's zone. Offset-free
+ * values already represent that time and must never use the browser zone. */
+function oneTimeWallClock(value: string, zone?: string | null): string {
+  const local = value.slice(0, 16);
+  if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) return local;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone: zone || "UTC", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    }).formatToParts(new Date(value));
+    const fields = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+    return `${fields.year}-${fields.month}-${fields.day}T${fields.hour}:${fields.minute}`;
+  } catch {
+    // An old invalid schedule should still open for correction.
+    return local;
+  }
+}
+
 /** Plain-language schedule, e.g. "Every Monday at 9:00 AM · America/Chicago". */
 export function scheduleSummary(automation: Pick<Automation, "trigger_type" | "time_of_day" | "weekly_day" | "run_at" | "cron_expression" | "timezone">): string {
   const zone = zoneLabel(automation.timezone);
@@ -243,7 +261,7 @@ export function scheduleSummary(automation: Pick<Automation, "trigger_type" | "t
   }
   if (automation.trigger_type === "once") {
     if (!automation.run_at) return "Once · time not set";
-    const [date, time] = automation.run_at.split("T");
+    const [date, time] = oneTimeWallClock(automation.run_at, automation.timezone).split("T");
     return `Once on ${date}${time ? ` at ${clockLabel(time.slice(0, 5))}` : ""} · ${zone}`;
   }
   if (!automation.cron_expression) return "Custom schedule · expression not set";
@@ -329,11 +347,8 @@ function emptyForm(defaultModelId: string): FormState {
   };
 }
 
-/** Shared fields for both create and edit; `enabled` is handled per-caller. */
-function formToFields(form: FormState): Omit<AutomationSavePayload, "enabled"> {
+function scheduleFields(form: FormState) {
   return {
-    name: form.name.trim(),
-    surface: form.surface,
     trigger_type: form.trigger_type,
     run_at: form.trigger_type === "once" ? form.run_at || null : null,
     weekly_day: form.trigger_type === "weekly" ? form.weekly_day : null,
@@ -341,6 +356,15 @@ function formToFields(form: FormState): Omit<AutomationSavePayload, "enabled"> {
       form.trigger_type === "weekly" || form.trigger_type === "daily" ? form.time_of_day : null,
     cron_expression: form.trigger_type === "cron" ? form.cron_expression.trim() || null : null,
     timezone: form.timezone || null,
+  };
+}
+
+/** Shared fields for both create and edit; `enabled` is handled per-caller. */
+function formToFields(form: FormState): Omit<AutomationSavePayload, "enabled"> {
+  return {
+    name: form.name.trim(),
+    surface: form.surface,
+    ...scheduleFields(form),
     prompt: form.prompt,
     steps: form.steps.map((step) => ({ model_id: step.model_id, instruction: step.instruction })),
   };
@@ -351,7 +375,8 @@ function formFromAutomation(automation: Automation, fallbackModelId: string): Fo
     name: automation.name,
     surface: automation.surface,
     trigger_type: automation.trigger_type,
-    run_at: (automation.run_at ?? "").slice(0, 16),
+    // Preserve seconds and the exact offset until the date or zone is edited.
+    run_at: automation.run_at ?? "",
     weekly_day: automation.weekly_day ?? "monday",
     time_of_day: automation.time_of_day ?? "09:00",
     cron_expression: automation.cron_expression ?? "",
@@ -411,14 +436,7 @@ export function AutomationsConsole({
   // Live schedule preview from the scheduler's own math (debounced).
   useEffect(() => {
     if (!showForm) return;
-    const schedule = {
-      trigger_type: form.trigger_type,
-      run_at: form.trigger_type === "once" ? form.run_at || null : null,
-      weekly_day: form.trigger_type === "weekly" ? form.weekly_day : null,
-      time_of_day: form.trigger_type === "weekly" || form.trigger_type === "daily" ? form.time_of_day : null,
-      cron_expression: form.trigger_type === "cron" ? form.cron_expression.trim() || null : null,
-      timezone: form.timezone || null,
-    };
+    const schedule = scheduleFields(form);
     let cancelled = false;
     setPreview((current) => ({ ...current, state: "loading" }));
     const timer = window.setTimeout(() => {
@@ -1199,7 +1217,7 @@ function AutomationEditor({
                 Run at
                 <input
                   type="datetime-local"
-                  value={form.run_at}
+                  value={oneTimeWallClock(form.run_at, form.timezone)}
                   onChange={(event) => setForm((c) => ({ ...c, run_at: event.target.value }))}
                 />
               </label>
@@ -1220,7 +1238,14 @@ function AutomationEditor({
               <SelectControl
                 aria-label="Time zone"
                 value={form.timezone}
-                onChange={(event) => setForm((c) => ({ ...c, timezone: event.target.value }))}
+                onChange={(event) => {
+                  const timezone = event.target.value;
+                  setForm((current) => ({
+                    ...current,
+                    run_at: oneTimeWallClock(current.run_at, current.timezone),
+                    timezone,
+                  }));
+                }}
               >
                 {zones.map((zone) => (
                   <option key={zone} value={zone}>

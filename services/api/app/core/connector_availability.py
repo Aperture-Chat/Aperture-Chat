@@ -47,6 +47,12 @@ def tenant_connector_configs(
     ]
 
 
+def active_web_config(store: SeedStore, tenant_id: str | None) -> ConnectorConfig | None:
+    """Match the workspace switch, which is on if any saved engine is active."""
+    records = tenant_connector_configs(store, "web", tenant_id)
+    return next((record for record in records if record.enabled), None)
+
+
 def connector_allowed_for_deployment(store: SeedStore, connector_id: str) -> bool:
     connector = store.connectors.get(connector_id)
     return connector is not None and connector.platform_enabled and connector.tenant_enabled

@@ -29,7 +29,7 @@ from itertools import islice
 from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
-from app.core.connector_availability import connector_enabled_for_tenant, tenant_connector_configs
+from app.core.connector_availability import active_web_config, connector_enabled_for_tenant
 from app.core.html_extract import PageLink, SearchForm
 from app.core.knowledge_ingestion import chunk_text
 from app.core.knowledge_walls import wall_group_ids
@@ -489,7 +489,7 @@ def _fetch_live_page(url: str) -> FetchedWebSource:
 def _platform_site_search(
     store: SeedStore, tenant_id: str | None
 ) -> Callable[[str], list[WebSearchResult]] | None:
-    web_config = next(iter(tenant_connector_configs(store, "web", tenant_id)), None)
+    web_config = active_web_config(store, tenant_id)
     client = web_search_client_from_config(dict(web_config.settings) if web_config else None)
     return client.search if client.engine in _SITE_SEARCH_ENGINES else None
 
