@@ -13604,10 +13604,11 @@ button.owner-doc-card:hover {
 }
 
 .owner-video-player-card {
+  --training-controls-height: 80px;
+  container: training / inline-size;
   width: min(100%, calc((100dvh - 286px) * 1.386));
   min-width: 0;
-  max-height: calc(100dvh - 286px);
-  aspect-ratio: 1185 / 855;
+  padding-bottom: var(--training-controls-height);
   margin: 12px auto 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -13616,9 +13617,33 @@ button.owner-doc-card:hover {
   box-shadow: var(--shadow);
 }
 
-.owner-video-player-card > div {
-  width: 100% !important;
-  height: 100% !important;
+/* Remotion normally overlays the controls on the bottom of the picture.
+   Our fullscreen button identifies the controls so the whole row and seek
+   bar can sit below the caption, even while paused or in landscape. */
+.training-player > div:has(.training-screen-toggle) {
+  top: calc(100% + var(--caption-space));
+  bottom: auto !important;
+  height: var(--training-controls-height);
+  padding-top: 5px !important;
+  background: #071924 !important;
+}
+
+.training-screen-toggle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  color: white;
+  background: transparent;
+  cursor: pointer;
+}
+
+.training-screen-toggle:hover,
+.training-screen-toggle:focus-visible {
+  background: #21404a;
 }
 
 .owner-video-controls {
@@ -13897,6 +13922,7 @@ button.owner-doc-card:hover {
 }
 
 .training-recorded-frame {
+  will-change: transform;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -13911,173 +13937,120 @@ button.owner-doc-card:hover {
   object-fit: fill;
 }
 
-.training-highlight,
-.training-highlight-pulse {
+.training-stage {
   position: absolute;
-  pointer-events: none;
-  z-index: 5;
+  inset: 0 0 auto;
+  overflow: hidden;
+  background: #102c35;
 }
 
 .training-highlight {
-  border: 4px solid #0aa4b5;
-  border-radius: 10px;
-  background: rgba(10, 164, 181, 0.05);
-  box-shadow:
-    0 0 0 999px rgba(5, 20, 30, 0.22),
-    0 0 0 1.5px rgba(255, 255, 255, 0.55),
-    inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
-}
-
-.training-highlight-pulse {
-  border: 3px solid rgba(10, 164, 181, 0.85);
-  border-radius: 13px;
-}
-
-.training-callout-arrow-layer {
   position: absolute;
-  inset: 0;
-  z-index: 7;
   pointer-events: none;
-  filter: drop-shadow(0 2px 5px rgba(4, 16, 24, 0.35));
-}
-
-.training-callout-arrow-casing,
-.training-callout-arrow-path {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.training-callout-arrow-casing {
-  stroke: rgba(255, 255, 255, 0.92);
-  stroke-width: 8.5px;
-}
-
-.training-callout-arrow-path {
-  stroke: #0aa4b5;
-  stroke-width: 4.5px;
-}
-
-.training-callout-arrow-head {
-  fill: #0aa4b5;
-  stroke: rgba(255, 255, 255, 0.92);
-  stroke-width: 2.5px;
-  stroke-linejoin: round;
-  paint-order: stroke;
-}
-
-.training-title-card {
-  position: absolute;
-  z-index: 8;
-  width: 650px;
-  border: 1px solid rgba(203, 217, 226, 0.95);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.94);
-  padding: 18px 22px;
-  box-sizing: border-box;
-  box-shadow: 0 22px 44px -24px rgba(4, 16, 24, 0.55);
-}
-
-.training-title-card.placement-lower-left {
-  left: 292px;
-  bottom: 96px;
-  width: 740px;
-}
-
-.training-title-card.placement-lower-right {
-  right: 72px;
-  bottom: 96px;
-  width: 520px;
-}
-
-.training-title-card.placement-upper-left {
-  left: 292px;
-  top: 112px;
-  width: 470px;
-}
-
-.training-title-card.placement-upper-right {
-  right: 68px;
-  top: 112px;
-  width: 470px;
-}
-
-.training-title-card.placement-right-mid {
-  right: 58px;
-  top: 362px;
-  width: 360px;
-}
-
-.training-title-card.placement-left-rail {
-  left: 34px;
-  top: 392px;
-  width: 236px;
-  padding: 15px 17px;
-}
-
-.training-title-card span {
-  color: #087d8b;
-  font-size: 14px;
-  font-weight: 850;
-  text-transform: uppercase;
-}
-
-.training-title-card strong {
-  display: block;
-  margin-top: 6px;
-  color: #061722;
-  font-size: 28px;
-  font-weight: 900;
-}
-
-.training-title-card p {
-  margin: 6px 0 0;
-  color: #425466;
-  font-size: 18px;
-  line-height: 1.35;
-}
-
-.training-title-card.placement-left-rail span,
-.training-title-card.placement-right-mid span {
-  font-size: 12px;
-}
-
-.training-title-card.placement-left-rail strong,
-.training-title-card.placement-right-mid strong {
-  font-size: 23px;
-}
-
-.training-title-card.placement-left-rail p,
-.training-title-card.placement-right-mid p {
-  font-size: 15.5px;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 2px #fff,
+    0 0 0 6px #008997,
+    0 0 0 8px rgba(255, 255, 255, 0.94),
+    0 0 0 2400px rgba(1, 20, 30, 0.29);
 }
 
 .training-caption {
   position: absolute;
-  left: 300px;
-  right: 92px;
-  z-index: 9;
-  border-radius: 12px;
-  background: rgba(4, 16, 24, 0.86);
-  color: #ffffff;
-  padding: 12px 16px;
-  font-size: 18px;
-  font-weight: 780;
-  line-height: 1.35;
-  text-align: center;
+  inset: auto 0 0;
+  z-index: 12;
+  padding: 16px 38px;
+  background: #092630;
+  color: #fff;
+  text-align: left;
 }
 
-.training-caption.placement-bottom {
-  bottom: 28px;
+.training-step-heading {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 29px;
+  line-height: 38px;
 }
 
-.training-caption.placement-top {
-  top: 28px;
+.training-step-heading span {
+  padding: 0 12px;
+  background: #abeee4;
+  border-radius: 8px;
+  color: #06333c;
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-.training-caption.is-centered {
-  left: 120px;
-  right: 120px;
+.training-step-heading small {
+  margin-left: auto;
+  color: #abeee4;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.training-caption p {
+  margin: 8px 0 0;
+  color: #eff9fa;
+  font-size: 26px;
+  line-height: 33px;
+}
+
+/* Keep step text readable when the picture scales down. Reserve a stable
+   caption height so neither the picture nor the seek bar jumps at a cut. */
+.training-player, .training-caption-slot { --caption-space: 82px; }
+.training-caption-slot { height: var(--caption-space); }
+.training-caption-slot .training-caption {
+  position: static;
+  height: 100%;
+  padding: 8px 18px;
+}
+.training-caption-slot .training-step-heading { gap: 12px; font-size: 19px; line-height: 23px; }
+.training-caption-slot .training-step-heading span { flex: none; padding: 0 8px; font-size: 15px; }
+.training-caption-slot .training-step-heading small { font-size: 14px; }
+.training-caption-slot p { margin: 3px 0 0; font-size: 17px; line-height: 20px; }
+
+@container training (min-width: 1040px) {
+  .training-player, .training-caption-slot { --caption-space: 66px; }
+}
+@container training (max-width: 780px) {
+  .training-player, .training-caption-slot { --caption-space: 74px; }
+  .training-caption-slot .training-step-heading small { display: none; }
+  .training-caption-slot .training-step-heading { font-size: 16px; line-height: 20px; gap: 8px; }
+  .training-caption-slot .training-step-heading span { font-size: 13px; }
+  .training-caption-slot .training-caption { padding: 7px 12px; }
+  .training-caption-slot p { font-size: 14px; line-height: 18px; }
+}
+@container training (max-width: 470px) {
+  .training-player, .training-caption-slot { --caption-space: 114px; }
+}
+@container training (max-width: 300px) {
+  .training-player, .training-caption-slot { --caption-space: 144px; }
+}
+
+/* A landscape phone has room beside the picture for the full step. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .owner-video-player-card.is-expanded { display: flex; }
+  .owner-video-player-card.is-expanded > .training-player {
+    --caption-space: 0px;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .owner-video-player-card.is-expanded .training-player > div:has(.training-screen-toggle) {
+    width: 100cqw !important;
+  }
+  .owner-video-player-card.is-expanded .training-caption-slot {
+    flex: 0 0 clamp(196px, 32%, 310px);
+    height: 100%;
+    overflow: auto;
+    background: #092630;
+  }
+  .training-caption-slot .training-caption { padding: 14px; }
+  .training-caption-slot .training-step-heading { display: grid; font-size: 16px; line-height: 20px; gap: 8px; }
+  .training-caption-slot .training-step-heading span { justify-self: start; font-size: 13px; }
+  .training-caption-slot .training-step-heading small { display: none; }
+  .training-caption-slot p { margin-top: 10px; font-size: 14px; line-height: 19px; }
 }
 
 /* Instruction cards: steps performed in another system (an identity
@@ -14090,7 +14063,7 @@ button.owner-doc-card:hover {
   z-index: 8;
   display: grid;
   place-items: center;
-  padding: 44px 64px 112px;
+  padding: 18px 64px;
   background:
     radial-gradient(circle at 18% 12%, rgba(10, 164, 181, 0.12), transparent 42%),
     linear-gradient(160deg, #f4f9fb 0%, #e6f0f4 100%);
@@ -20215,7 +20188,6 @@ button.retention-tagged-title:focus-visible strong {
 
   .owner-video-player-card {
     width: min(100%, calc((100dvh - 248px) * 1.386));
-    max-height: calc(100dvh - 248px);
     margin-top: 8px;
   }
 
@@ -20272,7 +20244,6 @@ button.retention-tagged-title:focus-visible strong {
 
   .owner-video-player-card {
     width: min(100%, calc((100dvh - 212px) * 1.386));
-    max-height: calc(100dvh - 212px);
   }
 
   .owner-video-transcript {
@@ -25769,7 +25740,6 @@ body:has(.attach-menu, .send-options-menu) .mobile-hamburger,
 body:has(.modal-backdrop) .mobile-hamburger,
 body:has([aria-modal="true"]) .mobile-hamburger { visibility: hidden; pointer-events: none; }
 
-.owner-video-fullscreen-exit { display: none; }
 .owner-video-player-card.is-expanded,
 .owner-video-player-card:fullscreen {
   position: fixed; inset: 0; z-index: 200; width: 100%; height: 100dvh;
@@ -25782,11 +25752,9 @@ body:has([aria-modal="true"]) .mobile-hamburger { visibility: hidden; pointer-ev
   backdrop-filter: none; animation: none; background: #000;
 }
 .modal:has(.owner-video-player-card.is-expanded) { animation: none; transform: none; overflow: visible; }
-.owner-video-player-card.is-expanded .owner-video-fullscreen-exit,
-.owner-video-player-card:fullscreen .owner-video-fullscreen-exit {
-  display: inline-flex; position: absolute; top: max(12px, env(safe-area-inset-top));
-  right: max(12px, env(safe-area-inset-right)); z-index: 2;
-  color: #fff; background: #15232b; min-height: 44px;
+.owner-video-player-card.is-expanded > .training-player,
+.owner-video-player-card:fullscreen > .training-player {
+  height: calc(100% - var(--caption-space));
 }
 
 @media (max-width: 700px) {

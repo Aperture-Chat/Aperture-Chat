@@ -7,11 +7,11 @@ test("shared helpers a walkthrough file exports are not walkthroughs", () => {
   assert.equal(Object.hasOwn(WALKTHROUGHS, "tickFilterUsers"), false);
 });
 
-test("the walkthroughs that were registered before still are, under the same names", () => {
-  for (const name of ["user-chat", "user-drafts", "admin-users", "admin-audit", "owner-analytics", "owner-audit", "sso-oidc"]) {
+test("the registry includes all capture workflows, including the three role entry paths", () => {
+  for (const name of ["user-chat", "user-drafts", "admin-users", "admin-audit", "owner-analytics", "owner-audit", "sso-oidc", "admin-navigation", "owner-navigation", "user-navigation"]) {
     assert.ok(Object.hasOwn(WALKTHROUGHS, name), `${name} is registered`);
   }
-  assert.equal(Object.keys(WALKTHROUGHS).length, 70);
+  assert.equal(Object.keys(WALKTHROUGHS).length, 73);
 });
 
 test("every registered walkthrough can run and lists its frames", () => {

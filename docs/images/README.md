@@ -1,5 +1,14 @@
 # README interface captures
 
+For v0.5.35, `access-walkthrough-light.png` shows the built web application
+in a fresh Chromium profile at 1440 × 900 and 2× scale. Playwright served
+the local build and supplied the test sign-in options with password access
+enabled. From the sign-in page, choose **Watch the access walkthrough**,
+leave **Step by step** open and seek to 0:43. The highlighted **Request
+access** button is in the lesson’s own sample capture. No model or live
+account was used. The 2880 × 1800 PNG was optimized with
+`oxipng -o 4 --strip safe`. Earlier pictures and the tour are unchanged.
+
 The root README's screenshots and product tour were recaptured on
 November 3, 2026 from the v0.5.21 interface: the **Share** button in the Drafts
 top bar, the Share dialog, the folder drop zone and a folder kept in sync, a

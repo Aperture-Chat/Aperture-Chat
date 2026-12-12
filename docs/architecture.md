@@ -200,6 +200,20 @@ Model access combines provider readiness, platform/tenant availability,
 group or user grants, and explicit denials. Administrative catalog visibility
 is separate from permission to execute a model.
 
+For a regular user to run an agent, the profile must be shared with them and
+at least one of their groups must allow **Can use agents**. Chat, the model
+catalog, search, and automation steps use that same decision. Removing the
+grant leaves ordinary models available. A user can still pause a saved job
+after losing access to one of its steps.
+
+### Automation schedules
+
+The editor preview and scheduler use the same occurrence calculation. A
+recurring job resumes after the later of its last edit and its last scheduled
+run. The scheduler checks the current record again if another save wins a
+write race. A completed one-time job needs a different instant before it can
+run on schedule again. Editing its name preserves the stored time and offset.
+
 ### Search
 
 Global search (`GET /api/search`, the Ctrl/⌘ K palette) narrows candidates
@@ -228,7 +242,9 @@ or transcription operation.
 
 Cloud-source clients include Box, Google Drive, Microsoft Graph sources
 (OneDrive/SharePoint), and iManage. Authentication and source access depend on
-the configured connector and upstream permissions. Uploaded knowledge supports
+the configured connector and upstream permissions. Hiding a source removes it
+from attachment menus while allowing knowledge sync. Disabling the connector
+pauses live refreshes and retains the cached index. Uploaded knowledge supports
 text extraction, optional local OCR, and a local dense-vector index; media
 transcription can call the configured model provider. Extraction also returns
 each file's own properties (`app/core/document_metadata.py`); connectors add the

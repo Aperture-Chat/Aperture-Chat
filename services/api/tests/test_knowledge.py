@@ -170,8 +170,55 @@ def test_tenant_admin_can_sync_knowledge_and_regular_user_cannot() -> None:
     assert actions[-1] == "knowledge.config_synced"
 
 
-def test_box_sync_uses_live_adapter_when_connector_has_token(monkeypatch) -> None:
+@pytest.mark.parametrize("catalog_flag", ["platform_enabled", "tenant_enabled"])
+@pytest.mark.parametrize("base_id", [
+    "knowledge-box-matters",
+    "knowledge-litigation-playbook",
+    "knowledge-policy-library",
+    "knowledge-imanage-workspace",
+])
+def test_sync_respects_catalog_switch_and_keeps_index(monkeypatch, base_id, catalog_flag) -> None:
     store = get_store()
+    base = store.knowledge_configs[base_id]
+    connection = store.connector_configs[base.connector_config_id]
+    connection.enabled = True
+    connection.settings.update(
+        folder_id="1", drive_item_id="1", workspace_id="1", base_url="https://files.example.test"
+    )
+    setattr(store.connectors[base.source_type], catalog_flag, False)
+    before = [doc.id for doc in store.knowledge_documents_for(base_id)]
+    calls = []
+
+    def token(config, store):
+        calls.append(config.id)
+        return None, "No token"
+
+    monkeypatch.setattr(knowledge_route, "_connector_access_token", token)
+    response = client.post(
+        f"/api/knowledge/{base_id}/sync", json={"force": True}, headers=headers("user-owner")
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert calls == []
+    assert payload["provider_status"] == "cached"
+    assert "disabled" in payload["provider_message"]
+    assert [doc["id"] for doc in payload["documents"]] == before
+
+
+def test_sync_ignores_a_stale_link_to_another_workspace() -> None:
+    store = get_store()
+    base = store.knowledge_configs["knowledge-box-matters"].model_copy(
+        update={"tenant_id": "tenant-second"}
+    )
+    assert knowledge_route._provider_sync_documents(base, store) == (
+        None, None, "cached", "Box connector configuration is missing."
+    )
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_box_sync_uses_live_adapter_when_connector_has_token(monkeypatch, hidden) -> None:
+    store = get_store()
+    store.connector_configs["conncfg-box-example"].hidden = hidden
     store.connector_configs["conncfg-box-example"].auth_type = "developer-token"
     store.connector_configs["conncfg-box-example"].settings["auth_mode"] = "developer-token"
     store.connector_configs["conncfg-box-example"].settings["folder_id"] = "12345"

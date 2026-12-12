@@ -25,7 +25,6 @@ from app.core import clock, hermes
 from app.core.automation_schedule import (
     Schedule,
     next_occurrence,
-    parse_instant,
     resolve_zone,
 )
 from app.core.citation_use import cited_numbers, strip_citation_markers
@@ -62,6 +61,7 @@ from app.models.schemas import (
     ChatMessage,
     ChatThread,
     ModelConfig,
+    TenantPrivacyPolicy,
     User,
 )
 from app.repositories.identity_config_sql import IdentityConfigSnapshotConflict
@@ -88,7 +88,7 @@ DRAFT_TITLE_CHARS = 200
 def persist_automation_fields(
     store: SeedStore,
     automation_id: str,
-    fields: dict[str, object] | Callable[[Automation], dict[str, object]],
+    fields: dict[str, object] | Callable[[Automation], dict[str, object] | None],
 ) -> Automation | None:
     """Apply bookkeeping fields to an automation and persist, surviving races.
 
@@ -100,27 +100,33 @@ def persist_automation_fields(
     bounded number of times. Returns ``None`` when the automation was deleted
     by the winning writer: bookkeeping must never resurrect it. ``fields`` may
     be a function of the current record (run history appends to whatever the
-    winning writer left), recomputed on every retry.
+    winning writer left), recomputed on every retry. Returning None cancels
+    a conditional update without writing anything.
     """
     last_conflict: IdentityConfigSnapshotConflict | None = None
     for _ in range(SNAPSHOT_CONFLICT_RETRIES):
-        current = store.automations.get(automation_id)
-        if current is None:
-            return None
-        update = fields(current) if callable(fields) else fields
-        updated = current.model_copy(update=update)
-        store.automations[automation_id] = updated
-        try:
-            store.save_runtime_state()
-        except IdentityConfigSnapshotConflict as exc:
-            last_conflict = exc
-            logger.warning(
-                "Automation %s bookkeeping lost a snapshot write race; retrying "
-                "against the reloaded cache.",
-                automation_id,
-            )
-            continue
-        return updated
+        # The database detects competing snapshots, but two local writers
+        # share one cache. Protect the decision through the save.
+        with store._store_lock:
+            current = store.automations.get(automation_id)
+            if current is None:
+                return None
+            update = fields(current) if callable(fields) else fields
+            if update is None:
+                return None
+            updated = current.model_copy(update=update)
+            store.automations[automation_id] = updated
+            try:
+                store.save_runtime_state()
+            except IdentityConfigSnapshotConflict as exc:
+                last_conflict = exc
+                logger.warning(
+                    "Automation %s bookkeeping lost a snapshot write race; retrying "
+                    "against the reloaded cache.",
+                    automation_id,
+                )
+                continue
+            return updated
     assert last_conflict is not None
     raise last_conflict
 
@@ -228,7 +234,7 @@ def _step_context(
     sources: list[str] = []
     try:
         if is_agent:
-            assert_agent_profile_access(actor, model)
+            assert_agent_profile_access(actor, model, groups=store.groups)
             assert_hermes_agent_unlocked(actor, store.groups, model)
         if model.system_prompt and model.system_prompt.strip():
             sections.append(model.system_prompt.strip())
@@ -307,6 +313,16 @@ def _step_context(
     return sections, sources
 
 
+def _model_input(text: str, policy: TenantPrivacyPolicy) -> str:
+    if policy.enabled and policy.conceal_from_model:
+        return conceal(text, policy.categories).text
+    return text
+
+
+def _run_text(text: str, policy: TenantPrivacyPolicy) -> str:
+    return conceal(text, policy.categories).text if policy.enabled else text
+
+
 def execute_chain(
     store: SeedStore,
     automation: Automation,
@@ -331,13 +347,11 @@ def execute_chain(
     )
     transcript: list[dict[str, object]] = []
     initial = automation.prompt if prompt_override is None else prompt_override
-    carry = initial.strip()
     # Personal-data protection covers chained runs too: the typed input (the
     # chat ">" shortcut) is concealed before any provider sees it, and each
     # step's output is concealed before it is shown, fed forward, or saved.
     privacy = privacy_policy_for(store, automation.tenant_id)
-    if privacy.enabled and privacy.conceal_from_model:
-        carry = conceal(carry, privacy.categories).text
+    carry = _model_input(initial.strip(), privacy)
     for index, step in enumerate(automation.steps, start=1):
         model = store.models.get(step.model_id)
         if model is None:
@@ -349,7 +363,7 @@ def execute_chain(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Step {index} references a model outside the automation tenant.",
             )
-        assert_model_access(actor, model)
+        assert_model_access(actor, model, groups=store.groups)
         route = resolve_model_route(store, model, tenant_id=automation.tenant_id)
         if not route.configured:
             raise HTTPException(
@@ -358,9 +372,10 @@ def execute_chain(
             )
         # Source numbers are per step, so an earlier step's markers would cite
         # this step's passages. The transcript keeps the output as written.
-        step_input = (strip_citation_markers(carry) if index > 1 else carry) or (
-            "Begin the automation."
-        )
+        # Removing a marker can join fragments into a newly recognizable value.
+        if index > 1:
+            carry = _run_text(strip_citation_markers(carry), privacy)
+        step_input = carry or "Begin the automation."
         context_sections, knowledge_sources = _step_context(
             store, actor, model, step_input, step_label=f"Step {index} ({model.name})"
         )
@@ -377,7 +392,8 @@ def execute_chain(
             )
         messages: list[dict[str, str]] = []
         if system_sections:
-            messages.append({"role": "system", "content": "\n\n".join(system_sections)})
+            system_text = _model_input("\n\n".join(system_sections), privacy)
+            messages.append({"role": "system", "content": system_text})
         messages.append({"role": "user", "content": step_input})
         web_tools = _step_web_search_tools(store, route, automation.tenant_id)
         try:
@@ -432,18 +448,19 @@ def execute_chain(
                     content += "\n\nSources:\n" + "\n".join(
                         f"- [{title}]({url})" for title, url in sources
                     )
-            if privacy.enabled and content:
-                content = conceal(content, privacy.categories).text
+            content = _run_text(content, privacy)
             transcript.append(
                 {
                     "step": index,
                     "model_id": model.id,
                     "model_name": model.name,
-                    "instruction": step.instruction,
+                    "instruction": _run_text(step.instruction, privacy),
                     "output": content,
                     "truncated": truncated,
                     "agent": is_workspace_agent_profile(model),
-                    "knowledge_sources": _cited_sources(content, knowledge_sources),
+                    "knowledge_sources": [
+                        _run_text(name, privacy) for name in _cited_sources(content, knowledge_sources)
+                    ],
                 }
             )
             carry = content
@@ -771,7 +788,8 @@ def deliver_run_output(
         # Late import: the draft repository pulls in the SQL session stack.
         from app.repositories.matters import MatterDraftRepository
 
-        title = f"{automation.name} — {_local_stamp(automation, now)}"[:DRAFT_TITLE_CHARS]
+        name = _run_text(automation.name, privacy_policy_for(store, automation.tenant_id))
+        title = f"{name} — {_local_stamp(automation, now)}"[:DRAFT_TITLE_CHARS]
         repository = MatterDraftRepository(store.application_state_repository.engine)
         snapshot = repository.create_draft(
             tenant_id=automation.tenant_id,
@@ -797,9 +815,8 @@ def with_next_run(automation: Automation, now: datetime | None = None) -> Automa
         if automation.trigger_type == "once":
             # A one-time run fires at run_at, or on the next pass if run_at has
             # passed unfired; once fired it has nothing further scheduled.
-            zone = resolve_zone(schedule.timezone)
-            if not automation.last_scheduled_fire_at and zone is not None:
-                upcoming = parse_instant(schedule.run_at, zone)
+            if not automation.last_scheduled_fire_at:
+                upcoming = schedule.one_time_run()
         else:
             upcoming = next_occurrence(schedule, now or clock.now())
     return automation.model_copy(

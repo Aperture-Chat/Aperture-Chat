@@ -9,6 +9,25 @@ import type { FocusRegion, TrainingVideoBase } from "../trainingVideoKit";
  * capture time and imported with apply-training-focus.cjs. */
 
 export type AdminFocus =
+  | "entryAccount"
+  | "entryConsole"
+  | "entryUsers"
+  | "entryGroups"
+  | "entryModelAccess"
+  | "entryModel"
+  | "entrySSO"
+  | "entryPolicies"
+  | "entryConnections"
+  | "entryweb"
+  | "entrybox"
+  | "entryDatasets"
+  | "entryLibrary"
+  | "entryAnalytics"
+  | "entryAudit"
+  | "entryAlerts"
+  | "entryChat"
+  | "entryHelp"
+  | "entryReports"
   | "accessRequestForm"
   | "accessRequestSent"
   | "accessRequestsQueue"
@@ -227,6 +246,25 @@ export type AdminFocus =
   | "wallsAuditReply";
 
 export const ADMIN_FOCUS_REGIONS: Record<AdminFocus, FocusRegion> = {
+  entryAccount: { frame: "training/admin/start-workspace.png", rect: { x: 9, y: 774, w: 207, h: 62 } },
+  entryConsole: { frame: "training/admin/start-account.png", rect: { x: 776, y: 271, w: 384, h: 62 } },
+  entryUsers: { frame: "training/admin/start-console.png", rect: { x: 267, y: 169, w: 73, h: 42 } },
+  entryGroups: { frame: "training/admin/start-console.png", rect: { x: 336, y: 169, w: 82, h: 42 } },
+  entryModelAccess: { frame: "training/admin/start-console.png", rect: { x: 414, y: 169, w: 124, h: 42 } },
+  entryModel: { frame: "training/admin/start-workspace.png", rect: { x: 924, y: 11, w: 192, h: 44 } },
+  entrySSO: { frame: "training/admin/start-console.png", rect: { x: 645, y: 169, w: 63, h: 42 } },
+  entryPolicies: { frame: "training/admin/start-console.png", rect: { x: 876, y: 169, w: 85, h: 42 } },
+  entryConnections: { frame: "training/admin/start-console.png", rect: { x: 533, y: 169, w: 116, h: 42 } },
+  entryweb: { frame: "training/admin/start-web.png", rect: { x: 283, y: 253, w: 845, h: 350 } },
+  entrybox: { frame: "training/admin/start-box.png", rect: { x: 283, y: 199, w: 845, h: 458 } },
+  entryDatasets: { frame: "training/admin/start-console.png", rect: { x: 957, y: 169, w: 92, h: 42 } },
+  entryLibrary: { frame: "training/admin/start-workspace.png", rect: { x: 26, y: 261, w: 190, h: 46 } },
+  entryAnalytics: { frame: "training/admin/start-console.png", rect: { x: 704, y: 169, w: 95, h: 42 } },
+  entryAudit: { frame: "training/admin/start-console.png", rect: { x: 1045, y: 169, w: 70, h: 42 } },
+  entryAlerts: { frame: "training/admin/start-console.png", rect: { x: 267, y: 207, w: 74, h: 42 } },
+  entryChat: { frame: "training/admin/start-workspace.png", rect: { x: 26, y: 85, w: 190, h: 46 } },
+  entryHelp: { frame: "training/admin/start-workspace.png", rect: { x: 9, y: 731, w: 135, h: 40 } },
+  entryReports: { frame: "training/admin/start-console.png", rect: { x: 795, y: 169, w: 86, h: 42 } },
   accessRequestForm: { frame: "training/admin/access-request-form.png", rect: { x: 101, y: 368, w: 405, h: 298 } },
   accessRequestSent: { frame: "training/admin/access-request-sent.png", rect: { x: 101, y: 193, w: 405, h: 557 } },
   accessRequestsQueue: { frame: "training/admin/access-queue.png", rect: { x: 262, y: 263, w: 887, h: 328 } },
@@ -237,7 +275,7 @@ export const ADMIN_FOCUS_REGIONS: Record<AdminFocus, FocusRegion> = {
   accessDeclined: { frame: "training/admin/access-declined.png", rect: { x: 500, y: 15, w: 647, h: 50 } },
   accessForcedPassword: { frame: "training/admin/access-forced-password.png", rect: { x: 390, y: 357, w: 405, h: 288 } },
   accessFirstWelcome: { frame: "training/admin/access-first-welcome.png", rect: { x: 258, y: 21, w: 895, h: 259 } },
-  accessFirstReply: { frame: "training/admin/access-reply.png", rect: { x: 315, y: 455, w: 839, h: 49 } },
+  accessFirstReply: { frame: "training/admin/access-reply.png", rect: { x: 315, y: 476, w: 839, h: 48 } },
   accessDeclinedSignin: { frame: "training/admin/access-declined-signin.png", rect: { x: 101, y: 308, w: 405, h: 346 } },
   accessSsoHandoff: { frame: "training/admin/access-sso-approved.png", rect: { x: 262, y: 325, w: 887, h: 205 } },
   accessSsoSignin: { frame: "training/admin/access-sso-signin.png", rect: { x: 101, y: 339, w: 405, h: 354 } },
@@ -550,7 +588,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Start where the person starts. On your workspace's sign-in page, they choose Request access, enter their first name, last name, and work email, and choose Submit access request.",
         durationSeconds: 13,
-        calloutPlacement: "right-mid",
         focus: "accessRequestForm",
       },
       {
@@ -559,8 +596,28 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "They see Request received. Nothing else happens yet: no email is sent and no password is set. The request waits for an administrator.",
         durationSeconds: 10,
-        calloutPlacement: "right-mid",
         focus: "accessRequestSent",
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Users",
+        focus: "entryUsers",
+        caption: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        narration: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        durationSeconds: 7,
       },
       {
         title: "Review the queue",
@@ -592,7 +649,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose Generate, or type at least twelve characters. Keep Temporary password on, so they must choose their own at first sign-in. Choose Set password, then Copy, and share it over your safe channel.",
         durationSeconds: 14,
-        calloutPlacement: "lower-right",
         focus: "accessTemporaryPassword",
       },
       {
@@ -604,12 +660,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "accessPasswordSet",
       },
       {
-        title: "Decline a request you don't recognize",
-        caption: "Decline removes the pending account. There is no confirmation step.",
-        narration:
-          "For a request you don't recognize, choose Decline. There is no confirmation step. The status confirms the decline, and the pending account is removed.",
-        durationSeconds: 11,
+        title: "Alternative · declining access",
         focus: "accessDeclined",
+        caption: "Decline removes the pending account. There is no confirmation step.",
+        narration: "For a request you don't recognize, choose Decline. There is no confirmation step. The status confirms the decline, and the pending account is removed.",
+        durationSeconds: 11,
       },
       {
         title: "First sign-in: their own password",
@@ -617,7 +672,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Now the person signs in. They choose Email and password, and enter their email and the temporary password. Set a new password asks for a password of their own, twice. They choose Set password and continue.",
         durationSeconds: 15,
-        calloutPlacement: "right-mid",
         focus: "accessForcedPassword",
       },
       {
@@ -637,13 +691,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "accessFirstReply",
       },
       {
-        title: "What a declined person sees",
-        caption: "A declined request leaves no account: \"Unknown local account.\"",
-        narration:
-          "A declined person has no account. If they try to sign in, they see Unknown local account. They can submit a new request later.",
-        durationSeconds: 10,
-        calloutPlacement: "right-mid",
+        title: "Check a declined request",
         focus: "accessDeclinedSignin",
+        caption: "A declined request leaves no account: \"Unknown local account.\"",
+        narration: "A declined person has no account. If they try to sign in, they see Unknown local account. They can submit a new request later.",
+        durationSeconds: 10,
       },
       {
         title: "SSO path: approve, then Done",
@@ -659,7 +711,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Tell them to open the workspace and enter their work email. Organization S S O is selected for your domain. They choose Continue with S S O and sign in at the identity provider.",
         durationSeconds: 14,
-        calloutPlacement: "right-mid",
         focus: "accessSsoSignin",
       },
       {
@@ -758,6 +809,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Users",
+        focus: "entryUsers",
+        caption: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        narration: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        durationSeconds: 7,
+      },
+      {
         title: "Open Users",
         caption: "Admin console from your account panel. Users lists every account you manage.",
         narration:
@@ -787,7 +859,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "For someone who signs in with a password, choose Password in the row's Actions. Choose Generate, keep Temporary password on, and choose Set password. Copy it and share it safely. The person chooses their own at first sign-in.",
         durationSeconds: 16,
-        calloutPlacement: "lower-right",
         focus: "usersPasswordDialog",
       },
       {
@@ -820,8 +891,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To deactivate several people, tick the checkbox at the start of each row, then choose Deactivate at the top of the list.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "usersBulkSelect",
       },
       {
@@ -841,13 +910,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "usersGroupFilter",
       },
       {
-        title: "Explain someone's model access",
-        caption: "Actions › Access lists each model and every gate, in order.",
-        narration:
-          "When someone asks why a model is missing, choose Access in their row. Each model shows Usable, Allowed with the provider offline, or Blocked, with every gate the policy checked. Here, none of Jane's groups grants this model. The trace explains; it changes nothing.",
-        durationSeconds: 18,
-        calloutPlacement: "left-rail",
+        title: "Access check · unavailable models",
         focus: "usersTraceBlocked",
+        caption: "Actions › Access lists each model and every gate, in order.",
+        narration: "When someone asks why a model is missing, choose Access in their row. Each model shows Usable, Allowed with the provider offline, or Blocked, with every gate the policy checked. Here, none of Jane's groups grants this model. The trace explains; it changes nothing.",
+        durationSeconds: 18,
       },
       {
         title: "Delete a leaver",
@@ -873,13 +940,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Can use API stays locked while service policy keeps downstream API access off.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Groups, then Add Group.",
       "Enter a Group name and choose Create group. Leave Optional SSO group ID empty unless you use it.",
       "Choose Manage on the new group's card.",
       "On the group's Users tab, switch on each person you want in the group.",
       "On the Import tab, paste email addresses (one per line, or separated by commas) and choose Add users to group.",
       "On the Permissions tab, switch each permission on or off. Each switch saves immediately.",
-      "Open Users and choose the group in Filter users by group to confirm its members.",
+      "Open Users and choose the group in Filter users by group to confirm its members."
     ],
     paths: [
       {
@@ -927,6 +995,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       { symptom: "A person sees \"Needs Hermes approval from your administrator\"", fix: "Turn on Can use Hermes companion for one of their groups. Until then Hermes agents and Hermes connections stay locked for them." },
     ],
     scenes: [
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Groups",
+        focus: "entryGroups",
+        caption: "Choose Groups in the row of tabs below the console heading.",
+        narration: "Choose Groups in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
       {
         title: "Groups carry access",
         caption: "Admin console › Groups. Models, knowledge, and permissions all attach to groups.",
@@ -981,8 +1070,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Open Permissions. Chat, knowledge, agents, and tools start on; A P I and the Hermes companion are opt-in. Four building permissions let members create their own private agents, knowledge bases, A P I sources, and tools; publishing stays with administrators. Can use memory lets the assistant remember each person's preferences.",
         durationSeconds: 23,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "groupsPermGrid",
       },
       {
@@ -1030,11 +1117,12 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Access is granted to groups only. There is no per-person grant or deny.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Model Access, then Sync models.",
       "Find the model with Search model names or the funnel filters in the column headings.",
       "In the model's Groups column, choose the groups button (Choose groups, or N groups).",
       "Tick each group that should use the model (Allow … for …). Each tick saves immediately.",
-      "On Users, choose Access for someone in that group. The model reads Usable, with group_grant passed.",
+      "On Users, choose Access for someone in that group. The model reads Usable, with group_grant passed."
     ],
     paths: [
       {
@@ -1074,6 +1162,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Model Access",
+        focus: "entryModelAccess",
+        caption: "Choose Model Access in the row of tabs below the console heading.",
+        narration: "Choose Model Access in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "The model catalog",
         caption: "Sync models, the counters, search, and the status filter.",
         narration:
@@ -1090,13 +1199,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "maGroupEditor",
       },
       {
-        title: "Without the grant: Blocked",
-        caption: "Untick Default Users and Maya's trace stops at group_grant: Blocked.",
-        narration:
-          "Untick Default Users, and see the effect for one person. On Users, choose Access for Maya, who is in Default Users. The model is Blocked: none of her groups grants it, so the check stops at group grant.",
-        durationSeconds: 15,
-        calloutPlacement: "left-rail",
+        title: "Access check · missing group grant",
         focus: "maTraceBlocked",
+        caption: "Untick Default Users and Maya's trace stops at group_grant: Blocked.",
+        narration: "Untick Default Users, and see the effect for one person. On Users, choose Access for Maya, who is in Default Users. The model is Blocked: none of her groups grants it, so the check stops at group grant.",
+        durationSeconds: 15,
       },
       {
         title: "Grant it back",
@@ -1112,7 +1219,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Open Maya's trace again. Every gate passes, including group grant and provider connected, so the model is Usable.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
         focus: "maTraceUsable",
       },
       {
@@ -1124,20 +1230,19 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "maHiddenRow",
       },
       {
-        title: "Turning it back on is refused",
-        caption: "Turning it back on is refused today: \"This model is not available to this organization.\"",
-        narration:
-          "Know this before you hide a model. Turning it back on from this console is refused today, with: This model is not available to this organization. Nothing changes. Ask your service team to restore it. To narrow access without hiding it, keep at least one group ticked.",
-        durationSeconds: 19,
-        focus: "maRefused",
-      },
-      {
         title: "Filter a long catalog",
         caption: "The funnel in Provider, Model, or Runtime Route narrows the list.",
         narration:
           "In a long catalog, use the funnel beside Model, Provider, or Runtime Route. Here the list shows only OpenRouter models. Choose Clear filter to see everything again.",
         durationSeconds: 13,
         focus: "maFiltered",
+      },
+      {
+        title: "Verify the grant",
+        focus: "maTraceUsable",
+        caption: "Reopen Access for the intended user. Confirm the model is Usable.",
+        narration: "Finish on Users. Open Access for the intended person and check the model in their access trace. Usable means the account, group and provider checks passed.",
+        durationSeconds: 12,
       },
     ],
   },
@@ -1155,11 +1260,12 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     setupSteps: [
       "The person opens the model menu, chooses Why isn't a model listed?, and chooses Request access on a Locked model. They see \"Request sent for …. An administrator will review it.\"",
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Model Access. Access requests lists the person, the model, and the server's reason.",
       "In Grant through group, choose the narrowest group that should carry the model. A group marked (also grant model to group) does not carry it yet; approving grants it to every member.",
       "Choose Approve. The panel reads \"… can now use … through ….\"",
       "Choose Decline for requests you will not grant. The panel reads \"Declined the request from ….\"",
-      "Ask the person to reopen Why isn't a model listed?, and check Users › Access for them.",
+      "Ask the person to reopen Why isn't a model listed?, and check Users › Access for them."
     ],
     paths: [
       {
@@ -1197,6 +1303,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start with the requester",
+        focus: "entryModel",
+        caption: "In a chat, the person opens the model menu and chooses Why isn’t a model listed?",
+        narration: "In a chat, the person opens the model menu and chooses Why isn’t a model listed?",
+        durationSeconds: 7,
+      },
+      {
         title: "The person finds a locked model",
         caption: "Model menu › Why isn't a model listed? shows each model and the reason.",
         narration:
@@ -1211,6 +1324,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
           "They choose Request access. The dialog confirms: Request sent. An administrator will review it.",
         durationSeconds: 8,
         focus: "mrUserRequested",
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Model Access",
+        focus: "entryModelAccess",
+        caption: "Choose Model Access in the row of tabs below the console heading.",
+        narration: "Choose Model Access in the row of tabs below the console heading.",
+        durationSeconds: 6,
       },
       {
         title: "Your queue",
@@ -1237,12 +1371,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "mrApproved",
       },
       {
-        title: "Decline another request",
-        caption: "Decline removes it from the queue. The person can ask again.",
-        narration:
-          "For a request you won't grant, choose Decline. The panel confirms it. The model stays locked for that person, and they can ask again later.",
-        durationSeconds: 10,
+        title: "Alternative · decline a request",
         focus: "mrDeclined",
+        caption: "Decline removes it from the queue. The person can ask again.",
+        narration: "For a request you won't grant, choose Decline. The panel confirms it. The model stays locked for that person, and they can ask again later.",
+        durationSeconds: 10,
       },
       {
         title: "What the person sees now",
@@ -1258,7 +1391,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Confirm it from Users with Access. For the approved model, group grant now passes. The declined model still stops at group grant.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "mrTrace",
       },
     ],
@@ -1284,6 +1416,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "A test account at the provider with a verified email on one of your domains.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › SSO. If it reads \"Organization policy makes SSO configuration read-only in this console.\" and has no Add SSO configuration button, ask your service team to allow SSO management.",
       "Choose Add SSO configuration.",
       "In Identity provider, choose your preset: Microsoft Entra ID, Google Workspace, Okta, Custom OIDC provider, or WorkOS (AuthKit).",
@@ -1295,7 +1428,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "On the card, choose Add mapping for each identity-provider group value, choose the tenant group, and choose Save mappings.",
       "Have the test person sign in again, then check Users with Filter users by group.",
       "When everyone can sign in through the provider, turn on Enforce for tenant sign-in.",
-      "Confirm that a local password on the domain is now refused.",
+      "Confirm that a local password on the domain is now refused."
     ],
     paths: [
       {
@@ -1381,12 +1514,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         },
       },
       {
-        title: "Read-only until policy allows it",
-        caption: "Admin console › SSO: read-only until service policy allows SSO management.",
-        narration:
-          "Open Admin console, S S O. When service policy doesn't let administrators manage S S O, the tab is read-only, with a Policy note and no Add button.",
-        durationSeconds: 12,
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find SSO",
+        focus: "entrySSO",
+        caption: "Choose SSO in the row of tabs below the console heading.",
+        narration: "Choose S S O in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
+        title: "Permission check · read-only access",
         focus: "ssoReadonlyEmpty",
+        caption: "Admin console › SSO: read-only until service policy allows SSO management.",
+        narration: "Open Admin console, S S O. When service policy doesn't let administrators manage S S O, the tab is read-only, with a Policy note and no Add button.",
+        durationSeconds: 12,
       },
       {
         title: "When service policy allows it",
@@ -1394,7 +1547,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Once your service team allows administrators to manage S S O, the Policy note is gone, and Add S S O configuration appears at the top of the tab. Secrets you enter stay vaulted on the server. If the note is still there, ask your service team.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "ssoPolicyAvailable",
       },
       {
@@ -1480,7 +1632,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Open a private window and go to the workspace. Enter the test person's email. Their domain selects Organization S S O. Choose Continue with S S O.",
         durationSeconds: 12,
-        calloutPlacement: "right-mid",
         focus: "ssoSignin",
       },
       {
@@ -1489,7 +1640,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The browser moves to the identity provider's own sign-in page, with any multifactor check it requires. Aperture Chat never sees this password.",
         durationSeconds: 11,
-        calloutPlacement: "right-mid",
         focus: "ssoIdpLogin",
       },
       {
@@ -1533,13 +1683,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "ssoEnforceRow",
       },
       {
-        title: "Passwords on the domain are refused",
-        caption: "A local password on an enforced domain is refused with a clear message.",
-        narration:
-          "Here is what people see. This account had a local password on the domain. Password sign-in now fails with: S S O is enforced for this email domain; local sign-in is disabled. They choose Continue with S S O instead.",
-        durationSeconds: 16,
-        calloutPlacement: "right-mid",
+        title: "Enforcement check · password sign-in",
         focus: "ssoRefused",
+        caption: "A local password on an enforced domain is refused with a clear message.",
+        narration: "Here is what people see. This account had a local password on the domain. Password sign-in now fails with: S S O is enforced for this email domain; local sign-in is disabled. They choose Continue with S S O instead.",
+        durationSeconds: 16,
       },
       {
         title: "When SSO is read-only",
@@ -1569,13 +1717,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Service policy sets the ceiling: what is locked here is decided by your service team.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Policies. Its sections start collapsed; expand Policy Controls.",
       "If your service team limits anything you cannot change here, a Service policy note at the bottom of Policy Controls says so. No note means nothing is limited.",
       "Switch on the Default users capabilities you want: downstream API, build agents, build knowledge bases, add API sources, build tools (their own MCP connections), use Hermes agents, and use memory. All except memory start off. Each saves with \"Default user policy saved.\"",
       "Confirm the change in Groups › Default Users › Permissions.",
       "Expand Personalization Memory. Set Memory for this organization and Learn from conversations automatically.",
       "Type Retention (days), 1 to 3650, or Maximum memories per user, 1 to 2000, and press Enter. The status reads \"Memory policy saved.\"",
-      "Expand Memory by User and choose Refresh. To delete one person's memories, choose Purge, then Yes, purge.",
+      "Expand Memory by User and choose Refresh. To delete one person's memories, choose Purge, then Yes, purge."
     ],
     paths: [
       {
@@ -1620,12 +1769,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Policies",
+        focus: "entryPolicies",
+        caption: "Choose Policies in the row of tabs below the console heading.",
+        narration: "Choose Policies in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Policies, collapsed",
         caption: "Admin console › Policies: Policy Controls, Personal Data Protection, and the memory sections.",
         narration:
           "Open Admin console, Policies. Its sections start collapsed: Policy Controls, Personal Data Protection, Personalization Memory, and Memory by User. When service policy turns memory off, a single Memory governance panel replaces the last two.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "policyCollapsed",
       },
       {
@@ -1634,7 +1803,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Expand Policy Controls. At the bottom, a Service policy note names anything your service team limits that you can't change here. In this workspace, administrator accounts are created by your service team. When nothing is limited, there is no note.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "policyServiceAvailability",
       },
       {
@@ -1643,8 +1811,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Above it, seven switches set what Default Users can do: create personal A P I keys, build private agents and knowledge bases, add A P I sources to those knowledge bases, build tools, use Hermes agents, and use memory. A dimmed switch is off under service policy, or waits on another switch; your saved choice is kept.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "policyDefaults",
       },
       {
@@ -1653,7 +1819,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Switch on Default users can build knowledge bases. It saves at once, and Default users can add A P I sources unlocks below it, because A P I sources live inside a person's own knowledge base. Sharing knowledge bases with groups stays with administrators.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "polKnowledgeRow",
       },
       {
@@ -1670,7 +1835,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Expand Personalization Memory. Memory for this organization lets people keep private preferences that the assistant applies on every turn. Learn from conversations automatically lets it infer them; when off, only things people state outright are saved.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "policyMemory",
       },
       {
@@ -1679,7 +1843,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Retention retires memories older than the number of days you set, from one to three thousand six hundred fifty. Maximum memories per user ranges from one to two thousand. Type a value and press Enter; the status confirms Memory policy saved.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "polRetentionField",
       },
       {
@@ -1688,8 +1851,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Memory by User shows counts, never content. Choose Refresh, then Purge beside a person. Read the confirmation, Purge all, this cannot be undone, and choose Yes, purge.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "polPurgeConfirm",
       },
       {
@@ -1698,18 +1859,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The status confirms how many memories were deleted, and the person leaves the list. You never saw what any memory said.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "policyCounts",
       },
       {
-        title: "When memory is unavailable",
-        caption: "When service policy turns memory off, Memory governance explains it.",
-        narration:
-          "When service policy turns personalization memory off, Policies shows Memory governance instead. Your organization's saved settings stay intact and return when memory is turned back on.",
-        durationSeconds: 14,
-        calloutPlacement: "left-rail",
+        title: "Policy check · memory disabled",
         focus: "polMemoryOff",
+        caption: "When service policy turns memory off, Memory governance explains it.",
+        narration: "When service policy turns personalization memory off, Policies shows Memory governance instead. Your organization's saved settings stay intact and return when memory is turned back on.",
+        durationSeconds: 14,
       },
     ],
   },
@@ -1717,14 +1874,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     id: "admin-connectors",
     audioSrc: "training/admin/admin-connectors.mp3",
     title: "Manage workspace connectors",
-    description: "Turn sources on for your workspace, configure and test web search and each cloud file source, hide a source from the attach menu, and recognize a source your service team has turned off.",
+    description: "Test Web Search, locate the credentials and consent steps for cloud sources, and control which sources appear in chat.",
     icon: "connectors",
     track: "Workspace controls",
     outcomes: [
-      "Web Search turned on and tested",
-      "Each cloud source saved and tested, with its real result read",
-      "A cloud source hidden from people and shown again",
-      "A source turned off for every workspace recognized",
+      "Web Search tested with a live result",
+      "Cloud source setup and verification steps identified",
+      "A source hidden and restored in the attachment menu"
     ],
     prerequisites: [
       "An Admin account.",
@@ -1733,14 +1889,15 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "For SearXNG: your own instance's address, with JSON output allowed. For OpenAI, Anthropic, or OpenRouter web search: an active key for that provider, which your service team adds.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Connections. Connectors lists every source and tool for this workspace.",
       "Turn a source on with its switch. The status reads \"… is now on for everyone in this workspace.\" Off removes it everywhere: chat, pickers, the tool library, and the API.",
       "Choose Configure on Web Search, pick a Search engine and Results per search, and choose Save configuration.",
       "Choose Test connection and read every line of the result.",
-      "For a cloud source, do the vendor steps first (see the paths), then choose Configure, pick the Authentication method, fill in the vendor's values and the secret, and choose Save configuration.",
+      "Choose Test connection. For Google Drive, complete Connect Google Drive and consent, then test again. Verify a permitted file opens in chat.",
       "Choose Test connection and read the result. For Google Drive, finish with Connect Google Drive.",
       "To keep a cloud source out of people's attach menu without turning it off, choose Hide. The row reads Hidden; choose Show to offer it again.",
-      "Check from a person's account: the chat paperclip menu lists only the sources you have not hidden.",
+      "Check from a person's account: the chat paperclip menu lists only the sources you have not hidden."
     ],
     paths: [
       {
@@ -1840,6 +1997,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         },
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Connections",
+        focus: "entryConnections",
+        caption: "Choose Connections in the row of tabs below the console heading.",
+        narration: "Choose Connections in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Find Connectors",
         caption: "Off removes a source everywhere; Hide only takes it out of the attach menu.",
         narration:
@@ -1856,13 +2034,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "cnWebOn",
       },
       {
-        title: "Test DuckDuckGo",
-        caption: "DuckDuckGo needs no key. Here the real test could not reach it in time.",
-        narration:
-          "Choose Configure. DuckDuckGo needs no key. Choose Save configuration, then Test connection, which runs a real search. In this recording, the request to DuckDuckGo timed out, so the test failed with that reason. DuckDuckGo also limits automated searches from busy servers. Retry later, or choose another engine.",
-        durationSeconds: 22,
-        calloutPlacement: "left-rail",
-        focus: "cnWebTested",
+        title: "Configure Web Search",
+        focus: "entryweb",
+        caption: "Choose a search engine and result count, save the configuration, then test it.",
+        narration: "Choose Configure on Web Search. DuckDuckGo needs no key. Set Results per search, choose Save configuration, then Test connection. Check for a live result. The next example shows a successful search using a different engine.",
+        durationSeconds: 17,
       },
       {
         title: "Use your own SearXNG",
@@ -1870,17 +2046,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To use your own search instance, choose SearXNG and enter its U R L. The instance must allow J S O N output. Save, then test. This real search passed: web search is working through SearXNG, with five live results.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "cnWebSearxng",
       },
       {
-        title: "Keyed search engines",
-        caption: "OpenAI, Anthropic, or OpenRouter web search reuse that provider's key and bill that account.",
-        narration:
-          "You can also choose Open A I, Anthropic, or OpenRouter web search. They reuse that provider's key, and each search is billed to that account. This workspace has no Open A I key, so the test says so. Your service team adds provider keys.",
-        durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        focus: "cnWebKeyed",
+        title: "Choose a provider if needed",
+        focus: "cnWebOn",
+        caption: "For a provider-backed search engine, confirm the workspace has a working provider key.",
+        narration: "If you choose a provider such as Open A I instead, confirm with your service team that its key is configured. Searches use that provider account. Test the connection before relying on the results.",
+        durationSeconds: 14,
       },
       {
         title: "Register Google Drive access",
@@ -1907,17 +2080,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Back in Aperture Chat, choose Configure on Google Drive and keep Google O Auth. Paste the client I D, an optional Drive folder I D to index from, and a source label people will recognize, then the client secret. Choose Save configuration.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "cnDriveForm",
       },
       {
-        title: "Authorize, then test",
-        caption: "Until Connect Google Drive is completed, the test reports that no refresh token is stored.",
-        narration:
-          "Test connection checks each step. The fields are complete, but the workspace has not authorized Google yet, so it says no refresh token is stored. Choose Connect Google Drive, sign in with the workspace account on Google's consent screen, and test again.",
-        durationSeconds: 18,
-        calloutPlacement: "left-rail",
-        focus: "cnDriveTested",
+        title: "Authorize Google Drive",
+        focus: "cnDriveForm",
+        caption: "Choose Connect Google Drive, finish consent in Google, then test the connection.",
+        narration: "Saving the form is only the first part. Choose Connect Google Drive, sign in with the intended workspace account and approve access. Back in Connections, choose Test connection. Read each check and confirm access to the intended folder.",
+        durationSeconds: 17,
       },
       {
         title: "Register a Microsoft Graph app",
@@ -1937,22 +2107,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         },
       },
       {
-        title: "Configure OneDrive and SharePoint",
-        caption: "App-only (client credentials): tenant ID, client ID, optional site, drive, and folder, then the secret.",
-        narration:
-          "Choose Configure on OneDrive, SharePoint, and Outlook, and keep app-only access. Paste the directory tenant I D and the application client I D. A SharePoint site, drive, and root folder are optional. Add the client secret and save.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
+        title: "Connect Microsoft Graph",
         focus: "cnGraphForm",
-      },
-      {
-        title: "A real Microsoft answer",
-        caption: "With a made-up tenant ID, Microsoft answers AADSTS90002: Tenant not found.",
-        narration:
-          "This recording used a made-up tenant I D, so Microsoft's token service answered with error A A D S T S nine zero zero zero two: tenant not found. With your real values, the test acquires a token and checks Graph access.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
-        focus: "cnGraphTested",
+        caption: "Enter your tenant and client IDs. Add the secret, save and test access.",
+        narration: "Choose Configure on OneDrive, SharePoint and Outlook. Keep app-only access. Use the directory tenant I D and application client I D from the same registration. Enter the secret, save and test. Confirm both token acquisition and access to the intended site.",
+        durationSeconds: 20,
       },
       {
         title: "Register a Box app",
@@ -1973,13 +2132,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         },
       },
       {
-        title: "Configure and test Box",
-        caption: "Client ID, Enterprise ID, optional Folder ID, and the secret. Box rejected these made-up credentials.",
-        narration:
-          "Choose Configure on Box. Enter the client I D, the enterprise I D, an optional folder I D, and the client secret, then save and test. Box rejected these made-up credentials with: the client credentials are invalid.",
-        durationSeconds: 17,
-        calloutPlacement: "left-rail",
-        focus: "cnBoxTested",
+        title: "Configure Box",
+        focus: "entrybox",
+        caption: "Fill in the client and enterprise IDs and client secret. Save, then choose Test connection.",
+        narration: "Choose Configure on Box. Use the client and enterprise I Ds from your authorized app. A folder I D is optional. Paste the client secret, choose Save configuration, then Test connection. Verify access with an allowed file before rollout.",
+        durationSeconds: 18,
       },
       {
         title: "Register an iManage application",
@@ -2005,7 +2162,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose Configure on iManage, keep each user signs in, and enter the instance U R L, client I D, customer, and library. Save and test. Because iManage checks each person's own permissions, the test confirms the settings, and each person completes verification by opening iManage from chat and signing in.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
         focus: "cnImanageTested",
       },
       {
@@ -2041,12 +2197,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "cnBoxShown",
       },
       {
-        title: "Off for every workspace",
-        caption: "Off for all workspaces: your service team turned it off, and its switch is locked.",
-        narration:
-          "Sometimes your service team turns a source off for every workspace. Its row then reads Off for all workspaces, and its switch is locked off. Your saved settings stay. Ask your service team to allow it again; then your own switch decides.",
-        durationSeconds: 16,
+        title: "Permission check · unavailable sources",
         focus: "cnOffForAll",
+        caption: "Off for all workspaces: your service team turned it off, and its switch is locked.",
+        narration: "Sometimes your service team turns a source off for every workspace. Its row then reads Off for all workspaces, and its switch is locked off. Your saved settings stay. Ask your service team to allow it again; then your own switch decides.",
+        durationSeconds: 16,
       },
     ],
   },
@@ -2069,13 +2224,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "The group whose members should see the button.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Connections and scroll past Connectors to Chat output actions. It lists every tool; response actions carry a Response action pill.",
       "Choose New response action. Enter Action name, Timeout (seconds, 1–30), Description, and the Python script.",
       "Under Who can run this action, tick the groups that should see it. With none ticked, everyone can.",
       "Under Test run, paste sample text and choose Run test. Read \"Finished in … ms.\" and the output.",
       "Choose Create action. The status reads \"… saved and available to models and chat.\" and the row reads Enabled.",
       "A member opens any assistant reply and chooses the action's button below it. The result opens with Copy and Download.",
-      "Choose Edit to change it, or switch it off to set it to Draft and hide it from replies.",
+      "Choose Edit to change it, or switch it off to set it to Draft and hide it from replies."
     ],
     paths: [
       {
@@ -2116,6 +2272,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Connections",
+        focus: "entryConnections",
+        caption: "Choose Connections in the row of tabs below the console heading.",
+        narration: "Choose Connections in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Chat output actions",
         caption: "Chat output actions, below Connectors: buttons on replies, not MCP servers.",
         narration:
@@ -2129,7 +2306,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose New response action. The script receives the reply's text on standard input and prints its result. It runs isolated, without platform secrets or provider keys, but it can reach the network, so grant it only to groups you trust.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "toolsBuilder",
       },
       {
@@ -2138,7 +2314,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Name the action, here Checklist, and describe what it adds. This script turns each line of the reply into a numbered checklist item.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "toolsScript",
       },
       {
@@ -2147,7 +2322,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Under Who can run this action, tick the groups that should see the button. Here, only Litigation. With no groups ticked, everyone in the workspace can use it.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "toolsGroups",
       },
       {
@@ -2156,7 +2330,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Under Test run, paste sample text and choose Run test. It finished in milliseconds, and the output is a numbered checklist. Errors and time-outs appear here too.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "toolsTestResult",
       },
       {
@@ -2189,7 +2362,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To change an action, choose Edit on its row. The same builder opens. Here the timeout goes to fifteen seconds. Choose Save changes.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "toolsEdit",
       },
       {
@@ -2206,7 +2378,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Connections that models call, such as M C P servers, live in the Library, under Tools. Here, Hermes Agent M C P needs setup: it is not signed in to its provider.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "toolsLibrary",
       },
       {
@@ -2215,7 +2386,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose Edit, then Sign-in. Register the Redirect U R L at the provider, then choose Connect with provider and approve there. The badge then reads Signed in. This capture stops at the hand-off, because it can't sign in to an outside provider. Use this button rather than the Authorize shortcut on Connections, which doesn't complete sign-in today.",
         durationSeconds: 23,
-        calloutPlacement: "left-rail",
         focus: "toolsSignIn",
       },
     ],
@@ -2239,6 +2409,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Synthetic test values, such as the sample already in the panel. Never test with a real person's data.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Policies. Personal Data Protection sits below Policy Controls; its header reads Off or On.",
       "Expand it and switch on Conceal personal data. It saves at once for everyone in the organization, and the header reads On.",
       "Leave Hide values from the model too on unless the work needs the model to read the values. When on, typed prompts and attached file text reach the model provider as placeholders.",
@@ -2247,7 +2418,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Read Where it applies, and the limits below it.",
       "Have a person send a message with a synthetic value. It shows a locked chip such as SSN, and the line under their message box ends with Personal data is concealed.",
       "Choose Audit › User Prompt Activity › Refresh monitor: the prompt shows the same chip.",
-      "In the Audit Trail choose Refresh and search privacy. PROMPT_CONCEALED records each concealed message; POLICY_UPDATED records your change.",
+      "In the Audit Trail choose Refresh and search privacy. PROMPT_CONCEALED records each concealed message; POLICY_UPDATED records your change."
     ],
     paths: [
       {
@@ -2301,12 +2472,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Policies",
+        focus: "entryPolicies",
+        caption: "Choose Policies in the row of tabs below the console heading.",
+        narration: "Choose Policies in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Find Personal Data Protection",
         caption: "Admin console › Policies › Personal Data Protection. Here it reads Off.",
         narration:
           "Open Admin console, Policies. Personal Data Protection sits below Policy Controls, and its header shows whether it is on. Here it reads Off: chats are stored and shown exactly as typed. Expand it.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "pdpFind",
       },
       {
@@ -2315,7 +2506,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Switch on Conceal personal data. It saves at once for everyone in the organization, and the header reads On. Hide values from the model too is already on, so typed prompts and attached file text reach the model provider as placeholders.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "pdpToggles",
       },
       {
@@ -2324,7 +2514,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "What to conceal lists six kinds of personal data and the values each one finds: government and personal I Ds, contact details, financial accounts, health identifiers, secrets and credentials, and network identifiers. Switch off any you do not want concealed. At least one stays on.",
         durationSeconds: 20,
-        calloutPlacement: "left-rail",
         focus: "pdpCategories",
       },
       {
@@ -2333,7 +2522,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Under Try it with sample text, keep the synthetic sample or edit it, and choose Preview concealment. Six values concealed: each one becomes a labeled chip, and a pill counts each detector. The preview is not saved or logged.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "pdpPreview",
       },
       {
@@ -2342,7 +2530,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Where it applies lists every place concealment reaches: chats and titles, model replies as they stream, prompt activity, feedback, alerts, tags, memories, issue reports, search, the Elastic export, and training datasets. Read the limits too. Names and free-text health details are not detected, and drafts and uploaded files are not altered.",
         durationSeconds: 24,
-        calloutPlacement: "left-rail",
         focus: "pdpCoverage",
       },
       {
@@ -2358,9 +2545,8 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         caption: "The work trace confirms the model saw placeholders, and the reply shows locked chips.",
         narration:
           "The model never saw the values. The work trace says so: Concealed personal data in your message. The model was given placeholders, never the real values. Its reply shows locked chips where the values belong.",
-        durationSeconds: 13,
+        durationSeconds: 15,
         focus: "pdpChatReply",
-        calloutPlacement: "upper-right",
       },
       {
         title: "Concealed in User Prompt Activity",
@@ -2368,7 +2554,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In Audit, expand User Prompt Activity and choose Refresh monitor. The same prompt shows the chip, so reviewing activity never shows the value again.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "pdpActivity",
       },
       {
@@ -2377,8 +2562,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In the Audit Trail, choose Refresh and search privacy. PROMPT_CONCEALED records each concealed message, with who sent it, the model, and whether the model saw placeholders. POLICY_UPDATED records your change.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "pdpAuditTrail",
       },
       {
@@ -2387,7 +2570,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Some work needs the model to read the value, such as filling in a form. Switch off Hide values from the model too. The model then reads the original value for that turn, and it is still concealed everywhere it is stored or shown.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "pdpModelRow",
       },
       {
@@ -2395,7 +2577,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         caption: "Values the model writes appear as locked chips.",
         narration:
           "With this setting off, the model reads a test phone number and email and writes them into a signature. The reply is concealed before it reaches the browser and before it is saved, so both show as chips. The work trace says the model was given the real values for this reply, and that only the saved chat hides them.",
-        durationSeconds: 20,
+        durationSeconds: 21,
         focus: "pdpOutput",
       },
       {
@@ -2404,7 +2586,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To stop concealing, switch off Conceal personal data. The header reads Off, and new chats are stored and shown exactly as typed. Content filters attached to individual models still apply.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "pdpOffRow",
       },
       {
@@ -2437,6 +2618,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "For the download: a place inside your organization to keep the file, such as the environment where you will fine-tune an open-weight model.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Datasets. Training Data Capture reads Off, and nothing is collected.",
       "Switch on Capture training signals. The header reads Capturing.",
       "Under Capture these signals, keep or clear Helpful ratings, Unhelpful ratings and notes, and Corrections and regenerations.",
@@ -2448,7 +2630,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Check the Name, Training format, and routing rules, then choose Create dataset.",
       "Choose Review on the dataset card. Read each example as it would be exported, then choose Approve or Exclude, or Approve all shown.",
       "Choose Download, then Download N examples in the dialog. Keep the ZIP inside your organization.",
-      "Choose Audit › Audit Trail › Refresh and set the category filter to training to see each step recorded.",
+      "Choose Audit › Audit Trail › Refresh and set the category filter to training to see each step recorded."
     ],
     paths: [
       {
@@ -2515,12 +2697,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Datasets",
+        focus: "entryDatasets",
+        caption: "Choose Datasets in the row of tabs below the console heading.",
+        narration: "Choose Datasets in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Find Datasets",
         caption: "Admin console › Datasets. Training Data Capture reads Off.",
         narration:
           "Open Admin console, Datasets. Training Data Capture reads Off: nothing is collected, and chats, ratings, and corrections are used only for their normal purpose.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "dsCapture",
       },
       {
@@ -2529,7 +2731,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Switch on Capture training signals. The header reads Capturing. Under Capture these signals, all three are on: helpful ratings, unhelpful ratings and notes, and corrections and regenerations. Select a chip to stop capturing that signal.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "dsSignals",
       },
       {
@@ -2538,7 +2739,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Three safeguards are on by default. Review before export holds new examples for your approval. Skip sensitive or regulated chats never captures a chat with a sensitive or regulated retention tag. Conceal people and client names replaces workspace names and configured client and matter names. Identifiers such as account numbers are always concealed.",
         durationSeconds: 25,
-        calloutPlacement: "left-rail",
         focus: "dsSafeguards",
       },
       {
@@ -2547,7 +2747,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Under Never capture from these groups, choose any group whose work must stay out. Here HR is excluded, so nothing its members do is captured.",
         durationSeconds: 10,
-        calloutPlacement: "left-rail",
         focus: "dsExcluded",
       },
       {
@@ -2556,7 +2755,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose Scan existing chats to include work saved before capture was on. The notice says how many chats were scanned and how many new examples were captured. Your model providers still run under zero data retention: examples stay in this deployment until you download them.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "dsScan",
       },
       {
@@ -2581,7 +2779,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Back in Datasets, choose Refresh. Captured Signals counts what has been captured, what is waiting for review, what is approved, and how many values were de-identified before storage.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "dsOverview",
       },
       {
@@ -2590,7 +2787,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Below the counts, examples are sorted three ways: by practice area, by kind of work, and by department, meaning the person's groups. Practice areas come from a chat's subject tag, or from keywords in the person's own words.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "dsMix",
       },
       {
@@ -2599,7 +2795,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Suggested datasets appear for practice areas and departments with at least three examples. A practice area with enough corrections is suggested as preference pairs. Choose Create on the litigation corrections suggestion.",
         durationSeconds: 15,
-        calloutPlacement: "left-rail",
         focus: "dsSuggestions",
       },
       {
@@ -2608,7 +2803,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The dialog is filled in from the suggestion. Training format decides what the file teaches: supervised fine-tuning on approved answers, preference pairs that set the original answer against the revised one, or binary feedback that labels every judged answer good or bad.",
         durationSeconds: 19,
-        calloutPlacement: "left-rail",
         focus: "dsEditorFormat",
       },
       {
@@ -2617,7 +2811,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Rules decide which examples belong: signals, practice areas, kinds of work, departments, and models. Leave a rule empty to accept everything, and a broad practice area includes its specialties. Here only Litigation is chosen. Choose Create dataset.",
         durationSeconds: 18,
-        calloutPlacement: "left-rail",
         focus: "dsEditorRules",
       },
       {
@@ -2626,7 +2819,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The dataset card shows its format, its rules, and how many matching examples are approved and waiting. One example can feed several datasets, and editing a rule re-routes every example at once.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "dsCard",
       },
       {
@@ -2635,7 +2827,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Choose Review. Each example is shown exactly as it would be exported: the prompt, the original answer, the person's correction, and the revised answer, marked Preferred.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
         focus: "dsExample",
       },
       {
@@ -2644,7 +2835,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Names and identifiers never reach the training store. In this tax example, the client's name, a coworker's name, and a phone number became placeholders, even though chat protection was off.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "dsConcealedExample",
       },
       {
@@ -2653,7 +2843,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Filter to Waiting for review and choose Approve all shown, or approve and exclude examples one at a time. The card now shows every matching example approved, with none waiting.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "dsApproved",
       },
       {
@@ -2670,8 +2859,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In Audit, choose Refresh in the Audit Trail and set the category filter to training. It records each capture setting change, the scan, the new dataset, the review, and the download.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "dsAudit",
       },
     ],
@@ -2769,6 +2956,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         },
       },
       {
+        title: "Open Library",
+        focus: "entryLibrary",
+        caption: "Choose Library in the sidebar. It opens on Knowledge.",
+        narration: "In the left sidebar, choose Library. It opens on Knowledge, with Tools next to it.",
+        durationSeconds: 7,
+      },
+      {
         title: "Before the wall",
         caption: "Jane is in Litigation, and the base is shared with her group, so she finds the memo.",
         narration: "First, the problem. This knowledge base is shared with Litigation and Corporate, and Jane is in Litigation. She asks about the deal and gets the price, cited to the deal memo. Anyone the base is shared with can do the same.",
@@ -2818,11 +3012,11 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "wallsUserOld",
       },
       {
-        title: "A saved citation stops opening",
+        title: "Access check · old citations",
+        focus: "wallsUserDenied",
         caption: "Her earlier citation now says This document is no longer available.",
         narration: "Choosing that citation now says This document is no longer available. She cannot open the memo, however she got there.",
         durationSeconds: 9,
-        focus: "wallsUserDenied",
       },
       {
         title: "Administrators are screened too",
@@ -2832,11 +3026,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "wallsAdminChat",
       },
       {
-        title: "Managing is not reading",
+        title: "Access check · administrators",
+        focus: "wallsAdminDenied",
         caption: "Preview refuses too. Administrators see the file listed, but cannot open it.",
         narration: "People who manage the base still see the file listed, so they can look after its wall or remove it. But Preview gets the same refusal. They can see that it exists, who may find it, and its file properties, but they cannot open it. So keep sensitive words out of file names and properties.",
         durationSeconds: 19,
-        focus: "wallsAdminDenied",
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Users",
+        focus: "entryUsers",
+        caption: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        narration: "Find Users at the start of the tab bar. If another tab is open, choose Users.",
+        durationSeconds: 7,
       },
       {
         title: "The group still has it",
@@ -2851,8 +3066,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration: "In the Admin console, open Audit, then Audit Trail. Choose Refresh and search document underscore wall. DOCUMENT WALL CHANGED records who changed the wall, on which file, and the groups it set.",
         durationSeconds: 15,
         focus: "wallsAudit",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Refused attempts are recorded too",
@@ -2860,8 +3073,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration: "Search view underscore denied. DOCUMENT VIEW DENIED records each attempt to open a walled file, including Jane's and Alex's here. Review these regularly, because the attempts are the signal. Only attempts to open a file are recorded. A chat question that finds nothing behind a wall records no denial.",
         durationSeconds: 22,
         focus: "wallsAuditDenied",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Audit still shows replies",
@@ -2869,7 +3080,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration: "A wall covers the document, not the chats of the people inside it. In User Prompt Activity, Preview shows each prompt and the reply it got. Alex cannot open the memo, yet he can read the price here in Priya's reply. Keep that in mind when you choose who is an administrator.",
         durationSeconds: 19,
         focus: "wallsAuditReply",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Walls named in the file",
@@ -2922,13 +3132,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "The workspace ceiling comes from your service team; your caps sit inside it.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Analytics. Every section starts collapsed.",
       "Expand Runtime Clock Metadata. Tick one or more people, then choose dates, or All, Today, Week, or 30 days.",
       "Choose Export, pick Excel workbook or CSV file, pick dates or All dates, and choose Download N rows.",
       "Expand Model Activity, User Usage, and Workspace Usage Budget to read volume, tokens, and the ceiling.",
       "Expand Token Allocations. Choose a person or group in the first menu, enter the Token cap, choose Per day, Per week, or Per month, and choose Set cap.",
       "The row shows the cap and a meter of tokens used in the current UTC period.",
-      "Choose Remove allocation for … to lift the cap.",
+      "Choose Remove allocation for … to lift the cap."
     ],
     paths: [
       {
@@ -2967,12 +3178,32 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Analytics",
+        focus: "entryAnalytics",
+        caption: "Choose Analytics in the row of tabs below the console heading.",
+        narration: "Choose Analytics in the row of tabs below the console heading.",
+        durationSeconds: 6,
+      },
+      {
         title: "Analytics sections",
         caption: "Admin console › Analytics: six sections, each collapsed until you open it.",
         narration:
           "Open Admin console, Analytics. Six sections start collapsed: Runtime Clock Metadata, Chat Feedback, Model Activity, User Usage, Workspace Usage Budget, and Token Allocations.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "anSections",
       },
       {
@@ -3013,7 +3244,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Workspace Usage Budget is read-only. Your service team sets the ceiling, here unlimited, and you see the tokens and completions counted in the current U T C period.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "anBudget",
       },
       {
@@ -3022,8 +3252,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In Token Allocations, choose a person or a group, enter the token cap, and choose Per day, Per week, or Per month. Choose Set cap. Here, Jane gets two hundred tokens a day.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "anAllocationForm",
       },
       {
@@ -3032,16 +3260,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The row shows the cap and a meter of tokens used in the current U T C period. Jane has already used more than two hundred tokens today, so the meter is full. When several caps apply, the most restrictive wins.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "anAllocationTable",
       },
       {
-        title: "What the person sees",
-        caption: "\"Your daily token budget has been reached.\" Remove the cap to lift it.",
-        narration:
-          "Jane's next message is refused: Your daily token budget has been reached. Requests are blocked until the next U T C day. The chat retries for a few minutes before showing this. To lift it, choose Remove allocation.",
-        durationSeconds: 16,
+        title: "Limit check · a daily cap",
         focus: "anCapHit",
+        caption: "\"Your daily token budget has been reached.\" Remove the cap to lift it.",
+        narration: "Jane's next message is refused: Your daily token budget has been reached. Requests are blocked until the next U T C day. The chat retries for a few minutes before showing this. To lift it, choose Remove allocation.",
+        durationSeconds: 16,
       },
     ],
   },
@@ -3058,12 +3284,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "A flagged prompt to investigate. This lesson follows a real prompt-injection attempt, the same one the Alerts and delivery lesson follows to a delivered email.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Audit. The banner counts the signals that need attention.",
       "Select a red signal, such as Prompt watchlist, to open its records. Close it to return.",
       "In Audit Insights, choose 7, 14, or 30 days, then select a bar or point to list the records behind it.",
       "Expand User Prompt Activity, search for the prompt, and open it to read the prompt and the model's reply.",
       "Expand Security Alerts and choose Acknowledge once you have reviewed the alert.",
-      "Expand Audit Trail. Filter by severity, category, and text, then choose Export to download what you see.",
+      "Expand Audit Trail. Filter by severity, category, and text, then choose Export to download what you see."
     ],
     paths: [
       {
@@ -3092,6 +3319,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Audit",
+        focus: "entryAudit",
+        caption: "Choose Audit in the row of tabs below the console heading.",
+        narration: "Choose Audit in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "Signals that need attention",
         caption: "Admin console › Audit: the banner, three signal groups, and List or Cards.",
         narration:
@@ -3105,7 +3353,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Select Prompt watchlist. The investigation lists the active alerts behind the count. The newest are today's system-prompt extraction and prompt-injection attempts from Jane Smith.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "auSignalRecords",
       },
       {
@@ -3114,7 +3361,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Close it and scroll to Audit Insights. Choose a seven, fourteen, or thirty day range. The charts show events by day and severity, security alerts, the most active people, activity by area, and activity by hour.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "auInsights",
       },
       {
@@ -3123,7 +3369,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Select today's point in Security alerts by day. The records behind it are split into open and acknowledged alerts.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
         focus: "auChartRecords",
       },
       {
@@ -3132,7 +3377,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Expand User Prompt Activity and search for the prompt. Open it to read exactly what was sent and what the model replied. Here the model declined to reveal its instructions.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "auPromptRecord",
       },
       {
@@ -3149,7 +3393,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Expand Audit Trail, the append-only record, newest first. Filter by severity, category, and text; here, security dot prompt flagged. Export writes exactly the rows you see, to Excel or C S V.",
         durationSeconds: 15,
-        captionPlacement: "top",
         focus: "auTrailFilters",
       },
     ],
@@ -3168,13 +3411,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "The addresses that should receive alerts.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Alerts. Email Delivery should read Email configured.",
       "In Alert Rules, choose Prompt-injection template. Suspicious-activity template and Support-reports template prefill other rules the same way.",
       "Check the action pattern security.prompt_flagged, the minimum severity, Fire when, and Cooldown.",
       "Enter Email recipients, separated by commas.",
       "Under Only these detections, keep or change the ticked detectors.",
       "Choose Create Rule. The rule appears in the list, enabled.",
-      "When a matching prompt is flagged, Alert Deliveries shows the delivery and its status, such as sent.",
+      "When a matching prompt is flagged, Alert Deliveries shows the delivery and its status, such as sent."
     ],
     paths: [
       {
@@ -3226,6 +3470,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Alerts",
+        focus: "entryAlerts",
+        caption: "Choose Alerts in the row of tabs below the console heading.",
+        narration: "Choose Alerts in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "Email delivery status",
         caption: "Admin console › Alerts: read-only email status. Alerts are always logged in-app.",
         narration:
@@ -3239,7 +3504,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In Alert Rules, choose Prompt-injection template. It watches security dot prompt flagged events at Warning and above, fires on every match, and waits ten minutes before firing again. Enter the email recipients, separated by commas.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "alRuleForm",
       },
       {
@@ -3248,7 +3512,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Only these detections narrows the rule to chosen detectors: here prompt injection, system-prompt extraction, and credential extraction. Leave them all unticked to match every event the patterns allow. Choose Create Rule.",
         durationSeconds: 16,
-        calloutPlacement: "left-rail",
         focus: "alRuleDetections",
       },
       {
@@ -3306,7 +3569,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "The other templates work the same way. Support-reports template prefills a rule named New support reports. It watches new reports from Help, replies from the person who reported, and reopened reports, on every match with no cooldown. Add recipients and choose Create Rule to hear about reports without watching the Reports tab.",
         durationSeconds: 22,
-        calloutPlacement: "left-rail",
         focus: "alSupportTemplate",
       },
     ],
@@ -3325,6 +3587,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Saved chats to label. Labels come only from saved message text.",
     ],
     setupSteps: [
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Audit and expand Data Retention.",
       "Schedule and rules: Keep chats for starts at Forever, with automatic deletion off.",
       "Under Clients, matters, and regulated records, choose a Source type, enter Name or reference and aliases, and choose Add source to policy.",
@@ -3332,7 +3595,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Choose Tags and holds, then Scan existing chats. Search for the matter and review each suggestion.",
       "Select the right chats, choose the label, and choose Confirm label.",
       "Expand Legal holds, enter a Hold name, and choose Hold selected chats.",
-      "To consider a time limit, choose it in Schedule and rules and choose Preview effect. Save only after reviewing the counts.",
+      "To consider a time limit, choose it in Schedule and rules and choose Preview effect. Save only after reviewing the counts."
     ],
     paths: [
       {
@@ -3377,6 +3640,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       { symptom: "Hold selected chats is unavailable", fix: "Select 1 to 500 chats and enter a Hold name of at least three characters." },
     ],
     scenes: [
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Audit",
+        focus: "entryAudit",
+        caption: "Choose Audit in the row of tabs below the console heading.",
+        narration: "Choose Audit in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
       {
         title: "Find Data Retention",
         caption: "Admin console › Audit › Data Retention, below Recent Governance Activity.",
@@ -3431,7 +3715,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Before acting on a chat, select its title to read the saved prompt and reply.",
         durationSeconds: 7,
-        calloutPlacement: "left-rail",
         focus: "retConversation",
       },
       {
@@ -3475,11 +3758,12 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     setupSteps: [
       "The person rates a reply with the thumbs buttons below it and may add a note, then chooses Send note.",
       "The person reports a problem from Help › Report a problem: they choose Problem (or Idea, Question, Feedback, or Security), enter a Subject and Message, add an optional screenshot, and choose Send report.",
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Analytics and expand Chat Feedback.",
       "Choose the person and dates, or Today, Week, or 30 days.",
       "Open a feedback row to read the note and the rated exchange.",
       "Scroll to Reported platform issues and open a report to read it.",
-      "Choose Manage in Reports to reply, set the status, priority, and assignee, or add an internal note. The person follows it in Help › My reports.",
+      "Choose Manage in Reports to reply, set the status, priority, and assignee, or add an internal note. The person follows it in Help › My reports."
     ],
     paths: [
       {
@@ -3509,6 +3793,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start with a reply",
+        focus: "entryChat",
+        caption: "The person opens New chat, sends a message and waits for the reply to finish.",
+        narration: "The person opens New chat, sends a message and waits for the reply to finish.",
+        durationSeconds: 7,
+      },
+      {
         title: "The person rates a reply",
         caption: "Thumbs below a reply, then an optional note and Send note.",
         narration:
@@ -3522,9 +3813,28 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "For a problem with the workspace itself, they open Help, Report a problem, choose what they are sending, here Problem, enter a subject and message, attach a screenshot if they like, and choose Send report.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "fbUserReport",
+      },
+      {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Analytics",
+        focus: "entryAnalytics",
+        caption: "Choose Analytics in the row of tabs below the console heading.",
+        narration: "Choose Analytics in the row of tabs below the console heading.",
+        durationSeconds: 6,
       },
       {
         title: "Scope your review",
@@ -3540,7 +3850,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Open a row. Feedback and conversation shows the person, sentiment, model, and time, their note, and the rated exchange, highlighted. It shows saved text and does not run the model again.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "feedbackConversation",
       },
       {
@@ -3557,7 +3866,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Open a report to read the subject, message, sender, time, and any screenshot. This preview is read-only. To reply or change the report's status, close it and choose Manage in Reports.",
         durationSeconds: 14,
-        calloutPlacement: "left-rail",
         focus: "feedbackIssueReport",
       },
       {
@@ -3589,6 +3897,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     setupSteps: [
       "The person opens Help › Report a problem, chooses what they are sending (Problem, Idea, Question, Feedback, or Security), enters a Subject and Message, and chooses Send report. They see \"Report #N sent\".",
+      "As an administrator, select your name at the bottom of the sidebar. Under Workspace, choose Admin console.",
       "Choose Admin console › Reports. Needs reply lists reports waiting on you; Open lists every report still being worked.",
       "Search by subject, person, or #number, then select the report.",
       "Set Status (such as In review), Priority, and Assignee. Each change saves at once and appears in the activity. The person sees status changes; priority and assignee changes are internal.",
@@ -3596,7 +3905,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "To answer the person, choose Reply to and their first name, such as Reply to Jane, type your reply, and choose Send reply. They see it in Help › My reports.",
       "When the person replies, the report returns to Needs reply. Choose Refresh to see it.",
       "When it is fixed, type a closing reply and choose Reply and resolve, or set Status to Resolved.",
-      "Choose Audit › Audit Trail, choose Refresh, and set the category filter to support to see each step.",
+      "Choose Audit › Audit Trail, choose Refresh, and set the category filter to support to see each step."
     ],
     paths: [
       {
@@ -3651,6 +3960,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start with the reporter",
+        focus: "entryHelp",
+        caption: "The person opens Help above their name in the sidebar to send a report.",
+        narration: "The person opens Help above their name in the sidebar to send a report.",
+        durationSeconds: 6,
+      },
+      {
         title: "Where reports start",
         caption: "Help: Report a problem sends a report; My reports follows it.",
         narration:
@@ -3683,6 +3999,27 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         focus: "rpUserSent",
       },
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose Admin console",
+        focus: "entryConsole",
+        caption: "Under Workspace, choose Admin console.",
+        narration: "Under Workspace, choose Admin console. If the option is missing, check that you signed in with the right role.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Reports",
+        focus: "entryReports",
+        caption: "Choose Reports in the row of tabs below the console heading.",
+        narration: "Choose Reports in the row of tabs below the console heading.",
+        durationSeconds: 5,
+      },
+      {
         title: "Needs reply",
         caption: "Admin console › Reports › Needs reply: reports waiting on you.",
         narration:
@@ -3704,8 +4041,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Select the report. You see who sent it and when, their message, and Technical details if they included them. Above the message are Status, Priority, Assignee, and Type.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "rpTicket",
       },
       {
@@ -3714,7 +4049,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "Set Status to In review, raise Priority to High, and choose an assignee, here Alex Morgan. Each change saves at once and appears in the activity. The person sees status changes; priority and assignee are marked internal.",
         durationSeconds: 17,
-        calloutPlacement: "left-rail",
         focus: "rpTriage",
       },
       {
@@ -3723,7 +4057,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To record something for other administrators, choose Internal note, type it, and choose Add note. It is marked Internal note, and the person never sees it.",
         durationSeconds: 11,
-        calloutPlacement: "left-rail",
         focus: "rpInternal",
       },
       {
@@ -3732,8 +4065,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To answer the person, choose Reply to Jane, type your reply, and choose Send reply. They see it in My reports.",
         durationSeconds: 9,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "rpReply",
       },
       {
@@ -3774,8 +4105,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "In Audit, choose Refresh in the Audit Trail and set the category filter to support. It records the report, each change, your replies, and the person's reply.",
         durationSeconds: 12,
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
         focus: "rpAudit",
       },
       {
@@ -3784,7 +4113,6 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         narration:
           "To hear about reports without watching this tab, open Alerts and choose Support-reports template. Add recipients and create the rule, as the Alerts and delivery lesson shows.",
         durationSeconds: 13,
-        calloutPlacement: "left-rail",
         focus: "alSupportTemplate",
       },
     ],

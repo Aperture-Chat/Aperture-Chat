@@ -3413,6 +3413,14 @@ test("lets users edit the title and insert formatted document objects", async ()
 });
 
 test("adds citations and applies inline AI edits only to highlighted text", async () => {
+  // Limit the lookup to labelled buttons. Computing every control's
+  // accessible name for each action makes this long interaction time out.
+  function button(label: string) {
+    const control = screen.getByLabelText(label, { selector: "button" });
+    expect(control).toBeVisible();
+    expect(control).toHaveAccessibleName(label);
+    return control;
+  }
   const chatRequests = installChatCompletionFetchMock((payload) => {
     const prompt = ((payload.messages as Array<{ content: string }>)[0]?.content ?? "");
     if (prompt.includes("Highlighted passage:")) {
@@ -3424,22 +3432,22 @@ test("adds citations and applies inline AI edits only to highlighted text", asyn
     <DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />,
   );
 
-  expect(screen.getByRole("button", { name: "Undo document edit" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Redo document edit" })).toBeDisabled();
+  expect(button("Undo document edit")).toBeDisabled();
+  expect(button("Redo document edit")).toBeDisabled();
 
-  fireEvent.click(screen.getByRole("button", { name: "Choose template" }));
+  fireEvent.click(button("Choose template"));
   fireEvent.click(screen.getByRole("button", { name: /Create Client Update draft/ }));
   await waitFor(() => {
     expect(documentText()).toContain("The discovery deadline remains July 12, 2026.");
   });
-  fireEvent.click(screen.getByRole("button", { name: "Insert content" }));
+  fireEvent.click(button("Insert content"));
   fireEvent.click(screen.getByRole("menuitem", { name: "Add citation" }));
 
   expect(documentBody().innerHTML).toContain("document-citation");
   expect(screen.getByText(/Citation 1 inserted/)).toBeInTheDocument();
   expect(screen.getByRole("complementary", { name: "Citation workspace" })).toBeInTheDocument();
 
-  const inlineToolbarButton = screen.getByRole("button", { name: "Inline AI edit" });
+  const inlineToolbarButton = button("Inline AI edit");
   expect(fireEvent.mouseDown(inlineToolbarButton)).toBe(false);
   fireEvent.click(inlineToolbarButton);
   // With nothing highlighted, AI writes new text at the cursor instead.
@@ -3447,22 +3455,20 @@ test("adds citations and applies inline AI edits only to highlighted text", asyn
     "New text at the cursor",
   );
   expect(screen.getByRole("option", { name: "Continue writing" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Close Write with AI" }));
+  fireEvent.click(button("Close Write with AI"));
   expect(screen.queryByRole("dialog", { name: "Write with AI" })).not.toBeInTheDocument();
 
   const selectedText = "The discovery deadline remains July 12, 2026.";
   selectEditorText(selectedText);
   fireEvent.mouseUp(documentBody());
-  const contextualAiButton = await screen.findByRole("button", {
-    name: "Ask AI to edit highlighted text",
-  });
+  const selection = await screen.findByRole("toolbar", { name: "Selection formatting" });
+  const contextualAiButton = within(selection).getByRole("button", { name: "Ask AI to edit highlighted text" });
   fireEvent.click(contextualAiButton);
-  expect(screen.getByRole("dialog", { name: "Edit with AI" })).toHaveTextContent(
-    selectedText,
-  );
+  const composer = screen.getByRole("dialog", { name: "Edit with AI" });
+  expect(composer).toHaveTextContent(selectedText);
   // A preset runs immediately; the reply is reviewed before it touches the page.
-  fireEvent.click(screen.getByRole("option", { name: "Improve writing" }));
-  const accept = await screen.findByRole("button", { name: "Accept AI suggestion" });
+  fireEvent.click(within(composer).getByRole("option", { name: "Improve writing" }));
+  const accept = await within(composer).findByRole("button", { name: "Accept AI suggestion" });
   expect(documentText()).toContain(selectedText);
   expect(screen.getByLabelText("AI suggestion")).toHaveTextContent("confirmed for client review");
   fireEvent.click(accept);
@@ -3498,11 +3504,11 @@ test("adds citations and applies inline AI edits only to highlighted text", asyn
   expect(screen.getByText(/Inline AI edit applied through/)).toBeInTheDocument();
   expect(screen.getByText(/unsaved edits/)).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Undo document edit" }));
+  fireEvent.click(button("Undo document edit"));
   expect(documentText()).toContain(selectedText);
   expect(documentText()).not.toContain("discovery deadline remains confirmed");
 
-  fireEvent.click(screen.getByRole("button", { name: "Redo document edit" }));
+  fireEvent.click(button("Redo document edit"));
   expect(documentText()).toContain("discovery deadline remains confirmed");
 });
 

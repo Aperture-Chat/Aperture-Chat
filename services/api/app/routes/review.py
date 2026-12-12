@@ -412,7 +412,7 @@ def _assert_model(actor: User, store: SeedStore, model_id: str, tenant_id: str) 
     model = store.models.get(model_id)
     if model is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown review model.")
-    assert_model_access(actor, model)
+    assert_model_access(actor, model, groups=store.groups)
     if model.tenant_id is not None and model.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

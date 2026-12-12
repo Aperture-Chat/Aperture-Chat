@@ -33,13 +33,13 @@ vi.mock("@remotion/player", async () => {
       (
         {
           initialFrame,
-          initiallyShowControls,
+          alwaysShowControls,
           autoPlay,
           inputProps,
         }: {
           autoPlay?: boolean;
           initialFrame?: number;
-          initiallyShowControls?: boolean | number;
+          alwaysShowControls?: boolean;
           inputProps?: { video?: { audioSrc?: string; title?: string } };
         },
         ref: ForwardedRef<unknown>,
@@ -58,7 +58,7 @@ vi.mock("@remotion/player", async () => {
             data-autoplay={String(Boolean(autoPlay))}
             data-audio-src={inputProps?.video?.audioSrc ?? ""}
             data-initial-frame={initialFrame}
-            data-initially-show-controls={String(Boolean(initiallyShowControls))}
+            data-always-show-controls={String(Boolean(alwaysShowControls))}
             data-testid="remotion-player"
           >
             {inputProps?.video?.title ?? "Remotion player"}
@@ -718,8 +718,8 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/provider-setup.mp3");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-autoplay", "false");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-initial-frame", "0");
-  expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-initially-show-controls", "true");
-  expect(screen.getByText("Voiceover, captions, and title cards use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-always-show-controls", "true");
+  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Step by step" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
@@ -730,7 +730,7 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByRole("dialog", { name: "Single sign-on, start to finish video" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveTextContent("Single sign-on, start to finish");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/sso-setup.mp3");
-  expect(screen.getByText("Voiceover, captions, and title cards use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
   // The written guide carries each provider's complete path and the real refusal messages.
   expect(screen.getByRole("tab", { name: "Step by step", selected: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Microsoft Entra ID" }));
@@ -743,7 +743,7 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByRole("dialog", { name: "Platform branding video" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveTextContent("Platform branding");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/branding.mp3");
-  expect(screen.getByText("Voiceover, captions, and title cards use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Watch Policies, budget, and the connector ceiling" }));
