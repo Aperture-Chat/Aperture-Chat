@@ -85,10 +85,11 @@ def test_explain_model_access_matches_boolean_verdict_across_fixture_matrix() ->
                     user,
                     model,
                     provider=store.providers.get(model.provider_id),
+                    groups=store.groups,
                     explicit_deny=explicit_deny,
                 )
                 assert decision.allowed == model_access_allowed(
-                    user, model, explicit_deny=explicit_deny
+                    user, model, explicit_deny=explicit_deny, groups=store.groups
                 ), (user.id, model.id, explicit_deny)
                 if decision.allowed:
                     assert decision.reason_code in {None, "provider_connected"}

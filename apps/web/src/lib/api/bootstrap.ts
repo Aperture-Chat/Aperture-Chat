@@ -82,7 +82,9 @@ export function mapConnectorConfigRecordToConnector(record: ConnectorConfigRecor
     auth_status: authStatus,
     // A mapped connector already carries the ceiling; its tenant_enabled is
     // the workspace switch, not the catalog flag.
-    deployment_enabled: connector?.deployment_enabled ?? (connector ? connectorAllowedForDeployment(connector) : true),
+    // A saved configuration cannot supply a missing catalog grant.
+    deployment_enabled: connector?.deployment_enabled ??
+      (connector ? connectorAllowedForDeployment(connector) : false),
     hidden: record.hidden ?? false,
     sync_status: connectorSyncStatus(record.settings) ?? (record.enabled ? "synced" : "idle"),
     last_sync: stringSetting(record.settings, "last_sync") ?? (record.enabled ? "Loaded from API" : "Not synced"),
@@ -110,8 +112,23 @@ export function connectorAllowedForDeployment(connector: Pick<Connector, "platfo
   return connector.platform_enabled && connector.tenant_enabled;
 }
 
+function workspaceConnectorSelections(configs: ConnectorConfigRecord[]) {
+  // Match the API. Any active record enables a connector, and any hide
+  // flag removes it from the attachment menus without stopping sync.
+  const configByConnector = new Map<string, ConnectorConfigRecord>();
+  for (const config of configs) {
+    const previous = configByConnector.get(config.connector_id);
+    const selected = previous?.enabled ? previous : config;
+    configByConnector.set(config.connector_id, {
+      ...selected,
+      hidden: Boolean(previous?.hidden || config.hidden),
+    });
+  }
+  return configByConnector;
+}
+
 export function mapConnectorCatalogWithConfigs(connectors: Connector[], configs: ConnectorConfigRecord[]): Connector[] {
-  const configByConnector = new Map(configs.map((config) => [config.connector_id, config]));
+  const configByConnector = workspaceConnectorSelections(configs);
   const seen = new Set<string>();
   const mapped = connectors.map((rawConnector) => {
     const connector = { ...rawConnector, deployment_enabled: connectorAllowedForDeployment(rawConnector), hidden: false };
@@ -149,7 +166,7 @@ export function mapConnectorCatalogWithConfigs(connectors: Connector[], configs:
     return mapConnectorConfigRecordToConnector(config, connector);
   });
 
-  for (const config of configs) {
+  for (const config of configByConnector.values()) {
     if (!seen.has(config.connector_id)) mapped.push(mapConnectorConfigRecordToConnector(config));
   }
   return mapped;

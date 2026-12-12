@@ -110,6 +110,68 @@ def test_cron_trigger_uses_expression() -> None:
 # --- scheduled execution ----------------------------------------------------
 
 
+@pytest.mark.parametrize("trigger", ["daily", "weekly", "cron"])
+def test_resuming_after_a_missed_occurrence_waits_for_the_next_one(trigger) -> None:
+    resumed = _automation(
+        trigger_type=trigger, weekly_day="monday", time_of_day="09:00",
+        cron_expression="0 9 * * *", last_scheduled_fire_at="2026-06-29T09:00:30Z",
+        updated_at="2026-07-06T09:30:00Z",
+    )
+    assert not scheduler.is_due(resumed, MONDAY_10)
+    assert scheduler.is_due(resumed, datetime(2026, 7, 13, 9, 0, tzinfo=UTC))
+
+
+@pytest.mark.parametrize("trigger", ["daily", "weekly"])
+@pytest.mark.parametrize("date, hour, minute", [((2026, 3, 8), 7, 30), ((2026, 11, 1), 5, 30)])
+def test_preview_and_fire_agree_across_clock_changes(trigger, date, hour, minute) -> None:
+    from app.core.automation_schedule import Schedule, upcoming_runs
+
+    fire = datetime(*date, hour, minute, tzinfo=UTC)
+    start = fire.replace(hour=0)
+    automation = _automation(
+        trigger_type=trigger, weekly_day="sunday", timezone="America/New_York",
+        time_of_day="02:30" if date[1] == 3 else "01:30",
+        updated_at=start.isoformat(), created_at=start.isoformat(),
+    )
+    next_run, following = upcoming_runs(Schedule.of(automation), start, count=2)
+    assert next_run.astimezone(UTC) == fire
+    assert following.date() > next_run.date()
+    assert not scheduler.is_due(automation, fire.replace(minute=29))
+    assert scheduler.is_due(automation, fire)
+    automation.last_scheduled_fire_at = fire.isoformat()
+    assert not scheduler.is_due(automation, fire.replace(hour=hour + 1))
+
+
+def test_impossible_cron_neither_saves_nor_breaks_existing_workspaces() -> None:
+    schedule = {"trigger_type": "cron", "cron_expression": "0 9 31 2 *"}
+    response = client.post("/api/automations/schedule-preview", json=schedule, headers=headers())
+    assert response.status_code == 200
+    assert response.json()["valid"] is False
+    assert response.json()["next_runs"] == []
+    payload = {**schedule, "name": "Impossible", "steps": [{"model_id": _approved_model_id()}]}
+    store = get_store()
+    before = set(store.automations)
+    assert client.post("/api/automations", json=payload, headers=headers()).status_code == 400
+    assert set(store.automations) == before
+
+    legacy = _automation(**schedule)
+    store.automations[legacy.id] = legacy
+    assert not scheduler.is_due(legacy, MONDAY_10)
+    workspace = client.get("/api/bootstrap", headers=headers()).json()
+    saved = next(item for item in workspace["automations"] if item["id"] == legacy.id)
+    assert saved["next_run_at"] is None
+
+
+def test_leap_day_is_a_real_schedule(monkeypatch) -> None:
+    monkeypatch.setattr(scheduler.clock, "now", lambda: MONDAY_10)
+    response = client.post(
+        "/api/automations/schedule-preview",
+        json={"trigger_type": "cron", "cron_expression": "0 9 29 2 *"},
+        headers=headers(),
+    )
+    assert response.json()["next_runs"][0] == "2028-02-29T09:00:00+00:00"
+
+
 def _activate_openrouter() -> None:
     store = get_store()
     provider = store.providers["provider-openrouter"]
@@ -201,6 +263,62 @@ def test_scheduler_pass_runs_due_automation_and_delivers_thread(monkeypatch) -> 
         if t.owner_user_id == "user-owner" and t.title.startswith("Nightly summary")
     ]
     assert len(again) == 1
+
+
+def test_rescheduling_a_finished_run_arms_only_a_new_occurrence(monkeypatch) -> None:
+    _activate_openrouter()
+    monkeypatch.setattr(scheduler.clock, "now", lambda: MONDAY_10)
+    monkeypatch.setattr(scheduler, "get_model_gateway_client", lambda: _gateway())
+    store = get_store()
+    key = _create_due_automation(_approved_model_id())
+    scheduler.scheduler_pass(store, Settings())
+    url = f"/api/automations/{key}"
+    same = client.patch(url, headers=headers(), json={
+        "enabled": True, "run_at": "2025-12-31T19:00", "timezone": "America/New_York",
+    })
+    assert same.status_code == 400
+    assert not store.automations[key].enabled
+
+    updated = client.patch(url, headers=headers(), json={
+        "enabled": True, "run_at": "2026-07-06T07:00", "timezone": "America/New_York",
+    })
+    assert updated.status_code == 200
+    assert updated.json()["next_run_at"] == "2026-07-06T07:00:00-04:00"
+    assert len(updated.json()["run_history"]) == 1
+    assert not scheduler.is_due(store.automations[key], MONDAY_10)
+    monkeypatch.setattr(scheduler.clock, "now", lambda: MONDAY_10.replace(hour=11))
+    scheduler.scheduler_pass(store, Settings())
+    scheduler.scheduler_pass(store, Settings())
+    assert len(store.automations[key].run_history) == 2
+    assert not store.automations[key].enabled
+
+
+@pytest.mark.parametrize("change", [
+    {"enabled": False},
+    {"run_at": "2027-01-01T10:00Z"},
+    {"last_scheduled_fire_at": MONDAY_10.isoformat()},
+])
+def test_scheduler_rechecks_after_losing_a_write_race(monkeypatch, change) -> None:
+    from app.repositories.identity_config_sql import IdentityConfigSnapshotConflict
+
+    _activate_openrouter()
+    monkeypatch.setattr(scheduler.clock, "now", lambda: MONDAY_10)
+    monkeypatch.setattr(scheduler, "get_model_gateway_client", lambda: _gateway())
+    store = get_store()
+    key = _create_due_automation(_approved_model_id())
+    winner = store.automations[key].model_copy(update=change)
+    save = store.save_runtime_state
+
+    def conflict():
+        store.automations[key] = winner
+        monkeypatch.setattr(store, "save_runtime_state", save)
+        raise IdentityConfigSnapshotConflict("Another edit won")
+
+    monkeypatch.setattr(store, "save_runtime_state", conflict)
+    scheduler.run_scheduled_automation(store, store.automations[key])
+    assert store.automations[key] == winner
+    assert not store.automations[key].run_history
+    assert not any(t.title.startswith("Nightly summary") for t in store.chat_threads.values())
 
 
 def test_scheduler_records_honest_failure(monkeypatch) -> None:
@@ -337,3 +455,58 @@ def test_elastic_flush_noop_when_unconfigured() -> None:
     delivered = flush_elastic_events(store, Settings(), transport=httpx.MockTransport(handler))
     assert delivered == 0
     assert len(store.elastic_events) == 1
+
+
+@pytest.mark.parametrize("operation", ["claim", "rename", "delete"])
+def test_overlapping_scheduler_claim_preserves_other_writers(operation) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.core.automation_runner import persist_automation_fields
+    from app.models.schemas import AutomationUpdateRequest
+    from app.routes.automations import delete_automation, update_automation
+
+    store = get_store()
+    actor = store.users["user-owner"]
+    job = _automation(run_at="2026-07-06T09:00:00Z")
+    store.automations[job.id] = job
+    read = Event()
+    started = Event()
+    done = Event()
+
+    def first_claim(current):
+        read.set()
+        assert started.wait(5)
+        # Give a competing writer the opportunity to commit between the
+        # scheduler's read and write. With serialization it must wait.
+        done.wait(0.5)
+        return scheduler._claim_fire(current, MONDAY_10)
+
+    def other_writer():
+        assert read.wait(5)
+        started.set()
+        try:
+            if operation == "delete":
+                return delete_automation(job.id, actor, store)
+            if operation == "rename":
+                return update_automation(job.id, AutomationUpdateRequest(name="Revised"), actor, store)
+            return persist_automation_fields(
+                store, job.id, lambda current: scheduler._claim_fire(current, MONDAY_10)
+            )
+        finally:
+            done.set()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(persist_automation_fields, store, job.id, first_claim)
+        second = pool.submit(other_writer)
+        results = [first.result(timeout=10), second.result(timeout=10)]
+
+    if operation == "delete":
+        assert job.id not in store.automations
+        return
+    if operation == "claim":
+        assert sum(result is not None for result in results) == 1
+    else:
+        assert store.automations[job.id].name == "Revised"
+    assert store.automations[job.id].last_scheduled_fire_at == MONDAY_10.isoformat()
+    assert not store.automations[job.id].enabled

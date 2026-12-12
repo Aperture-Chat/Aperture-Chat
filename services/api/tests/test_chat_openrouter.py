@@ -1672,7 +1672,15 @@ def test_web_search_respects_disabled_web_connector_config_record() -> None:
     assert "Web search is turned off for this workspace" in response.json()["detail"]
 
 
-def test_web_connector_config_settings_drive_platform_search(monkeypatch) -> None:
+@pytest.mark.parametrize("previous_disabled", [False, True])
+def test_web_connector_config_settings_drive_platform_search(monkeypatch, previous_disabled) -> None:
+    if previous_disabled:
+        earlier = client.post(
+            "/api/admin/connector-configs",
+            json={"connector_id": "web", "enabled": False, "settings": {"engine": "old"}},
+            headers=headers("user-owner"),
+        )
+        assert earlier.status_code == 201
     _activate_provider("provider-openai")
     captured: dict[str, object] = {}
 

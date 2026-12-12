@@ -5,6 +5,7 @@ so these run everywhere; the real thing is in test_document_rendition_proof."""
 from __future__ import annotations
 
 import errno
+import fcntl
 import gzip
 import io
 import os
@@ -1168,6 +1169,35 @@ def test_startup_clears_scratch_left_by_a_crash(tmp_path: Path, monkeypatch: pyt
     rendition.clear_scratch()
     assert not leftover.exists()
     assert other.exists()
+
+
+def test_startup_preserves_another_workers_active_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rendition.tempfile, "gettempdir", lambda: str(tmp_path))
+    stale = tmp_path / "aperture-render-crashed"
+    stale.mkdir()
+    with rendition._scratch_directory() as active:
+        result = active / "out" / "input.pdf"
+        result.write_bytes(b"work in progress")
+        rendition.clear_scratch()
+        assert not stale.exists()
+        assert result.read_bytes() == b"work in progress"
+    assert not active.exists()
+
+
+def test_busy_conversion_in_another_worker_leaves_no_failure_marker(originals):
+    originals.save(REF, b"original")
+    descriptor = os.open(originals.root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = rendition._ensure_rendition(
+            originals, REF, lambda *_: pytest.fail("started two conversions")
+        )
+        assert result == "conversion_unavailable"
+        assert not rendition._failed_recently(originals, REF)
+    finally:
+        os.close(descriptor)
 
 
 def test_memory_limit_is_passed_in_kilobytes(tmp_path: Path) -> None:

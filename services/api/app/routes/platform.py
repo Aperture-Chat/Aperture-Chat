@@ -1014,7 +1014,7 @@ def build_platform_setup_status(store: SeedStore, *, tenant_id: str | None = Non
             if u.tenant_id == tenant.id and u.active and u.role != Role.PLATFORM_OWNER
         ]
         users_with_model = [
-            u for u in users if any(model_access_allowed(u, m) for m in enabled_models)
+            u for u in users if any(model_access_allowed(u, m, groups=store.groups) for m in enabled_models)
         ]
         try:
             pending = store.model_access_request_repository.count_pending(tenant_id=tenant.id)

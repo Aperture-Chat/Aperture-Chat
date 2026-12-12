@@ -526,3 +526,28 @@ def test_a_record_page_that_partly_answers_replaces_the_listing() -> None:
     assert _listing_with_record("Gallium begins melting near body temperature.") == [
         "https://www.registry.test/elements/31"
     ]
+
+
+def test_site_search_uses_only_an_active_engine_in_this_workspace(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.models.schemas import ConnectorConfig
+
+    store = get_store()
+    for key, tenant, enabled in [
+        ("other", "tenant-other", True),
+        ("retired", "tenant-example", False),
+        ("current", "tenant-example", True),
+    ]:
+        store.connector_configs[key] = ConnectorConfig(
+            id=key, tenant_id=tenant, connector_id="web", enabled=enabled, settings={"name": key}
+        )
+    seen = []
+
+    def client_for(settings):
+        seen.append(settings)
+        return SimpleNamespace(engine="disabled")
+
+    monkeypatch.setattr(live, "web_search_client_from_config", client_for)
+    live._platform_site_search(store, "tenant-example")
+    assert seen == [{"name": "current"}]

@@ -101,15 +101,15 @@ def test_agent_profile_visibility_bypasses_user_scopes_for_admins() -> None:
         meta_prompt="Available tenant-wide.",
     )
 
-    assert model_access_allowed(owner, private_agent)
-    assert model_access_allowed(admin, private_agent)
-    assert model_access_allowed(casey, private_agent)
-    assert not model_access_allowed(jane, private_agent)
+    assert model_access_allowed(owner, private_agent, groups=store.groups)
+    assert model_access_allowed(admin, private_agent, groups=store.groups)
+    assert model_access_allowed(casey, private_agent, groups=store.groups)
+    assert not model_access_allowed(jane, private_agent, groups=store.groups)
 
-    assert model_access_allowed(admin, group_agent)
-    assert not model_access_allowed(jane, group_agent)
+    assert model_access_allowed(admin, group_agent, groups=store.groups)
+    assert not model_access_allowed(jane, group_agent, groups=store.groups)
 
-    assert model_access_allowed(jane, tenant_agent)
+    assert model_access_allowed(jane, tenant_agent, groups=store.groups)
 
 
 def test_default_user_group_grants_seeded_baseline_access() -> None:

@@ -19,6 +19,7 @@ The API runs one worker, so one lock is the single writer for this tree.
 from __future__ import annotations
 
 import atexit
+import fcntl
 import filecmp
 import hashlib
 import os
@@ -39,7 +40,7 @@ ROOT_DIRECTORY = "knowledge_originals"
 _WORK_DIRECTORY = ".work"
 _DERIVED_NAME = re.compile(r"[a-z][a-z0-9.-]*")
 _COPY_BYTES = 1024 * 1024
-# Longer than the slowest conversion, so a live run is never swept.
+# Routine writes sweep old leftovers. Startup also reclaims fresh abandoned jobs.
 _STALE_WORK_SECONDS = 60 * 60
 
 
@@ -76,6 +77,30 @@ def _remove_tree(path: Path) -> None:
         shutil.rmtree(path)
     except FileNotFoundError:
         pass
+
+
+@contextmanager
+def lock_directory(directory: Path) -> Iterator[None]:
+    """Claim a directory without waiting. A process exit releases the claim."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def temporary_work(prefix: str, parent: Path | None = None) -> Iterator[Path]:
+    """Only publish a workspace to cleanup after locking it. Hold through removal."""
+    with tempfile.TemporaryDirectory(prefix=f".{prefix}", dir=parent) as pending:
+        path = Path(pending)
+        with lock_directory(path):
+            work = path.rename(path.with_name(path.name[1:]))
+            try:
+                yield work
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
 
 
 class KnowledgeOriginalStore:
@@ -133,8 +158,8 @@ class KnowledgeOriginalStore:
         """Atomically replace a document's bytes. Identical bytes change nothing,
         so a connector re-downloading an unchanged file keeps its rendition."""
         directory = self._document_directory(ref)
-        incoming = self._work_root() / f"incoming-{uuid4().hex}"
-        try:
+        with temporary_work("upload-", self._work_root()) as work:
+            incoming = work / "incoming"
             _write_private(incoming, source)
             original = directory / ORIGINAL_NAME
             if original.is_file() and filecmp.cmp(incoming, original, shallow=False):
@@ -145,8 +170,6 @@ class KnowledgeOriginalStore:
                 for entry in directory.iterdir():
                     if entry.name != ORIGINAL_NAME:
                         entry.unlink()
-        finally:
-            incoming.unlink(missing_ok=True)
 
     def publish(
         self, ref: DocumentRef, name: str, produced: Path, *, fingerprint: str | None = None
@@ -170,19 +193,18 @@ class KnowledgeOriginalStore:
     @contextmanager
     def work_directory(self) -> Iterator[Path]:
         """Private scratch space on this volume, removed when the block ends."""
-        work = Path(tempfile.mkdtemp(prefix="convert-", dir=self._work_root()))
-        try:
+        with temporary_work("convert-", self._work_root()) as work:
             yield work
-        finally:
-            _remove_tree(work)
 
-    def _sweep_stale_work(self, work_root: Path) -> None:
+    def _sweep_stale_work(self, work_root: Path, *, startup: bool = False) -> None:
         cutoff = time.time() - _STALE_WORK_SECONDS
         for entry in work_root.iterdir():
             try:
-                if entry.stat().st_mtime < cutoff:
+                # A hidden directory is still being claimed and has no data yet.
+                if (startup and not entry.name.startswith(".")) or entry.lstat().st_mtime < cutoff:
                     _remove_entry(entry)
-            except FileNotFoundError:
+            except (BlockingIOError, FileNotFoundError):
+                # Another worker is using it or finished before we got the lock.
                 continue
 
     # ------------------------------------------------------------- removals
@@ -215,27 +237,28 @@ class KnowledgeOriginalStore:
             _remove_tree(self.root)
 
     def reconcile(self, known_configs: set[tuple[str, str]]) -> None:
-        """Startup, with nothing in flight. A crash can leave full document copies
-        in the work area, and a sync racing a purge can recreate a folder after its
-        base is gone. Nothing else would ever look at either again."""
+        """Reclaim abandoned work and orphaned configs while other workers run."""
         keep = {
             (_directory_name(tenant_id), _directory_name(config_id))
             for tenant_id, config_id in known_configs
         }
         with self._lock:
-            _remove_tree(self.root / _WORK_DIRECTORY)
+            work = self.root / _WORK_DIRECTORY
+            if work.is_dir():
+                self._sweep_stale_work(work, startup=True)
             # No base at all is a failed load until proven otherwise, and this
             # cannot be undone. A real orphan can wait for the next start.
             if not keep or not self.root.is_dir():
                 return
             for config in self.root.glob("*/*"):
-                if (config.parent.name, config.name) not in keep:
+                if config.parent != work and (config.parent.name, config.name) not in keep:
                     _remove_tree(config)
 
 
 def _remove_entry(entry: Path) -> None:
-    if entry.is_dir():
-        _remove_tree(entry)
+    if entry.is_dir() and not entry.is_symlink():
+        with lock_directory(entry):
+            _remove_tree(entry)
     else:
         entry.unlink()
 

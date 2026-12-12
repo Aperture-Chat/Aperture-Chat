@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { sampleData } from "../data/sampleData";
+import { mapConnectorCatalogWithConfigs } from "./api/bootstrap";
 import type { BootstrapData, ModelConfig } from "./types";
 import {
   agentProfileVisibleToUser,
@@ -13,11 +14,90 @@ import {
   supportsReasoningEffort,
   usableModels,
   visibleAgentProfiles,
+  webSearchSupportedForModel,
 } from "./modelAccess";
 
 const connectedOpenRouterModel = sampleData.models.find((model) => model.id === "openrouter-openai-gpt-4o-mini")!;
 const owner = sampleData.users.find((user) => user.id === "user-owner")!;
 const regularUser = sampleData.users.find((user) => user.id === "user-jane")!;
+
+test.each([
+  [true, true, true, true],
+  [true, false, true, false],
+  [false, true, true, false],
+  [true, true, false, false],
+])("Web in chat and Drafts follows catalog (%s, %s) and workspace (%s)", (platform, catalog, workspace, offered) => {
+  const web = sampleData.connectors.find((item) => item.id === "web")!;
+  const connectors = mapConnectorCatalogWithConfigs(
+    [{ ...web, platform_enabled: platform, tenant_enabled: catalog }],
+    [{
+      id: "web-workspace", tenant_id: sampleData.currentTenant.id, connector_id: "web",
+      enabled: workspace, settings: {}, secret_set: false, auth_type: "none", scopes: [],
+    }],
+  );
+  expect(webSearchSupportedForModel({ tools: [], connectors }, connectedOpenRouterModel)).toBe(offered);
+});
+
+test("a retired Web configuration cannot hide the active engine in either order", () => {
+  const web = sampleData.connectors.find((item) => item.id === "web")!;
+  const active = {
+    id: "current", tenant_id: sampleData.currentTenant.id, connector_id: "web",
+    enabled: true, settings: {}, secret_set: false, auth_type: "none", scopes: [],
+  };
+  const retired = { ...active, id: "retired", enabled: false };
+  for (const configs of [[active, retired], [retired, active]]) {
+    const connectors = mapConnectorCatalogWithConfigs([web], configs);
+    expect(connectors[0].tenant_config_id).toBe(active.id);
+    expect(webSearchSupportedForModel({ tools: [], connectors }, connectedOpenRouterModel)).toBe(true);
+  }
+});
+
+test("cloud sources require a catalog entry and respect every workspace hide flag", () => {
+  const active = {
+    id: "active", tenant_id: sampleData.currentTenant.id, connector_id: "box",
+    enabled: true, settings: {}, secret_set: true, auth_type: "oauth", scopes: [],
+  };
+  const hidden = { ...active, id: "hidden", enabled: false, hidden: true };
+  const box = { ...sampleData.connectors[0], id: "box", platform_enabled: true, tenant_enabled: true };
+  for (const configs of [[active, hidden], [hidden, active]]) {
+    expect(mapConnectorCatalogWithConfigs([box], configs)).toMatchObject([
+      { tenant_enabled: true, tenant_config_id: active.id, hidden: true, deployment_enabled: true },
+    ]);
+    expect(mapConnectorCatalogWithConfigs([], configs)).toMatchObject([
+      { deployment_enabled: false, hidden: true },
+    ]);
+  }
+});
+
+test("Web needs a catalog entry but does not require a workspace override", () => {
+  const web = sampleData.connectors.find((item) => item.id === "web")!;
+  const allowed = mapConnectorCatalogWithConfigs([{ ...web, platform_enabled: true, tenant_enabled: true }], []);
+  const orphan = mapConnectorCatalogWithConfigs([], [{
+    id: "old-web", tenant_id: sampleData.currentTenant.id, connector_id: "web",
+    enabled: true, settings: {}, secret_set: false, auth_type: "none", scopes: [],
+  }]);
+  const offered = (connectors: BootstrapData["connectors"]) =>
+    webSearchSupportedForModel({ tools: [], connectors }, connectedOpenRouterModel);
+  expect(offered(allowed)).toBe(true);
+  expect(offered([])).toBe(false);
+  expect(offered(orphan)).toBe(false);
+});
+
+test("Web respects the tool's availability and both local and upstream model IDs", () => {
+  const tool = sampleData.tools.find((item) => item.id === "tool-web-search")!;
+  const model = { ...connectedOpenRouterModel, upstream_model_id: "upstream" };
+  const offered = (ids: string[], enabled = true) =>
+    webSearchSupportedForModel({
+      connectors: sampleData.connectors,
+      tools: [{ ...tool, enabled, connected_model_ids: ids }],
+    }, model);
+  expect(offered([])).toBe(true);
+  expect(offered([model.id])).toBe(true);
+  expect(offered(["upstream"])).toBe(true);
+  expect(offered(["another"])).toBe(false);
+  expect(offered([model.id], false)).toBe(false);
+  expect(webSearchSupportedForModel(sampleData, undefined)).toBe(false);
+});
 
 test("first-use model preference favors text output over image generation regardless of catalog order or family rank", () => {
   const image: ModelConfig = {
@@ -111,6 +191,23 @@ test("regular users cannot use connected provider catalog models until enabled a
   expect(usableModels(data).map((model) => model.id)).not.toContain(catalogOnlyModel.id);
 });
 
+test.each([usableModels, approvedWorkspaceModels])("cached agent profiles follow current grants in every model menu (%#)", (models) => {
+  const base = { ...connectedOpenRouterModel, platform_enabled: true, group_ids: regularUser.group_ids };
+  const agent: ModelConfig = {
+    ...base, id: "shared-profile", is_custom: true, created_by: "user-admin", visibility: "tenant",
+  };
+  const data = { ...sampleData, me: regularUser, models: [base, agent] };
+  expect(models(data)).toEqual([base, agent]);
+  const pending = { ...data, me: { ...regularUser, role: "TEMP_USER" as const } };
+  expect(agentProfileVisibleToUser(pending, agent)).toBe(false);
+  expect(models(pending)).toEqual([base]);
+  const groups = data.groups.map((group) => ({
+    ...group, permissions: { ...group.permissions, agents_access: false },
+  }));
+  expect(models({ ...data, groups })).toEqual([base]);
+  expect(models({ ...data, models: [base, { ...agent, visibility: "private" }] })).toEqual([base]);
+});
+
 test("agent profile visibility keeps owners and admins above user scopes", () => {
   const privateAgent: ModelConfig = {
     ...connectedOpenRouterModel,
@@ -155,6 +252,17 @@ test("agent profile visibility keeps owners and admins above user scopes", () =>
   expect(agentProfileVisibleToUser(janeData, groupAgent)).toBe(false);
   expect(agentProfileVisibleToUser(janeData, tenantAgent)).toBe(true);
   expect(agentProfileVisibleToUser(caseyData, privateAgent)).toBe(true);
+
+  // A permission refresh may arrive while the previous model list is still cached.
+  const revoked = janeData.groups.map((group) => ({
+    ...group, permissions: { ...group.permissions, agents_access: false },
+  }));
+  expect(visibleAgentProfiles({ ...janeData, groups: revoked })).toEqual([]);
+  expect(agentProfileVisibleToUser({ ...adminData, groups: revoked }, tenantAgent)).toBe(true);
+  const another = { ...revoked[0], id: "grant", permissions: { agents_access: true } };
+  expect(agentProfileVisibleToUser({
+    ...janeData, groups: [...revoked, another], me: { ...regularUser, group_ids: [...regularUser.group_ids, another.id] },
+  }, tenantAgent)).toBe(true);
 });
 
 test("modelLabLabel derives the lab from route namespace with name fallback", async () => {

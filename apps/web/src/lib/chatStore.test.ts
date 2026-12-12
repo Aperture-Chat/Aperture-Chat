@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
@@ -1258,6 +1259,35 @@ test("answering continues the same reply under a new run, with the answers in th
   const steps = reply().activityTrace?.map((step) => step.id) ?? [];
   expect(steps.indexOf("ask:questions")).toBeLessThan(steps.indexOf("answer:reply"));
   expect(steps.at(-1)).toBe("done:reply");
+});
+
+test("an immediate answer resumes the reply as soon as its question is available", async () => {
+  const data = firstUseData();
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
+  vi.spyOn(api, "saveChatThread").mockReturnValue(new Promise(() => {}));
+  const stream = vi.spyOn(api, "sendChatStream")
+    .mockResolvedValueOnce(pausedReply)
+    .mockResolvedValue(finishedReply);
+  let accepted: boolean | undefined;
+  const view = renderHook(() => {
+    const chat = useChatStore(data.me.id, data);
+    const reply = chat.activeThread?.messages.at(-1);
+    // Simulate the first possible click, before passive effects run.
+    useLayoutEffect(() => {
+      if (accepted === undefined && !chat.isSending && reply?.metadata?.clarify) {
+        accepted = chat.answerQuestions(reply.id, { kind: "decide" });
+      }
+    }, [chat, reply]);
+    return chat;
+  });
+  await act(async () => {});
+  await act(async () => {
+    view.result.current.sendMessage("Draft the clause", [], { clarifyMode: "ask" });
+  });
+
+  expect(accepted).toBe(true);
+  expect(stream).toHaveBeenCalledTimes(2);
+  expect(stream.mock.calls[1][1].messages.at(-1)?.content).toMatch(/^Make these choices yourself/);
 });
 
 test("letting the assistant decide continues with that request, and a reply can be answered only once", async () => {

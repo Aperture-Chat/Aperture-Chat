@@ -7,7 +7,8 @@ import { CarvedTray, sendScrollKeysToTray } from "./CarvedTray";
 import {
   GuidePdfDownload,
   TRAINING_FPS,
-  TRAINING_HEIGHT,
+  STAGE_HEIGHT,
+  TrainingCaptionTarget,
   TRAINING_WIDTH,
   TrainingComposition,
   formatDuration,
@@ -25,7 +26,7 @@ import {
 export type TrainingDeckVideo = TrainingVideoBase & { icon: string };
 
 export type TrainingDeck = {
-  /** Badge shown on every scene title card, e.g. "Owner walkthrough". */
+  /** Badge shown beside the step title, e.g. "Owner walkthrough". */
   badge: string;
   regions: Record<string, FocusRegion>;
   videos: TrainingDeckVideo[];
@@ -64,7 +65,7 @@ export function TrainingAccessVideo({ video, deck, onClose }: {
         video={video} deck={deck} openKey={0} titleId="access-video-title"
         heading={video.title}
         subtitleRest="walkthrough with narration, captions, and sign-in guidance."
-        captionNoteWithAudio="Voiceover, captions, and title cards share the same timeline."
+        captionNoteWithAudio="Voiceover, captions, and highlights share the same timeline."
         captionNoteWithoutAudio="The transcript below has the full narration."
         setupSummary="Step by step"
         setupSummaryTooltip="Show the access and sign-in instructions"
@@ -106,6 +107,7 @@ function TrainingVideoDetail({
 }) {
   const durationInFrames = getVideoDuration(video) * TRAINING_FPS;
   const playerCard = useRef<HTMLDivElement>(null);
+  const [captionTarget, setCaptionTarget] = useState<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
   const closeFullscreen = useCallback(() => {
     setExpanded(false);
@@ -156,31 +158,42 @@ function TrainingVideoDetail({
       <div className="training-lesson-layout">
         <div className="training-lesson-media">
           <div ref={playerCard} className={`owner-video-player-card${expanded ? " is-expanded" : ""}`}>
-            <button type="button" className="secondary-button owner-video-fullscreen-exit" onClick={closeFullscreen}>
-              <Minimize2 size={16} /> Exit fullscreen
-            </button>
-            <Player
-              key={`${video.id}-${openKey}`}
-              component={TrainingComposition}
-              inputProps={{ video, regions: deck.regions, badge: deck.badge }}
-              durationInFrames={durationInFrames}
-              fps={TRAINING_FPS}
-              compositionWidth={TRAINING_WIDTH}
-              compositionHeight={TRAINING_HEIGHT}
-              controls
-              autoPlay={false}
-              clickToPlay
-              initialFrame={0}
-              initiallyShowControls
-              moveToBeginningWhenEnded
-              acknowledgeRemotionLicense
-              style={{ width: "100%", height: "100%" }}
-            />
+            <TrainingCaptionTarget.Provider value={captionTarget}>
+              <Player
+                key={`${video.id}-${openKey}`}
+                component={TrainingComposition}
+                inputProps={{ video, regions: deck.regions, badge: deck.badge }}
+                durationInFrames={durationInFrames}
+                fps={TRAINING_FPS}
+                compositionWidth={TRAINING_WIDTH}
+                compositionHeight={STAGE_HEIGHT}
+                controls
+                autoPlay={false}
+                clickToPlay
+                initialFrame={0}
+                alwaysShowControls
+                overflowVisible
+                allowFullscreen={false}
+                className="training-player"
+                renderCustomControls={() => (
+                  <button
+                    type="button"
+                    className="training-screen-toggle"
+                    aria-label={expanded ? "Exit fullscreen" : "Fullscreen video"}
+                    title={expanded ? "Exit fullscreen" : "Fullscreen video"}
+                    onClick={expanded ? closeFullscreen : openFullscreen}
+                  >
+                    {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+                  </button>
+                )}
+                moveToBeginningWhenEnded
+                acknowledgeRemotionLicense
+                style={{ width: "100%" }}
+              />
+            </TrainingCaptionTarget.Provider>
+            <div className="training-caption-slot" ref={setCaptionTarget} />
           </div>
           <div className="owner-video-controls">
-            <button type="button" className="secondary-button" onClick={openFullscreen}>
-              <Maximize2 size={16} /> Fullscreen video
-            </button>
             <span className="owner-video-caption-note">
               <Volume2 size={15} />
               {video.audioSrc ? captionNoteWithAudio : captionNoteWithoutAudio}
@@ -484,8 +497,8 @@ export function TrainingDocumentationModal({
             titleId={videoTitleId}
             heading={`${selectedVideo.title} video`}
             subtitleRest="walkthrough on current platform screens with narration and callouts."
-            captionNoteWithAudio="Voiceover, captions, and title cards use the same timeline."
-            captionNoteWithoutAudio="Captions and title cards use the same timeline."
+            captionNoteWithAudio="Voiceover, captions, and highlights use the same timeline."
+            captionNoteWithoutAudio="Captions and highlights use the same timeline."
             setupSummary="Step by step"
             setupSummaryTooltip="Show the step-by-step setup instructions for this topic"
             headStart={
@@ -574,7 +587,7 @@ export function TrainingGuidePlaylist({
                   className="drawer-row user-guide-row"
                   type="button"
                   key={video.id}
-                  data-tooltip={`Play the ${video.title} walkthrough with captions and callouts`}
+                  data-tooltip={`Play the ${video.title} walkthrough with captions and highlights`}
                   onClick={() => openVideo(video)}
                 >
                   <Icon size={16} />
@@ -611,8 +624,8 @@ export function TrainingGuidePlaylist({
                 titleId="user-guide-video-title"
                 heading={selectedVideo.title}
                 subtitleRest="walkthrough on real platform screens with callouts and captions."
-                captionNoteWithAudio="Voiceover, captions, and title cards share the same timeline."
-                captionNoteWithoutAudio="Captions and title cards share the same timeline; the transcript below has the full narration."
+                captionNoteWithAudio="Voiceover, captions, and highlights share the same timeline."
+                captionNoteWithoutAudio="Captions and highlights share the same timeline; the transcript below has the full narration."
                 setupSummary={
                   <>
                     <ListChecks size={14} /> Step by step

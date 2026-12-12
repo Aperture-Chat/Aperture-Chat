@@ -94,10 +94,10 @@ from app.core.cloud_sources import (
 )
 from app.core.connector_availability import (
     WEB_SEARCH_OFF_FOR_WORKSPACE,
+    active_web_config,
     connector_allowed_for_deployment,
     connector_enabled_for_tenant,
     connector_hidden_for_tenant,
-    tenant_connector_configs,
 )
 from app.core.connector_auth import (
     acquire_connector_token,
@@ -1210,7 +1210,7 @@ def generate_thread_title(
         # History saved before protection was on may still hold raw values.
         context = conceal(context, privacy.categories).text
     model = _resolve_model(store, existing.model_id)
-    assert_model_access(actor, model)
+    assert_model_access(actor, model, groups=store.groups)
     assert_group_permission(actor, store.groups, "chat_access", "Chat access")
     route = _resolve_gateway_route(
         store,
@@ -1424,7 +1424,7 @@ def _usable_rating_model(store: SeedStore, actor: User, tenant_id: str, claimed:
     if not isinstance(claimed, str):
         return None
     model = store.models.get(claimed.strip())
-    if model is None or model.tenant_id not in (None, tenant_id) or not model_access_allowed(actor, model):
+    if model is None or model.tenant_id not in (None, tenant_id) or not model_access_allowed(actor, model, groups=store.groups):
         return None
     return model.id
 
@@ -1528,7 +1528,7 @@ def complete(
         if existing is not None:
             return _follow_response(registry.afollow(existing))
     model = _resolve_model(store, request.model)
-    assert_model_access(actor, model)
+    assert_model_access(actor, model, groups=store.groups)
     assert_group_permission(actor, store.groups, "chat_access", "Chat access")
     _record_prompt_security_findings(store, actor, request, model)
     _enforce_input_content_filters(store, actor, request, model)
@@ -1814,7 +1814,7 @@ def openai_models(
                 "owned_by": model.provider_name,
             }
             for model in store.models.values()
-            if model_access_allowed(actor, model)
+            if model_access_allowed(actor, model, groups=store.groups)
         ],
     }
 
@@ -1829,7 +1829,7 @@ def openai_chat_completions(
     usage_orchestrator: TenantUsageBudgetOrchestrator = Depends(get_usage_budget_orchestrator),
 ) -> ChatCompletionResponse | StreamingResponse:
     model = _resolve_model(store, request.model)
-    assert_model_access(actor, model)
+    assert_model_access(actor, model, groups=store.groups)
     assert_api_access(actor, store.groups, store.platform_settings)
     assert_group_permission(actor, store.groups, "chat_access", "Chat access")
     _record_prompt_security_findings(store, actor, request, model)
@@ -1914,7 +1914,7 @@ def openai_responses(
     usage_orchestrator: TenantUsageBudgetOrchestrator = Depends(get_usage_budget_orchestrator),
 ) -> dict[str, object]:
     model = _resolve_model(store, request.model)
-    assert_model_access(actor, model)
+    assert_model_access(actor, model, groups=store.groups)
     assert_api_access(actor, store.groups, store.platform_settings)
     assert_group_permission(actor, store.groups, "chat_access", "Chat access")
     _record_prompt_security_findings(store, actor, request, model)
@@ -2712,7 +2712,7 @@ def _assert_thread_assignments(
     if existing is None or existing.group_id != payload.group_id:
         _assert_thread_group_scope(payload, actor)
     if existing is None or existing.model_id != payload.model_id:
-        assert_model_access(actor, _resolve_model(store, payload.model_id))
+        assert_model_access(actor, _resolve_model(store, payload.model_id), groups=store.groups)
 
 
 def _safe_filename(filename: str | None) -> str:
@@ -4176,7 +4176,7 @@ def _platform_web_search_client(
     store: SeedStore, route: ModelGatewayRoute, tenant_id: str | None
 ) -> Any:
     """The workspace's configured search engine, with its stored key when it needs one."""
-    web_config = next(iter(tenant_connector_configs(store, "web", tenant_id)), None)
+    web_config = active_web_config(store, tenant_id)
     client = web_search_client_from_config(dict(web_config.settings) if web_config else None)
     if client.engine in KEYED_SEARCH_ENGINE_KINDS and not client.api_key:
         client.api_key = resolve_search_provider_key(
@@ -7205,7 +7205,7 @@ def _resolve_agent_profile(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Unknown agent profile '{request.agent_profile_id}'.",
             )
-        assert_agent_profile_access(actor, profile)
+        assert_agent_profile_access(actor, profile, groups=store.groups)
         return profile
     if request.agent_enabled and (
         model.agentic_companion or model.tool_config_ids or model.knowledge_config_ids

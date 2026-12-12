@@ -25,7 +25,8 @@ from app.core.cloud_sources import (
     get_microsoft_graph_client,
 )
 from app.core.config import get_settings
-from app.core.connector_auth import acquire_connector_token
+from app.core.connector_auth import acquire_connector_token, provider_label
+from app.core.connector_availability import connector_allowed_for_deployment
 from app.core.api_source_fetch import (
     ApiSourceError,
     ApiSourceRequest,
@@ -106,6 +107,7 @@ from app.core.web_fetch import FetchedWebSource, WebFetchError, fetch_web_source
 from app.core.model_gateway import ModelGatewayRoute
 from app.core.policy import (
     api_source_authoring_allowed,
+    assert_agent_profile_access,
     assert_api_source_authoring,
     assert_group_permission,
     assert_knowledge_access,
@@ -358,6 +360,7 @@ def search(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Unknown agent profile."
             )
+        assert_agent_profile_access(actor, agent_profile, groups=store.groups)
         config_ids.extend(agent_profile.knowledge_config_ids)
     if not config_ids:
         config_ids = [
@@ -2233,6 +2236,13 @@ def _provider_sync_documents(
     store: SeedStore,
     new_reader: NewPageReader = _no_page_reader,
 ) -> tuple[list[KnowledgeDocument] | None, list[KnowledgeChunk] | None, str, str | None]:
+    # Hiding an attachment source leaves indexing on. Closing the catalog
+    # switch pauses all live reads, including a forced refresh.
+    if config.source_type in CONNECTOR_SOURCE_TYPES and not connector_allowed_for_deployment(
+        store, config.source_type
+    ):
+        label = provider_label(config.source_type)
+        return None, None, "cached", f"{label} connector is disabled by the platform owner."
     if config.source_type == "box":
         return _sync_box_documents(config, store, new_reader)
     if config.source_type == "microsoft-graph":
@@ -2491,15 +2501,18 @@ def _sync_imanage_documents(
     )
 
 
+def _linked_connector(config: KnowledgeConfig, store: SeedStore) -> ConnectorConfig | None:
+    record = store.connector_configs.get(config.connector_config_id or "")
+    return record if record is not None and record.tenant_id == config.tenant_id else None
+
+
 def _connector_config(
     config: KnowledgeConfig,
     store: SeedStore,
     *,
     expected_connector_id: str,
 ) -> ConnectorConfig | None:
-    if not config.connector_config_id:
-        return None
-    connector_config = store.connector_configs.get(config.connector_config_id)
+    connector_config = _linked_connector(config, store)
     if (
         connector_config is None
         or not connector_config.enabled
@@ -2515,9 +2528,7 @@ def _connector_config_message(
     expected_connector_id: str,
     provider_name: str,
 ) -> str:
-    if not config.connector_config_id:
-        return f"{provider_name} connector configuration is missing."
-    connector_config = store.connector_configs.get(config.connector_config_id)
+    connector_config = _linked_connector(config, store)
     if connector_config is None:
         return f"{provider_name} connector configuration is missing."
     if connector_config.connector_id != expected_connector_id:

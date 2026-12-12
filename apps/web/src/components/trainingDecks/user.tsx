@@ -25,6 +25,33 @@ import type { FocusRegion, TrainingVideoBase } from "../trainingVideoKit";
  * apps/web/scripts/capture-walkthroughs.cjs; docs/TRAINING.md documents the pipeline). */
 
 type UserFocus =
+  | "entryNewchat"
+  | "entryModel"
+  | "entryAccount"
+  | "entrySecurity"
+  | "entryMessage"
+  | "entrySend"
+  | "entryAttach"
+  | "entryMic"
+  | "entryInfo"
+  | "entryChats"
+  | "entryPreview"
+  | "entryDrafts"
+  | "entryOpen"
+  | "entryTemplates"
+  | "entryDeck"
+  | "entrySpreadsheet"
+  | "entryAgents"
+  | "entryNewAgent"
+  | "entryLibrary"
+  | "entryNewBase"
+  | "entryTools"
+  | "entryAutomations"
+  | "entryFolder"
+  | "entryRenamed"
+  | "entryHidden"
+  | "entrySearch"
+  | "entryHelp"
   | "homeComposer"
   | "chatTyped"
   | "modelSelector"
@@ -129,6 +156,7 @@ type UserFocus =
   | "chatStarter"
   | "chatRunning"
   | "chatStopped"
+  | "chatPencil"
   | "chatEdit"
   | "chatEdited"
   | "chatFeedback"
@@ -421,6 +449,33 @@ type UserFocus =
   | "codeAiApplied";
 
 export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
+  entryNewchat: { frame: "training/user/start-workspace.png", rect: { x: 26, y: 85, w: 190, h: 46 } },
+  entryModel: { frame: "training/user/start-workspace.png", rect: { x: 924, y: 11, w: 192, h: 44 } },
+  entryAccount: { frame: "training/user/start-workspace.png", rect: { x: 9, y: 774, w: 207, h: 62 } },
+  entrySecurity: { frame: "training/user/start-account.png", rect: { x: 776, y: 341, w: 384, h: 62 } },
+  entryMessage: { frame: "training/user/start-workspace.png", rect: { x: 312, y: 326, w: 788, h: 110 } },
+  entrySend: { frame: "training/user/start-workspace.png", rect: { x: 1060, y: 446, w: 40, h: 40 } },
+  entryAttach: { frame: "training/user/start-workspace.png", rect: { x: 312, y: 447, w: 38, h: 38 } },
+  entryMic: { frame: "training/user/start-workspace.png", rect: { x: 949, y: 447, w: 38, h: 38 } },
+  entryInfo: { frame: "training/user/start-workspace.png", rect: { x: 1118, y: 11, w: 44, h: 44 } },
+  entryChats: { frame: "training/user/start-workspace.png", rect: { x: 9, y: 388, w: 194, h: 40 } },
+  entryPreview: { frame: "training/user/start-preview.png", rect: { x: 235, y: 368, w: 486, h: 384 } },
+  entryDrafts: { frame: "training/user/start-workspace.png", rect: { x: 26, y: 173, w: 190, h: 46 } },
+  entryOpen: { frame: "training/user/start-drafts.png", rect: { x: 105, y: 784, w: 36, h: 36 } },
+  entryTemplates: { frame: "training/user/start-drafts.png", rect: { x: 346, y: 86, w: 67, h: 21 } },
+  entryDeck: { frame: "training/user/start-drafts.png", rect: { x: 590, y: 16, w: 109, h: 40 } },
+  entrySpreadsheet: { frame: "training/user/start-drafts.png", rect: { x: 693, y: 16, w: 109, h: 40 } },
+  entryAgents: { frame: "training/user/start-workspace.png", rect: { x: 26, y: 217, w: 190, h: 46 } },
+  entryNewAgent: { frame: "training/user/start-agents.png", rect: { x: 643, y: 399, w: 124, h: 44 } },
+  entryLibrary: { frame: "training/user/start-workspace.png", rect: { x: 26, y: 261, w: 190, h: 46 } },
+  entryNewBase: { frame: "training/user/start-library.png", rect: { x: 959, y: 177, w: 191, h: 44 } },
+  entryTools: { frame: "training/user/start-library.png", rect: { x: 1024, y: 38, w: 121, h: 40 } },
+  entryAutomations: { frame: "training/user/start-agents.png", rect: { x: 1024, y: 38, w: 121, h: 40 } },
+  entryFolder: { frame: "training/user/start-workspace.png", rect: { x: 167, y: 336, w: 34, h: 34 } },
+  entryRenamed: { frame: "training/user/start-renamed.png", rect: { x: 249, y: 21, w: 200, h: 24 } },
+  entryHidden: { frame: "training/user/start-hidden.png", rect: { x: 9, y: 336, w: 194, h: 34 } },
+  entrySearch: { frame: "training/user/start-workspace.png", rect: { x: 26, y: 129, w: 190, h: 46 } },
+  entryHelp: { frame: "training/user/start-workspace.png", rect: { x: 9, y: 731, w: 135, h: 40 } },
   // Captured and measured by the current training refresh pipeline.
   modelFavorites: { frame: "training/user/models-starred.png", rect: { x: 857, y: 61, w: 252, h: 55 } },
   modelAccessOverview: { frame: "training/user/models-explainer.png", rect: { x: 249, y: 82, w: 687, h: 657 } },
@@ -438,15 +493,15 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   modelSelector: { frame: "training/user/chat-typed.png", rect: { x: 923, y: 10, w: 193, h: 45 } },
   toolsChip: { frame: "training/user/send-tools-chip.png", rect: { x: 349, y: 479, w: 144, h: 39 } },
   // The folded line above a finished reply: Worked for, the time, and the steps.
-  traceCollapsed: { frame: "training/user/chat-edited.png", rect: { x: 315, y: 250, w: 686, h: 35 } },
-  traceExpanded: { frame: "training/user/trace-expanded.png", rect: { x: 315, y: 250, w: 686, h: 229 } },
-  responseActions: { frame: "training/user/chat-copied.png", rect: { x: 315, y: 472, w: 660, h: 37 } },
-  transferDraft: { frame: "training/user/chat-edited.png", rect: { x: 980, y: 468, w: 174, h: 45 } },
+  traceCollapsed: { frame: "training/user/chat-edited.png", rect: { x: 315, y: 270, w: 686, h: 35 } },
+  traceExpanded: { frame: "training/user/trace-expanded.png", rect: { x: 315, y: 270, w: 686, h: 229 } },
+  responseActions: { frame: "training/user/chat-copied.png", rect: { x: 315, y: 520, w: 660, h: 37 } },
+  transferDraft: { frame: "training/user/chat-edited.png", rect: { x: 980, y: 516, w: 174, h: 45 } },
   slashMenu: { frame: "training/user/symbols-slash.png", rect: { x: 258, y: 365, w: 895, h: 239 } },
   agentMenu: { frame: "training/user/symbols-at.png", rect: { x: 258, y: 467, w: 895, h: 137 } },
   hashMenu: { frame: "training/user/symbols-hash.png", rect: { x: 258, y: 258, w: 895, h: 346 } },
   skillMenu: { frame: "training/user/symbols-dollar.png", rect: { x: 258, y: 365, w: 895, h: 239 } },
-  automationMenu: { frame: "training/user/symbols-gt.png", rect: { x: 258, y: 372, w: 895, h: 189 } },
+  automationMenu: { frame: "training/user/symbols-gt.png", rect: { x: 258, y: 392, w: 895, h: 189 } },
   sessionShortcuts: { frame: "training/user/session-shortcuts.png", rect: { x: 877, y: 512, w: 297, h: 334 } },
   attachUpload: { frame: "training/user/attach-menu.png", rect: { x: 317, y: 169, w: 247, h: 45 } },
   sendKnowledge: { frame: "training/user/send-knowledge.png", rect: { x: 706, y: 258, w: 399, h: 135 } },
@@ -519,20 +574,21 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   securityEnabled: { frame: "training/user/security-enabled.png", rect: { x: 776, y: 339, w: 384, h: 169 } },
   securityCodesRemaining: { frame: "training/user/security-codes-remaining.png", rect: { x: 776, y: 339, w: 384, h: 169 } },
   securityPasswordUpdated: { frame: "training/user/security-password-updated.png", rect: { x: 776, y: 457, w: 384, h: 63 } },
-  modelMenu: { frame: "training/user/models-menu.png", rect: { x: 850, y: 54, w: 266, h: 111 } },
+  modelMenu: { frame: "training/user/models-menu.png", rect: { x: 850, y: 54, w: 266, h: 191 } },
   modelAccessWithdrawn: { frame: "training/user/models-withdrawn.png", rect: { x: 262, y: 145, w: 661, h: 23 } },
   modelAccessExpired: { frame: "training/user/models-signed-out.png", rect: { x: 262, y: 145, w: 661, h: 23 } },
-  modelAccessApproved: { frame: "training/user/models-approved.png", rect: { x: 262, y: 145, w: 661, h: 140 } },
-  modelReply: { frame: "training/user/models-reply.png", rect: { x: 257, y: 219, w: 897, h: 172 } },
+  modelAccessApproved: { frame: "training/user/models-approved.png", rect: { x: 262, y: 145, w: 661, h: 199 } },
+  modelReply: { frame: "training/user/models-reply.png", rect: { x: 257, y: 239, w: 897, h: 192 } },
   chatStarter: { frame: "training/user/chat-starter.png", rect: { x: 292, y: 339, w: 827, h: 199 } },
-  chatRunning: { frame: "training/user/chat-running.png", rect: { x: 315, y: 250, w: 686, h: 191 } },
-  chatStopped: { frame: "training/user/chat-stopped.png", rect: { x: 257, y: 219, w: 897, h: 81 } },
-  chatEdit: { frame: "training/user/chat-edit.png", rect: { x: 257, y: 93, w: 897, h: 170 } },
-  chatEdited: { frame: "training/user/chat-edited.png", rect: { x: 257, y: 219, w: 897, h: 294 } },
-  chatFeedback: { frame: "training/user/chat-feedback.png", rect: { x: 315, y: 510, w: 839, h: 123 } },
-  chatFeedbackSent: { frame: "training/user/chat-feedback-sent.png", rect: { x: 315, y: 468, w: 839, h: 45 } },
+  chatRunning: { frame: "training/user/chat-running.png", rect: { x: 315, y: 270, w: 686, h: 191 } },
+  chatStopped: { frame: "training/user/chat-stopped.png", rect: { x: 257, y: 239, w: 897, h: 81 } },
+  chatPencil: { frame: "training/user/chat-pencil.png", rect: { x: 813, y: 174, w: 35, h: 35 } },
+  chatEdit: { frame: "training/user/chat-edit.png", rect: { x: 360, y: 135, w: 779, h: 139 } },
+  chatEdited: { frame: "training/user/chat-edited.png", rect: { x: 257, y: 93, w: 897, h: 468 } },
+  chatFeedback: { frame: "training/user/chat-feedback.png", rect: { x: 315, y: 558, w: 839, h: 123 } },
+  chatFeedbackSent: { frame: "training/user/chat-feedback-sent.png", rect: { x: 315, y: 516, w: 839, h: 45 } },
   chatBranched: { frame: "training/user/chat-branched.png", rect: { x: 249, y: 20, w: 335, h: 25 } },
-  chatTransferred: { frame: "training/user/chat-transferred.png", rect: { x: 500, y: 270, w: 641, h: 554 } },
+  chatTransferred: { frame: "training/user/chat-transferred.png", rect: { x: 500, y: 314, w: 641, h: 510 } },
   sendOptionsMenu: { frame: "training/user/send-menu.png", rect: { x: 692, y: 169, w: 427, h: 518 } },
   sendKnowledgeReply: { frame: "training/user/send-knowledge-reply.png", rect: { x: 257, y: 239, w: 897, h: 173 } },
   sessionSources: { frame: "training/user/session-sources.png", rect: { x: 877, y: 336, w: 297, h: 165 } },
@@ -540,10 +596,10 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   sendResourceInserted: { frame: "training/user/send-resource-inserted.png", rect: { x: 292, y: 339, w: 827, h: 199 } },
   symbolSlashInserted: { frame: "training/user/symbols-slash-inserted.png", rect: { x: 257, y: 605, w: 897, h: 198 } },
   symbolAtInserted: { frame: "training/user/symbols-at-inserted.png", rect: { x: 257, y: 605, w: 897, h: 198 } },
-  symbolHashInserted: { frame: "training/user/symbols-hash-inserted.png", rect: { x: 257, y: 561, w: 897, h: 252 } },
-  symbolDollarInserted: { frame: "training/user/symbols-dollar-inserted.png", rect: { x: 257, y: 561, w: 897, h: 252 } },
-  symbolGtQueued: { frame: "training/user/symbols-gt-queued.png", rect: { x: 257, y: 561, w: 897, h: 252 } },
-  symbolReply: { frame: "training/user/symbols-reply.png", rect: { x: 257, y: 390, w: 897, h: 178 } },
+  symbolHashInserted: { frame: "training/user/symbols-hash-inserted.png", rect: { x: 257, y: 581, w: 897, h: 252 } },
+  symbolDollarInserted: { frame: "training/user/symbols-dollar-inserted.png", rect: { x: 257, y: 581, w: 897, h: 252 } },
+  symbolGtQueued: { frame: "training/user/symbols-gt-queued.png", rect: { x: 257, y: 581, w: 897, h: 252 } },
+  symbolReply: { frame: "training/user/symbols-reply.png", rect: { x: 257, y: 310, w: 897, h: 258 } },
   attachMenu: { frame: "training/user/attach-menu.png", rect: { x: 311, y: 163, w: 259, h: 283 } },
   attachFileReady: { frame: "training/user/attach-file-ready.png", rect: { x: 292, y: 313, w: 827, h: 252 } },
   attachFileReply: { frame: "training/user/attach-file-reply.png", rect: { x: 257, y: 306, w: 897, h: 176 } },
@@ -586,7 +642,7 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   agentAccess: { frame: "training/user/agent-access.png", rect: { x: 261, y: 296, w: 889, h: 112 } },
   agentCreated: { frame: "training/user/agent-created.png", rect: { x: 260, y: 237, w: 891, h: 49 } },
   agentMention: { frame: "training/user/agent-mention.png", rect: { x: 292, y: 339, w: 827, h: 199 } },
-  agentReply: { frame: "training/user/agent-reply.png", rect: { x: 315, y: 98, w: 839, h: 757 } },
+  agentReply: { frame: "training/user/agent-reply.png", rect: { x: 257, y: 76, w: 897, h: 321 } },
   knowledgeBlocked: { frame: "training/user/knowledge-blocked.png", rect: { x: 260, y: 176, w: 891, h: 49 } },
   knowledgeCreate: { frame: "training/user/knowledge-create.png", rect: { x: 329, y: 211, w: 527, h: 433 } },
   knowledgeFiles: { frame: "training/user/knowledge-files.png", rect: { x: 261, y: 296, w: 889, h: 559 } },
@@ -620,7 +676,7 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   organizeRenamed: { frame: "training/user/organize-renamed.png", rect: { x: 249, y: 20, w: 235, h: 25 } },
   previewAllChats: { frame: "training/user/preview-all-chats.png", rect: { x: 268, y: 284, w: 486, h: 326 } },
   searchResults: { frame: "training/user/search-results.png", rect: { x: 279, y: 99, w: 627, h: 588 } },
-  searchOpened: { frame: "training/user/search-opened.png", rect: { x: 257, y: 239, w: 897, h: 286 } },
+  searchOpened: { frame: "training/user/search-opened.png", rect: { x: 257, y: 259, w: 897, h: 286 } },
   searchCommandDone: { frame: "training/user/search-command-done.png", rect: { x: 142, y: 732, w: 38, h: 38 } },
   memoryRejected: { frame: "training/user/memory-rejected.png", rect: { x: 280, y: 303, w: 625, h: 82 } },
   memorySavedChat: { frame: "training/user/memory-saved-chat.png", rect: { x: 257, y: 168, w: 897, h: 401 } },
@@ -643,14 +699,14 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   privacyReply: { frame: "training/user/privacy-sent.png", rect: { x: 315, y: 313, w: 839, h: 54 } },
   privacyRatingNote: { frame: "training/user/privacy-rating-note.png", rect: { x: 315, y: 368, w: 839, h: 154 } },
   privacyOutput: { frame: "training/user/privacy-output.png", rect: { x: 315, y: 292, w: 839, h: 28 } },
-  reportHelpRows: { frame: "training/user/report-help.png", rect: { x: 777, y: 118, w: 382, h: 136 } },
+  reportHelpRows: { frame: "training/user/report-help.png", rect: { x: 784, y: 83, w: 363, h: 136 } },
   reportKind: { frame: "training/user/report-kind.png", rect: { x: 792, y: 164, w: 352, h: 222 } },
   reportFields: { frame: "training/user/report-filled.png", rect: { x: 792, y: 393, w: 352, h: 257 } },
   reportScreenshot: { frame: "training/user/report-screenshot.png", rect: { x: 792, y: 567, w: 352, h: 279 } },
   reportSent: { frame: "training/user/report-sent.png", rect: { x: 777, y: 149, w: 382, h: 147 } },
   reportTracker: { frame: "training/user/report-status.png", rect: { x: 777, y: 149, w: 382, h: 89 } },
   reportHelpDot: { frame: "training/user/report-dot.png", rect: { x: 9, y: 731, w: 135, h: 40 } },
-  reportUnread: { frame: "training/user/report-unread.png", rect: { x: 777, y: 189, w: 382, h: 96 } },
+  reportUnread: { frame: "training/user/report-unread.png", rect: { x: 784, y: 154, w: 363, h: 96 } },
   reportReply: { frame: "training/user/report-reply.png", rect: { x: 777, y: 579, w: 382, h: 266 } },
   reportReplied: { frame: "training/user/report-replied.png", rect: { x: 777, y: 599, w: 382, h: 68 } },
   reportClosed: { frame: "training/user/report-closed.png", rect: { x: 777, y: 118, w: 382, h: 174 } },
@@ -759,9 +815,9 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   mlaApplied: { frame: "training/user/mla-applied.png", rect: { x: 500, y: 246, w: 641, h: 578 } },
   historyLocalChanges: { frame: "training/user/history-local-changes.png", rect: { x: 101, y: 352, w: 325, h: 59 } },
   agentsHermesLocked: { frame: "training/user/agents-page.png", rect: { x: 260, y: 234, w: 442, h: 329 } },
-  traceRunningFolded: { frame: "training/user/trace-running-folded.png", rect: { x: 315, y: 250, w: 686, h: 58 } },
-  transferMenu: { frame: "training/user/transfer-menu.png", rect: { x: 836, y: 206, w: 318, h: 261 } },
-  chatTransferredDeck: { frame: "training/user/chat-transferred-deck.png", rect: { x: 453, y: 246, w: 174, h: 562 } },
+  traceRunningFolded: { frame: "training/user/trace-running-folded.png", rect: { x: 315, y: 270, w: 686, h: 58 } },
+  transferMenu: { frame: "training/user/transfer-menu.png", rect: { x: 836, y: 254, w: 318, h: 261 } },
+  chatTransferredDeck: { frame: "training/user/chat-transferred-deck.png", rect: { x: 453, y: 290, w: 174, h: 518 } },
   traceKnowledge: { frame: "training/user/send-knowledge-trace.png", rect: { x: 315, y: 126, w: 686, h: 416 } },
   codeTrace: { frame: "training/user/code-trace.png", rect: { x: 315, y: 147, w: 686, h: 352 } },
   codeBlock: { frame: "training/user/code-reply.png", rect: { x: 315, y: 313, w: 839, h: 93 } },
@@ -776,25 +832,25 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   canvasEdited: { frame: "training/user/canvas-edited.png", rect: { x: 287, y: 0, w: 898, h: 855 } },
   canvasExpanded: { frame: "training/user/canvas-expanded.png", rect: { x: 0, y: 0, w: 1185, h: 73 } },
   canvasTab: { frame: "training/user/canvas-tab.png", rect: { x: 1156, y: 392, w: 29, h: 71 } },
-  tableReply: { frame: "training/user/table-reply.png", rect: { x: 315, y: 292, w: 839, h: 201 } },
-  tableEditing: { frame: "training/user/table-editing.png", rect: { x: 315, y: 292, w: 839, h: 201 } },
-  tableRowAdded: { frame: "training/user/table-row-added.png", rect: { x: 315, y: 292, w: 839, h: 241 } },
-  tableTransfer: { frame: "training/user/table-transfer.png", rect: { x: 836, y: 276, w: 318, h: 261 } },
-  tableSheet: { frame: "training/user/table-sheet.png", rect: { x: 501, y: 332, w: 676, h: 445 } },
-  diagramStructure: { frame: "training/user/diagram-structure.png", rect: { x: 315, y: 225, w: 839, h: 404 } },
+  tableReply: { frame: "training/user/table-reply.png", rect: { x: 315, y: 312, w: 839, h: 201 } },
+  tableEditing: { frame: "training/user/table-editing.png", rect: { x: 315, y: 312, w: 839, h: 201 } },
+  tableRowAdded: { frame: "training/user/table-row-added.png", rect: { x: 315, y: 312, w: 839, h: 241 } },
+  tableTransfer: { frame: "training/user/table-transfer.png", rect: { x: 836, y: 297, w: 318, h: 261 } },
+  tableSheet: { frame: "training/user/table-sheet.png", rect: { x: 501, y: 376, w: 676, h: 401 } },
+  diagramStructure: { frame: "training/user/diagram-structure.png", rect: { x: 315, y: 33, w: 839, h: 790 } },
   diagramTheme: { frame: "training/user/diagram-theme.png", rect: { x: 316, y: 119, w: 837, h: 217 } },
   diagramConnectors: { frame: "training/user/diagram-connectors.png", rect: { x: 330, y: 248, w: 809, h: 73 } },
-  diagramDragged: { frame: "training/user/diagram-dragged.png", rect: { x: 316, y: 267, w: 837, h: 402 } },
-  diagramCardColor: { frame: "training/user/diagram-card-color.png", rect: { x: 316, y: 267, w: 837, h: 402 } },
-  diagramArrow: { frame: "training/user/diagram-arrow.png", rect: { x: 616, y: 436, w: 308, h: 49 } },
-  diagramPng: { frame: "training/user/diagram-final.png", rect: { x: 800, y: 232, w: 79, h: 35 } },
+  diagramDragged: { frame: "training/user/diagram-dragged.png", rect: { x: 316, y: 75, w: 837, h: 780 } },
+  diagramCardColor: { frame: "training/user/diagram-card-color.png", rect: { x: 316, y: 75, w: 837, h: 780 } },
+  diagramArrow: { frame: "training/user/diagram-arrow.png", rect: { x: 626, y: 432, w: 308, h: 49 } },
+  diagramPng: { frame: "training/user/diagram-final.png", rect: { x: 800, y: 361, w: 79, h: 35 } },
   knowledgeProperties: { frame: "training/user/knowledge-properties.png", rect: { x: 296, y: 482, w: 819, h: 315 } },
   knowledgeLookup: { frame: "training/user/knowledge-web.png", rect: { x: 300, y: 628, w: 811, h: 93 } },
   knowledgeReading: { frame: "training/user/knowledge-reading.png", rect: { x: 283, y: 463, w: 845, h: 102 } },
   knowledgeLiveReply: { frame: "training/user/knowledge-live-reply.png", rect: { x: 257, y: 219, w: 897, h: 234 } },
   knowledgeLiveSource: { frame: "training/user/knowledge-live-source.png", rect: { x: 881, y: 306, w: 289, h: 214 } },
   knowledgeWebRow: { frame: "training/user/knowledge-web-row.png", rect: { x: 284, y: 741, w: 843, h: 65 } },
-  agentTrace: { frame: "training/user/agent-trace.png", rect: { x: 315, y: 98, w: 686, h: 463 } },
+  agentTrace: { frame: "training/user/agent-trace.png", rect: { x: 315, y: 98, w: 686, h: 522 } },
   sourcesQuestion: { frame: "training/user/sources-question.png", rect: { x: 292, y: 339, w: 827, h: 199 } },
   sourcesTrace: { frame: "training/user/sources-trace.png", rect: { x: 315, y: 235, w: 686, h: 339 } },
   sourcesReply: { frame: "training/user/sources-reply.png", rect: { x: 315, y: 313, w: 839, h: 99 } },
@@ -813,7 +869,7 @@ export const USER_FOCUS_REGIONS: Record<UserFocus, FocusRegion> = {
   sourcesNone: { frame: "training/user/sources-none.png", rect: { x: 315, y: 292, w: 839, h: 28 } },
   sourcesOldText: { frame: "training/user/sources-old-text.png", rect: { x: 140, y: 63, w: 1045, h: 42 } },
   traceFlag: { frame: "training/user/trace-flag.png", rect: { x: 315, y: 76, w: 686, h: 322 } },
-  diagramCardSwatches: { frame: "training/user/diagram-card-swatches.png", rect: { x: 917, y: 531, w: 210, h: 68 } },
+  diagramCardSwatches: { frame: "training/user/diagram-card-swatches.png", rect: { x: 917, y: 517, w: 210, h: 67 } },
   codeAiReview: { frame: "training/user/code-ai-review.png", rect: { x: 304, y: 408, w: 466, h: 316 } },
   codeAiRefined: { frame: "training/user/code-ai-refined.png", rect: { x: 304, y: 408, w: 466, h: 316 } },
   codeAiApplied: { frame: "training/user/code-ai-applied.png", rect: { x: 315, y: 313, w: 839, h: 112 } },
@@ -945,7 +1001,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open your workspace address in a web browser. Every visit starts here, on the sign-in page. When your organization offers both methods, the page shows two choices: Organization S S O and Email and password.",
         durationSeconds: 16,
         focus: "accessSignInMethod",
-        calloutPlacement: "right-mid",
       },
       {
         title: "New here? Request access",
@@ -953,8 +1008,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If you do not have an account yet, look under New to Aperture Chat, and choose Request access.",
         durationSeconds: 8,
         focus: "accessRequestEntry",
-        calloutPlacement: "right-mid",
-        captionPlacement: "top",
       },
       {
         title: "Ask to join",
@@ -962,7 +1015,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Enter your first name, your last name, and your work email. Then choose Submit access request.",
         durationSeconds: 8,
         focus: "accessRequestForm",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Request received",
@@ -970,7 +1022,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Request received confirms the email you submitted. Your request now waits for administrator review. This form does not send an email or set a password, so contact your administrator for an update.",
         durationSeconds: 14,
         focus: "accessRequestReceived",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Your administrator's part",
@@ -994,15 +1045,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "With a temporary password, choose Email and password. Enter your work email, then the temporary password, and choose Sign in.",
         durationSeconds: 10,
         focus: "accessPasswordForm",
-        calloutPlacement: "right-mid",
-      },
-      {
-        title: "A wrong password is refused",
-        caption: "A mistyped password shows Invalid local credentials. Retype it carefully.",
-        narration: "If the password is mistyped, sign-in stops with: Invalid local credentials. Retype it carefully. The eye button shows what you typed. Too many failures in a minute pause sign-in for that account briefly.",
-        durationSeconds: 15,
-        focus: "accessWrongPassword",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Set a new password",
@@ -1010,7 +1052,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "A temporary password works once. Set a new password appears, and greets you by name. Type a password of at least twelve characters, type it again to confirm, and choose Set password and continue.",
         durationSeconds: 14,
         focus: "accessOwnPassword",
-        calloutPlacement: "left-rail",
       },
       {
         title: "You are signed in",
@@ -1025,7 +1066,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If your organization uses single sign-on, choose Organization S S O. Typing your work email is optional; it selects your organization's provider, shown here as Sign in with Keycloak. Yours may be Microsoft Entra I D, Okta, or Google. Choose Continue with S S O.",
         durationSeconds: 20,
         focus: "accessSsoForm",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Sign in at your identity provider",
@@ -1033,7 +1073,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The browser moves to your organization's own sign-in page. Sign in there, including any multifactor check it asks for. Aperture Chat never sees this password.",
         durationSeconds: 12,
         focus: "accessSsoProvider",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Back in the workspace",
@@ -1048,7 +1087,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If two-step verification is on for your account, a second screen follows your password. Open your authenticator app, type the current six digit code, and choose Verify and continue. The screen shows how many attempts remain and when this challenge expires.",
         durationSeconds: 18,
         focus: "securitySignIn",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Or use a recovery code",
@@ -1056,7 +1094,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Without your phone, choose Use a recovery code instead. Type one of your unused recovery codes and choose Verify and continue. Each code works only once.",
         durationSeconds: 12,
         focus: "securityRecoverySignIn",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Trouble signing in?",
@@ -1064,8 +1101,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Stuck? Choose Trouble signing in. For Organization S S O, use your organization's own password recovery. For an email and password account, ask your workspace administrator for a temporary password.",
         durationSeconds: 15,
         focus: "accessTrouble",
-        calloutPlacement: "right-mid",
-        captionPlacement: "top",
       },
     ],
   },
@@ -1086,7 +1121,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Type your request where it says Ask anything..., or choose a starter such as Explore an idea. A starter only fills in the opening words.",
       "Press Enter, or choose the paper-plane Send message button, to send. Shift+Enter adds a new line instead.",
       "Watch Aperture Chat is working: a timer, each step as it lands, and what comes Next. The answer appears under it.",
-      "Read the reply. The work trace above it reads Worked for, the time it took, and the number of steps, and the chat is listed under Recent with a title from your request.",
+      "Follow the line beside your shaded message to the assistant’s reply. Worked for shows the elapsed time and step count. Find this chat under Recent in the sidebar.",
       "To keep the answer, choose Copy response text under the reply and wait for Copied.",
     ],
     paths: [
@@ -1137,11 +1172,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
-        title: "Start a new chat",
-        caption: "New chat opens an empty chat. A starter fills in the opening words; nothing is sent yet.",
-        narration: "Choose New chat at the top of the sidebar. Type in the message box, or choose a starter below it. Explore an idea put these opening words here, so you can finish the sentence. Nothing is sent until you send it.",
-        durationSeconds: 15,
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose a starter or type",
         focus: "chatStarter",
+        caption: "A starter fills in opening words. Finish the sentence before you send.",
+        narration: "Below the message box are three starters. Here, Explore an idea has filled in the first words. Finish the sentence or type your own request. Nothing has been sent yet.",
+        durationSeconds: 13,
       },
       {
         title: "Check the model",
@@ -1149,7 +1191,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Before you send, check the model selector at the top right. It shows the model that will answer this chat. Choose another one there if you need it.",
         durationSeconds: 10,
         focus: "modelSelector",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Type and send",
@@ -1159,30 +1200,37 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         focus: "chatTyped",
       },
       {
-        title: "Watch it work",
-        caption: "Aperture Chat is working, with a timer, each step as it lands, and · stop.",
-        narration: "Your message moves to the top of the chat, and Aperture Chat is working appears with a timer. Each step lands as it happens, and Next says what comes after it. The answer streams in below. To cancel, choose stop.",
-        durationSeconds: 15,
+        title: "Follow the reply",
         focus: "chatRunning",
+        caption: "The timer and work trace appear above the reply. Let it finish or choose stop.",
+        narration: "After you send, the work trace appears above the reply. Let it finish for a complete answer. To practice correcting a request, choose stop while the timer is running.",
+        durationSeconds: 12,
       },
       {
-        title: "Stop a reply",
-        caption: "Stop keeps any text already written. Here nothing had arrived, so only the note shows.",
-        narration: "Stopping keeps whatever was already written, with a note that you stopped it. This reply was stopped before any words arrived, so only the note shows. A stopped reply has no actions of its own, even though the note mentions Regenerate, so edit your message and resend it.",
-        durationSeconds: 18,
+        title: "Optional practice · stop a reply",
         focus: "chatStopped",
+        caption: "If you chose stop, the note confirms the interruption. Edit your request to try again.",
+        narration: "Here we chose stop before any words arrived. The note confirms the reply was stopped. You can now edit your question. If you let the reply finish, you can still edit the question.",
+        durationSeconds: 13,
+      },
+      {
+        title: "Find the pencil",
+        caption: "Hover over your inset message. Choose the pencil to edit it.",
+        narration: "For a finished reply, hover over your message. Choose the pencil.",
+        durationSeconds: 6,
+        focus: "chatPencil",
       },
       {
         title: "Edit and resend",
-        caption: "Edit message (the pencil), change the text, then Send edited message.",
-        narration: "Point at your message and choose the pencil, Edit message. Change the text and choose Send edited message. Everything after that message is removed, and the model answers the new version.",
-        durationSeconds: 13,
+        caption: "Change the request, then choose Send edited message. This replaces the replies below it.",
+        narration: "Change the text and choose Send edited message. Everything below it is replaced.",
+        durationSeconds: 7,
         focus: "chatEdit",
       },
       {
         title: "Read the reply",
-        caption: "The trace now reads Worked for and the time. The chat is listed under Recent.",
-        narration: "The new reply arrives under the work trace, which now reads Worked for, the time it took, and the number of steps. The chat takes its title from your request and is listed under Recent in the sidebar.",
+        caption: "Follow the line from your inset message to the reply. Worked for shows the elapsed time.",
+        narration: "Follow the line between the avatars. Your message sits in a shaded box. The reply starts below, under Worked for and the elapsed time. Find the conversation under Recent in the sidebar.",
         durationSeconds: 14,
         focus: "chatEdited",
       },
@@ -1209,13 +1257,14 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "An administrator to review requests. Approval happens in their Admin console › Model Access.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In a chat, open the model selector (Model: and the model's name) at the top right.",
       "Choose a model to use it in this chat. Each chat keeps its own model.",
       "Choose the star beside a model to make it your default for new chats in this browser.",
       "Choose Why isn't a model listed? at the bottom of the selector. Models in your organization lists Usable now and Not available to you, with the server's reason for each.",
       "Beside a Locked model, choose Request access. The row changes to Request pending since and the date.",
       "Wait for your administrator to approve. Approval adds you to a group that carries the model and signs you out of your current sessions.",
-      "Sign in again. The model is listed under Usable now and in the selector. Choose it and send a message.",
+      "Sign in again. The model is listed under Usable now and in the selector. Choose it and send a message."
     ],
     paths: [
       {
@@ -1259,12 +1308,25 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find the model selector",
+        focus: "entryModel",
+        caption: "Choose the model name at the top right of the chat.",
+        narration: "At the top right, choose the current model name. If you see No models available, ask your administrator for access first.",
+        durationSeconds: 9,
+      },
+      {
         title: "Open the model selector",
         caption: "Model: at the top right opens the selector. Choose a model to use it in this chat.",
         narration: "Every chat is answered by one model. Open the model selector at the top right of the chat. Each row is a model you can use now, with the service that runs it. Choose a row to use that model in this chat. Each chat keeps its own choice.",
         durationSeconds: 16,
         focus: "modelMenu",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Star your default",
@@ -1272,7 +1334,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose the star beside a model to make it your default. It fills in, the model is selected, and new chats in this browser start with it. A star is a preference; it does not grant access to anything.",
         durationSeconds: 14,
         focus: "modelFavorites",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Why isn't a model listed?",
@@ -1280,7 +1341,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "To see why a model is missing, choose Why isn't a model listed? at the bottom of the selector. Models in your organization lists what you can use now, and every other model with the server's reason. Locked means your groups do not include it. Provider offline means the connection behind it is down, and a request cannot fix that.",
         durationSeconds: 22,
         focus: "modelAccessOverview",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Request access",
@@ -1288,7 +1348,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Beside a Locked model, choose Request access. Your administrator receives the request, and the row shows Request pending, with the date. A request does not unlock the model by itself.",
         durationSeconds: 13,
         focus: "modelAccessPending",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Withdraw a request",
@@ -1296,23 +1355,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Changed your mind? Choose Withdraw request. The dialog confirms it, and Request access is offered again. Here, the request is sent once more, so the administrator can review it.",
         durationSeconds: 13,
         focus: "modelAccessWithdrawn",
-        calloutPlacement: "left-rail",
       },
       {
-        title: "Your administrator approves",
-        caption: "Approval adds you to a group that carries the model, and signs you out of current sessions.",
-        narration: "Your administrator reviews the request in the Admin console and approves it through a group that carries the model. Approval changes your groups, so your current sessions end. The next time the workspace checks, it says: Session is invalid or expired. Sign in again.",
-        durationSeconds: 18,
-        focus: "modelAccessExpired",
-        calloutPlacement: "left-rail",
-      },
-      {
-        title: "Usable now",
-        caption: "After you sign in again, the approved model is listed under Usable now.",
-        narration: "Sign in again and open Why isn't a model listed? once more. The approved model now sits under Usable now, marked Available.",
-        durationSeconds: 10,
+        title: "Confirm access after approval",
         focus: "modelAccessApproved",
-        calloutPlacement: "left-rail",
+        caption: "Sign in again and check for Available under Usable now.",
+        narration: "Ask your administrator to approve the request through a group with access. A change in group membership can end your session. Sign in again, reopen the model menu and choose Why isn't a model listed? Check for Available under Usable now.",
+        durationSeconds: 17,
       },
       {
         title: "Use the approved model",
@@ -1411,12 +1460,25 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Open Security",
+        focus: "entrySecurity",
+        caption: "Under Preferences and security, find Security and choose Manage.",
+        narration: "Under Preferences and security, find Security and choose Manage.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Security",
         caption: "Account card › Security › Manage opens Two-step verification. The row says whether it is on.",
         narration: "Select your account card at the bottom of the sidebar. Under Preferences and security, choose Manage beside Security. The row says whether an authenticator protects your account, and Two-step verification opens below it. Here it is off.",
         durationSeconds: 16,
         focus: "securityOverview",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Confirm your password",
@@ -1424,7 +1486,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Set up authenticator. Enter your current password to confirm it is you, and choose Continue setup.",
         durationSeconds: 8,
         focus: "securityStart",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Add the account to your authenticator",
@@ -1432,8 +1493,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open your authenticator app and scan the Q R code, or type the setup key shown under it. These are hidden in this video, and you should keep them out of screenshots too. Tick I added this account to my authenticator, type the current six digit code, and choose Verify authenticator.",
         durationSeconds: 19,
         focus: "securityVerify",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Store your recovery codes",
@@ -1441,8 +1500,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Next come your recovery codes. They are shown only once, and each one signs you in once without your phone. Choose Copy recovery codes and paste them into a password manager, apart from the phone that holds your authenticator. Tick I stored these recovery codes somewhere safe, and choose Done.",
         durationSeconds: 19,
         focus: "securityRecovery",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Two-step verification is on",
@@ -1450,7 +1507,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The Security row now shows On, with ten recovery codes left, and Two-step verification says your authenticator is connected. From now on, every password sign-in also asks for a code.",
         durationSeconds: 14,
         focus: "securityEnabled",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Sign in with a code",
@@ -1458,7 +1514,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The next time you sign in, Two-step verification follows your password. Type the current code from your authenticator app and choose Verify and continue.",
         durationSeconds: 11,
         focus: "securitySignIn",
-        calloutPlacement: "right-mid",
       },
       {
         title: "No phone? Use a recovery code",
@@ -1466,7 +1521,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If your phone is not with you, choose Use a recovery code instead, type one unused recovery code, and choose Verify and continue.",
         durationSeconds: 10,
         focus: "securityRecoverySignIn",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Each code works once",
@@ -1474,7 +1528,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Back in Account, the Security row shows nine recovery codes left. The code you just used is spent. When only a few are left, replace them.",
         durationSeconds: 11,
         focus: "securityCodesRemaining",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Replace your recovery codes",
@@ -1482,7 +1535,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Replace recovery codes. Enter a current authenticator code, or choose Use a recovery code instead, and choose Create new recovery codes. The old set stops working at once, so store the new codes the same way, and choose Done.",
         durationSeconds: 17,
         focus: "securityReplace",
-        calloutPlacement: "left-rail",
       },
       {
         title: "If you lose your phone",
@@ -1506,7 +1558,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "To change your password, choose Change beside Password. Enter your current password, a new password of at least twelve characters, and the same new password again. Choose Update password.",
         durationSeconds: 14,
         focus: "securityPassword",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Password updated",
@@ -1514,7 +1565,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Password updated confirms the change. You stay signed in here, and your older sessions on other devices are signed out. If you sign in with Organization S S O, change your password at your identity provider instead.",
         durationSeconds: 16,
         focus: "securityPasswordUpdated",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -1531,11 +1581,12 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Items to choose from: saved prompts and skill files are shared by your administrators; agents, knowledge bases, and automations are ones you can use or have built.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "Click in the message box. At the start of a word, type one of the five symbols: / @ # $ or >.",
       "A list opens above the message box. Keep typing to narrow it.",
       "Use the up and down arrow keys to move, and Enter (or a click) to choose. Escape closes the list.",
       "Check what was added: prompt text in the box, or a chip under it (Agent, Knowledge, a skill file, or an automation).",
-      "Finish your message and send it.",
+      "Finish your message and send it."
     ],
     paths: [
       {
@@ -1593,6 +1644,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "The list does not open", fix: "The symbol must start a word: type a space first if it follows other text." },
     ],
     scenes: [
+      {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find the message box",
+        focus: "entryMessage",
+        caption: "Choose the message box labeled Ask anything.",
+        narration: "Choose the message box in the middle of a new chat. In an existing chat, the same box sits below the latest reply.",
+        durationSeconds: 9,
+      },
       {
         title: "Slash: saved prompts",
         caption: "/ lists saved prompts and MCP connections. Arrow keys move, Enter chooses, Escape closes.",
@@ -1694,12 +1759,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "For Agent: an agent profile you can use (see Agent profiles).",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In the message box, choose Send options (the arrow beside the paper plane). Send options opens on Reply settings.",
       "Choose Knowledge, then choose the source to search, such as Litigation Playbook. Each source shows how many files it holds.",
       "Choose Close send options. The Knowledge chip under the message box shows it is on.",
       "Type your question and send it. Asking it to cite the source after each sentence gets you checkable markers such as [K1].",
       "Check the reply: the work trace says what it found, such as Found 2 passages in workspace knowledge, and a button such as View 1 citation → appears under the answer.",
-      "Choose that button to open Session details › Sources gathered, with each file name, K number, and the passage used. Only passages the reply cited are listed. Choose a row to open the document at that passage.",
+      "Choose that button to open Session details › Sources gathered, with each file name, K number, and the passage used. Only passages the reply cited are listed. Choose a row to open the document at that passage."
     ],
     paths: [
       {
@@ -1759,12 +1825,25 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find Send options",
+        focus: "entrySend",
+        caption: "Choose the small arrow beside the paper plane to open Send options.",
+        narration: "Choose the small arrow beside the paper plane to open Send options.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Send options",
         caption: "The arrow beside Send opens Send options: Knowledge, Web, Agent, Reasoning, and Stream replies.",
         narration: "Next to the paper plane, choose the small arrow to open Send options. Reply settings lists what this message can use: Knowledge, Web, and Agent, then Reasoning and Stream replies.",
         durationSeconds: 13,
         focus: "sendOptionsMenu",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Choose a knowledge base",
@@ -1772,7 +1851,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Knowledge, then the source to search. Here, Litigation Playbook, with two files. The reply will search only that source and cite what it uses.",
         durationSeconds: 11,
         focus: "sendKnowledge",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The chip shows what is on",
@@ -1794,7 +1872,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose View one citation. Session details opens at Sources gathered: each passage the reply cited, with its file and K number. Choose the row to open the document at that passage, and check it before you rely on the answer.",
         durationSeconds: 17,
         focus: "sessionSources",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Web, when it is connected",
@@ -1802,7 +1879,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Web searches public web sources for a single reply. Here it is greyed out, because this workspace has not connected web search to this model. Ask your administrator if you need it.",
         durationSeconds: 13,
         focus: "sendWeb",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Web turned on",
@@ -1810,7 +1886,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Once web search is connected to the model, Web is on in every new chat, and the chip reads Web search. Aperture Chat searches the web for your message and gives the model the results with their addresses, so the reply can cite them. Turn Web off in Send options for a chat that should not use it.",
         durationSeconds: 20,
         focus: "sendWebOn",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Use an agent",
@@ -1818,7 +1893,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Agent to answer through an agent profile. Pick the profile from the list. The line under it counts its knowledge, files, and tools. Check the profile before you send, because turning Agent on can select the first one.",
         durationSeconds: 16,
         focus: "sendAgent",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Reasoning",
@@ -1826,7 +1900,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Reasoning trades speed for depth. Choose Fast for quick answers, Balanced for the model's usual pace, or Smart for more careful thinking. It applies only to models that support reasoning levels. Use Fast for short lookups and rewrites, and Smart when the answer needs weighing up.",
         durationSeconds: 19,
         focus: "sendReasoning",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Stream replies",
@@ -1834,7 +1907,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Stream replies decides how answers appear. Leave it on to watch the answer arrive as it is written. Turn it off to see each reply only when it is complete. Turn it off when you would rather read one finished answer than watch it build.",
         durationSeconds: 16,
         focus: "sendStreaming",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Browse Resources",
@@ -1842,7 +1914,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Resources lists everything you can add to a message: prompts, connections, agents, knowledge bases and their files, skill files, and automations. Search by name, or choose a category. Typing shortcuts, underneath, shows the symbol for each.",
         durationSeconds: 17,
         focus: "composerShortcuts",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Add a resource",
@@ -1867,11 +1938,12 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Files up to 25 MB each. Web pages must be public addresses starting with http:// or https://.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In the message box, choose Add attachment (the paperclip).",
       "Choose Upload from computer and pick one or more files.",
       "Wait for the file chip to finish uploading. Remove a file with the × on its chip.",
       "Type your question about the file and send it.",
-      "Check the reply: it uses the file's content, the trace includes Read 1 attachment, and View 1 source → lists the file.",
+      "Check the reply: it uses the file's content, the trace includes Read 1 attachment, and View 1 source → lists the file."
     ],
     paths: [
       {
@@ -1920,6 +1992,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Find Add attachment",
+        focus: "entryAttach",
+        caption: "Choose the paperclip at the lower left of the message box to open Add attachment.",
+        narration: "Choose the paperclip at the lower left of the message box to open Add attachment.",
+        durationSeconds: 7,
+      },
+      {
         title: "Open the paperclip",
         caption: "Add attachment offers Upload from computer, Web page by link, and cloud sources.",
         narration: "In the message box, choose the paperclip, Add attachment. You can upload files from your computer, attach a web page by link, or pick files from a cloud source your workspace connects.",
@@ -1946,7 +2032,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "For a P D F or spreadsheet, use a knowledge base, because P D F, Excel, and PowerPoint files from your computer reach the model by name only. Word and text files send their opening text. Images send the picture, if the model can read them. Audio and video send a transcript, when your workspace can transcribe.",
         durationSeconds: 22,
         focus: "attachUpload",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Attach a web page by link",
@@ -2009,11 +2094,12 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "For diagrams: any available model. Ask for a diagram, flowchart, or process. Mermaid, Graphviz, PlantUML, arrow chains, numbered step or layer lists, and box drawings all render as figures.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In the message box, choose Dictate a message (the microphone).",
       "Allow microphone access if the browser asks.",
       "Speak. A live waveform shows it is recording; recording stops by itself after 2 minutes.",
       "Choose Stop dictation and transcribe (the square). The transcript is added to the message box as editable text.",
-      "Review the text, then send it yourself; dictation never sends on its own.",
+      "Review the text, then send it yourself; dictation never sends on its own."
     ],
     paths: [
       {
@@ -2052,26 +2138,47 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
-        title: "Dictate a message",
-        caption: "The microphone records your voice. A live waveform shows it is listening.",
-        narration: "To speak instead of typing, choose the microphone, Dictate a message. Allow microphone access if the browser asks. While it records, a live waveform shows it is listening. Recording stops by itself after two minutes.",
-        durationSeconds: 16,
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Check dictation access",
+        focus: "entryMic",
+        caption: "With transcription enabled, choose the microphone in the message box.",
+        narration: "Before recording, check with your administrator that a transcription model is available. Choose the microphone near Send.",
+        durationSeconds: 9,
+      },
+      {
+        title: "Record and stop",
         focus: "dictationRecording",
+        caption: "Allow microphone access. Speak, then choose the square to stop and transcribe.",
+        narration: "Allow microphone access if asked. The moving waveform shows the recording. Speak, then choose the square to stop and transcribe. Recording also stops automatically after two minutes.",
+        durationSeconds: 14,
       },
       {
-        title: "Dictation needs a transcription model",
-        caption: "Stop sends the recording for transcription. Without a transcription model, the workspace says so.",
-        narration: "Choose the square to stop. The recording goes to your workspace's transcription model, and the text is added to the message box for you to edit and send. This workspace has no transcription model, so it says so instead: no configured Gemini Flash model is available. If you see this, type your message, and tell your platform owner.",
-        durationSeconds: 22,
-        focus: "dictationError",
-        captionPlacement: "top",
+        title: "Check the transcript before sending",
+        caption: "Review the words in the message box. Edit the text, then send it.",
+        narration: "When transcription is available, the words appear in the message box. Review names and numbers and correct any mistakes before sending. If the workspace has no transcription model, type your message and ask your administrator about access.",
+        durationSeconds: 16,
+        card: {
+          label: "Check your result",
+          where: "After recording",
+          steps: [
+            "Wait for text to appear in the message box.",
+            "Check names, numbers and punctuation.",
+            "Edit the text, then choose Send."
+          ],
+        }
       },
       {
-        title: "Ask for images",
-        caption: "With an image model selected, describe the picture. These frames were recorded earlier with an image model.",
-        narration: "To create pictures, choose a model that can generate images, and describe what you want. The images appear right in the reply. This workspace has no image model, so these two frames come from an earlier recording with one, made before the workspace's current look.",
-        durationSeconds: 18,
+        title: "Use an image model",
         focus: "imageReply",
+        caption: "Select an image model, describe the picture and send. This example uses an earlier layout.",
+        narration: "For pictures, start a new chat and choose a model that generates images. Describe the subject and style, then send. This earlier recording shows the pictures in the reply. Your workspace may look different.",
+        durationSeconds: 15,
       },
       {
         title: "Download an image",
@@ -2086,7 +2193,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Any model can draw diagrams. Ask for a flowchart or a process, and the reply shows a figure in the workspace's colors. The model may write Mermaid, Graphviz, PlantUML, an arrow chain, a numbered list of steps, or a box drawing; each one is drawn as a figure. Here, the model wrote Graphviz. The header offers Copy, P N G, S V G, Code, and Edit.",
         durationSeconds: 24,
         focus: "mermaidFigure",
-        captionPlacement: "top",
       },
       {
         title: "Check the code, download the picture",
@@ -2109,6 +2215,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "A chat with an available model (see Start chatting).",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "Send a message. Under the reply's heading, the work trace opens by itself: Aperture Chat is working, a timer, each step as it lands, and Next.",
       "To fold it to one line while it runs, choose the arrow beside the timer (Collapse work trace). · stop stays available.",
       "When the reply lands, the trace reads Worked for, the time it took, and the number of steps, such as Worked for 13s · 5 steps.",
@@ -2117,7 +2224,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Choose Send positive feedback (thumbs up) or Send negative feedback (thumbs down) under the reply.",
       "Optionally type a note in the box that opens, then choose Send note. Note sent confirms it.",
       "Choose Branch response into new chat to continue from this reply in a separate chat.",
-      "Choose Transfer to Drafts, then Word document, Slide deck, or Spreadsheet under Open in Drafts as.",
+      "Choose Transfer to Drafts, then Word document, Slide deck, or Spreadsheet under Open in Drafts as."
     ],
     paths: [
       {
@@ -2193,6 +2300,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Send a question",
+        focus: "entryMessage",
+        caption: "Type a question and press Enter. The trace appears above the reply.",
+        narration: "Type a question and press Enter. For this example, ask for three agenda items for a vendor review meeting.",
+        durationSeconds: 8,
+      },
+      {
         title: "While the reply runs",
         caption: "Aperture Chat is working, a timer, each step as it lands, and what comes Next.",
         narration: "While a reply runs, the work trace stays open under its heading. Aperture Chat is working, with a timer. Every line is something that really happened: here, the model it was routed to and two memories it recalled. Steps land one at a time, and Next is a hint at what comes after, not a promise.",
@@ -2217,10 +2338,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         title: "Expand every step",
         caption: "Routed to names the model. Started writing after is the wait before the first words arrived.",
         narration: "Choose that line to expand it. Routed to names the model that answered. Recalled counts the memories it used. Started writing after is the wait before the first words arrived. Then come Wrote the reply, and Delivered the reply, with its length in words.",
-        durationSeconds: 17,
+        durationSeconds: 18,
         focus: "traceExpanded",
-        captionPlacement: "top",
-        calloutPlacement: "lower-right",
       },
       {
         title: "What you turn on shows up here",
@@ -2228,15 +2347,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "This reply searched a knowledge base, and the trace says what it found: two passages from two sources. After the reply come the checks. Verified means something you asked for was met, and Every citation links to a source means each marker has a document behind it. The summary counts the checks that passed.",
         durationSeconds: 21,
         focus: "traceKnowledge",
-        calloutPlacement: "lower-right",
       },
       {
-        title: "Read a flag",
+        title: "Review a flagged answer",
+        focus: "traceFlag",
         caption: "An amber step is a flag: something you asked for may be missing.",
         narration: "An amber step is a flag, and the header counts it. Here the request asked for sources, and the reply names some with no link or marker, so the check is right: the model wrote them from memory, and they may not exist. Turn on Knowledge or Web and ask again. Flags can be wrong, so check the reply yourself.",
         durationSeconds: 20,
-        focus: "traceFlag",
-        calloutPlacement: "lower-right",
       },
       {
         title: "Rate the reply",
@@ -2265,7 +2382,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "To keep working on a reply outside the chat, choose Transfer to Drafts at the right of its actions.",
         durationSeconds: 8,
         focus: "transferDraft",
-        calloutPlacement: "lower-left",
       },
       {
         title: "Choose the format",
@@ -2273,7 +2389,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open in Drafts as offers three editors: Word document, Slide deck, and Spreadsheet. Suggested marks the one that fits what you asked for and what the reply holds, and Enter takes it. Each option says what it will do with this reply. For a table, Spreadsheet is usually the one you want.",
         durationSeconds: 20,
         focus: "transferMenu",
-        calloutPlacement: "lower-left",
       },
       {
         title: "Your reply, now a document",
@@ -2281,8 +2396,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Word document opens a new document titled after the chat, saved as version one, with the reply's text and formatting. The assistant rail notes where it came from. Edit it, save versions, and export it, as the Draft documents lesson shows.",
         durationSeconds: 17,
         focus: "chatTransferred",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "The same reply as a deck",
@@ -2290,7 +2403,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Slide deck opens the deck editor instead, with slides built from the reply's headings and points. A reply with clear headings makes the best deck, so ask for them first if you plan to present it. The original chat stays as it was.",
         durationSeconds: 16,
         focus: "chatTransferredDeck",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -2307,6 +2419,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Preview runs HTML, SVG, and CSS, and runs Python to show what it prints. Other languages have no Preview; the pull tab at the right edge opens their source.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "Ask for code, and name the language and the function or page you want.",
       "Read the code block: its language, its line count, and numbered, colored lines. Colors work out the language even when the reply did not name it.",
       "Choose Copy to copy the code, or Download to save it as a named file.",
@@ -2315,7 +2428,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Select lines in the block with the pointer. Choose Ask AI, or press ⌘J (Ctrl+J on Windows).",
       "Choose an action such as Add comments, or type your own instruction, and press Enter.",
       "Read the suggestion's line changes, then choose Replace or Discard.",
-      "On an HTML, SVG, CSS, or Python block, choose Preview to run it in the artifact canvas.",
+      "On an HTML, SVG, CSS, or Python block, choose Preview to run it in the artifact canvas."
     ],
     paths: [
       {
@@ -2375,12 +2488,25 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Describe the code you need",
+        focus: "entryMessage",
+        caption: "Enter your request, name the language and press Enter.",
+        narration: "Choose the message box and ask for a small example. Name the language and describe the result you want. Press Enter.",
+        durationSeconds: 9,
+      },
+      {
         title: "Ask for code",
         caption: "Name the language and what you want. The trace shows Wrote python and its checks.",
         narration: "Ask for code, and name the language and what you want, as this request does. The work trace shows what came back: Wrote python, with its line count, then the checks. Code blocks are all closed means the reply was not cut off.",
         durationSeconds: 16,
         focus: "codeTrace",
-        calloutPlacement: "lower-right",
       },
       {
         title: "Read the block",
@@ -2423,7 +2549,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Edit code with AI names the lines it will change. Choose Fix bugs, Simplify, Add comments, Add error handling, Use clearer names, Add types, or Modernize syntax, or type your own instruction. Only the lines you selected change.",
         durationSeconds: 17,
         focus: "codeAiMenu",
-        calloutPlacement: "upper-right",
       },
       {
         title: "Review the suggestion",
@@ -2431,7 +2556,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The suggestion shows the lines added and removed, in the block's colors. Nothing in your code has changed yet. Replace writes it in, Try again asks for another version, and Discard drops it.",
         durationSeconds: 13,
         focus: "codeAiReview",
-        calloutPlacement: "upper-right",
       },
       {
         title: "Refine it",
@@ -2439,7 +2563,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Not quite right? Type a follow-up under the suggestion, and the model reworks it. Here the follow-up asks for short comments, and the comment comes back shorter. A follow-up saves you from starting over.",
         durationSeconds: 14,
         focus: "codeAiRefined",
-        calloutPlacement: "upper-right",
       },
       {
         title: "Replace, or Discard",
@@ -2461,7 +2584,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The artifact canvas slides in from the right and runs the page in a sandbox, beside your chat. The title shows the file name and line count. The arrows step through the code blocks in this chat, here two of two.",
         durationSeconds: 15,
         focus: "canvasPreview",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Read the source",
@@ -2469,7 +2591,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Code to read the numbered source. Edit, Copy, and Download work here as they do in the chat.",
         durationSeconds: 8,
         focus: "canvasCode",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Edit, then see the change",
@@ -2477,7 +2598,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Here the heading was edited in Code. Choose Done, and Saved appears. Back in Preview, the page shows the new heading. Download uses the new name too, because this file takes its name from the page title.",
         durationSeconds: 15,
         focus: "canvasEdited",
-        calloutPlacement: "left-rail",
       },
       {
         title: "More room",
@@ -2492,7 +2612,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Close the canvas, or press Escape, to return to the chat. The pull tab at the right edge reopens it, and counts the code blocks here. Your edit is saved in the reply.",
         durationSeconds: 12,
         focus: "canvasTab",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -2509,6 +2628,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Style, dragging, and arrow handles work on structure diagrams, the boxes-and-arrows charts labeled Structure diagram. Other figures, such as a pie chart or a timeline, offer Edit on their source.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "Ask for a table. Saying markdown table keeps the answer in chat.",
       "Click a cell, type the new value, and press Tab to move to the next cell or Enter to move down.",
       "Use Add row, Add column, Delete row, or Delete column under the table. Undo steps back.",
@@ -2519,7 +2639,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Drag a box to move it. Its arrows follow.",
       "With a box selected, choose Header color and a swatch.",
       "Click an arrow, and drag its round handle to bend it.",
-      "Choose PNG or SVG to save the chart as a picture.",
+      "Choose PNG or SVG to save the chart as a picture."
     ],
     paths: [
       {
@@ -2588,6 +2708,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Request a table",
+        focus: "entryMessage",
+        caption: "In the message box, ask for a Markdown table comparing two options. Press Enter.",
+        narration: "In the message box, ask for a Markdown table comparing two options. Press Enter.",
+        durationSeconds: 7,
+      },
+      {
         title: "A table in a reply",
         caption: "Every table in a finished reply can be edited where it sits.",
         narration: "Ask for a comparison in a table. Every table in a finished reply can be edited where it sits, without asking the model again. That saves a round trip when one value is wrong.",
@@ -2614,7 +2748,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Your edits are part of the reply, so what you do next carries them. Choose Transfer to Drafts. Spreadsheet is suggested here, and it says what will happen: its table becomes a sheet, as edited here.",
         durationSeconds: 14,
         focus: "tableTransfer",
-        calloutPlacement: "lower-left",
       },
       {
         title: "The edited table as a sheet",
@@ -2622,7 +2755,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The spreadsheet editor opens with your table on its own sheet, under a bold frozen header, with your new cost and your new row. A reply with several tables gets a sheet for each. The spreadsheet lessons go on from here.",
         durationSeconds: 15,
         focus: "tableSheet",
-        calloutPlacement: "left-rail",
       },
       {
         title: "A diagram you can edit",
@@ -2637,7 +2769,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Style. Eight themes are offered: Aperture, Graphite, Forest, Indigo, Plum, Ember, Soft, and Blueprint. A theme recolors the whole chart, and the choice saves at once. Here, Forest.",
         durationSeconds: 14,
         focus: "diagramTheme",
-        calloutPlacement: "lower-left",
       },
       {
         title: "Connectors and corners",
@@ -2645,7 +2776,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Connectors sets how arrows run: Elbow, Curved, or Straight. Corners sets the box shape: Rounded or Square. Reset layout puts dragged boxes back and straightens bent arrows.",
         durationSeconds: 13,
         focus: "diagramConnectors",
-        calloutPlacement: "lower-left",
       },
       {
         title: "Drag a box",
@@ -2726,12 +2856,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Find Session info",
+        focus: "entryInfo",
+        caption: "Open a chat and choose the information icon beside the model name.",
+        narration: "Start with a chat you want to inspect. At the top right, choose Session info, the small circle beside the model name.",
+        durationSeconds: 9,
+      },
+      {
         title: "Session summary",
         caption: "Session info opens Session details: the chat, tokens used, model, knowledge, tools, and agent profile.",
         narration: "Choose Session info, the i button at the top right of a chat. Session summary shows the current chat, the tokens used as the provider reported them, the model, and which knowledge bases, tools, and agent profile are on.",
         durationSeconds: 16,
         focus: "sessionSummary",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Watch the context window",
@@ -2739,7 +2875,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The context window is how much the model can keep in view while answering. The meter shows how much this chat already uses. As it fills, older details matter less, so start a new chat for long new topics.",
         durationSeconds: 15,
         focus: "contextWindow",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Check the sources",
@@ -2747,7 +2882,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "After a reply that cited knowledge or the web, Sources gathered lists each source with its number and the passage the answer relied on. The button under a reply jumps straight here, and choosing a document row opens it at that passage.",
         durationSeconds: 16,
         focus: "sessionSources",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Symbol shortcuts",
@@ -2755,8 +2889,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "At the bottom, Symbol shortcuts lists the five symbols you can type in the message box: slash for prompts and connections, at for agents, hash for knowledge, dollar for skill files, and greater-than for automations.",
         durationSeconds: 15,
         focus: "sessionShortcuts",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
     ],
   },
@@ -2774,6 +2906,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "For Word, PowerPoint, and Excel layouts: a server that can convert them. Otherwise they open as text, with a note saying so.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In a chat, type # and choose your knowledge base, then type a plain question and send it.",
       "Under the reply, choose View N citations →. If the list also holds something the reply did not mark, such as an attached file or a web result, it reads View N sources →. Session details opens at Sources gathered.",
       "Read a row: the file, its K number, the page or Opens at the passage, and the cited sentence. Only documents the reply cited are listed.",
@@ -2782,7 +2915,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Use Previous page and Next page, or type a number in the page box and press Enter. Use Zoom in and Zoom out to change the size.",
       "Choose Go to the cited passage to return to the mark.",
       "Choose Download original to save the file as it was uploaded.",
-      "Choose Close document, or press Escape, to return to the chat.",
+      "Choose Close document, or press Escape, to return to the chat."
     ],
     paths: [
       {
@@ -2826,6 +2959,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Choose a source",
+        focus: "entryMessage",
+        caption: "In the message box, type # to find a knowledge base shared with you.",
+        narration: "In the message box, type # to find a knowledge base shared with you.",
+        durationSeconds: 6,
+      },
+      {
         title: "Ask from your documents",
         caption: "Type #, choose the knowledge base, and ask a plain question.",
         narration: "An answer is only as good as the page behind it, so check that page before you rely on it. Start in a chat. Type a hash, choose your knowledge base, and ask a plain, specific question. This shared knowledge base holds a twelve page P D F, a Word file, and a short F A Q.",
@@ -2838,7 +2985,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The trace shows what was searched. Here it found passages from all three documents. Finding a passage does not mean the reply cited it, so the source list is decided after the reply is written.",
         durationSeconds: 13,
         focus: "sourcesTrace",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The reply marks what it cites",
@@ -2853,7 +2999,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose View citations. Session details opens at Sources gathered. It lists the two documents the reply cited, and leaves out the F A Q, which was searched but not cited. Listed means the reply wrote a marker. Anything it drew on without one stays off this list.",
         durationSeconds: 19,
         focus: "sourcesPanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Open a source",
@@ -2861,7 +3006,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Each row shows the file, its K number, and the sentence that was cited. A P D F row names the page, and a Word row may say Opens at the passage. Choose the row for the handbook.",
         durationSeconds: 14,
         focus: "sourcesRow",
-        calloutPlacement: "left-rail",
       },
       {
         title: "It lands on the cited page",
@@ -2994,11 +3138,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
-        title: "See a chat before opening it",
-        caption: "Point at a chat: Chat preview shows its prompts and outputs, starting at Prompt 1.",
-        narration: "Point at any chat name and pause. A compact chat preview opens without leaving the screen you are on. It starts at the top with Prompt 1, then Output 1. Scroll inside it to read the rest; the footer counts prompts and outputs. Images and diagrams show as they appear in the chat, and private thinking traces stay hidden.",
-        durationSeconds: 22,
-        focus: "sidebarPreview",
+        title: "Find an existing chat",
+        focus: "entryChats",
+        caption: "In the sidebar, point to a saved chat or focus it with the keyboard. Wait for the preview.",
+        narration: "In the sidebar, point to a saved chat or focus it with the keyboard. Wait for the preview.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Read the preview",
+        focus: "entryPreview",
+        caption: "Read Prompt 1 and Output 1. The footer counts prompts and outputs.",
+        narration: "The preview opens beside the chat. Check the title, then read Prompt one and Output one. Scroll inside for longer replies. Press Escape to close the preview, or choose the chat to open it.",
+        durationSeconds: 14,
       },
       {
         title: "Preview from All chats",
@@ -3022,11 +3173,12 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "An available model.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "Look under the message box. When your organization protects personal data, the line ends with Personal data is concealed. Point at it for a short explanation.",
       "Send your message as usual. Social Security, card, and account numbers, contact details, health identifiers, and secrets become locked chips, such as SSN or Email, as soon as the message is sent.",
       "Read the reply. When your organization keeps values from the model, the model received placeholders only, so its reply shows locked chips, such as SSN, where a value belongs.",
       "Add the real values yourself in the system where they belong, not in the chat.",
-      "When you rate a reply with the thumbs buttons, read the note box. If your organization captures training examples, it says so: a de-identified copy of rated answers and notes is kept and never sent to a model provider.",
+      "When you rate a reply with the thumbs buttons, read the note box. If your organization captures training examples, it says so: a de-identified copy of rated answers and notes is kept and never sent to a model provider."
     ],
     paths: [
       {
@@ -3068,6 +3220,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "You need the original value from an earlier chat", fix: "It was never saved, so the chat cannot give it back. Use the system of record it came from." },
     ],
     scenes: [
+      {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
       {
         title: "Personal data is concealed",
         caption: "The line under the message box: Personal data is concealed.",
@@ -3197,6 +3356,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     scenes: [
       {
         title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Open Drafts",
         caption: "Drafts opens a blank document, with the Document Assistant and suggested requests on the left.",
         narration: "Choose Drafts in the sidebar. A blank document opens on the right, with the Document Assistant on the left: What should we write?",
         durationSeconds: 10,
@@ -3215,7 +3381,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The model menu shows which model writes and edits. If it says No models connected, AI actions are unavailable, but you can still type, open files, save versions, and export.",
         durationSeconds: 14,
         focus: "draftModel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Ask for a draft",
@@ -3230,7 +3395,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The work trace appears under your request. Aperture Chat is working, with a timer beside it. Each step lands as it is reached, and Next names the step ahead. On a busy or smaller model a long draft can take several minutes, so you can see it is still moving.",
         durationSeconds: 18,
         focus: "draftTraceRunning",
-        calloutPlacement: "right-mid",
       },
       {
         title: "The assistant writes on the page",
@@ -3266,7 +3430,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Review the suggestion. Changes marks what is removed and added; Result shows the new text. Original formatting kept means only the words change, so bold text, links, and styles stay. Choose Replace to accept it. Nothing changes until you accept.",
         durationSeconds: 18,
         focus: "draftAiEdit",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Format like a document",
@@ -3302,7 +3465,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Export. Word document makes a file you can keep editing, P D F document makes an archival P D F, Markdown makes plain text, and Print goes to your browser's print dialog. Save to decides where a file goes: Browser downloads, or a location you choose.",
         durationSeconds: 19,
         focus: "draftsExportMenu",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The file is downloaded",
@@ -3375,12 +3537,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Agent mode off, with no tools or links chosen for the message. Those requests always go straight to chat.",
     ],
     setupSteps: [
+      "Choose New chat at the top of the sidebar.",
       "In a chat, ask for a document, for example: Draft a one-page memo to the operations team about the vendor review schedule.",
       "Send it. Chat holds the request and asks Write this in Drafts? Send stays off until you choose.",
       "Choose Write in Drafts.",
       "Drafts opens and starts writing at once. The rail says Writing the document you asked for in chat, and the work trace under your request lists each step.",
       "Wait for Ready to write to return and for Saved in the toolbar. The document is Version 1 in your account.",
-      "Read it through, then edit, save, and export it as in Draft documents.",
+      "Read it through, then edit, save, and export it as in Draft documents."
     ],
     paths: [
       {
@@ -3443,6 +3606,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Start in a new chat",
+        focus: "entryNewchat",
+        caption: "Choose New chat at the top of the sidebar.",
+        narration: "Start in the left sidebar. Choose New chat at the top to open a blank message box.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Ask for a document",
+        focus: "entryMessage",
+        caption: "In the message box, request a one-page memo, include the details to cover, and press Enter.",
+        narration: "In the message box, request a one-page memo, include the details to cover, and press Enter.",
+        durationSeconds: 7,
+      },
+      {
         title: "Ask chat for a document",
         caption: "A document request is held, and chat asks: Write this in Drafts?",
         narration: "In chat, ask for a document, such as a one-page memo. When a request reads like a document, chat holds it and asks: Write this in Drafts? Send stays off until you choose.",
@@ -3497,7 +3674,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Prefer the answer here? Choose Continue in chat. The request is sent to this conversation and the reply arrives as usual. Agent mode, chosen tools, and links always go straight to chat. Emails, short summaries, outlines, and code usually stay here too, with no card.",
         durationSeconds: 19,
         focus: "handoffContinued",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Change the request",
@@ -3573,6 +3749,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"Wait for the assistant to finish before opening another document.\"", fix: "Let the current request finish, then open the file." },
     ],
     scenes: [
+      {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Attach file",
+        focus: "entryOpen",
+        caption: "Choose the paperclip in the Document Assistant at the lower left.",
+        narration: "Choose the paperclip in the Document Assistant at the lower left.",
+        durationSeconds: 6,
+      },
       {
         title: "Open in editor",
         caption: "Attach file › From this device › Open in editor opens a Word, PDF, Markdown, text, or web page file.",
@@ -3720,6 +3910,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find Templates",
+        focus: "entryTemplates",
+        caption: "At the top of the Document Assistant, choose Templates beside Web.",
+        narration: "At the top of the Document Assistant, choose Templates beside Web.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Templates",
         caption: "Templates in the assistant rail lists built-in templates by category.",
         narration: "Choose Drafts, then Templates in the assistant rail. Templates are grouped by category. Under Legal you find Client Update, Approval Email, Legal Contract, Mutual N D A, and Contract Amendment.",
@@ -3760,7 +3964,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The layout is applied directly in the editor and saved as a new version, so the toolbar already shows Saved. The rail says no model call was needed, and not a word was rewritten.",
         durationSeconds: 13,
         focus: "layoutApplied",
-        calloutPlacement: "right-mid",
       },
       {
         title: "A template on existing text",
@@ -3798,6 +4001,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Optional: your organization's PowerPoint brand template (.pptx or .potx, up to 30 MB, no macros).",
     ],
     setupSteps: [
+      "To convert a document, first open it in Drafts or write a document with headings. For a blank deck, start with an empty document.",
       "Choose Drafts in the sidebar, then choose Deck in the format rail at the top (Document, Deck, Spreadsheet). A blank deck opens with the Deck Assistant.",
       "Type a title for the deck.",
       "In Ask the deck assistant, describe the deck: how many slides and what each covers. Choose Apply instruction.",
@@ -3807,7 +4011,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Add speaker notes under the slide.",
       "Choose Save version and wait for Saved.",
       "Choose Present deck, then press P for presenter view. Escape exits.",
-      "Choose Export, set Save to to Browser downloads, and choose PowerPoint deck. The receipt names the .pptx file.",
+      "Choose Export, set Save to to Browser downloads, and choose PowerPoint deck. The receipt names the .pptx file."
     ],
     paths: [
       {
@@ -3875,6 +4079,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Find the Deck format",
+        focus: "entryDeck",
+        caption: "Add headings and text to a document before you choose Deck to convert it.",
+        narration: "For a blank deck, choose Deck at the top now. To follow the conversion example, first write or open a document with headings, then choose Deck.",
+        durationSeconds: 10,
+      },
+      {
         title: "Turn a document into slides",
         caption: "Choose Deck in a document with content. Convert into slides, or start a blank deck.",
         narration: "There are three ways to start a deck. First, from a document: choose Deck in the format rail. Turn this draft into slides? asks how to begin. Choose Convert into slides, or Start a blank deck. Your document versions are kept either way.",
@@ -3908,7 +4126,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Above the slide, Layouts rearranges the selected slide, and your text stays as written. Scroll the strip sideways for more, such as Section, Quote, and Closing. Fold away layouts and themes, the arrow at the left, gives the slide more room.",
         durationSeconds: 17,
         focus: "deckLayoutMenu",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Themes are whole designs",
@@ -3916,7 +4133,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Themes. Each of the seven themes is a whole design, not just new colors. Aperture is clean type with a slim accent rule. Signal, here, is bold color blocks with white type. Violet puts a solid side panel beside the words, and Editorial uses serif type and hairline rules, like a magazine.",
         durationSeconds: 21,
         focus: "deckThemes",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Three more designs",
@@ -3924,7 +4140,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Scroll the strip for three more. Midnight, here, is a dark slide with bright circles. Forest draws a fine border around every slide. Swiss uses oversized type and a single red square.",
         durationSeconds: 14,
         focus: "deckThemesMore",
-        calloutPlacement: "left-rail",
       },
       {
         title: "See a design on every slide",
@@ -4013,6 +4228,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Generate AI picture needs an image-generation model in your workspace.",
     ],
     setupSteps: [
+      "Choose Drafts in the sidebar to open the editor.",
+      "Choose Deck for a new presentation, or open a saved deck from History.",
       "In the filmstrip, select the slide the new one should follow, then choose Add slide under the filmstrip.",
       "In Add a slide, pick a layout. Openers, Content, Pictures, and Highlights jump to each group. Statement and Big number are under Highlights; Picture + bullets is under Pictures. The slide is added after the selected one.",
       "Click a text box on the new slide and type over the placeholder text.",
@@ -4023,7 +4240,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "If the toolbar says Shrunk to fit, as PowerPoint does, or Text overflows this box, shorten the text, size it down, or drag a corner of the box.",
       "Choose Edit slide with AI in the toolbar and pick an action such as Cut the text in half. Compare Before and After in the left panel.",
       "Choose Apply to slide. Try again asks for another version; Discard leaves the slide as it was.",
-      "Choose Save version and wait for Saved.",
+      "Choose Save version and wait for Saved."
     ],
     paths: [
       {
@@ -4099,6 +4316,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Open a deck",
+        focus: "entryDeck",
+        caption: "Choose Deck for a new presentation, or open a saved deck from History.",
+        narration: "Choose Deck for a new presentation, or open a saved deck from History.",
+        durationSeconds: 6,
+      },
+      {
         title: "Add a slide",
         caption: "Add slide opens Add a slide: layouts grouped as Openers, Content, Pictures, and Highlights.",
         narration: "Select the slide the new one should follow, then choose Add slide under the filmstrip. Add a slide opens on the left, with layouts grouped as Openers, Content, Pictures, and Highlights. Pick one, here Two columns.",
@@ -4137,7 +4368,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         title: "Find web images",
         caption: "Describe the picture and choose Find web images. If nothing comes back, try other words.",
         narration: "To search the web instead, turn Web on, describe the picture and choose Find web images, then choose a result. If nothing comes back, as here, the panel says No freely licensed photos were found. Try other words, or upload your own.",
-        durationSeconds: 15,
+        durationSeconds: 17,
         focus: "deckWebImages",
       },
       {
@@ -4188,7 +4419,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "When the deck assistant drafts or revises every slide, it checks that each slide's text fits its boxes, and rewrites any that do not. The rail reports it: Fit check, every slide's text fits its boxes. The revision is saved as a new version, so the toolbar already shows Saved.",
         durationSeconds: 20,
         focus: "deckFitCheck",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Layouts that make one point",
@@ -4331,6 +4561,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
             "What to total, and where the total goes",
           ],
         },
+      },
+      {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Open a spreadsheet",
+        focus: "entrySpreadsheet",
+        caption: "Choose Spreadsheet beside Deck in the format bar above the editor.",
+        narration: "Choose Spreadsheet beside Deck in the format bar above the editor.",
+        durationSeconds: 6,
       },
       {
         title: "Choose Spreadsheet",
@@ -4613,6 +4857,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Open a spreadsheet",
+        focus: "entrySpreadsheet",
+        caption: "Choose Spreadsheet beside Deck in the format bar above the editor.",
+        narration: "Choose Spreadsheet beside Deck in the format bar above the editor.",
+        durationSeconds: 6,
+      },
+      {
         title: "Start from a template",
         caption: "Templates lists eight ready-made workbooks. Select one and choose Start.",
         narration: "In Drafts, choose Spreadsheet, then Templates above the chat. Eight ready-made workbooks are listed, including a budget, a project plan, an invoice, and a loan calculator. Select one, here Sales tracker, and choose Start Sales tracker.",
@@ -4639,7 +4897,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The file opens on its own sheet, named after the file, and the chat records it. Hash marks in a column only mean it is too narrow for its values. Nothing is lost, and the next step fixes it.",
         durationSeconds: 14,
         focus: "sheetDateColumn",
-        calloutPlacement: "right-mid",
       },
       {
         title: "The Format menu",
@@ -4654,7 +4911,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Type the header of any column you plan to calculate first, here Total, because typing beside a finished table doesn't add to it. Click inside the data, open Format, and choose Format as table. The panel finds the range and the header row. Name the table, here Invoices, then scroll the panel down and choose Create table.",
         durationSeconds: 21,
         focus: "sheetTablePanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "What a table gives you",
@@ -4704,7 +4960,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Click inside the data, open Insert, and choose Pivot table. Source data is filled in for you. Under Use as, tell it what each field does. Here Vendor goes to Rows and Total goes to Values, summed. New sheet keeps it apart from your data. Scroll the panel down and choose Create pivot table.",
         durationSeconds: 20,
         focus: "sheetPivotPanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Read the pivot",
@@ -4719,7 +4974,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Select what to chart, including the header row but not the Grand Total. Open Insert and choose Chart. Pick a type, here Bar, and watch the preview. The first column gives the labels, and the first row names the series. Scroll the panel down, add a Title, and choose Insert chart.",
         durationSeconds: 19,
         focus: "sheetChartPanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Place the chart",
@@ -4734,7 +4988,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Select the cells, open Format, and choose Conditional formatting. Pick a rule under Format cells if, then choose Add rule. Here Data bars draw a bar in each Total, and Text contains, with the word Late, turns those statuses red. Rules on this sheet lists them, with keys to reorder or delete.",
         durationSeconds: 20,
         focus: "sheetConditional",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The Data menu",
@@ -4749,7 +5002,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Select the Status cells, open Data, and choose Data validation. Keep A list of choices, and type the choices with commas between them. Reject entries that break the rule is on, so anything else is refused. Choose Add rule.",
         durationSeconds: 16,
         focus: "sheetValidationPanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Pick from the list",
@@ -4792,7 +5044,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Export. With unsaved edits, the panel says Save your edits first, because exports use a saved version. Choose Save version. Then pick Excel workbook for every sheet, or C S V for the current sheet's values only.",
         durationSeconds: 17,
         focus: "sheetExportPanel",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Read the export notes",
@@ -4829,13 +5080,14 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "At least one document, deck, or spreadsheet in Drafts.",
     ],
     setupSteps: [
+      "Choose Drafts in the sidebar to open the editor.",
       "In a document, deck, or spreadsheet, choose Save version (it reads Save in a narrower window) and wait for Saved at the end of the toolbar.",
       "Choose Document history (the clock at the top of the assistant rail). A document, a slide, or a grid icon marks each card's format.",
       "Point at a card to preview it, or choose the card to reopen that draft.",
       "To put finished work away, point at its card and choose Archive. Draft archived. Open Archived to restore it. confirms it.",
       "Choose Archived to find it, then choose Unarchive to bring it back to Active.",
       "Under Versions of this draft, choose a version to return to it. The list covers versions made since you opened the draft. To keep one, export it while it is on screen, or change something and choose Save version.",
-      "Delete is separate: choose Delete, read the confirmation, then choose Delete draft or Cancel.",
+      "Delete is separate: choose Delete, read the confirmation, then choose Delete draft or Cancel."
     ],
     paths: [
       {
@@ -4877,6 +5129,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"New revisions will appear after you save or ask the assistant to revise.\" on a draft that had versions", fix: "The list covers versions made since you opened the draft. A reopened draft starts again at Version 1 with your latest saved work, and earlier versions are no longer listed. Export any version you want to keep before you leave it." },
     ],
     scenes: [
+      {
+        title: "Open Drafts",
+        focus: "entryDrafts",
+        caption: "Choose Drafts in the sidebar to open the editor.",
+        narration: "From the workspace, choose Drafts in the left sidebar. The editor opens with the assistant on the left.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Prepare a change",
+        focus: "entryDrafts",
+        caption: "Open a saved draft or type into the blank document to make a change.",
+        narration: "Open an existing draft from History, or enter a title and a short paragraph in a new document. Wait for the save status to update.",
+        durationSeconds: 10,
+      },
       {
         title: "Save to your account",
         caption: "Save version stores a snapshot. Saved confirms it reached your account.",
@@ -4948,12 +5214,11 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         focus: "historyDelete",
       },
       {
-        title: "When a save fails",
+        title: "Recovery · if a save fails",
+        focus: "draftSaveFailed",
         caption: "Local only keeps your changes in this browser. Retry sends them again.",
         narration: "If a save cannot reach your account, here because the browser is offline, the toolbar says Local only, with Retry beside it. Your changes are kept in this browser. Choose Retry once you are back online, or export a copy before you leave.",
         durationSeconds: 17,
-        focus: "draftSaveFailed",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Work only on this device",
@@ -4961,7 +5226,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If saves fail, a reminder in the sidebar counts items only on this device. Open Drafts opens Drafts. If a chat's save failed, Retry all appears here too. Clear list and Hide this reminder only change the reminder; neither uploads nor deletes your work.",
         durationSeconds: 19,
         focus: "unsyncedWork",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Find it and retry",
@@ -4969,7 +5233,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Back online, open Document history. A draft whose latest edits never reached your account is marked Local changes. Open it and choose Retry beside Local only; Saved confirms the edits are in your account.",
         durationSeconds: 15,
         focus: "historyLocalChanges",
-        calloutPlacement: "right-mid",
       },
     ],
   },
@@ -5032,7 +5295,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     verify: [
       "The agent appears under Agents with your chosen model.",
       "In chat, the Agent chip shows the agent, and the reply's trace reads Agent worked for, with Working as and the agent's name, and a step for the passages found in its knowledge.",
-      "The answer draws on the instructions you wrote and its knowledge, and offers its citations. Here, three bullet points from the playbook, plus extras a smaller model added.",
+      "Check the reply against the instructions and open a citation to compare it with the source. Here, each bullet cites the playbook, but the agent also drew a diagram despite the request for text only.",
     ],
     troubleshooting: [
       { symptom: "\"Building agents is not available to you.\"", fix: "Your groups lack Can build agents, or the service policy does not allow user-built agents. Ask your administrator." },
@@ -5045,27 +5308,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
-        title: "Building agents needs permission",
-        caption: "As shipped, Agents says Building agents is not available to you. An administrator grants it.",
-        narration: "An agent is a reusable assistant with its own instructions, model, knowledge, and tools. Building your own needs permission. Until your administrator grants Can build agents to one of your groups, Agents says building is not available to you, and you can still use agents shared with you.",
-        durationSeconds: 19,
-        focus: "agentsBlocked",
-        calloutPlacement: "left-rail",
+        title: "Open Agents",
+        focus: "entryAgents",
+        caption: "Choose Agents in the sidebar.",
+        narration: "From the workspace, choose Agents in the left sidebar. The Agents and Automations tabs are at the top right.",
+        durationSeconds: 8,
       },
       {
-        title: "New Agent",
-        caption: "With permission, New Agent appears on the Agents page.",
-        narration: "Once it is granted, New Agent appears. Choose it to start.",
-        durationSeconds: 6,
-        focus: "agentsNew",
-      },
-      {
-        title: "Agents shared with you",
-        caption: "A shared agent marked Needs Hermes approval stays locked until your group may use Hermes.",
-        narration: "Agents shared with you are listed here too. One marked Needs Hermes approval from your administrator uses the Hermes companion, and stays locked until your administrator allows Hermes for one of your groups. This one also has no connected model, so its card says so.",
-        durationSeconds: 18,
-        focus: "agentsHermesLocked",
-        calloutPlacement: "right-mid",
+        title: "Create an agent",
+        focus: "entryNewAgent",
+        caption: "Choose New Agent. If it is missing, ask for Can build agents access.",
+        narration: "An agent combines instructions, a model and optional resources. Choose New Agent. If you do not see it, ask an administrator to grant Can build agents to your group.",
+        durationSeconds: 13,
       },
       {
         title: "Name, model, and instructions",
@@ -5118,11 +5372,10 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       },
       {
         title: "Check the reply against the agent",
-        caption: "Three bullet points from the playbook, plus extras the instructions ruled out.",
-        narration: "Fold the trace to read the answer. The three bullet points come from the litigation playbook it searched, but it also adds an opening line, workflow guidance, and a diagram, though the instructions said exactly three. Smaller models drift like this, so test an agent on a real question whenever you change its instructions.",
+        caption: "Check the citation on each bullet. The extra diagram goes beyond the text-only request.",
+        narration: "Fold the trace and follow the line from your question to the agent's reply. We asked for three short bullets and got three, each with a citation. Open a citation to check the original passage from the playbook. Notice the extra diagram, even though we asked for text only. Check both the facts and the format.",
         durationSeconds: 21,
         focus: "agentReply",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -5228,19 +5481,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
-        title: "Knowledge needs permission to create",
-        caption: "As shipped, you use shared knowledge bases. An administrator grants Can build knowledge bases.",
-        narration: "A knowledge base is a collection of your documents that chat can search and cite. Open Library, Knowledge. As shipped, you can use the knowledge bases shared with you. To create your own, your administrator grants Can build knowledge bases to one of your groups.",
-        durationSeconds: 17,
-        focus: "knowledgeBlocked",
-        calloutPlacement: "left-rail",
+        title: "Open Library",
+        focus: "entryLibrary",
+        caption: "Choose Library in the sidebar. It opens on Knowledge.",
+        narration: "In the left sidebar, choose Library. It opens on Knowledge, with Tools next to it.",
+        durationSeconds: 7,
       },
       {
-        title: "New knowledge base",
-        caption: "With permission, New knowledge base appears.",
-        narration: "Once it is granted, choose New knowledge base.",
-        durationSeconds: 5,
-        focus: "knowledgeAdd",
+        title: "Create a knowledge base",
+        focus: "entryNewBase",
+        caption: "On Knowledge, choose New knowledge base. You need Can build knowledge bases.",
+        narration: "A knowledge base holds documents that chat can search and cite. Choose New knowledge base. If that option is missing, ask your administrator for permission to build knowledge bases.",
+        durationSeconds: 13,
       },
       {
         title: "Name it and choose how to start",
@@ -5248,7 +5500,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Give it a name, and choose how to start: upload files, add web pages, or connect an A P I. Connect an A P I shows a lock until your administrator also grants Can add A P I sources. You can mix sources later. It is private to you. Choose Create.",
         durationSeconds: 18,
         focus: "knowledgeCreate",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Upload and index files",
@@ -5300,11 +5551,11 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         focus: "knowledgeReading",
       },
       {
-        title: "Connecting an API needs approval",
+        title: "Permission check · API sources",
+        focus: "knowledgeApiLocked",
         caption: "Without Can add API sources, API says Connecting APIs needs approval.",
         narration: "A P I sources send requests on your behalf, so they need their own permission. Without it, the A P I tab says Connecting A P Is needs approval: ask your administrator to turn on Can add A P I sources for one of your groups.",
         durationSeconds: 16,
-        focus: "knowledgeApiLocked",
       },
       {
         title: "Or connect an API",
@@ -5333,7 +5584,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose View citations. Sources gathered names each document the reply cited, with the page for a P D F, and the passage. Choose a row to open the document on that page. The lesson Check a source shows that loop in full.",
         durationSeconds: 16,
         focus: "knowledgeSources",
-        calloutPlacement: "left-rail",
       },
       {
         title: "A page looked up while answering",
@@ -5348,7 +5598,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open the citation. The source is marked Live page and names the site. Choose it to read that page in a new browser tab.",
         durationSeconds: 9,
         focus: "knowledgeLiveSource",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -5406,6 +5655,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"MCP tool run denied. No message was sent.\"", fix: "You chose Deny when asked to approve a tool run. Send again and choose Approve if you trust it." },
     ],
     scenes: [
+      {
+        title: "Open Library",
+        focus: "entryLibrary",
+        caption: "Choose Library in the sidebar. It opens on Knowledge.",
+        narration: "In the left sidebar, choose Library. It opens on Knowledge, with Tools next to it.",
+        durationSeconds: 7,
+      },
+      {
+        title: "Switch to Tools",
+        focus: "entryTools",
+        caption: "At the top right of Library, choose Tools beside Knowledge.",
+        narration: "At the top right of Library, choose Tools beside Knowledge.",
+        durationSeconds: 5,
+      },
       {
         title: "Tools in the Library",
         caption: "Library › Tools: Connections, Prompts, and Skills.",
@@ -5543,6 +5806,20 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Agents",
+        focus: "entryAgents",
+        caption: "Choose Agents in the sidebar.",
+        narration: "From the workspace, choose Agents in the left sidebar. The Agents and Automations tabs are at the top right.",
+        durationSeconds: 8,
+      },
+      {
+        title: "Switch to Automations",
+        focus: "entryAutomations",
+        caption: "Choose Automations in the top right corner to see your schedules.",
+        narration: "Choose Automations in the top right corner to see your schedules.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Automations",
         caption: "Agents › Automations lists your automations. New automation starts one.",
         narration: "Open Agents in the sidebar and switch to Automations. Each card is one automation, with its schedule, its steps, and its last run. Choose New automation.",
@@ -5611,7 +5888,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Run now. When it finishes, the notice says it ran two steps and saved the result to a new chat, and Output from this run shows what each step produced.",
         durationSeconds: 11,
         focus: "automationRunOutput",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The delivered chat",
@@ -5717,12 +5993,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Find the folder button",
+        focus: "entryFolder",
+        caption: "In the sidebar, find the small folder button beside Chats. Use it to create a chat folder.",
+        narration: "In the sidebar, find the small folder button beside Chats. Use it to create a chat folder.",
+        durationSeconds: 8,
+      },
+      {
         title: "Your sidebar",
         caption: "New chat, Search, Drafts, Agents, and Library at the top; your chats below; Help and your account at the bottom.",
         narration: "The sidebar is where your work lives. At the top: New chat, Search, Drafts, Agents, and Library. Below them, your chats. At the bottom, Help, appearance, and your account card.",
         durationSeconds: 13,
         focus: "sidebarNavigation",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Create a folder",
@@ -5767,18 +6049,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         focus: "organizeArchived",
       },
       {
-        title: "Rename a chat",
-        caption: "Rename chat (the pencil beside the title), type a name, and save.",
-        narration: "To rename the open chat, choose the pencil beside its title, type a new name, and save it. The name changes everywhere the chat appears.",
-        durationSeconds: 10,
-        focus: "organizeRenamed",
+        title: "Rename an open chat",
+        focus: "entryRenamed",
+        caption: "Choose the pencil beside the title, edit the name and save. Check the sidebar.",
+        narration: "Open a chat and choose the pencil next to its title. Enter a new name and choose Save chat name. Here, Onboarding buddy checklist now appears above the chat and in the sidebar.",
+        durationSeconds: 13,
       },
       {
-        title: "Hide your chat list",
-        caption: "Choose CHATS to hide the list. The count shows how many are tucked away.",
-        narration: "Choose the Chats heading to hide your whole chat list for a cleaner screen. The heading counts the hidden chats, and a dot appears if any has an unread reply. Choose it again to show them. Search still finds everything.",
-        durationSeconds: 15,
-        focus: "sidebarChatsHidden",
+        title: "Fold the chat list",
+        focus: "entryHidden",
+        caption: "Choose Chats to hide the list. Choose it again to show your conversations.",
+        narration: "Choose the Chats heading to fold the list. The number tells you how many chats are hidden. Choose the heading again to show the list.",
+        durationSeconds: 9,
       },
     ],
   },
@@ -5839,12 +6121,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Find Search",
+        focus: "entrySearch",
+        caption: "Choose Search below New chat in the sidebar to find saved work and commands.",
+        narration: "Choose Search below New chat in the sidebar to find saved work and commands.",
+        durationSeconds: 6,
+      },
+      {
         title: "Open Search",
         caption: "Search, or Ctrl/⌘ K, opens Search past work.",
         narration: "Choose Search in the sidebar, or press Control K, Command K on a Mac, from anywhere. Search past work opens with commands below the search box.",
         durationSeconds: 11,
         focus: "searchPalette",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Find past work",
@@ -5852,7 +6140,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Type a word from a title or a message. Here, vendor. Results are grouped by kind: previous chats first, including archived ones, then automations, drafts, agents, and documents you can access.",
         durationSeconds: 14,
         focus: "searchResults",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Open a result",
@@ -5867,7 +6154,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open Search again with an empty box, and Recent lists what you opened from Search in this browser, so you can jump back.",
         durationSeconds: 9,
         focus: "searchRecent",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Run a command",
@@ -5875,7 +6161,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Type a greater-than sign to list commands: go to a screen, switch to dark or light mode, open Help, or sign out. Add a word to narrow the list. In the chat message box, the same symbol picks automations instead.",
         durationSeconds: 15,
         focus: "searchCommands",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The command runs at once",
@@ -5890,7 +6175,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Every screen has its own address, so browser Back and Forward move between the screens you visited, and you can keep a link to a draft or a chat. A link never shares private content: whoever opens it must sign in and have access.",
         durationSeconds: 16,
         focus: "sidebarNavigation",
-        calloutPlacement: "right-mid",
       },
     ],
   },
@@ -5945,12 +6229,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
         title: "Open Personalization memory",
         caption: "Account card › Personalization memory: see and edit what the assistant remembers about you.",
         narration: "To see what the assistant remembers, select your account card at the bottom of the sidebar. Under Preferences and security, choose Personalization memory.",
         durationSeconds: 11,
         focus: "memoryAccountEntry",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Choose how memory works",
@@ -5958,7 +6248,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Use memory in my chats applies your saved memories to answers. Learn from my conversations lets the assistant notice lasting preferences on its own. Only you can read this list.",
         durationSeconds: 14,
         focus: "memorySettings",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Add and pin a memory",
@@ -5966,15 +6255,13 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Type something you want remembered, choose its type, and choose Add. It appears under that type. Pin keeps it applied, choose its text to correct the wording, and the bin forgets it.",
         durationSeconds: 12,
         focus: "memoryAddAndReview",
-        calloutPlacement: "left-rail",
       },
       {
-        title: "Sensitive content is refused",
+        title: "Privacy check · sensitive details",
+        focus: "memoryRejected",
         caption: "Passwords, keys, codes, and account numbers are never stored.",
         narration: "Memory protects you from yourself. Anything that looks like a password, a key, a one-time code, or an account number is refused with: Memories cannot contain credentials, keys, or sensitive identifiers.",
         durationSeconds: 15,
-        focus: "memoryRejected",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Or just say it in chat",
@@ -5989,7 +6276,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open Personalization memory to check: the sentence is now listed. A reply saying it was saved is not proof, because the product shows no note of its own, so this list is where to confirm it.",
         durationSeconds: 14,
         focus: "memorySavedList",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Recalled in a new chat",
@@ -6113,12 +6399,18 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     scenes: [
       {
+        title: "Open Account",
+        focus: "entryAccount",
+        caption: "Select your name at the bottom of the sidebar to open Account.",
+        narration: "Start in the workspace. At the bottom of the left sidebar, select your name to open Account.",
+        durationSeconds: 7,
+      },
+      {
         title: "Your Account",
         caption: "Your account card opens Account: your profile, Preferences and security, Usage this month, and Data.",
         narration: "Select your account card at the bottom of the sidebar. Account opens beside your work. At the top are your name, your role, your organization, and how you sign in. Below them are Preferences and security, Usage this month, and Data.",
         durationSeconds: 16,
         focus: "accountOverview",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Edit your profile",
@@ -6126,7 +6418,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Edit beside your name, and the form opens in place. Change your display name, phone number, or organization, which are the details your teammates see, and choose Save profile. Cancel leaves everything as it was.",
         durationSeconds: 16,
         focus: "profileEditor",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Profile saved",
@@ -6134,7 +6425,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Profile saved confirms the change, and Account shows the new details under your role and organization.",
         durationSeconds: 8,
         focus: "profileSaved",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Usage this month",
@@ -6142,7 +6432,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Usage this month counts your own Requests, Chats, and Tokens, and the heading says when they reset. Every model request counts, including automatic chat titles, so Requests runs ahead of Chats. If your administrator sets a limit, a meter appears here too.",
         durationSeconds: 18,
         focus: "accountUsage",
-        calloutPlacement: "left-rail",
       },
       {
         title: "API access",
@@ -6150,7 +6439,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If your organization allows it, A P I access lets a coding tool use this workspace with your approved models. Expand it, copy the Platform U R L, and choose Create key.",
         durationSeconds: 13,
         focus: "apiAccessCreate",
-        calloutPlacement: "left-rail",
       },
       {
         title: "A key is shown only once",
@@ -6158,7 +6446,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The new key appears only once, so choose Copy and paste it into your tool straight away. It is hidden from this video, and you should keep it out of screenshots too. Reopen Account, and A P I access shows your active key, masked, with when it was created and last used.",
         durationSeconds: 18,
         focus: "apiAccessActive",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Rotate a key",
@@ -6166,7 +6453,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "To replace a key, choose Rotate key. Account asks first, because the current key stops working immediately. Choose Replace key, or Keep key to change nothing. You have one personal key, so update every tool that uses it.",
         durationSeconds: 16,
         focus: "apiAccessRotate",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Revoke a key",
@@ -6174,7 +6460,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If a key may have leaked, or you have finished with it, choose Revoke. Connected tools lose access immediately. Choose Revoke key to confirm, or Keep key to change nothing.",
         durationSeconds: 12,
         focus: "apiAccessRevoke",
-        calloutPlacement: "left-rail",
       },
       {
         title: "The key is gone",
@@ -6182,7 +6467,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The key stops working at once, so any tool still using it gets an error. A P I access offers Create key again.",
         durationSeconds: 9,
         focus: "apiAccessRevoked",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Archived chats",
@@ -6190,8 +6474,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Under Data, choose View beside Archived chats. Each chat you archived has two buttons: Restore returns it to your sidebar, and the bin deletes it. Point at a title to preview it first.",
         durationSeconds: 13,
         focus: "accountArchived",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Delete forever asks first",
@@ -6199,7 +6481,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The bin asks first, because it removes the full conversation and cannot be undone. Choose Delete forever, or Keep to leave the chat archived.",
         durationSeconds: 11,
         focus: "accountArchivedDelete",
-        calloutPlacement: "left-rail",
       },
       {
         title: "If you are an administrator",
@@ -6207,7 +6488,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "If you are an administrator, Account also shows Workspace. It links to the Admin console, and View as previews the workspace with another role, so you can check what a person really sees. Choose your own role to stop previewing.",
         durationSeconds: 16,
         focus: "accountWorkspace",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Light or dark",
@@ -6229,8 +6509,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "On a phone, the sidebar folds away. Choose Open menu at the top left, and this panel opens: navigation, your chats, Help, Install app, and your account.",
         durationSeconds: 12,
         focus: "mobileNavigation",
-        captionPlacement: "bottom",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Install on iPhone",
@@ -6238,7 +6516,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "On iPhone, Install app shows the steps for Safari: tap the Share button, choose Add to Home Screen, then tap Add. Aperture Chat then opens full screen from your home screen.",
         durationSeconds: 13,
         focus: "mobileInstall",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Install on iPad",
@@ -6246,7 +6523,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "On an iPad, the card shows the same Safari steps, here in a landscape window.",
         durationSeconds: 7,
         focus: "installIpad",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Install on Android",
@@ -6254,7 +6530,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "On Android, choose Install app when Chrome offers it. Otherwise, as here, follow the card: open the browser's menu, choose Add to Home screen or Install app, and confirm.",
         durationSeconds: 13,
         focus: "installAndroid",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Install on a computer",
@@ -6278,7 +6553,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Help at the bottom of the sidebar. At the top, Report a problem sends a problem, idea, question, feedback, or security concern to your administrators, and My reports follows their replies. The next lesson, Report a problem and follow it up, walks through both. Below them are these walkthroughs, grouped by topic, and the printable user guide as a P D F.",
         durationSeconds: 24,
         focus: "helpLibrary",
-        calloutPlacement: "left-rail",
       },
     ],
   },
@@ -6379,11 +6653,17 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       },
       {
         title: "Open Help",
+        focus: "entryHelp",
+        caption: "Choose Help near the bottom of the sidebar, just above your name.",
+        narration: "Choose Help near the bottom of the sidebar, just above your name.",
+        durationSeconds: 5,
+      },
+      {
+        title: "Open Help",
         caption: "Help: Report a problem sends something new; My reports follows what you sent.",
         narration: "Choose Help at the bottom of the sidebar. At the top are two rows. Report a problem sends something new to your administrators. My reports follows the reports you have already sent.",
         durationSeconds: 13,
         focus: "reportHelpRows",
-        calloutPlacement: "left-rail",
       },
       {
         title: "What are you sending?",
@@ -6391,7 +6671,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Report a problem. Under What would you like to send?, choose Problem, Idea, Question, Feedback, or Security. A problem also asks: How much is this affecting you? Choose Blocking me, Slows me down, or Minor. Here, Slows me down.",
         durationSeconds: 17,
         focus: "reportKind",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Describe it",
@@ -6399,7 +6678,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Give it a short subject. In Message, say what you did, what you expected, and what actually happened. Steps that make it happen again help most.",
         durationSeconds: 10,
         focus: "reportFields",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Add a screenshot and details",
@@ -6407,8 +6685,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Under Screenshot, choose Choose image, or paste or drop a picture. Capture screen asks your browser to share this tab, and attaches a picture of the page behind the report panel. Include technical details is ticked: What's included lists the page, your browser and screen, and any recent errors or failed requests. No chat content is ever attached.",
         durationSeconds: 24,
         focus: "reportScreenshot",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Send report",
@@ -6416,7 +6692,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Choose Send report. Report sent, with its number, confirms that it arrived: your administrators can see it now. Choose View status to follow it.",
         durationSeconds: 11,
         focus: "reportSent",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Follow its status",
@@ -6424,7 +6699,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "My reports opens on your report. The tracker shows where it stands: Received, In review, In progress, and Resolved. Your message and screenshot sit below, and every reply will appear under them.",
         durationSeconds: 14,
         focus: "reportTracker",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Your administrator's part",
@@ -6448,7 +6722,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "When your administrator replies or changes the status, a dot appears on Help. The workspace checks when the page loads, and whenever you open Help or close a panel.",
         durationSeconds: 12,
         focus: "reportHelpDot",
-        calloutPlacement: "right-mid",
       },
       {
         title: "Open My reports",
@@ -6456,7 +6729,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open Help. My reports shows how many of your reports have news. Choose it, then choose the report.",
         durationSeconds: 8,
         focus: "reportUnread",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Read the reply and answer",
@@ -6464,8 +6736,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The reply appears under your report, from Support team, and the tracker has moved to In review. To answer, type in Add a reply and choose Send reply. Replies go to your administrators.",
         durationSeconds: 14,
         focus: "reportReply",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Your reply is sent",
@@ -6473,7 +6743,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Your reply joins the conversation, marked You. While the report is open, you can keep adding detail here.",
         durationSeconds: 8,
         focus: "reportReplied",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Resolved reports move to Closed",
@@ -6481,7 +6750,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "When your administrator marks the report resolved, it leaves Open. In My reports, choose Closed to find it, marked Resolved.",
         durationSeconds: 10,
         focus: "reportClosed",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Still having this problem?",
@@ -6489,8 +6757,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Open it to read the final reply. If the problem comes back, type what is still happening under Still having this problem?, and choose Reopen report. The text is optional.",
         durationSeconds: 12,
         focus: "reportReopen",
-        calloutPlacement: "left-rail",
-        captionPlacement: "top",
       },
       {
         title: "Reopened",
@@ -6498,7 +6764,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "The report is open again, back at Received, and your administrators see that you reopened it, with your note. Follow it in My reports as before.",
         durationSeconds: 10,
         focus: "reportReopened",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Ideas, questions, and feedback",
@@ -6506,7 +6771,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "Not a problem? Choose Idea, Question, or Feedback. The form skips the impact question, and its prompts change to match. An idea asks what you would like to do, and the problem it would solve. Send it the same way.",
         durationSeconds: 15,
         focus: "reportIdea",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Security concerns stay private",
@@ -6514,7 +6778,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "For something that looks unsafe, such as a suspicious email or unexpected access, choose Security. Security concerns go only to your administrators and are never posted publicly. Leave out passwords, keys, and personal data.",
         durationSeconds: 17,
         focus: "reportSecurity",
-        calloutPlacement: "left-rail",
       },
       {
         title: "Check it worked",
@@ -6522,7 +6785,6 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         narration: "To check, open My reports and choose All. Every report you sent is listed with its type, when it was last updated, and its status. Here, the reopened problem, the idea, and the security concern are all Received.",
         durationSeconds: 15,
         focus: "reportAll",
-        calloutPlacement: "left-rail",
       },
     ],
   },
