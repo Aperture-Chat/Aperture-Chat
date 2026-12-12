@@ -250,6 +250,10 @@ use, and how protected values pass from one step to the next.
   pencil before the editor opens. The agent example shows how to check a
   citation against the answer. Downloads check for the current PDF before
   saving it. All three guides include those examples.
+- **Answer a question right away.** If you choose **Always decide for me**
+  as soon as a question appears, the assistant continues the current reply
+  and remembers your preference. Previously, a quick click could save the
+  preference but leave the reply waiting.
 - **Schedule an automation.** The preview and scheduler now calculate the
   same next run. One-time jobs display in the selected time zone. Renaming
   keeps the exact time, including the repeated hour in autumn. To run a

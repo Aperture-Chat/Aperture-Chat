@@ -1503,7 +1503,9 @@ export function useChatStore(
   const answerQuestions = useCallback(
     (messageId: string, response: ClarifyResponse): boolean => {
       if (!enabled) return false;
-      const thread = threadsRef.current.find((item) => item.id === activeIdRef.current);
+      // Answer the question in the render that enabled the button. The async
+      // thread snapshot can still hold the preceding, unfinished reply.
+      const thread = activeThread;
       const target = thread?.messages.find((message) => message.id === messageId);
       if (!thread || !target || sendingThreadIdsRef.current.has(thread.id)) return false;
       const answered = answeredMessage(target, response, Date.now(), newChatRunId());
@@ -1520,7 +1522,7 @@ export function useChatStore(
       continuePendingAssistant(updated, answered, true);
       return true;
     },
-    [continuePendingAssistant, enabled, persistThread],
+    [activeThread, continuePendingAssistant, enabled, persistThread],
   );
 
   const selectThread = useCallback((id: string) => {
