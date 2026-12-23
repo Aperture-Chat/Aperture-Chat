@@ -75,12 +75,12 @@ import { StableLabel, Toggle } from "./Primitives";
 import { PromptEditorField } from "./PromptEditorField";
 
 const AGENT_TAB_TOOLTIPS: Record<string, string> = {
-  basics: "Set this agent's name, base model, and instructions",
+  basics: "Set this agent's name, AI model, and instructions",
   knowledge: "Choose which knowledge bases this agent can search for answers",
-  tools: "Pick the MCP servers and tools this agent is allowed to use",
-  prompts: "Attach template prompts and skill files to shape this agent's work",
+  tools: "Choose which connected tools and apps (MCP) this agent can use",
+  prompts: "Attach reusable prompts and skills to guide how this agent works",
   access: "Choose who can use this agent",
-  hermes: "Turn the Hermes agent companion on or off for this profile",
+  hermes: "Turn the Hermes learning companion on or off for this agent",
 };
 
 type AgentDraft = {
@@ -311,8 +311,8 @@ export function AgentWorkspaceConsole({
   const authoringBlockedReason = canAuthorAgents
     ? null
     : data.platformSettings?.users_can_create_models
-      ? "Your groups do not include the Can build agents permission yet. An admin can grant it under Admin → Users & groups."
-      : "Building your own agents is unavailable under the current service policy. When available, an admin can grant Can build agents to a group.";
+      ? "None of your groups have the \"Can build agents\" permission yet. Ask an administrator to turn it on under Admin → Users & groups."
+      : "Building your own agents is currently turned off for this workspace. Ask your administrator if you need access.";
 
   const issuesById = useMemo(() => {
     const map = new Map<string, AgentIssue[]>();
@@ -382,7 +382,7 @@ export function AgentWorkspaceConsole({
     } catch {
       setActionStatus({
         tone: "warning",
-        message: "Could not delete that Hermes memory. Try again.",
+        message: "Couldn't delete that saved memory. Please try again.",
       });
     }
   }
@@ -422,7 +422,7 @@ export function AgentWorkspaceConsole({
     });
     setActionStatus({
       tone: "success",
-      message: `Editing a copy of ${agent.name}. It is not saved until you create it.`,
+      message: `Editing a copy of ${agent.name}. Nothing is saved until you select Create agent.`,
     });
     setOpenMenu(null);
     setIsEditorOpen(true);
@@ -441,7 +441,7 @@ export function AgentWorkspaceConsole({
     if (!syncableProviders.length) {
       setActionStatus({
         tone: "warning",
-        message: "No connected model providers are available to sync.",
+        message: "No AI providers are connected yet. Connect a provider first to sync models.",
       });
       return;
     }
@@ -460,12 +460,12 @@ export function AgentWorkspaceConsole({
       });
       setActionStatus({
         tone: "success",
-        message: "Agent model catalog synced.",
+        message: "Available AI models refreshed.",
       });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `Agent model catalog sync failed: ${agentActionErrorMessage(error)}`,
+        message: `Couldn't refresh AI models: ${agentActionErrorMessage(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -479,7 +479,7 @@ export function AgentWorkspaceConsole({
       setActionStatus({
         tone: "warning",
         message:
-          "Select a base AI model and enter an agent name before saving.",
+          "Choose an AI model and enter a name for this agent before saving.",
       });
       return;
     }
@@ -548,7 +548,7 @@ export function AgentWorkspaceConsole({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `Agent profile was not saved: ${agentActionErrorMessage(error)}`,
+        message: `Couldn't save this agent: ${agentActionErrorMessage(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -574,7 +574,7 @@ export function AgentWorkspaceConsole({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `Agent profile was not deleted: ${agentActionErrorMessage(error)}`,
+        message: `Couldn't delete this agent: ${agentActionErrorMessage(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -586,12 +586,12 @@ export function AgentWorkspaceConsole({
     if (!agentProfiles.length) {
       setActionStatus({
         tone: "warning",
-        message: "No agent profiles are configured yet.",
+        message: "There are no agents to clear.",
       });
       return;
     }
     const confirmed = window.confirm(
-      `Delete all ${agentProfiles.length} agent profile${agentProfiles.length === 1 ? "" : "s"}? This clears the workspace agent list so you can create new profiles.`,
+      `Delete all ${agentProfiles.length} agent${agentProfiles.length === 1 ? "" : "s"}? People using them in chat will lose access, and automations using them will be paused. This can't be undone.`,
     );
     if (!confirmed) return;
     setPendingAction("agent:clear");
@@ -619,12 +619,12 @@ export function AgentWorkspaceConsole({
     if (failures.length) {
       setActionStatus({
         tone: "warning",
-        message: `Deleted ${deletedIds.length} agent profile${deletedIds.length === 1 ? "" : "s"}. Failed: ${failures.join("; ")}`,
+        message: `Deleted ${deletedIds.length} agent${deletedIds.length === 1 ? "" : "s"}. Couldn't delete: ${failures.join("; ")}`,
       });
     } else {
       setActionStatus({
         tone: "success",
-        message: `Cleared ${deletedIds.length} agent profile${deletedIds.length === 1 ? "" : "s"}.`,
+        message: `Deleted ${deletedIds.length} agent${deletedIds.length === 1 ? "" : "s"}.`,
       });
     }
     setPendingAction(null);
@@ -641,7 +641,7 @@ export function AgentWorkspaceConsole({
         className="icon-button"
         type="button"
         aria-label="Dismiss notification"
-        data-tooltip="Clear this status message from the screen"
+        data-tooltip="Clear this message"
         onClick={() => setActionStatus(null)}
       >
         <X size={14} />
@@ -741,7 +741,7 @@ export function AgentWorkspaceConsole({
                       data-tooltip={
                         deleteLocked
                           ? "This agent is protected by organization policy and cannot be deleted"
-                          : "Permanently remove this agent profile from the workspace"
+                          : "Permanently remove this agent from the workspace"
                       }
                       onClick={() => void deleteAgentProfile()}
                     >
@@ -875,7 +875,7 @@ export function AgentWorkspaceConsole({
                       )}
                       {selectedBaseModelAvailable && pictureModelsLeftOut && (
                         <span className="field-hint">
-                          Picture models are not listed: an agent needs a model that writes. Its answers can still include pictures.
+                          Image-only models aren't listed here because agents need a text model to follow instructions. This agent can still generate images in chat.
                         </span>
                       )}
                     </label>
@@ -919,14 +919,14 @@ export function AgentWorkspaceConsole({
                     onChange={(meta_prompt) => updateDraft({ meta_prompt })}
                   />
                   <span className="agent-field-hint wide-field">
-                    Standing rules added after the instructions on every turn, such as tone, citation style, or format.
+                    Standing rules applied to every reply, such as tone, citation style, or formatting.
                   </span>
                 </div>
               </Tabs.Content>
 
               <Tabs.Content value="knowledge" className="tab-content agent-tab-content">
                 <p className="agent-tab-intro">
-                  In agent mode, the agent searches these knowledge bases for every message and cites what it finds.
+                  In Agent mode, this agent searches these knowledge bases on every message and cites what it finds.
                 </p>
                 <SelectionGroup
                   title="Knowledge bases"
@@ -937,8 +937,8 @@ export function AgentWorkspaceConsole({
                     id: item.id,
                     label: item.name,
                     detail: item.enabled
-                      ? `${item.source} · ${item.document_count} ${plural(item.document_count, "file")} · ${item.status}`
-                      : "Turned off — the agent answers without it until it is turned back on",
+                      ? `${item.source} · ${item.document_count} ${plural(item.document_count, "file")} · ${({ syncing: "Syncing", error: "Needs attention", stale: "Needs attention", draft: "Empty", ready: "Ready", active: "Ready" } as Record<string, string>)[item.status] ?? item.status}`
+                      : "Turned off — skipped until it's turned back on",
                     unavailable: !item.enabled,
                   }))}
                   onChange={(values) =>
@@ -949,10 +949,10 @@ export function AgentWorkspaceConsole({
 
               <Tabs.Content value="tools" className="tab-content agent-tab-content">
                 <p className="agent-tab-intro">
-                  Tools run only in chat with agent mode on. Tools that need approval ask the person chatting before they run.
+                  Tools only run when Agent mode is on in chat. Any tool that requires approval will ask the person chatting before it runs.
                 </p>
                 <SelectionGroup
-                  title="MCP servers and tools"
+                  title="Connected tools and apps"
                   icon={<Wrench size={16} />}
                   values={draft.tool_config_ids.filter((id) => id !== hermesTool?.id)}
                   emptyText="No tools yet. Connect one under Library → Tools, then attach it here."
@@ -962,8 +962,8 @@ export function AgentWorkspaceConsole({
                       id: item.id,
                       label: item.name,
                       detail: item.enabled
-                        ? `${item.type}${item.approval_required ? " · asks for approval" : ""}`
-                        : "Turned off — the agent answers without it until it is turned back on",
+                        ? `${({ mcp: "Connected tool (MCP)", custom_script: "Response action", "prompt-library": "Prompt library", "skill-library": "Skill library", workflow: "Workflow", function: "Built-in tool" } as Record<string, string>)[item.type] ?? "Connected tool"}${item.approval_required ? " · asks for approval" : ""}`
+                        : "Turned off — skipped until it's turned back on",
                       unavailable: !item.enabled,
                     }))}
                   onChange={(values) =>
@@ -979,19 +979,19 @@ export function AgentWorkspaceConsole({
 
               <Tabs.Content value="prompts" className="tab-content agent-tab-content">
                 <p className="agent-tab-intro">
-                  Attached templates and skill files are added to the agent's instructions on every turn.
+                  Attached prompts and skills are included in this agent's instructions on every message.
                 </p>
                 <SelectionGroup
-                  title="Template prompts"
+                  title="Shared prompts"
                   icon={<FileText size={16} />}
                   values={draft.prompt_template_ids}
-                  emptyText="No prompt templates yet. Create one under Library → Tools."
+                  emptyText="No shared prompts yet. Create one under Library → Tools → Prompts."
                   options={data.promptTemplates.map((item) => ({
                     id: item.id,
                     label: item.name,
                     detail: item.enabled
                       ? `${item.category} · ${item.variables.length} ${plural(item.variables.length, "variable")}`
-                      : "Turned off — chats with this agent are refused while it is attached",
+                      : "Turned off — remove this before chatting with this agent, or turn it back on",
                     unavailable: !item.enabled,
                   }))}
                   onChange={(values) =>
@@ -1002,13 +1002,13 @@ export function AgentWorkspaceConsole({
                   title="Skill files"
                   icon={<ServerCog size={16} />}
                   values={draft.skill_file_ids}
-                  emptyText="No skill files yet. Create one under Library → Tools."
+                  emptyText="No skills yet. Create one under Library → Tools → Skills."
                   options={data.skillFiles.map((item) => ({
                     id: item.id,
                     label: item.name,
                     detail: item.enabled
                       ? `${item.category} · v${item.version}`
-                      : "Turned off — chats with this agent are refused while it is attached",
+                      : "Turned off — remove this before chatting with this agent, or turn it back on",
                     unavailable: !item.enabled,
                   }))}
                   onChange={(values) => updateDraft({ skill_file_ids: values })}
@@ -1063,7 +1063,7 @@ export function AgentWorkspaceConsole({
                         options={data.groups.map((item) => ({
                           id: item.id,
                           label: item.name,
-                          detail: `${item.user_count} ${plural(item.user_count, "user")}`,
+                          detail: `${item.user_count} ${plural(item.user_count, "member")}`,
                         }))}
                         onChange={(values) => updateDraft({ group_ids: values })}
                       />
@@ -1075,7 +1075,7 @@ export function AgentWorkspaceConsole({
                     <span>
                       <KeyRound size={17} />
                       <strong>Lock admin deletion</strong>
-                      <small>Keep this agent available even when tenant admins clear or delete profiles.</small>
+                      <small>Keep this agent available even when workspace administrators clear or delete agents.</small>
                     </span>
                     <Toggle
                       checked={draft.admin_delete_locked}
@@ -1093,8 +1093,8 @@ export function AgentWorkspaceConsole({
                       <ServerCog size={17} />
                       <strong>Hermes agent companion</strong>
                       <small>
-                        Disabled for this workspace. An admin can enable the "Can use
-                        Hermes companion" permission under Admin · Users &amp; groups.
+                        Not enabled for your account yet. An administrator can turn on the &quot;Can use
+                        Hermes companion&quot; permission under Admin → Users &amp; groups.
                       </small>
                     </span>
                   </div>
@@ -1106,8 +1106,8 @@ export function AgentWorkspaceConsole({
                       <strong>Hermes agent companion</strong>
                       <small>
                         {draft.agentic_companion === "hermes"
-                          ? "Active: saves memories and skills from real conversations, applies them to future runs, and proposes automations for review."
-                          : "Off for this agent profile."}
+                          ? "On: learns memories and reusable skills from real conversations, applies them in future chats, and suggests automations for your review."
+                          : "Off for this agent."}
                       </small>
                     </span>
                     <Toggle
@@ -1132,14 +1132,14 @@ export function AgentWorkspaceConsole({
                     <strong className="hermes-learning-title">Learned memories</strong>
                     {!draft.id ? (
                       <p className="hermes-learning-empty">
-                        Save the profile, then chat with it in agent mode — memories Hermes
-                        saves will appear here.
+                        Save this agent, then chat with it in Agent mode — memories Hermes
+                        learns will appear here.
                       </p>
                     ) : hermesMemoryLoad === "loading" ? (
                       <p className="hermes-learning-empty" role="status">Loading saved memories…</p>
                     ) : hermesMemoryLoad === "error" ? (
                       <div className="hermes-learning-empty">
-                        <p role="alert">Saved memories could not be loaded. Try again to see what this agent has learned.</p>
+                        <p role="alert">Couldn't load saved memories. Try again to see what this agent has learned.</p>
                         <button className="secondary-button compact-button" type="button" onClick={() => setHermesMemoryReload((current) => current + 1)}>
                           <RefreshCw size={14} /> Retry memories
                         </button>
@@ -1167,9 +1167,9 @@ export function AgentWorkspaceConsole({
                       </ul>
                     )}
                     <p className="hermes-learning-note">
-                      Skills Hermes saves appear in Library · Skills and attach to this profile
-                      automatically. Proposed automations are created paused under Agents ·
-                      Automations until you review and turn them on.
+                      Skills Hermes saves appear under Library → Tools → Skills and attach to this agent
+                      automatically. Suggested automations appear paused under Agents → Automations until
+                      you review and turn them on.
                     </p>
                   </div>
                 )}
@@ -1191,7 +1191,7 @@ export function AgentWorkspaceConsole({
                   type="button"
                   data-tooltip={
                     isAgentAuthorRestricted
-                      ? "Save this agent profile to your own private workspace"
+                      ? "Save this private agent to your account"
                       : "Save your changes so this agent is available to the people you chose"
                   }
                   onClick={() => void saveAgentProfile()}
@@ -1267,8 +1267,8 @@ export function AgentWorkspaceConsole({
                 type="button"
                 data-tooltip={
                   isAgentAuthorRestricted
-                    ? "Create a private agent profile with its own model, tools, and prompts"
-                    : "Create a new agent profile with its own model, tools, and prompts"
+                    ? "Create a private agent with its own model, tools, and instructions"
+                    : "Create a new agent with its own model, tools, and instructions"
                 }
                 onClick={() => createNewDraft()}
               >
@@ -1286,7 +1286,7 @@ export function AgentWorkspaceConsole({
                   type="button"
                   role="menuitem"
                   className="is-danger"
-                  data-tooltip="Delete every agent profile in this workspace so you can start fresh"
+                  data-tooltip="Delete all agents in this workspace so you can start fresh"
                   disabled={pendingAction === "agent:clear"}
                   onClick={() => void clearAgentProfiles()}
                 >
@@ -1306,7 +1306,7 @@ export function AgentWorkspaceConsole({
           <p>
             {canAuthorAgents
               ? "An agent is an assistant with its own instructions, knowledge, and tools. Start from a template below or from scratch; nothing is saved until you create it."
-              : "When an admin shares an agent with you, it appears here and in the chat model picker."}
+              : "When an administrator shares an agent with you, it appears here and in the chat model menu."}
           </p>
           {canAuthorAgents && (
             <>
@@ -1482,18 +1482,18 @@ function AgentCard({
       </div>
       <div className="ws-card-body">
         <p className={`agent-card-desc ${summary ? "" : "is-empty"}`}>
-          {summary || "No instructions yet — it behaves like its base model."}
+          {summary || "No custom instructions yet — responds like its selected AI model."}
         </p>
         <ul className="ws-facts" aria-label={`${agent.name} capabilities`}>
           <li className="ws-fact">
-            <BookOpen size={13} /> {knowledge.baseCount} knowledge · {knowledge.documentCount} {plural(knowledge.documentCount, "file")}
+            <BookOpen size={13} /> {knowledge.baseCount} {plural(knowledge.baseCount, "knowledge base")} · {knowledge.documentCount} {plural(knowledge.documentCount, "file")}
           </li>
           <li className="ws-fact">
             <Wrench size={13} /> {toolCount} {plural(toolCount, "tool")}
           </li>
           {templateCount > 0 && (
             <li className="ws-fact">
-              <FileText size={13} /> {templateCount} {plural(templateCount, "template")}
+              <FileText size={13} /> {templateCount} {plural(templateCount, "prompt")}
             </li>
           )}
           {skillCount > 0 && (
@@ -1527,7 +1527,7 @@ function AgentCard({
         <button
           className="primary-button compact-button"
           type="button"
-          data-tooltip={locked ? HERMES_LOCKED_MESSAGE : `Jump into a chat with ${agent.name} answering your messages`}
+          data-tooltip={locked ? HERMES_LOCKED_MESSAGE : `Start a chat with ${agent.name}`}
           onClick={onChat}
           disabled={isDeleting || locked}
         >
@@ -1728,19 +1728,19 @@ function unavailableModelText({
 }): { option: string; hint: string } {
   if (pictureModel) {
     return {
-      option: `${pictureModel.name} (makes pictures only)`,
-      hint: "This agent runs on a picture model, which cannot follow instructions or answer questions. Choose a model that writes before saving. Its answers can still include pictures.",
+      option: `${pictureModel.name} (image-only model)`,
+      hint: "This agent is set to an image-only model, which cannot follow instructions or answer questions. Choose a text model before saving — this agent can still generate images in chat.",
     };
   }
   if (savedAgentModel) {
     return {
       option: `${savedAgentModel} (unavailable)`,
-      hint: "This agent's saved model is unavailable. Restore model access or explicitly select a replacement before saving.",
+      hint: "This agent's previous AI model is no longer available. Restore access to it or choose a replacement model before saving.",
     };
   }
   return {
     option: anyModels ? "Choose an available model" : "No connected models available",
-    hint: "Connect and enable a model, then choose it here before saving.",
+    hint: "Connect and enable an AI model first, then select it here before saving.",
   };
 }
 
@@ -1803,9 +1803,9 @@ function agentDeleteLockedForAdmin(
 }
 
 function agentActionErrorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : "unknown error";
+  const message = error instanceof Error && error.message ? error.message : "Something went wrong. Please try again.";
   if (/only platform owners/i.test(message)) {
-    return "This action is not available for this agent profile.";
+    return "This action is not available for this agent.";
   }
   return message;
 }

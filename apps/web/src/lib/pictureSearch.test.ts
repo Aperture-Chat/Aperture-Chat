@@ -113,17 +113,17 @@ describe("why a search failed", () => {
   });
 
   test("an error with no words still gets a reason", () => {
-    expect(pictureSearchFailure(new Error("")).reason).toBe("The API did not respond.");
-    expect(pictureSearchFailure("boom").reason).toBe("The API did not respond.");
-    expect(pictureSearchFailure(null)).toEqual({ refused: false, reason: "The API did not respond." });
+    expect(pictureSearchFailure(new Error("")).reason).toBe("The picture service didn't respond.");
+    expect(pictureSearchFailure("boom").reason).toBe("The picture service didn't respond.");
+    expect(pictureSearchFailure(null)).toEqual({ refused: false, reason: "The picture service didn't respond." });
     expect(pictureSearchFailure(new Error("Dropped")).reason).toBe("Dropped");
   });
 
   test("a refusal and a failed search are never worded alike", () => {
     const refusal = pictureSearchFailureMessage({ refused: true, reason: "Web is off." });
     const failure = pictureSearchFailureMessage({ refused: false, reason: "Wikimedia Commons could not be reached." });
-    expect(refusal).toBe("The picture search was refused, so nothing was searched. Web is off.");
-    expect(failure).toBe("The picture search could not be completed. Wikimedia Commons could not be reached.");
+    expect(refusal).toBe("The picture search wasn't allowed, so nothing was searched. Web is off.");
+    expect(failure).toBe("Couldn't complete the picture search. Wikimedia Commons could not be reached.");
     expect(failure).not.toMatch(/refused/i);
     expect(refusal).not.toMatch(/could not be (completed|reached)/i);
   });
@@ -140,14 +140,14 @@ describe("why a search failed", () => {
 describe("the note after a draft's pictures", () => {
   test("Web off tells the person they can turn it on", () => {
     const note = pictureSearchNote(startPictureSearch(false, true));
-    expect(note).toContain("no photos were searched for");
+    expect(note).toContain("no photos were searched");
     expect(note).toContain("Turn on Web to search Wikimedia Commons");
   });
 
   test("Web unavailable never tells the person to turn Web on", () => {
     const note = pictureSearchNote(startPictureSearch(true, false));
-    expect(note).toContain("turned off for this model by your workspace");
-    expect(note).toContain("no photos were searched for");
+    expect(note).toContain("isn't enabled for this model in your workspace");
+    expect(note).toContain("no photos were searched");
     expect(note).not.toMatch(/turn on web/i);
     expect(pictureWebReason("on")).toBe("");
   });
@@ -156,7 +156,7 @@ describe("the note after a draft's pictures", () => {
     const search = startPictureSearch(true, true);
     notePictureSearchFailure(search, new ChatRequestError("Web search is turned off for this workspace.", 400));
     const note = pictureSearchNote(search);
-    expect(note).toBe("The picture search was refused, so nothing was searched. Web search is turned off for this workspace.");
+    expect(note).toBe("The picture search wasn't allowed, so nothing was searched. Web search is turned off for this workspace.");
   });
 
   test("an unreachable search says so and is not called a refusal", () => {
@@ -185,7 +185,7 @@ describe("why no picture was placed", () => {
 
   test("Web off gives the Web reason", () => {
     const message = pictureNotPlacedMessage("a lighthouse", startPictureSearch(false, true), false);
-    expect(message).toContain("Web is off, so no photos were searched for.");
+    expect(message).toContain("Web search is off, so no photos were searched.");
     expect(message).toContain("Turn on Web");
   });
 
@@ -193,7 +193,7 @@ describe("why no picture was placed", () => {
     const search = startPictureSearch(true, true);
     notePictureSearchFailure(search, new ChatRequestError("Web is off.", 400));
     const message = pictureNotPlacedMessage("a lighthouse", search, true);
-    expect(message).toContain("The picture search was refused, so nothing was searched. Web is off.");
+    expect(message).toContain("The picture search wasn't allowed, so nothing was searched. Web is off.");
     expect(message).toContain("An illustration could not be made either.");
     expect(message).not.toMatch(/could not be reached/i);
   });
@@ -212,16 +212,16 @@ describe("the Web image form", () => {
     expect(pictureFormHelp("on", false)).toBe("Only these words are searched on Wikimedia Commons.");
     expect(pictureFormHelp("on", true)).toBe("Only these words are searched on Wikimedia Commons.");
     expect(pictureFormHelp("off", true)).toBe(
-      "Web is off, so no photo is searched for. An illustration is drawn from these words instead.",
+      "Web search is off, so no web photos will be searched. An AI illustration will be created from your description instead.",
     );
     expect(pictureFormHelp("unavailable", true)).toBe(
-      "Web search is turned off for this model by your workspace, so no photo is searched for. An illustration is drawn from these words instead.",
+      "Web search isn't enabled for this model in your workspace, so no web photos will be searched. An AI illustration will be created from your description instead.",
     );
     expect(pictureFormHelp("off", false)).toBe(
-      "Web is off, so no photo can be searched for. Turn on Web to search Wikimedia Commons.",
+      "Web search is off, so web photos can't be searched. Turn on Web to search Wikimedia Commons.",
     );
     expect(pictureFormHelp("unavailable", false)).toBe(
-      "Web search is turned off for this model by your workspace, so no photo can be searched for.",
+      "Web search isn't enabled for this model in your workspace, so web photos can't be searched.",
     );
   });
 

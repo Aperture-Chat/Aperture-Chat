@@ -42,7 +42,7 @@ function AuditGeneratedImage({ url }: { url: string }) {
   if (broken) {
     return (
       <span className="prompt-output-image-missing">
-        A generated image in this output is no longer available on the server.
+        A generated image from this reply is no longer available.
       </span>
     );
   }
@@ -185,7 +185,7 @@ export function PromptActivityList({
         <input
           type="search"
           className="retention-tag-search"
-          placeholder="Search prompts, outputs, people, tags, or client/matter numbers"
+          placeholder="Search prompts, replies, people, tags, or client/matter numbers"
           aria-label="Search prompt activity"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
@@ -248,13 +248,13 @@ export function PromptActivityList({
                   <MessageSquareText size={20} />
                 </span>
                 <div>
-                  <h2 id={titleId}>Prompt and model output</h2>
+                  <h2 id={titleId}>Conversation preview</h2>
                   <p>{selected.thread_title}</p>
                 </div>
                 <button
                   className="icon-button"
                   type="button"
-                  aria-label="Close prompt and model output preview"
+                  aria-label="Close conversation preview"
                   data-tooltip="Close preview"
                   onClick={closePreview}
                 >
@@ -275,7 +275,7 @@ export function PromptActivityList({
                   : `${conversation.length} exchanges in this conversation, oldest first.`}
                 {loadingFullThread && " Loading the full conversation…"}
                 {threadLoadFailed &&
-                  " The full conversation could not be loaded; showing the exchanges already in this view."}
+                  " Could not load the full conversation; showing only the messages already loaded."}
               </p>
 
               <div className="prompt-output-dialog-body">
@@ -307,9 +307,9 @@ export function PromptActivityList({
                         </div>
                       </section>
 
-                      <section className="prompt-output-message is-response" aria-label="Saved model output">
+                      <section className="prompt-output-message is-response" aria-label="Saved assistant reply">
                         <header>
-                          <span><Bot size={15} /> Model output</span>
+                          <span><Bot size={15} /> Assistant reply</span>
                           {record.response_status && <Pill tone={record.response_status === "ok" ? "success" : "warning"}>{record.response_status}</Pill>}
                         </header>
                         {record.response_message_id || record.response_content != null ? (
@@ -321,7 +321,7 @@ export function PromptActivityList({
                                 // diagrams read the way they were sent.
                                 <Markdown content={record.response_content} />
                               ) : (
-                                <p className="prompt-output-plain">The saved model output was empty.</p>
+                                <p className="prompt-output-plain">No reply text was saved for this message.</p>
                               )}
                             </div>
                             {(record.response_images?.length ?? 0) > 0 && (
@@ -343,7 +343,7 @@ export function PromptActivityList({
                           </>
                         ) : (
                           <div className="prompt-output-empty">
-                            No saved model output is attached to this prompt. The request may have stopped before a response was persisted.
+                            No reply was saved for this prompt. The request may have stopped before a reply finished.
                           </div>
                         )}
                       </section>
@@ -353,7 +353,7 @@ export function PromptActivityList({
               </div>
 
               <footer className="modal-foot">
-                <Eye size={14} /> This preview shows persisted text and saved generated images; it does not run the model again.
+                <Eye size={14} /> This preview shows the saved conversation and images; opening it does not run the AI again.
               </footer>
             </section>
           </div>,
@@ -460,9 +460,9 @@ function ConversationExchange({
         </div>
       </section>
 
-      <section className="prompt-output-message is-response" aria-label="Saved model output">
+      <section className="prompt-output-message is-response" aria-label="Saved assistant reply">
         <header>
-          <span><Bot size={15} /> Model output</span>
+          <span><Bot size={15} /> Assistant reply</span>
           {record.response_status && (
             <Pill tone={record.response_status === "ok" ? "success" : "warning"}>
               {record.response_status}
@@ -475,7 +475,7 @@ function ConversationExchange({
               {record.response_content ? (
                 <Markdown content={record.response_content} />
               ) : (
-                <p className="prompt-output-plain">The saved model output was empty.</p>
+                <p className="prompt-output-plain">No reply text was saved for this message.</p>
               )}
             </div>
             {(record.response_images?.length ?? 0) > 0 && (
@@ -497,7 +497,7 @@ function ConversationExchange({
           </>
         ) : (
           <div className="prompt-output-empty">
-            No saved model output is attached to this prompt.
+            No reply was saved for this prompt.
           </div>
         )}
       </section>
@@ -508,8 +508,8 @@ function ConversationExchange({
 function ConversationFooter() {
   return (
     <footer className="modal-foot">
-      <Eye size={14} /> This preview shows persisted text and saved generated images; it does
-      not run the model again.
+      <Eye size={14} /> This preview shows the saved conversation and images; opening it does
+      not run the AI again.
     </footer>
   );
 }
@@ -581,7 +581,7 @@ export function FeedbackConversationPreview({
 
         <div className="prompt-output-meta" aria-label="Feedback metadata">
           <span><strong>User</strong>{item.user_name}</span>
-          <span><strong>Sentiment</strong>{isPositive ? "Positive" : "Negative"}</span>
+          <span><strong>Sentiment</strong>{isPositive ? "Helpful" : "Unhelpful"}</span>
           <span><strong>Model</strong>{item.model_id}</span>
           <span><strong>Sent</strong>{sentLabel}</span>
         </div>
@@ -598,16 +598,16 @@ export function FeedbackConversationPreview({
         <p className="prompt-output-thread-note">
           {records === null && !loadFailed && "Loading the conversation…"}
           {loadFailed &&
-            "The conversation could not be loaded; showing the rated response preview only."}
+            "Could not load the full conversation; showing only the rated reply preview."}
           {records !== null && conversationCountNote(conversation.length)}
         </p>
 
         <div className="prompt-output-dialog-body">
           {loadFailed && (
             <article className="prompt-output-exchange is-selected" aria-label="Rated output preview">
-              <section className="prompt-output-message is-response" aria-label="Saved model output">
+              <section className="prompt-output-message is-response" aria-label="Saved assistant reply">
                 <header>
-                  <span><Bot size={15} /> Rated output (saved preview)</span>
+                  <span><Bot size={15} /> Rated reply (saved preview)</span>
                 </header>
                 <div className="prompt-output-rendered">
                   <Markdown content={item.message_preview ?? ""} />
@@ -727,7 +727,7 @@ export function RunConversationPreview({
 
         <p className="prompt-output-thread-note">
           {records === null && !loadFailed && "Loading the conversation…"}
-          {loadFailed && "The conversation could not be loaded. Try again in a moment."}
+          {loadFailed && "Could not load this conversation. Please try again in a moment."}
           {records !== null &&
             (conversation.length === 0
               ? "This chat is no longer saved, so only the run details above remain."

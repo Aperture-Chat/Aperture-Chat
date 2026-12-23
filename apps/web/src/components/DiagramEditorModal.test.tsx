@@ -28,7 +28,7 @@ test("diagram edits cannot be saved until the exact current source passes previe
   vi.mocked(renderMermaidSvg).mockResolvedValue(null);
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(save).toBeDisabled();
-  expect(screen.getByText(/no longer renders/)).toBeInTheDocument();
+  expect(screen.getByText(/Couldn't display the diagram/)).toBeInTheDocument();
 
   vi.mocked(renderMermaidSvg).mockResolvedValue("<svg></svg>");
   fireEvent.change(screen.getByLabelText("Diagram source"), { target: { value: "flowchart LR\nA --> C" } });
@@ -127,5 +127,5 @@ test("a diagram with no list form opens on its source", async () => {
   render(<DiagramEditorModal source={"erDiagram\n  CUSTOMER ||--o{ ORDER : places"} onSave={vi.fn()} onClose={vi.fn()} />);
   expect(screen.getByLabelText("Diagram source")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Source" })).not.toBeInTheDocument();
-  expect(screen.getByText(/edited as source/)).toBeInTheDocument();
+  expect(screen.getByText(/edited as text code/)).toBeInTheDocument();
 });

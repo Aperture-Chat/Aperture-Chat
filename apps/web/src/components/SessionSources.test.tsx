@@ -182,7 +182,7 @@ describe("source rows", () => {
 describe("the word cited", () => {
   it("calls a reply's own marker cited, with the number it wrote", () => {
     renderSources({ messages: [assistant("m1", [knowledge("handbook", { k_index: 3 })])] });
-    expect(screen.getByText("K3")).toHaveAttribute("data-tooltip", "Cited inline as [K3]");
+    expect(screen.getByText("K3")).toHaveAttribute("data-tooltip", "Cited in the reply as [K3]");
   });
 
   it("gives an old record its number without claiming it was cited inline", () => {
@@ -199,7 +199,7 @@ describe("the word cited", () => {
         ]),
       ],
     });
-    expect(screen.getByText("W2")).toHaveAttribute("data-tooltip", "Cited inline as [W2]");
+    expect(screen.getByText("W2")).toHaveAttribute("data-tooltip", "Cited in the reply as [W2]");
     expect(screen.queryByText("W3")).toBeNull();
     expect(screen.getByText("example.com · Consulted, not cited")).toBeInTheDocument();
   });

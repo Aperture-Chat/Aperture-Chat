@@ -1105,8 +1105,8 @@ test("a server-finished reply whose web search failed loads with the flag", asyn
   );
 
   expect(loaded?.activityTrace?.map((step) => step.id)).toEqual(["route:model", "flag:web-search", "write:intro", "done:reply"]);
-  expect(loaded?.activityTrace?.[0]?.detail).toBe("Web was switched on for this reply, but its search did not succeed.");
-  expect(loaded?.activityTrace?.[1]?.detail).toBe("DuckDuckGo could not be reached. The reply has no web results behind it.");
+  expect(loaded?.activityTrace?.[0]?.detail).toBe("Web search was on, but no search results could be retrieved.");
+  expect(loaded?.activityTrace?.[1]?.detail).toBe("DuckDuckGo could not be reached. This reply was written without web results.");
 });
 
 test("a server-finished failure keeps its partial text's steps only when it has a notice", async () => {

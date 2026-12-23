@@ -16,7 +16,7 @@ export function userIdentityTooltip(user: User): string {
     user.display_name,
     `Email: ${user.email}`,
     user.phone?.trim() ? `Phone: ${user.phone.trim()}` : null,
-    user.firm_name?.trim() ? `Position: ${user.firm_name.trim()}` : null,
+    user.firm_name?.trim() ? `Firm / organization: ${user.firm_name.trim()}` : null,
     user.bio?.trim() ? `Bio: ${user.bio.trim()}` : null,
     user.website_url?.trim() ? `Website: ${user.website_url.trim()}` : null,
     `Role: ${ROLE_LABELS[user.role]}`,

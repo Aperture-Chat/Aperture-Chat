@@ -17,7 +17,7 @@ export function SearchIndexCard({ actorUserId }: { actorUserId: string }) {
       setError(null);
     } catch (caught) {
       if (signal?.aborted) return;
-      setError(caught instanceof Error ? caught.message : "Could not load the search index status.");
+      setError(caught instanceof Error ? caught.message : "Couldn't load the search index status.");
     }
   }, [actorUserId]);
 
@@ -33,9 +33,9 @@ export function SearchIndexCard({ actorUserId }: { actorUserId: string }) {
     try {
       const next = await rebuildSearchIndex(actorUserId);
       setStatus(next);
-      setNotice(`Rebuilt ${next.total_entries} index ${next.total_entries === 1 ? "entry" : "entries"} from live records.`);
+      setNotice(`Search index rebuilt with ${next.total_entries.toLocaleString()} ${next.total_entries === 1 ? "item" : "items"}.`);
     } catch (caught) {
-      setNotice(caught instanceof ChatRequestError ? caught.message : "The rebuild did not complete.");
+      setNotice(caught instanceof ChatRequestError ? caught.message : "Couldn't finish rebuilding the search index. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -63,7 +63,10 @@ export function SearchIndexCard({ actorUserId }: { actorUserId: string }) {
             <li key={tenant.tenant_id}>
               <div className="search-index-organization">
                 <strong>{tenant.tenant_name}</strong>
-                <span className="search-index-status">
+                <span
+                  className="search-index-status"
+                  data-tooltip={tenant.ready ? "All saved chats and drafts are indexed" : "Updating the search index in the background"}
+                >
                   {tenant.ready ? "Ready" : "Backfilling"}
                 </span>
               </div>
@@ -76,7 +79,7 @@ export function SearchIndexCard({ actorUserId }: { actorUserId: string }) {
                   <dt>Last rebuilt</dt>
                   <dd>{tenant.backfill_completed_at
                     ? new Date(tenant.backfill_completed_at).toLocaleString()
-                    : "Not completed yet"}</dd>
+                    : "Not rebuilt yet"}</dd>
                 </div>
               </dl>
             </li>

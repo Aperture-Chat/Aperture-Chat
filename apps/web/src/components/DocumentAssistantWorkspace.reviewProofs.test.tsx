@@ -164,7 +164,7 @@ describe("A draft bound at an unknown revision is left alone until the person ch
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     // Open history and restore our unbound draft
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    const restoreBtn = await screen.findByRole("button", { name: /Restore Settlement Memo/i });
+    const restoreBtn = await screen.findByRole("button", { name: /Open Settlement Memo/i });
     fireEvent.click(restoreBtn);
 
     // Confirm editor holds Tab A's text
@@ -249,7 +249,7 @@ describe("A draft bound at an unknown revision is left alone until the person ch
 
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Shared Brief/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Shared Brief/i }));
 
     const editor = document.querySelector("[contenteditable='true']") as HTMLElement;
     await pause(150);
@@ -336,7 +336,7 @@ describe("A draft bound at an unknown revision is left alone until the person ch
 
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Co-edited Contract/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Co-edited Contract/i }));
 
     const editor = document.querySelector("[contenteditable='true']") as HTMLElement;
     fireEvent.click(screen.getByRole("button", { name: /^Retry$/i }));
@@ -720,9 +720,9 @@ describe("Only drafts with a save in flight are bound across workspaces", () => 
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     // 1. Open Fee Agreement (puts stale binding into draftServerBindings), then switch to Other Memo without saving
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Fee Agreement/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Fee Agreement/i }));
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Other Memo/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Other Memo/i }));
 
     // 2. Meanwhile another tab saves Fee Agreement to srv-fee-1 rev 1 and makes new offline edits
     const updatedDisk = [
@@ -752,7 +752,7 @@ describe("Only drafts with a save in flight are bound across workspaces", () => 
 
     // 3. Reopen Fee Agreement -> editor shows Tab B's NEW text!
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Fee Agreement/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Fee Agreement/i }));
     const editor = document.querySelector("[contenteditable='true']") as HTMLElement;
     await waitFor(() => expect(editor.textContent).toContain("New text from Tab B"));
 
@@ -863,7 +863,7 @@ describe("Sound 2: Background finisher cross-tab private draft conflict -> Reloa
     // Tab A opens the draft offline (firstSaves is empty after reload!)
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     fireEvent.click(screen.getByRole("button", { name: /History/i }));
-    fireEvent.click(await screen.findByRole("button", { name: /Restore Indemnity Memo/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /Open Indemnity Memo/i }));
     const editor = document.querySelector("[contenteditable='true']") as HTMLElement;
     await waitFor(() => expect(editor.textContent).toContain("Initial draft text."));
 
@@ -947,7 +947,7 @@ describe("Sound 3: syncDraftSnapshotToServer split preserves 409, 404, 413, 422,
 
     render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
     fireEvent.click(screen.getByRole("button", { name: /Document history/i }));
-    const btn = await screen.findByRole("button", { name: new RegExp(`Restore Draft ${status}`, "i") });
+    const btn = await screen.findByRole("button", { name: new RegExp(`^Open Draft ${status}`, "i") });
     fireEvent.click(btn);
     const editor = screen.getByRole("textbox", { name: "Document body" });
     await waitFor(() => expect(editor.textContent).toContain("Rev 1 text."));

@@ -566,7 +566,7 @@ def _dictate_while_rate_limited(monkeypatch) -> tuple[str, list[str]]:
     assert response.status_code == 503
     detail = response.json()["detail"]
     assert "{" not in detail
-    assert detail.endswith("Try the microphone again in a moment.")
+    assert detail.endswith("Please try again in a moment.")
     return detail, attempts
 
 
@@ -576,7 +576,7 @@ def test_dictation_names_the_one_rate_limited_model_plainly(monkeypatch) -> None
 
     detail, attempts = _dictate_while_rate_limited(monkeypatch)
 
-    assert detail.startswith("Dictation is busy right now: OpenRouter is rate-limiting xiaomi/mimo-v2.6-pro.")
+    assert detail.startswith("Dictation is busy right now because OpenRouter is handling too many requests.")
     assert attempts == ["openrouter.ai"]
 
 
@@ -588,7 +588,7 @@ def test_dictation_says_every_model_tried_is_busy(monkeypatch) -> None:
 
     detail, attempts = _dictate_while_rate_limited(monkeypatch)
 
-    assert "every speech model it tried is rate-limited" in detail
+    assert "every speech service we tried is handling too many requests" in detail
     assert attempts == ["api.groq.com", "openrouter.ai"]
 
 
@@ -660,7 +660,7 @@ def test_dictation_does_not_retry_a_request_the_provider_rejected(monkeypatch) -
     )
 
     assert response.status_code == 503
-    assert "could not transcribe the dictation" in response.json()["detail"]
+    assert "Couldn't transcribe your recording" in response.json()["detail"]
     assert "audio format not supported" in response.json()["detail"]
     assert len(attempts) == 1
 

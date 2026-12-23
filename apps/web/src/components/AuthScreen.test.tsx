@@ -238,7 +238,7 @@ test("required enrollment shows the secret and QR once and demands acknowledgeme
   // Show-once secret + QR with explicit acknowledgement before confirm.
   expect(await screen.findByText(ENROLLMENT_SECRET)).toBeInTheDocument();
   expect(document.querySelector(".auth-mfa-secret-panel svg")).not.toBeNull();
-  const confirmButton = screen.getByRole("button", { name: "Verify and enable MFA" });
+  const confirmButton = screen.getByRole("button", { name: "Verify and turn on" });
   fireEvent.change(screen.getByLabelText("Authenticator code"), { target: { value: "654321" } });
   expect(confirmButton).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
@@ -287,7 +287,7 @@ test("a 429 lockout renders the server Retry-After and blocks submission", async
   fireEvent.click(screen.getByRole("button", { name: "Verify and continue" }));
 
   expect(
-    await screen.findByText(/Too many attempts\. Verification is temporarily locked\. Try again in 3[0-7]s\./),
+    await screen.findByText(/Try again in 3[0-7] seconds\./),
   ).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Verify and continue" })).toBeDisabled();
 });
@@ -357,7 +357,7 @@ test("WorkOS sign-in forwards the typed email as a login hint", () => {
     id: "sso-workos", name: "WorkOS", provider: "workos", protocol: "WORKOS", tenant_id: "tenant-example", domains: ["example.com"], enforced: false,
   }] }} onSsoRedirect={onSsoRedirect} />);
   expect(screen.getByText("Sign in with WorkOS")).toBeInTheDocument();
-  expect(screen.getByText("Optional. WorkOS uses it to find your organization's sign-in.")).toBeInTheDocument();
+  expect(screen.getByText("Optional. Helps find your organization's sign-in page.")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Email"), { target: { value: "riley.chen@example.com" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue with SSO" }));
   const url = new URL(onSsoRedirect.mock.calls[0][0], "http://localhost");
@@ -402,7 +402,7 @@ test("password change cannot be cancelled while it is saving", async () => {
   fireEvent.change(screen.getByLabelText("New password"), { target: { value: "new-valid-password" } });
   fireEvent.change(screen.getByLabelText("Confirm password"), { target: { value: "new-valid-password" } });
   fireEvent.click(screen.getByRole("button", { name: "Set password and continue" }));
-  expect(screen.getByRole("button", { name: "Back to sign-in" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Back to sign in" })).toBeDisabled();
   expect(onSubmit).toHaveBeenCalledOnce();
   finish();
 });

@@ -80,8 +80,8 @@ test("while access holds, a version save and a sharing change are sent", async (
 });
 
 test.each([
-  ["revoked", "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved."],
-  ["deleted", "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved."],
+  ["revoked", "This draft is no longer shared with you. You can still view the last copy here, but changes can no longer be saved."],
+  ["deleted", "The owner deleted this shared draft. You can still view the last copy here, but changes can no longer be saved."],
 ] as const)("after access is %s, a version save and a sharing change are refused here and never sent", async (state, sentence) => {
   const hook = await sharedDraft();
 

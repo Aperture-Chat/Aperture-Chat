@@ -278,7 +278,7 @@ test("a save the reply refuses shows a notice and keeps the table as it was; Und
   fireEvent.click(cell("Margins by state"));
   type(screen.getByRole("textbox"), "Changed");
   fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
-  expect(screen.getByRole("status")).toHaveTextContent("could not be saved");
+  expect(screen.getByRole("status")).toHaveTextContent("Couldn't save");
   expect(screen.getByRole("button", { name: "Undo table edit" })).toBeDisabled();
   unmount();
 
@@ -299,7 +299,7 @@ test("an Undo the reply refuses says so", () => {
   fireEvent.click(screen.getByRole("button", { name: "Add row below" }));
   accept = false;
   fireEvent.click(screen.getByRole("button", { name: "Undo table edit" }));
-  expect(screen.getByRole("status")).toHaveTextContent("could not be saved");
+  expect(screen.getByRole("status")).toHaveTextContent("Couldn't save");
   expect(screen.getByRole("button", { name: "Undo table edit" })).toBeEnabled();
 });
 

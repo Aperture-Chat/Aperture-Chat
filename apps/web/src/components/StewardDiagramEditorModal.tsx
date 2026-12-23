@@ -189,7 +189,7 @@ export function StewardDiagramEditorModal({
               <button
                 className="md-code-action"
                 type="button"
-                data-tooltip={showSource ? "Edit boxes as simple cards" : "Edit the diagram source directly"}
+                data-tooltip={showSource ? "Edit boxes as simple cards" : "Edit the diagram code directly"}
                 onClick={switchView}
               >
                 {showSource ? <LayoutList size={14} /> : <Code2 size={14} />}
@@ -199,7 +199,7 @@ export function StewardDiagramEditorModal({
             {showSource ? (
               <textarea
                 className="diagram-editor-source"
-                aria-label="Diagram source"
+                aria-label="Diagram code"
                 spellCheck={false}
                 value={sourceText ?? ""}
                 onChange={(event) => setSourceText(event.target.value)}
@@ -423,14 +423,14 @@ export function StewardDiagramEditorModal({
             {sourceBroken && (
               <p className="diagram-editor-warning">
                 <TriangleAlert size={14} />
-                <span>The source is not valid diagram JSON — fix it or switch back to Boxes to discard.</span>
+                <span>The diagram code has a formatting error — fix it before saving, or switch back to Boxes to discard your code edits.</span>
               </p>
             )}
             <div className="md-diagram-canvas" dangerouslySetInnerHTML={{ __html: svg }} />
           </div>
         </div>
         <div className="modal-actions">
-          {saveFailed && <span className="diagram-editor-save-error">Saving failed — try again.</span>}
+          {saveFailed && <span className="diagram-editor-save-error">Couldn't save your changes. Please try again.</span>}
           <button className="secondary-button compact" type="button" onClick={onClose}>
             Cancel
           </button>

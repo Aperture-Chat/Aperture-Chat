@@ -5,9 +5,9 @@ import { AccountRowBody, useAnnounce } from "./AccountRow";
 import { Toggle } from "./Primitives";
 
 const DETAILS: Record<Exclude<ReplyAlertState, "unavailable">, string> = {
-  on: "This computer tells you when an answer is ready and you are looking at something else.",
-  off: "Get told on this computer when an answer is ready and you are looking at something else.",
-  blocked: "Your browser is blocking alerts from this site. Allow notifications for it in the browser's settings, then come back here.",
+  on: "Send a notification on this device when a reply is ready while you're in another tab or app.",
+  off: "Get notified on this device when a reply is ready while you're in another tab or app.",
+  blocked: "Your browser is blocking notifications from this site. Allow notifications in your browser settings, then return here to turn them on.",
 };
 
 /** Alerts for finished answers, on this browser only. */
@@ -27,7 +27,7 @@ export function AccountReplyAlerts({ userId }: { userId: string }) {
         checked={state === "on"}
         disabled={state === "blocked"}
         label="Answer alerts"
-        tooltip={state === "on" ? "Turn alerts off on this computer" : "Turn alerts on for this computer"}
+        tooltip={state === "on" ? "Turn answer alerts off on this device" : "Turn answer alerts on for this device"}
         onChange={(on) => void change(on)}
       />
     </div>

@@ -205,7 +205,7 @@ export function CommandPalette({
         })
         .catch((requestError: unknown) => {
           if (controller.signal.aborted) return;
-          setError(requestError instanceof Error ? requestError.message : "Search failed.");
+          setError(requestError instanceof Error ? requestError.message : "Search couldn't be completed. Please try again.");
         });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -257,7 +257,7 @@ export function CommandPalette({
       onClose();
       return;
     }
-    setNotice(`"${hit.title}" has no screen in this build yet.`);
+    setNotice(`"${hit.title}" can't be opened from here yet.`);
   };
 
   const runCommand = (command: PaletteCommand) => {
@@ -426,7 +426,7 @@ export function CommandPalette({
       {thread.folder_id && (
         <button
           type="button"
-          data-tooltip="Take this chat out of its folder and back to Recent"
+          data-tooltip="Remove this chat from its folder and return it to Recent"
           onClick={() => {
             onMoveThreadToFolder?.(thread.id, null);
             setFolderMenuThreadId(null);
@@ -529,7 +529,7 @@ export function CommandPalette({
             aria-controls={listId}
             aria-activedescendant={boundedActive >= 0 ? itemId(boundedActive) : undefined}
             aria-label="Search chat titles, messages, agents, drafts, and documents"
-            placeholder="Search chat titles and message text…"
+            placeholder="Search chats, messages, documents, and more…"
             autoComplete="off"
             spellCheck={false}
             value={query}
@@ -560,7 +560,7 @@ export function CommandPalette({
                   Search every chat title and message you can access. Archived chats are included.
                 </small>
                 <small>
-                  Results can also include agents, automations, drafts, reviews, and indexed documents.
+                  Results can also include agents, automations, drafts, reviews, and knowledge documents.
                 </small>
               </span>
             </div>
@@ -655,7 +655,7 @@ export function CommandPalette({
             </div>
           )}
           {!rawTrimmed && commands.length > 0 && (
-            <p style={statusLineStyle}>Type &gt; to see every command.</p>
+            <p style={statusLineStyle}>Type &gt; to see all commands.</p>
           )}
           {noCommands && (
             <p role="status" style={statusLineStyle}>
@@ -669,7 +669,7 @@ export function CommandPalette({
           )}
           {trimmed && resultsAreCurrent && indexState === "backfilling" && (
             <p role="status" style={statusLineStyle}>
-              Indexing your workspace… results may be incomplete until it finishes.
+              Updating search results for your workspace… some recent items may not appear yet.
             </p>
           )}
         </div>

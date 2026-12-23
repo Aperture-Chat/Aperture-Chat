@@ -62,11 +62,11 @@ function ownGroupCopy(group: Group, isMember: boolean): MemberToggleCopy {
 }
 
 function memberToggleTooltip(actor: User, user: User, group: Group, isMember: boolean) {
-  if (user.id === actor.id) return "You can add yourself only to groups you created";
+  if (user.id === actor.id) return "You can only add yourself to groups you created";
   if (actor.role === "TENANT_ADMIN" && user.role === "TENANT_ADMIN") {
     return "Only your service team can add or remove administrators";
   }
   return isMember
-    ? `Remove ${user.display_name} from ${group.name} and its access`
-    : `Add ${user.display_name} to ${group.name} and grant its access`;
+    ? `Remove ${user.display_name} from ${group.name} and revoke its access`
+    : `Add ${user.display_name} to ${group.name} and give them its access`;
 }

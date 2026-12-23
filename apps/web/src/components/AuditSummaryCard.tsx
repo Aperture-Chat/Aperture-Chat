@@ -52,7 +52,7 @@ export function AuditSummaryBoard({ items, groups }: { items: AuditSummaryItem[]
   const knownGroups = new Set(groups.map((group) => group.id));
   const sections = [
     ...groups.map((group) => ({ ...group, items: items.filter((item) => item.group === group.id) })),
-    { id: "other", label: "Other signals", items: items.filter((item) => !item.group || !knownGroups.has(item.group)) },
+    { id: "other", label: "Other checks", items: items.filter((item) => !item.group || !knownGroups.has(item.group)) },
   ]
     .filter((section) => section.items.length > 0)
     .map((section) => ({ ...section, issues: section.items.filter((item) => item.issue).length }));
@@ -73,20 +73,20 @@ export function AuditSummaryBoard({ items, groups }: { items: AuditSummaryItem[]
       <div className={`audit-summary-attention${issueCount ? " is-issue" : ""}`}>
         {issueCount ? <ShieldAlert size={16} aria-hidden="true" /> : <ShieldCheck size={16} aria-hidden="true" />}
         <strong>
-          {issueCount ? `${issueCount} of ${items.length} signals need attention` : `All ${items.length} signals are clear`}
+          {issueCount ? `${issueCount} of ${items.length} checks need attention` : `All ${items.length} checks are clear`}
         </strong>
         <span className="audit-summary-controls">
           <button
             type="button"
             className="audit-summary-expand"
-            data-tooltip={allOpen ? "Fold every group to its summary line" : "Show every signal in every group"}
+            data-tooltip={allOpen ? "Collapse all groups" : "Expand all groups"}
             onClick={() =>
               setOpenGroups(Object.fromEntries(sections.map((section) => [section.id, !allOpen])))
             }
           >
             {allOpen ? "Collapse all" : "Expand all"}
           </button>
-          <span className="audit-chart-toggle" role="radiogroup" aria-label="Signal layout">
+          <span className="audit-chart-toggle" role="radiogroup" aria-label="Checklist layout">
             {(["list", "cards"] as const).map((option) => (
               <button
                 key={option}
@@ -94,7 +94,7 @@ export function AuditSummaryBoard({ items, groups }: { items: AuditSummaryItem[]
                 role="radio"
                 aria-checked={layout === option}
                 className={layout === option ? "is-selected" : undefined}
-                data-tooltip={option === "list" ? "Compact rows: one line per signal" : "Full cards with each signal's description"}
+                data-tooltip={option === "list" ? "Compact list view" : "Detailed card view"}
                 onClick={() => chooseLayout(option)}
               >
                 {option === "list" ? <Rows3 size={13} aria-hidden="true" /> : <LayoutGrid size={13} aria-hidden="true" />}
@@ -119,7 +119,7 @@ export function AuditSummaryBoard({ items, groups }: { items: AuditSummaryItem[]
               >
                 <ChevronRight size={15} aria-hidden="true" />
                 <span className="audit-summary-group-name">{section.label}</span>
-                <span className="audit-summary-group-count">{section.items.length} signals</span>
+                <span className="audit-summary-group-count">{section.items.length} {section.items.length === 1 ? "check" : "checks"}</span>
                 <span className={`audit-summary-group-status${section.issues ? " is-issue" : ""}`}>
                   {section.issues ? `${section.issues} need${section.issues === 1 ? "s" : ""} attention` : "Clear"}
                 </span>
@@ -154,8 +154,8 @@ export function AuditSummaryCard({ item, variant = "card" }: { item: AuditSummar
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const tooltip =
     variant === "row"
-      ? `${item.value} ${item.detail}. Select to review every record behind this signal.`
-      : `Open ${item.label.toLowerCase()} details and review every record behind this metric.`;
+      ? `${item.value} ${item.detail}. Select to view details.`
+      : `View ${item.label.toLowerCase()} details and records`;
 
   return (
     <>
@@ -163,7 +163,7 @@ export function AuditSummaryCard({ item, variant = "card" }: { item: AuditSummar
         ref={triggerRef}
         type="button"
         className={`${variant === "row" ? "audit-signal-row" : "audit-summary-card"}${item.issue ? " is-issue" : ""}`}
-        aria-label={`${item.label}: ${item.value} ${item.detail}. Open investigation.`}
+        aria-label={`${item.label}: ${item.value} ${item.detail}. View details.`}
         aria-haspopup="dialog"
         data-tooltip={tooltip}
         title={tooltip}
@@ -182,7 +182,7 @@ export function AuditSummaryCard({ item, variant = "card" }: { item: AuditSummar
             <strong>{item.value}</strong>
             <small>{item.detail}</small>
             <span className="audit-summary-card-action">
-              <Eye size={13} aria-hidden="true" /> Inspect details
+              <Eye size={13} aria-hidden="true" /> View details
             </span>
           </>
         )}
@@ -205,7 +205,7 @@ export function AuditSummaryCard({ item, variant = "card" }: { item: AuditSummar
  * marks, so every number on the audit dashboard opens the same review view. */
 export function AuditInvestigationDialog({
   item,
-  intro = "Review the records reflected in this dashboard metric.",
+  intro = "Review the details and records behind this check.",
   onClose,
 }: {
   item: AuditSummaryItem;
@@ -255,8 +255,8 @@ export function AuditInvestigationDialog({
           <button
             className="icon-button"
             type="button"
-            aria-label={`Close ${item.label} investigation`}
-            data-tooltip="Close investigation"
+            aria-label={`Close ${item.label} details`}
+            data-tooltip="Close"
             onClick={onClose}
           >
             <X size={17} />
@@ -264,7 +264,7 @@ export function AuditInvestigationDialog({
         </div>
 
         <div className={`audit-investigation-metric${item.issue ? " is-issue" : ""}`}>
-          <span>Current snapshot</span>
+          <span>Current total</span>
           <strong>{item.value}</strong>
           <small>{item.detail}</small>
         </div>
@@ -276,7 +276,7 @@ export function AuditInvestigationDialog({
         {recordCount > 8 && (
           <label className="audit-investigation-search">
             <span>
-              <Search size={14} aria-hidden="true" /> Filter investigation records
+              <Search size={14} aria-hidden="true" /> Filter records
             </span>
             <input
               type="search"
@@ -312,7 +312,7 @@ export function AuditInvestigationDialog({
         </div>
 
         <p className="audit-investigation-footnote">
-          This investigation reflects the same current snapshot as the audit dashboard.
+          These records match the data currently loaded on the Audit tab.
         </p>
       </section>
     </div>,

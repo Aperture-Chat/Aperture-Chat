@@ -296,7 +296,7 @@ test("a draft reopened from this device with a live picture address heals its ac
   const api = install();
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Lighthouse brief/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Lighthouse brief/ }));
 
   // The pass waits 400 ms for the page to settle and the save 500 ms more,
   // so the heal lands about a second after the restore: past waitFor's own
@@ -485,7 +485,7 @@ function restoreCachedDraft(content: string) {
   );
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  return screen.findByRole("button", { name: /Restore Lighthouse brief/ }).then((button) => fireEvent.click(button));
+  return screen.findByRole("button", { name: /Open Lighthouse brief/ }).then((button) => fireEvent.click(button));
 }
 
 test("a picture that never answers holds up no other: the rest are stored and saved", async () => {

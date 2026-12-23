@@ -265,7 +265,7 @@ def test_existing_account_bound_to_another_provider_is_not_taken_over(
     fragment = _fragment(_callback(monkeypatch, state, api))
 
     assert fragment.startswith("sso_error=")
-    assert "different identity" in fragment
+    assert "different account ID" in fragment
     assert get_store().users["user-jane"].entra_object_id == "entra-user-001"
 
 
@@ -300,7 +300,7 @@ def test_callback_rejects_an_email_outside_the_allowed_domains(monkeypatch: pyte
     fragment = _fragment(_callback(monkeypatch, state, api))
 
     assert fragment.startswith("sso_error=")
-    assert "outside the domains allowed" in fragment
+    assert "isn't in an email domain allowed" in fragment
 
 
 @pytest.mark.parametrize(

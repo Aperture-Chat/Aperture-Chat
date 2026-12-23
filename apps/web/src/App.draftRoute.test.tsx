@@ -72,7 +72,7 @@ test("opening another saved draft in the workspace moves the address to it, in t
   await waitFor(() => expect(window.location.pathname).toBe("/drafts/draft-1"));
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Client brief/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Client brief/ }));
   await waitFor(() => expect(editor).toHaveTextContent("Client brief body."));
 
   await waitFor(() => expect(window.location.pathname).toBe("/drafts/account-9"));

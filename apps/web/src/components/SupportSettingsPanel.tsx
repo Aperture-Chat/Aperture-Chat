@@ -21,7 +21,7 @@ const MODES: { value: SupportUpstreamMode; title: string; detail: string }[] = [
   {
     value: "off",
     title: "Off",
-    detail: "Reports stay on this platform. Prefilled GitHub issue links still work.",
+    detail: "Reports stay in your workspace. You can still open a prefilled GitHub issue manually.",
   },
 ];
 
@@ -56,7 +56,7 @@ export function SupportSettingsPanel({
         setRepository(next.hub_repository);
       })
       .catch((loadError) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "Settings could not be loaded.");
+        if (active) setError(loadError instanceof Error ? loadError.message : "Couldn't load support settings. Please try again.");
       });
     return () => {
       active = false;
@@ -74,7 +74,7 @@ export function SupportSettingsPanel({
       setNotice(message);
       return true;
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "The setting could not be saved.");
+      setError(saveError instanceof Error ? saveError.message : "Couldn't save your changes. Please try again.");
       return false;
     } finally {
       setSaving(false);
@@ -91,7 +91,7 @@ export function SupportSettingsPanel({
         hub_url: settings?.hub_url ?? "",
         reachable: false,
         accepting: false,
-        detail: checkError instanceof Error ? checkError.message : "The hub could not be checked.",
+        detail: checkError instanceof Error ? checkError.message : "Couldn't check the community hub connection. Please try again.",
       });
     } finally {
       setChecking(false);
@@ -105,7 +105,7 @@ export function SupportSettingsPanel({
       const result = await checkGitHub();
       setGithubCheck({ ok: true, text: `Connected to ${result.repository}${result.private ? " (private repository)" : ""}.` });
     } catch (checkError) {
-      setGithubCheck({ ok: false, text: checkError instanceof Error ? checkError.message : "GitHub could not be reached." });
+      setGithubCheck({ ok: false, text: checkError instanceof Error ? checkError.message : "Couldn't reach GitHub. Check your token and repository, then try again." });
     } finally {
       setChecking(false);
     }
@@ -125,7 +125,7 @@ export function SupportSettingsPanel({
 
       <Panel
         title={<span className="support-panel-title"><Share2 size={16} /> Sharing with the Aperture Chat maintainers</span>}
-        subtitle="Send redacted reports to the project's community hub so they become GitHub issues, without a GitHub account here."
+        subtitle="Send redacted reports to the project's community hub to be filed as GitHub issues — no GitHub account required."
         collapsible={false}
       >
         <div className="support-mode-options" role="radiogroup" aria-label="Sharing mode">
@@ -159,7 +159,7 @@ export function SupportSettingsPanel({
             {status.reachable && status.accepting ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
             {status.reachable && status.accepting
               ? `The hub is accepting reports${status.repository ? ` for ${status.repository}` : ""}.`
-              : status.detail ?? "The hub is not accepting reports."}
+              : status.detail ?? "The community hub isn't accepting reports right now."}
             {status.reachable && status.accepting && status.detail ? ` ${status.detail}` : ""}
           </p>
         )}
@@ -196,7 +196,7 @@ export function SupportSettingsPanel({
       </Panel>
 
       <Panel
-        title={<span className="support-panel-title"><Mail size={16} /> Updates for the people who report</span>}
+        title={<span className="support-panel-title"><Mail size={16} /> Reporter email updates</span>}
         collapsible={false}
       >
         <div className="support-toggle-row">
@@ -205,7 +205,7 @@ export function SupportSettingsPanel({
             <small>
               {settings.email_configured
                 ? "People can always follow their reports in Help › My reports."
-                : "Email isn't set up yet, so updates show only in Help › My reports. Set up SMTP in Alerts to send emails."}
+                : "Email isn't set up yet, so updates appear only in Help › My reports. Configure email delivery (SMTP) in Alerts to send emails."}
             </small>
           </span>
           <Toggle
@@ -229,7 +229,7 @@ export function SupportSettingsPanel({
         <div className="support-toggle-row">
           <span>
             <strong>Accept reports from other deployments</strong>
-            <small>Only the project's own deployment usually turns this on.</small>
+            <small>Usually enabled only on the official Aperture Chat deployment.</small>
           </span>
           <Toggle
             checked={settings.hub_enabled}

@@ -285,7 +285,7 @@ test("global New chat navigation preserves an unsaved draft recovery copy", asyn
 
   fireEvent.click(screen.getByRole("link", { name: "Drafts" }));
   fireEvent.click((await screen.findAllByRole("button", { name: "Document history" }))[0]);
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Research notes \(unsaved copy\) from document history/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Research notes \(unsaved copy\)/ }));
   expect(await screen.findByRole("textbox", { name: "Document body" })).toHaveTextContent("Keep this draft when starting a chat.");
 });
 
@@ -600,7 +600,7 @@ test("SSO stays a redirect even when the email domain mismatches (with an honest
   fireEvent.click(screen.getByRole("button", { name: /Continue with SSO/i }));
 
   expect(redirectSpy).not.toHaveBeenCalled();
-  expect(await screen.findByRole("alert")).toHaveTextContent(/configured for example.com/i);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/set up for example.com/i);
 });
 
 test("returning from the SSO callback with a session token signs the user in", async () => {
@@ -1176,7 +1176,7 @@ test("an owner turning a connector on reopens a closed ceiling and keeps it when
   expect(within(boxBlock).getByText("Off for all workspaces")).toBeInTheDocument();
   fireEvent.click(within(boxBlock).getByRole("switch", { name: "Enable Box" }));
 
-  expect(await screen.findByText("Box is allowed across the deployment again, but this workspace's switch could not be saved. Credential store unavailable.")).toBeInTheDocument();
+  expect(await screen.findByText("Box is available across the platform again, but it could not be turned on for this workspace. Credential store unavailable.")).toBeInTheDocument();
   expect(within(boxBlock).getByRole("switch", { name: "Enable Box" })).toHaveAttribute("aria-checked", "false");
   expect(within(boxBlock).queryByText("Off for all workspaces")).not.toBeInTheDocument();
   const mutations = fetchMock.mock.calls.filter(([, init]) => init?.method === "PATCH");
@@ -1304,7 +1304,7 @@ test("restoring a saved session never paints the sample placeholder account", as
 
   // While the resume request is in flight the workspace shell must not render
   // with the bundled sample identity.
-  expect(await screen.findByText("Restoring your session")).toBeInTheDocument();
+  expect(await screen.findByText("Opening your workspace")).toBeInTheDocument();
   expect(screen.queryByText("Alex Morgan")).not.toBeInTheDocument();
 
   releaseBootstrap();
@@ -1806,7 +1806,7 @@ test("deletes a tool configuration through the admin API", async () => {
     await screen.findByText("Agent Workflow Runner was deleted."),
   ).toBeInTheDocument();
   expect(confirmSpy).toHaveBeenCalledWith(
-    "Delete Agent Workflow Runner? Agents that use it lose access to it. This can't be undone.",
+    "Delete Agent Workflow Runner? Agents using this connection will lose access to it. This can't be undone.",
   );
   expect(
     requests.some(
@@ -1896,13 +1896,13 @@ test("saves MCP tool settings without agent prompt or skill attachments", async 
   expect(screen.getByText("Ask before each use")).toBeInTheDocument();
   expect(
     screen.getByText(
-      "Before Aperture calls this connection, the person sending the message is asked to approve it in chat.",
+      "Before Aperture uses this connection, the person chatting will be asked to approve it.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByText("Available to Hermes companion")).toBeInTheDocument();
   expect(
     screen.getByText(
-      "Agents that use the Hermes companion get this connection automatically, for people allowed to use it.",
+      "Agents using the Hermes companion can access this connection automatically for anyone who has permission to use it.",
     ),
   ).toBeInTheDocument();
   expect(
@@ -1915,7 +1915,7 @@ test("saves MCP tool settings without agent prompt or skill attachments", async 
     screen.queryByRole("group", { name: "Skill files" }),
   ).not.toBeInTheDocument();
   expect(
-    screen.queryByRole("group", { name: "Template prompts" }),
+    screen.queryByRole("group", { name: "Shared prompts" }),
   ).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("checkbox", { name: /Finance Team/i }));
@@ -2020,7 +2020,7 @@ test.each(["server", "network"])("sign-out clears this device immediately and ho
   expect(call).toBeDefined();
   if (failure === "server") finish(new Response("Unavailable", { status: 503 }));
   else reject(new TypeError("Network unavailable"));
-  expect(await screen.findByText("Signed out on this device. The server could not confirm that the session was revoked.")).toBeInTheDocument();
+  expect(await screen.findByText("Signed out on this device. We couldn't reach the workspace to confirm your session was closed.")).toBeInTheDocument();
   expect(window.localStorage.getItem("aperture-session-token")).toBeNull();
 });
 

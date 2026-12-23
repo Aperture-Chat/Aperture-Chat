@@ -38,11 +38,11 @@ test("approving sends the chosen group and reports the server's post-state", asy
   render(<ModelAccessRequestsPanel actorUserId="user-admin" groups={sampleData.groups} onResolved={onResolved} />);
 
   expect(await screen.findByText("Jane Smith")).toBeInTheDocument();
-  expect(screen.getByText(/Server reason: Not granted/)).toBeInTheDocument();
+  expect(screen.getByText(/Why they don't have access: Not granted/)).toBeInTheDocument();
   const select = screen.getByLabelText("Group for Jane Smith") as HTMLSelectElement;
   expect(select.value).toBe(view.eligible_group_ids[0]);
   fireEvent.change(select, { target: { value: sampleData.groups[0].id } });
-  expect(screen.getByText(/does not carry the model yet/)).toBeInTheDocument();
+  expect(screen.getByText(/doesn't have access to this model yet/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
   expect(await screen.findByText(/can now use Frontier through/)).toBeInTheDocument();

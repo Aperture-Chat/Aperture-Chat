@@ -73,7 +73,7 @@ const COPY_LABELS: Record<CopyStatus, string> = { idle: "Copy", copied: "Copied"
 
 function CopyKey({ status, onCopy }: { status: CopyStatus; onCopy: () => void }) {
   return (
-    <button className="md-code-action" type="button" data-tooltip="Copy the diagram source" onClick={onCopy}>
+    <button className="md-code-action" type="button" data-tooltip="Copy the diagram code" onClick={onCopy}>
       {status === "copied" ? <Check size={14} /> : <Copy size={14} />}
       <StableLabel label={COPY_LABELS[status]} reserve={["Copied", "Failed", "Copy"]} />
     </button>
@@ -116,7 +116,7 @@ function CodeKey({ showSource, onToggle }: { showSource: boolean; onToggle: () =
     <button
       className="md-code-action"
       type="button"
-      data-tooltip={showSource ? "Return to the rendered diagram" : "View the diagram source"}
+      data-tooltip={showSource ? "Return to the diagram" : "View the diagram code"}
       onClick={onToggle}
     >
       {showSource ? <Eye size={14} /> : <Code2 size={14} />}
@@ -180,7 +180,7 @@ function RepairFigure({ copy }: { copy: ReturnType<typeof useCopySource> | null 
         <span className="md-code-toolbar-main">
           <Network size={15} />
           <strong>diagram</strong>
-          <span>needs repair</span>
+          <span>incomplete</span>
         </span>
         {copy && (
           <span className="md-code-actions">
@@ -188,10 +188,10 @@ function RepairFigure({ copy }: { copy: ReturnType<typeof useCopySource> | null 
           </span>
         )}
       </figcaption>
-      <div className="md-diagram-error-visual" role="img" aria-label="Diagram source needs repair">
+      <div className="md-diagram-error-visual" role="img" aria-label="Diagram couldn't be displayed">
         <TriangleAlert size={28} />
-        <strong>Diagram source needs repair</strong>
-        <span>The response was marked as a diagram, but its structure is incomplete.</span>
+        <strong>Diagram couldn't be displayed</strong>
+        <span>This diagram is incomplete and couldn't be displayed. Try regenerating the reply.</span>
       </div>
     </figure>
   );
@@ -202,7 +202,7 @@ function LoadingFigure() {
     <figure className="md-diagram-panel is-loading">
       <div className="md-diagram-loading">
         <LoaderCircle className="is-spinning" size={14} />
-        <span>Rendering diagram…</span>
+        <span>Drawing diagram…</span>
       </div>
     </figure>
   );
@@ -213,7 +213,7 @@ function RecoveredNotice() {
     <p className="md-diagram-notice">
       <TriangleAlert size={13} />
       <span>
-        The reply was cut off mid-diagram — showing everything that arrived. Use Edit to finish the chart, or
+        The reply was cut off before the diagram finished, so only the completed part is shown. Use Edit to finish it, or
         regenerate the reply.
       </span>
     </p>

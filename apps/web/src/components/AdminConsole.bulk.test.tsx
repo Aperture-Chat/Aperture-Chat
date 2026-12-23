@@ -22,7 +22,7 @@ test("bulk deactivation reconciles a late success after a rejection and retries 
   expect(userState("user-jane").active).toBe(true);
   await act(async () => pendingJane.resolve(undefined));
 
-  expect(await screen.findByText(/Deactivated 1 of 2 selected users/)).toHaveTextContent("Casey Doe: Account is temporarily locked.");
+  expect(await screen.findByText(/Deactivated 1 of 2 selected accounts/)).toHaveTextContent("Casey Doe: Account is temporarily locked.");
   expect(userState("user-jane").active).toBe(false);
   expect(userState("user-jane", "users").active).toBe(false);
   expect(userState("user-casey").active).toBe(true);
@@ -32,7 +32,7 @@ test("bulk deactivation reconciles a late success after a rejection and retries 
 
   failCasey = false;
   confirmDeactivate();
-  expect(await screen.findByText("Deactivated 1 user through the admin API.")).toBeInTheDocument();
+  expect(await screen.findByText("Deactivated 1 account.")).toBeInTheDocument();
   expect(deactivateUser.mock.calls.map((call) => call[1])).toEqual(["user-jane", "user-casey", "user-casey"]);
   expect(userState("user-casey").active).toBe(false);
   expect(screen.getByLabelText("Select Casey Doe")).not.toBeChecked();
@@ -45,7 +45,7 @@ test("bulk deactivation keeps every failed user selected even when an API throws
   selectUser("Casey Doe");
   confirmDeactivate();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Deactivated 0 of 2 selected users.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Deactivated 0 of 2 selected accounts.");
   expect(deactivateUser).toHaveBeenCalledTimes(2);
   expect(userState("user-jane").active).toBe(true);
   expect(userState("user-casey").active).toBe(true);

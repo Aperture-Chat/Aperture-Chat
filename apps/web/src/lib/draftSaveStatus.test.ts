@@ -51,7 +51,7 @@ test("a shared draft reports its autosave, not the version it last saved", () =>
   expect(draftSaveStatus(false, { kind: "idle" }, { kind: "offline", message: "Could not reach the API.", retryInMs: 4000 })).toEqual({
     tone: "local-only",
     label: "Not saved yet",
-    detail: "Could not reach the API. Your changes are kept in this window and save again in 4 seconds.",
+    detail: "Could not reach the API. Your changes are kept here and will retry in 4 seconds.",
     action: { kind: "retry-live" },
   });
 });
@@ -118,9 +118,9 @@ test("with access intact every state reads as it did", () => {
 
 test("each cause of lost access has its own sentence", () => {
   expect(draftAccessLostMessage("deleted")).toBe(
-    "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved.",
+    "The owner deleted this shared draft. You can still view the last copy here, but changes can no longer be saved.",
   );
   expect(draftAccessLostMessage("revoked")).toBe(
-    "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.",
+    "This draft is no longer shared with you. You can still view the last copy here, but changes can no longer be saved.",
   );
 });

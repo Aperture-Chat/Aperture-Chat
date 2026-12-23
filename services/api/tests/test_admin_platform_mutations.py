@@ -344,7 +344,7 @@ def test_admin_deactivation_cannot_interleave_with_session_issuance(
         login_response = login_future.result(timeout=5)
 
     assert login_response.status_code == 401
-    assert login_response.json() == {"detail": "Session is invalid or expired. Sign in again."}
+    assert login_response.json() == {"detail": "Your session has expired. Please sign in again."}
     reactivate = client.patch(
         f"/api/admin/users/{target.id}",
         json={"active": True},
@@ -1942,7 +1942,7 @@ def test_tenant_admin_chat_runtime_cannot_use_ungranted_model() -> None:
     assert response.status_code == 403
     assert (
         response.json()["detail"]
-        == "Model access is restricted by platform, tenant, group, or explicit deny policy."
+        == "You don't have access to this model. Ask an administrator to add you to a group that includes it."
     )
 
 

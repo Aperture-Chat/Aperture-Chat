@@ -59,7 +59,7 @@ export function IssueReportPreview({
         <div className="modal-head">
           <span className="modal-icon"><Bug size={20} /></span>
           <div>
-            <h2 id={titleId}>Platform issue report</h2>
+            <h2 id={titleId}>Issue report</h2>
             <p>{item.subject}</p>
           </div>
           <button
@@ -74,7 +74,7 @@ export function IssueReportPreview({
         </div>
 
         <div className="prompt-output-meta" aria-label="Issue report metadata">
-          <span><strong>User</strong>{item.user_name}</span>
+          <span><strong>Submitted by</strong>{item.user_name}</span>
           <span><strong>Sent</strong>{sentLabel}</span>
           <span>
             <strong>Screenshot</strong>
@@ -93,7 +93,7 @@ export function IssueReportPreview({
             {screenshotUrl ? (
               <img src={screenshotUrl} alt={`Screenshot attached to ${item.subject}`} />
             ) : screenshotFailed ? (
-              <p>The screenshot preview could not be loaded.</p>
+              <p>Couldn't load the screenshot preview.</p>
             ) : (
               <p><Image size={16} /> Loading screenshot…</p>
             )}

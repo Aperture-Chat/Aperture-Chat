@@ -141,7 +141,7 @@ describe.each(["Document", "Deck", "Spreadsheet"])("the %s assistant", (tab) => 
 
     expect(await screen.findByRole("option", { name: new RegExp(FILE) })).toHaveTextContent(`In ${BASE}`);
     expect(screen.getByRole("option", { name: new RegExp(`^${BASE}`) })).toBeInTheDocument();
-    expect(screen.getByText("Choose a file to attach it, or a knowledge base to bring in all of it.")).toBeInTheDocument();
+    expect(screen.getByText("Choose a file to attach it, or a knowledge base to include all of its files.")).toBeInTheDocument();
   });
 
   test("a picked file becomes a block, the text goes, and the request carries it", async () => {

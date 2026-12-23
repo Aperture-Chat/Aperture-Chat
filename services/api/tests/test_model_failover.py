@@ -124,7 +124,7 @@ def test_a_failure_with_no_other_model_ends_as_it_did_before(monkeypatch: pytest
 
     assert _switches(events) == []
     error = next(event for event in events if "error" in event)
-    assert error["error"] == "Test Router did not return a completion: Test Router returned HTTP 500: upstream exploded"
+    assert error["error"] == "Test Router couldn't generate a response: Test Router returned HTTP 500: upstream exploded"
     assert error["retryable"] is True
     assert not any(event.get("done") for event in events)
 
@@ -433,7 +433,7 @@ def test_a_draft_both_models_fail_to_write_fails_with_the_second_failure(monkeyp
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "Test Router did not return a completion: Test Router returned HTTP 500: upstream exploded"
+        "Test Router couldn't generate a response: Test Router returned HTTP 500: upstream exploded"
     )
     assert asked == ["gpt-4o-mini", "gpt-4.1"]
     assert len(_fallback_audit()) == 1
@@ -447,7 +447,7 @@ def test_a_draft_that_fails_with_no_other_model_fails_as_it_did_before(monkeypat
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "Test Router did not return a completion: Test Router returned HTTP 500: upstream exploded"
+        "Test Router couldn't generate a response: Test Router returned HTTP 500: upstream exploded"
     )
     assert asked == ["gpt-4o-mini"]
 

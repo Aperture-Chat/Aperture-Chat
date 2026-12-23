@@ -296,7 +296,7 @@ test("common cron schedules read in plain words", () => {
   expect(describeCron("*/30 * * * *")).toBe("Every 30 minutes");
   expect(describeCron("0 8 1 * *")).toBe("Monthly on day 1 at 8:00 AM");
   expect(describeCron("0 8 L * *")).toBe("Monthly on the last day at 8:00 AM");
-  expect(describeCron("0 8 31 * *")).toBe("Monthly on day 31 at 8:00 AM, only in months that have one");
+  expect(describeCron("0 8 31 * *")).toBe("Monthly on day 31 at 8:00 AM (skipped in shorter months)");
   expect(describeCron("0 9 1 1 *")).toBeNull();
   expect(
     scheduleSummary({ trigger_type: "cron", cron_expression: "0 9 1 1 *", timezone: "America/Chicago" }),

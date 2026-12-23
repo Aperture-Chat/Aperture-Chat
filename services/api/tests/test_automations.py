@@ -128,7 +128,7 @@ def test_edit_form_validates_changed_steps_even_while_paused() -> None:
     changed = {"steps": [*payload["steps"], {"model_id": "missing-model"}], "enabled": False}
     response = client.patch(url, json=changed, headers=headers())
     assert response.status_code == 404
-    assert "Step 2" in response.json()["detail"]
+    assert "step 2" in response.json()["detail"]
     assert get_store().automations[created["id"]].enabled
 
 
@@ -189,7 +189,7 @@ def test_owner_creation_rejects_an_unknown_tenant() -> None:
     payload = {**_base_payload(_approved_model_id()), "tenant_id": "missing-workspace"}
     response = client.post("/api/automations", json=payload, headers=headers())
     assert response.status_code == 404
-    assert response.json()["detail"] == "Unknown tenant."
+    assert response.json()["detail"] == "Workspace not found."
 
 
 def test_owner_automation_binds_to_sole_tenant_without_explicit_tenant_id() -> None:
@@ -655,7 +655,7 @@ def test_run_records_unexpected_non_object_http_success_as_unmetered(monkeypatch
     run = client.post(f"/api/automations/{automation_id}/run", headers=headers())
 
     assert run.status_code == 500
-    assert run.json()["detail"] == "Automation run failed unexpectedly."
+    assert run.json()["detail"] == "Couldn't complete this automation run due to an unexpected error. Please try again."
     store = get_store()
     assert store.automations[automation_id].last_run_status == "failed: unexpected AttributeError"
     usage = [record for record in store.usage_records if record.surface == "automation"]

@@ -234,7 +234,7 @@ function useShareDirectory(userId: string, tenantSlug: string | undefined, neede
       .then(setDirectory)
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : "Your groups could not be loaded.");
+          setError(reason instanceof Error ? reason.message : "Couldn't load your groups.");
         }
       });
     return () => controller.abort();
@@ -281,7 +281,7 @@ function useShareSave(
       await onSave(sharePayload(ready));
       onClose();
     } catch (error) {
-      setSaveError(error instanceof Error ? error.message : "Sharing could not be saved. Try again.");
+      setSaveError(error instanceof Error ? error.message : "Couldn't save sharing settings. Please try again.");
     } finally {
       setSaving(false);
     }

@@ -82,7 +82,7 @@ test("rule rows name the detections they are limited to", async () => {
   render(<AlertsConsole variant="owner" api={ownerApi({ listRules: vi.fn(async () => [rule]) })} actorOptions={[]} />);
 
   expect(
-    await screen.findByText(/only Prompt injection, System-prompt extraction · ≥ warning/),
+    await screen.findByText(/only Prompt injection, System-prompt extraction · warning\+/),
   ).toBeInTheDocument();
 });
 

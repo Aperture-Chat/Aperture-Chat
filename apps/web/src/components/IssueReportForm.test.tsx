@@ -26,7 +26,7 @@ test("the capture button says what will happen before anyone presses it", () => 
   stubGetDisplayMedia(vi.fn());
   render(<IssueReportForm />);
   expect(captureButton()).toBeInTheDocument();
-  expect(screen.getByText("This panel hides for the picture. Your browser will ask what to share, so choose this tab.")).toBeInTheDocument();
+  expect(screen.getByText("This panel will hide while the screenshot is taken. When your browser asks what to share, choose this tab.")).toBeInTheDocument();
 });
 
 test("a browser that cannot capture offers neither the button nor the note", () => {
@@ -83,7 +83,7 @@ test("a capture that cannot be saved says so and still brings the panel back", a
   render(<IssueReportForm />);
   fireEvent.click(captureButton());
 
-  expect(await screen.findByRole("alert", undefined, { timeout: 1500 })).toHaveTextContent("The screen capture could not be saved.");
+  expect(await screen.findByRole("alert", undefined, { timeout: 1500 })).toHaveTextContent("Couldn't save the screenshot. Try again or paste one instead.");
   await waitFor(() => expect(captureButton()).toBeEnabled());
   expect(document.documentElement).not.toHaveClass(CAPTURING);
   expect(stop).toHaveBeenCalledOnce();

@@ -179,8 +179,8 @@ def test_a_reply_filtered_on_every_model_ends_with_the_reason_not_the_stand_in(
     # Each of the two models is asked, then asked again twice.
     assert len(calls) == 2 * (1 + MAX_FILTER_RETRIES)
     error = next(event for event in events if "error" in event)
-    assert "Azure's content filter withheld the model's reply" in error["error"]
-    assert "Choose a different model or try again." in error["error"]
+    assert "Azure's safety filter withheld the reply" in error["error"]
+    assert "Try rephrasing your message, choosing another model, or trying again." in error["error"]
     assert error["retryable"] is False
     assert not any(event.get("done") for event in events)
 
@@ -193,7 +193,7 @@ def test_without_another_model_the_reply_ends_with_the_reason(monkeypatch: pytes
 
     assert len(calls) == 1 + MAX_FILTER_RETRIES
     assert _filter_steps(events) and not any(event.get("activity", {}).get("kind") == "model-fallback" for event in events)
-    assert "Azure's content filter withheld" in next(event for event in events if "error" in event)["error"]
+    assert "Azure's safety filter withheld" in next(event for event in events if "error" in event)["error"]
 
 
 @pytest.mark.parametrize(
@@ -318,7 +318,7 @@ def test_a_reply_cut_short_whose_rest_is_withheld_everywhere_says_so(monkeypatch
 
     assert _text(events) == "May it please the court. Acme sold"
     error = next(event for event in events if "error" in event)
-    assert "content filter withheld" in error["error"]
+    assert "safety filter withheld" in error["error"]
     assert error["retryable"] is False
     assert not any(event.get("done") for event in events)
 
@@ -397,7 +397,7 @@ def test_a_draft_with_no_model_to_switch_to_fails_with_the_reason(monkeypatch: p
     response = _draft()
 
     assert response.status_code == 502
-    assert "content filter withheld" in response.json()["detail"]
+    assert "safety filter withheld" in response.json()["detail"]
     assert asked == ["gpt-4o-mini"] * (1 + MAX_FILTER_RETRIES)
 
 

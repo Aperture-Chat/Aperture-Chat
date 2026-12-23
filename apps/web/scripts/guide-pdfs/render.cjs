@@ -55,18 +55,18 @@ function renderLesson(block) {
 const SECTION_FIGURES = {
   agents: ["user/agent-reply.png", "Follow the line to the agent’s reply. Each of the three bullets has a citation. The extra diagram shows why it helps to check the requested format, too."],
   "chat-basics": ["user/chat-edited.png", "Your message is set in a shaded box. Follow the line between the two avatars to the reply. The work trace appears above the answer."],
-  layout: ["user/start-workspace.png", "The chat workspace: navigation on the left, model selection above, and the message composer in the main area."],
-  drafts: ["user/start-drafts.png", "Drafts combines the document editor with a separate assistant and document controls."],
+  layout: ["user/start-workspace.png", "The chat workspace: navigation on the left, the model picker at the top, and the message box in the center."],
+  drafts: ["user/start-drafts.png", "Drafts pairs the document editor with a built-in AI assistant and formatting controls."],
   "settings-account": ["user/start-account.png", "Your account includes profile settings, password controls, and two-step verification."],
-  "admin-overview": ["admin/start-account.png", "Open Account from your name at bottom left. Under Workspace, select Admin console."],
+  "admin-overview": ["admin/start-account.png", "Open Account from your name at the bottom left. Under Workspace, select Admin console."],
   help: ["user/help-drawer.png", "Open Help above your name. Scroll below My reports to find the User guide (PDF) and lessons by topic."],
-  "admin-users": ["admin/start-console.png", "Open Users to find an account. Access and Password appear on the user card in this layout."],
+  "admin-users": ["admin/start-console.png", "Open Users to find an account. Each user card includes Access and Password controls."],
   "admin-connectors": ["admin/cn-panel.png", "Admin console → Connections → Connectors: each source's switch, Configure, Hide, and test results for this workspace."],
   "admin-reports": ["admin/rp-queue.png", "Admin console → Reports lists the tickets people send from Help, with Needs reply first."],
   "owner-overview": ["owner/start-account.png", "Select Platform owner console under Workspace. Use Admin console for user groups and workspace access."],
   "owner-org-users": ["owner/start-console.png", "Org Settings opens the organization panels. Expand Role Boundary to manage roles."],
-  "owner-providers": ["owner/pv-overview.png", "Provider cards show the actual connection and model-catalog state."],
-  "owner-connectors": ["owner/pc-ceiling-off.png", "Off for all in Admin console → Connections switches a connector off for every workspace; Allow all lifts it."],
+  "owner-providers": ["owner/pv-overview.png", "Each provider card shows its current connection status and available models."],
+  "owner-connectors": ["owner/pc-ceiling-off.png", "Off for all in Admin console → Connections turns a connector off across every workspace; Allow all lets workspace admins turn it back on."],
 };
 
 function renderSectionFigure(sectionId) {
@@ -222,7 +222,7 @@ const UI_LABELS = [
   "Management", "Admin console", "Platform owner console", "View as", "Usage this month", "Archived chats",
   "Sign out", "Save profile", "Cancel", "Create", "Profile", "Account", "Share",
   "Security", "Manage security", "Set up authenticator", "Verify authenticator", "Authenticator code",
-  "Copy recovery codes", "Replace recovery codes", "Turn off verification", "Verify and enable MFA",
+  "Copy recovery codes", "Replace recovery codes", "Turn off verification", "Verify and turn on",
   "Begin authenticator setup", "Use a recovery code instead", "Theme schedule", "Switch automatically",
   "Light mode at", "Dark mode at", "Save schedule", "Only on this device", "Retry all", "Open Drafts",
   "Clear list", "Hide this reminder", "Import to my account", "Commands",
@@ -270,7 +270,7 @@ const UI_LABELS = [
   "Can use knowledge", "Can use agents", "Can use tools", "Can use API", "Can use Hermes companion",
   "Can build agents", "Sync models", "Choose groups", "Model", "Provider", "User Access", "Filters",
   "Credentials saved", "Saved · disabled", "Needs credentials", "Configure", "Test connection",
-  "Connect Google", "Chat output actions", "Add SSO configuration", "Refresh", "Runtime Clock Metadata",
+  "Connect Google", "Chat output actions", "Add SSO configuration", "Refresh monitor", "Runtime Clock Metadata",
   "Chat Feedback Analytics", "Model Activity", "User Usage", "Workspace Usage Budget", "Token Allocations",
   "Set cap", "Filter analytics by user", "All admins and users", "Filter usage by user", "Filter audit by user",
   "Prompt activity user", "Search actions, people, targets…", "Admin Audit", "Recent Governance Activity",
@@ -300,7 +300,7 @@ const UI_LABELS = [
   "Require the platform authenticator after SSO", "Search index", "Rebuild index", "Backfilling",
   /* personal data protection and training datasets */
   "Personal Data Protection", "Conceal personal data", "Hide values from the model too", "What to conceal",
-  "Try it with sample text", "Preview concealment", "Where it applies", "Refresh monitor", "Datasets",
+  "Try it with sample text", "Preview concealment", "Where it applies", "Datasets", "Save and run", "Reload server copy", "Only these detections",
   "Training Data Capture", "Capture training signals", "Capture these signals", "Review before export",
   "Skip sensitive or regulated chats", "Conceal people and client names", "Never capture from these groups",
   "Scan existing chats", "Captured Signals", "Suggested datasets", "New dataset", "Training format",
@@ -438,7 +438,7 @@ function renderGuideHtml(role, pageMap = {}) {
     <div class="cover-product">Aperture Chat</div>
     <p class="cover-sub">${escapeHtml(guide.subtitle)}</p>
   </div>
-  <div class="cover-meta"><span>${sections.length} sections · every instruction spelled out step by step</span><span>Generated ${generatedOn}</span></div>
+  <div class="cover-meta"><span>${sections.length} sections · clear, step-by-step instructions</span><span>Generated ${generatedOn}</span></div>
 </div>
 <div class="toc"><h2>Contents</h2>${toc}</div>
 ${body}

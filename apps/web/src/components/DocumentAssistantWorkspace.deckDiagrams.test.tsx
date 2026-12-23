@@ -96,7 +96,7 @@ test("a version saved while the slides are being drawn is kept, and the deck com
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
   const versions = Array.from(document.querySelectorAll(".draft-version-card strong")).map((label) => label.textContent);
   expect(versions).toEqual(["Version 1", "Version 2", "Version 3"]);
-  expect(screen.getByRole("button", { name: /Version 2\s*Manual edit snapshot/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Version 2\s*Saved edits/ })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Version 3\s*Converted from Document · Version 2/ })).toHaveAttribute("aria-pressed", "true");
 });
 

@@ -79,7 +79,7 @@ export function KnowledgeMenuStatus({
   return (
     <>
       {itemCount > 0 && (
-        <span className="composer-command-hint">Choose a file to attach it, or a knowledge base to bring in all of it.</span>
+        <span className="composer-command-hint">Choose a file to attach it, or a knowledge base to include all of its files.</span>
       )}
       {files.status === "loading" && <span className="composer-command-loading">Loading files…</span>}
       {files.failed && (
@@ -98,8 +98,8 @@ export function KnowledgeMenuStatus({
       {itemCount === 0 && files.status !== "loading" && !files.failed && (
         <span className="composer-command-loading">
           {query.trim()
-            ? "No matching commands. Try another name."
-            : "No knowledge bases are enabled yet — add one under Knowledge"}
+            ? "No matching files or knowledge bases. Try another name."
+            : "No knowledge bases are enabled yet. Add one under Knowledge."}
         </span>
       )}
     </>

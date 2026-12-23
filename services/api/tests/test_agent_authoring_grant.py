@@ -64,7 +64,7 @@ def test_ceiling_off_blocks_users_and_names_the_policy() -> None:
     _grant_authoring(True)
     resp = client.post("/api/admin/agent-profiles", headers=headers(USER_ID), json=_create_body())
     assert resp.status_code == 403
-    assert "unavailable under the current service policy" in resp.json()["detail"]
+    assert "isn't enabled for this workspace" in resp.json()["detail"]
 
 
 def test_ceiling_on_without_grant_still_blocks() -> None:
@@ -72,7 +72,7 @@ def test_ceiling_on_without_grant_still_blocks() -> None:
     _grant_authoring(False)
     resp = client.post("/api/admin/agent-profiles", headers=headers(USER_ID), json=_create_body())
     assert resp.status_code == 403
-    assert "platform groups" in resp.json()["detail"]
+    assert "your groups" in resp.json()["detail"]
 
 
 def test_granted_user_creates_private_self_owned_agent() -> None:

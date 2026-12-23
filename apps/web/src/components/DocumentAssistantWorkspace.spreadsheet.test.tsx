@@ -192,7 +192,7 @@ test("a spreadsheet request is traced the way the chat traces a reply", async ()
   const events = screen.getByLabelText("Assistant events");
   const running = await within(events).findByRole("status", { name: "Aperture Chat activity trace" });
   expect(running).toHaveTextContent("Aperture Chat is working");
-  expect(within(running).getByText(/^Routed to /)).toBeInTheDocument();
+  expect(within(running).getByText(/^Sent to /)).toBeInTheDocument();
   expect(within(running).getByText("Thinking")).toBeInTheDocument();
   expect(screen.queryByRole("status", { name: /spreadsheet work trace/ })).not.toBeInTheDocument();
   release();
@@ -207,7 +207,7 @@ test("a spreadsheet request is traced the way the chat traces a reply", async ()
   expect(within(finished).getByText(/^Reply came back after \d+s$/)).toBeInTheDocument();
   expect(within(finished).getByText(/^Saved as Version \d+$/)).toBeInTheDocument();
   expect(within(finished).queryByText(/^Fixing /)).not.toBeInTheDocument();
-  expect(within(finished).queryByText("Thinking the model exposed")).not.toBeInTheDocument();
+  expect(within(finished).queryByText("Model reasoning")).not.toBeInTheDocument();
   // As in the chat, the trace sits under the request it worked on, above the reply.
   const request = within(events).getByText("Create a spreadsheet of my monthly expenses");
   const reply = await within(events).findByText(/Built a monthly expense tracker/);
@@ -245,7 +245,7 @@ test("the spreadsheet trace flags a web search that failed, once, and the workbo
   fireEvent.click(within(finished).getByRole("button", { name: "Expand work trace" }));
   expect(within(finished).getAllByText("Could not search the web")).toHaveLength(1);
   expect(
-    within(finished).getByText("DuckDuckGo could not be reached. The reply has no web results behind it."),
+    within(finished).getByText("DuckDuckGo could not be reached. This reply was written without web results."),
   ).toBeInTheDocument();
   expect(cellText("B1")).toBe("0");
 });
@@ -263,6 +263,6 @@ test("the spreadsheet trace records a formula fix round and the thinking the mod
   expect(within(finished).getByText("Fixing 1 formula that errored")).toBeInTheDocument();
   expect(within(finished).getAllByText(/^Reply came back after \d+s$/)).toHaveLength(2);
   expect(within(finished).getByText("Recalculated every formula")).toBeInTheDocument();
-  expect(within(finished).getByText("Thinking the model exposed")).toBeInTheDocument();
+  expect(within(finished).getByText("Model reasoning")).toBeInTheDocument();
   expect(cellText("B1")).toBe("0");
 });

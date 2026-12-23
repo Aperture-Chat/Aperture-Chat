@@ -211,7 +211,7 @@ test("dropping folders sends each file with its folder path and lists the folder
   expect(within(folders).getByText("2 files in Aperture")).toBeInTheDocument();
   const list = screen.getByRole("region", { name: "Indexed files" });
   expect(within(list).getByRole("button", { name: "Open brief.txt" })).toBeInTheDocument();
-  expect(within(list).getAllByText(/^In Matter 12 · 2 passages · Synced/)).toHaveLength(2);
+  expect(within(list).getAllByText(/^In Matter 12 · 2 searchable sections · Synced/)).toHaveLength(2);
 });
 
 function timeOf() {
@@ -306,7 +306,7 @@ test("a kept folder the browser stopped trusting asks for permission in words", 
     await sync.syncKept(sampleData.me.id);
   });
   const folders = await screen.findByRole("region", { name: "Folders" });
-  expect(within(folders).getByText(/Paused\. This browser needs your OK to read the folder again\./)).toBeInTheDocument();
+  expect(within(folders).getByText(/Paused\. Your browser needs permission to read this folder again/)).toBeInTheDocument();
   await act(async () => {
     fireEvent.click(within(folders).getByRole("button", { name: "Allow and sync Matter 12" }));
   });
@@ -436,10 +436,10 @@ function renderDropZone(limits: Parameters<typeof KnowledgeDropZone>[0]["limits"
 test("the drop zone describes only the limits the server reported", () => {
   const { view } = renderDropZone();
   const text = view.container.textContent ?? "";
-  expect(text).toContain("PDF, Word, Excel, PowerPoint, email, images, text, audio, and video. Files are searchable");
+  expect(text).toContain("PDF, Word, Excel, PowerPoint, email, images, text, audio, and video. Files become searchable");
   expect(text).not.toContain("MB each");
   expect(text).not.toContain("OCR");
-  expect(text).toContain("Drop several folders at once to add a whole project; each folder keeps its subfolders and can stay in sync.");
+  expect(text).toContain("You can drop multiple folders at once to add a whole project; each keeps its subfolders and can stay in sync.");
   view.unmount();
 
   const full = renderDropZone({
@@ -452,7 +452,7 @@ test("the drop zone describes only the limits the server reported", () => {
   } as Parameters<typeof KnowledgeDropZone>[0]["limits"]);
   const fullText = full.view.container.textContent ?? "";
   expect(fullText).toContain("· up to 1,250 MB each.");
-  expect(fullText).toContain("Scanned pages are read with OCR (first 1,500 pages).");
+  expect(fullText).toContain("Text on scanned pages is read automatically (first 1,500 pages).");
   expect(fullText).toContain("Handwriting, stamps, and pictures are read by Vision QA.");
 });
 
@@ -517,7 +517,7 @@ test("choosing a folder falls back to the folder input when the browser cannot k
       fireEvent.click(choose);
     });
     expect(click).toHaveBeenCalledTimes(2);
-    expect(onNotice).toHaveBeenCalledWith("This browser reads folders another way. Choose “choose a folder” again to pick it.");
+    expect(onNotice).toHaveBeenCalledWith("Your browser requires a second click to open a folder. Select “choose a folder” again to pick it.");
   } finally {
     delete (navigator as { userActivation?: unknown }).userActivation;
   }

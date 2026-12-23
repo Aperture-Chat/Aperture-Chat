@@ -120,7 +120,7 @@ test("shows the update row with release notes on hover for platform owners", asy
   expect(within(card).getByText("Aperture Chat v9.1.0")).toBeInTheDocument();
   expect(within(card).getByText(/You are on v9\.0\.0/)).toBeInTheDocument();
   expect(within(card).getByText("Owners can upgrade from the sidebar.")).toBeInTheDocument();
-  expect(within(card).getByText("One-click install ready")).toBeInTheDocument();
+  expect(within(card).getByText("Ready to install")).toBeInTheDocument();
   expect(row).toHaveAttribute("aria-describedby", card.id);
 });
 

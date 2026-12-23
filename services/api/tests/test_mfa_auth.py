@@ -547,7 +547,7 @@ def test_mfa_repository_failures_fail_closed_without_leaking_details(
             json={"challenge_token": challenge_token},
         )
     assert challenge_status.status_code == 503
-    assert challenge_status.json()["detail"] == "MFA verification is temporarily unavailable."
+    assert challenge_status.json()["detail"] == "Two-step verification is temporarily unavailable. Please try again shortly."
     assert "sensitive" not in challenge_status.text
 
     with monkeypatch.context() as patcher:
@@ -561,7 +561,7 @@ def test_mfa_repository_failures_fail_closed_without_leaking_details(
             },
         )
     assert verification.status_code == 503
-    assert verification.json()["detail"] == "MFA verification is temporarily unavailable."
+    assert verification.json()["detail"] == "Two-step verification is temporarily unavailable. Please try again shortly."
     assert "sensitive" not in verification.text
     assert all(
         response.headers["cache-control"] == "no-store"

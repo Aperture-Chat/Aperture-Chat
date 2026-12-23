@@ -23,8 +23,8 @@ export function ToolApprovalRequest({
           <strong>{`Allow ${names.join(", ")} for this message?`}</strong>
           <small>
             Aperture may use {them}
-            {agentName ? ` through ${agentName}` : ""} while it answers, to look things up or to make a change you asked
-            for. {several ? "They are" : "It is"} allowed for this message only.
+            {agentName ? ` through ${agentName}` : ""} while answering to look up information or take an action you asked
+            for. Approval applies to this message only.
           </small>
         </span>
       </div>

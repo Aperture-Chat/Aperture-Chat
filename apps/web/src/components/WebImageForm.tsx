@@ -96,7 +96,7 @@ export function WebImageForm({
         </button>
         <button
           type="submit"
-          data-tooltip="Find a picture of these words and put it in the document"
+          data-tooltip="Search for a matching picture and insert it into your document"
           disabled={!canSubmit}
         >
           {form.working ? "Searching…" : "Find picture"}

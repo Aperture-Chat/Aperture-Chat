@@ -28,9 +28,9 @@ import { DocumentAssistantWorkspace } from "./DocumentAssistantWorkspace";
 const DRAFT_ID = "shared-doc-1";
 const CONTENT = "<p>Shared paragraph.</p>";
 const REVOKED =
-  "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.";
+  "This draft is no longer shared with you. You can still view the last copy here, but changes can no longer be saved.";
 const DELETED =
-  "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved.";
+  "The owner deleted this shared draft. You can still view the last copy here, but changes can no longer be saved.";
 
 function snapshot() {
   const now = "2026-11-03T12:00:00Z";
@@ -157,7 +157,7 @@ test("after access is lost, typing, Share, and Save version send nothing toward 
   const dialog = screen.getByRole("dialog", { name: /Share/ });
   expect(dialog).toHaveTextContent(REVOKED);
   expect(dialog.textContent).not.toMatch(/shared this draft with you/i);
-  expect(within(dialog).queryByText(/can open and edit/)).not.toBeInTheDocument();
+  expect(within(dialog).queryByText(/can open and edit this draft\.$/i)).not.toBeInTheDocument();
   expect(within(dialog).queryByRole("button", { name: /Save sharing/ })).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
 

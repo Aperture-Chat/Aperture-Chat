@@ -52,7 +52,7 @@ function DeleteSheetDialog({ sheet, onCancel, onConfirm }: { sheet: Sheet; onCan
         }}
       >
         <h2>{title}</h2>
-        <p>This removes its {sheetContents(sheet)}. Formulas on other sheets that read it will show #REF!. You can undo this with ⌘Z.</p>
+        <p>This removes its {sheetContents(sheet)}. Formulas on other sheets that reference it will show #REF!. You can undo this with ⌘Z.</p>
         <div className="modal-actions">
           <button ref={cancel} type="button" className="secondary-button" onClick={onCancel}>Cancel</button>
           <button type="button" className="danger-button" onClick={() => onConfirm(sheet)}>Delete sheet</button>

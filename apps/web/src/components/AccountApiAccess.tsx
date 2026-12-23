@@ -18,7 +18,7 @@ type ApiKeyHandlers = {
 
 const CHANGE_COPY: Record<PendingChange, { message: string; confirm: string }> = {
   rotate: { message: "Replace this API key? The current key stops working immediately.", confirm: "Replace key" },
-  revoke: { message: "Revoke this API key? Any connected coding tools will lose access immediately.", confirm: "Revoke key" },
+  revoke: { message: "Revoke this API key? Any connected apps or tools will lose access immediately.", confirm: "Revoke key" },
 };
 
 function formatApiTimestamp(value?: string | null) {
@@ -68,7 +68,7 @@ function useApiKeyStatus(
       }))
       .catch(whileMounted((failure: unknown) => {
         if (retrying) returnTo("retry");
-        setError(failureMessage(failure, "Could not load API access."));
+        setError(failureMessage(failure, "Could not load your API key settings."));
       }))
       .finally(whileMounted<void>(() => setLoading(false)));
     return () => {
@@ -139,7 +139,7 @@ function useCopy(onFailure: (message: string) => void) {
         setCopied(field);
         window.setTimeout(() => setCopied((current) => (current === field ? null : current)), 1800);
       })
-      .catch(() => onFailure("Clipboard access is unavailable. Select and copy the value manually."));
+      .catch(() => onFailure("Could not copy automatically. Select and copy the text manually."));
   };
   return { copied, copy };
 }

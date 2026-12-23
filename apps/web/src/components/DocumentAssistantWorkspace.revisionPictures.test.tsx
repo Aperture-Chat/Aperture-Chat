@@ -79,7 +79,7 @@ const memo = `# Harbor Memo
 The harbor findings paragraph stays as written.`;
 
 async function revisionApplied() {
-  await waitFor(() => expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument());
 }
 
 test("a stand-in the model made up never stays in the document as a broken picture", async () => {
@@ -133,7 +133,7 @@ The harbor findings paragraph stays as written.`);
 
   await waitFor(() => expect(screen.getAllByText(/current document was left unchanged/i).length).toBeGreaterThan(0));
   expect(pictureAddresses()).toEqual([HARBOR, LIGHTHOUSE]);
-  expect(screen.queryByText(/Version 2 applied from provider revision/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Version 2 saved with your revision/)).not.toBeInTheDocument();
 });
 
 test("a picture inside a table cell comes back as the picture, not as text", async () => {

@@ -122,7 +122,7 @@ def test_knowledge_authoring_alone_does_not_allow_api_sources(
         f"/api/knowledge/{config.id}/api-sources", headers=headers(USER_ID), json=_api_source_body()
     )
     assert denied.status_code == 403
-    assert "API sources are disabled" in denied.json()["detail"]
+    assert "Connecting API sources isn't enabled" in denied.json()["detail"]
     oauth = client.get(f"/api/knowledge/{config.id}/oauth/authorize-url", headers=headers(USER_ID))
     assert oauth.status_code == 403
     assert not any(
@@ -281,7 +281,7 @@ def test_agent_grant_applies_to_direct_and_selected_profiles(shared_agent, expli
         },
     )
     assert response.status_code == 403
-    assert "Agent access" in response.json()["detail"]
+    assert "access to agents" in response.json()["detail"]
 
 
 def test_automation_rechecks_agent_grant_after_creation(shared_agent) -> None:
@@ -296,7 +296,7 @@ def test_automation_rechecks_agent_grant_after_creation(shared_agent) -> None:
     url = f"/api/automations/{created.json()['id']}"
     refused = client.post(f"{url}/run", headers=actor)
     assert refused.status_code == 403
-    assert "Agent access" in refused.json()["detail"]
+    assert "access to agents" in refused.json()["detail"]
     assert client.post("/api/automations", json=payload, headers=actor).status_code == 403
     assert client.patch(url, json={"enabled": False}, headers=actor).status_code == 200
     assert client.patch(url, json={"enabled": True}, headers=actor).status_code == 403

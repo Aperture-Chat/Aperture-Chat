@@ -86,7 +86,7 @@ describe("SpreadsheetEditor", () => {
     expect(cellText("A1")).toBe("$1,200.50");
     fireEvent.keyDown(grid(), { key: "ArrowUp" });
     expect((screen.getByLabelText("Contents of A1") as HTMLTextAreaElement).value).toBe("1200.5");
-    expect(screen.getByLabelText("Contents of A1")).toHaveAttribute("data-tooltip", "What the chosen cell holds. Type here to change it, then press Enter.");
+    expect(screen.getByLabelText("Contents of A1")).toHaveAttribute("data-tooltip", "Shows the value or formula in the selected cell. Edit it here and press Enter.");
   });
 
   it("rejects entries that break a strict list rule", () => {
@@ -520,7 +520,7 @@ describe("SpreadsheetEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Table styles" }));
     const gallery = screen.getByRole("menu", { name: "Table styles" });
     expect(within(gallery).getByText("Restyle all 2 tables")).toBeTruthy();
-    expect(within(gallery).getByText(/Cell fill colors inside the tables hide their style/)).toBeTruthy();
+    expect(within(gallery).getByText(/Custom cell fill colors in these tables are covering their table style/)).toBeTruthy();
     expect(within(gallery).getAllByRole("menuitemradio").filter((choice) => choice.getAttribute("aria-checked") === "true")).toHaveLength(0);
     expect(within(gallery).queryByRole("menuitemcheckbox", { name: "Banded rows" })).toBeNull();
     fireEvent.click(within(gallery).getByRole("menuitemradio", { name: "Rose · Dark" }));
@@ -546,7 +546,7 @@ describe("SpreadsheetEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Table styles" }));
     const gallery = screen.getByRole("menu", { name: "Table styles" });
     expect(within(gallery).getByText("Restyle the table")).toBeTruthy();
-    expect(within(gallery).getByText("Cell fill colors inside the table hide its style; picking one clears them.")).toBeTruthy();
+    expect(within(gallery).getByText("Custom cell fill colors in this table are covering its table style. Picking a style will clear them.")).toBeTruthy();
     expect(within(gallery).getByRole("menuitemradio", { name: "Teal · Medium" }).getAttribute("aria-checked")).toBe("true");
     expect(within(gallery).getByRole("menuitem", { name: "Format this data as a table…" })).toBeTruthy();
     fireEvent.click(within(gallery).getByRole("menuitemradio", { name: "Amber · Light" }));
@@ -585,7 +585,7 @@ describe("SpreadsheetEditor", () => {
     render(<Harness initial={parsed.workbook} onState={(workbook) => { latest = workbook; }} />);
     fireEvent.click(screen.getByRole("button", { name: "Table styles" }));
     const gallery = screen.getByRole("menu", { name: "Table styles" });
-    expect(within(gallery).getByText(/Cell fill colors inside the table hide its style/)).toBeTruthy();
+    expect(within(gallery).getByText(/Custom cell fill colors in this table are covering its table style/)).toBeTruthy();
     // A style option keeps the fills; a new style clears them.
     fireEvent.click(within(gallery).getByRole("menuitemcheckbox", { name: "Banded rows" }));
     expect(latest!.sheets[0].cells.A1.s).toEqual({ fill: "#123456", bold: true });

@@ -34,6 +34,6 @@ test("forced password screen surfaces API errors and offers a way back", async (
   fireEvent.click(screen.getByRole("button", { name: /Set password and continue/ }));
   expect(await screen.findByText("Current password is incorrect.")).toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "Back to sign-in" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back to sign in" }));
   expect(onCancel).toHaveBeenCalled();
 });

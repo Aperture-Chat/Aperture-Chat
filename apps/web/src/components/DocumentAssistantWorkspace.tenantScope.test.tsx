@@ -60,7 +60,7 @@ test("with no organization in scope an owner's drafts are not asked for and the 
   const history = screen.getByLabelText("Draft history");
   expect(
     await within(history).findByText(
-      "This service has more than one organization, and saved drafts belong to one of them. Showing drafts stored on this device only.",
+      "This deployment has more than one organization, and saved drafts belong to a specific organization. Only drafts saved on this device are shown here.",
     ),
   ).toBeInTheDocument();
   expect(within(history).queryByText(/X-Aperture-Tenant|Unknown tenant slug|could not be loaded/)).not.toBeInTheDocument();
@@ -81,7 +81,7 @@ test("with no organization in scope an owner's save stays on this device and say
   await waitFor(() => expect(status).toHaveTextContent("Local only"));
   expect(within(status).getByRole("button", { name: "Local only" })).toHaveAttribute(
     "data-tooltip",
-    expect.stringContaining("This service has more than one organization"),
+    expect.stringContaining("This deployment has more than one organization"),
   );
   expect(requests).toEqual([]);
 });

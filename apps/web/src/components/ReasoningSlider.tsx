@@ -47,14 +47,14 @@ const REASONING_STOPS: RailSwitchOption<ReasoningLevel>[] = [
 
 const REASONING_HELP: Record<ReasoningLevel, string> = {
   fast: "Quicker answers, less time thinking.",
-  balanced: "A middle ground between speed and depth.",
-  smart: "Takes longer and thinks it through.",
-};
+    balanced: "A good balance of speed and depth.",
+    smart: "Takes more time for deeper, more thorough answers.",
+  };
 
-const AUTO_HELP = "Aperture picks the level for each message.";
+  const AUTO_HELP = "Automatically adjusts depth based on each message.";
 
-export function reasoningHelp(level: ReasoningLevel, supported: boolean, modelName: string, auto = false) {
-  if (!supported) return `${modelName} does not support reasoning levels.`;
+  export function reasoningHelp(level: ReasoningLevel, supported: boolean, modelName: string, auto = false) {
+    if (!supported) return `${modelName} doesn't support adjustable reasoning levels.`;
   return auto ? AUTO_HELP : REASONING_HELP[level];
 }
 

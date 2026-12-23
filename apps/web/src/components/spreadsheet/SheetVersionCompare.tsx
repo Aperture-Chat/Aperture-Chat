@@ -40,7 +40,7 @@ function CompareTotals({ comparison }: { comparison: Comparison }) {
       {comparison.addedSheets.length > 0 && <span className="is-added">Sheets added: {comparison.addedSheets.join(", ")}</span>}
       {comparison.removedSheets.length > 0 && <span className="is-removed">Sheets removed: {comparison.removedSheets.join(", ")}</span>}
       {comparison.renamedSheets.map((item) => <span key={item.from}>Renamed {item.from} → {item.to}</span>)}
-      {isSame(comparison) && <span>These versions hold the same cells.</span>}
+      {isSame(comparison) && <span>No differences between these versions.</span>}
     </p>
   );
 }
@@ -119,7 +119,7 @@ export function SheetVersionCompare({ versions, onClose }: { versions: Comparabl
           <span className="modal-icon" aria-hidden="true"><FileDiff size={18} /></span>
           <div>
             <h2>Compare workbook versions</h2>
-            <p>Every cell that differs, with what it held before and after.</p>
+            <p>See every cell that changed between two saved versions.</p>
           </div>
           <button type="button" className="icon-button" aria-label="Close comparison" onClick={onClose}><X size={18} /></button>
         </header>

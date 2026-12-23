@@ -98,9 +98,9 @@ export async function uploadKnowledgeDocuments(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The knowledge upload was cancelled before the API responded.");
+      throw new ChatRequestError("The upload was canceled before it finished.");
     }
-    throw new ChatRequestError("Could not upload knowledge documents. Check your connection and try again.");
+    throw new ChatRequestError("Couldn't upload your files. Check your connection and try again.");
   }
   if (!response.ok) {
     throw new ChatRequestError(await readApiError(response), response.status);
@@ -337,14 +337,14 @@ function settleUpload<T>(request: XMLHttpRequest, resolve: (value: T) => void, r
   try {
     resolve(JSON.parse(request.responseText) as T);
   } catch {
-    reject(new ChatRequestError("The server finished the upload but sent an unreadable reply.", request.status));
+    reject(new ChatRequestError("The upload finished, but Aperture received an unexpected response. Refresh to check whether your file was added.", request.status));
   }
 }
 
 function xhrErrorDetail(request: XMLHttpRequest): string {
   const fallback = request.status === 413
-    ? "The file is larger than the server accepts."
-    : `Upload failed with ${request.status}`;
+    ? "This file is too large to upload."
+    : `Couldn't upload this file (error ${request.status}). Please try again.`;
   try {
     const payload = JSON.parse(request.responseText) as { detail?: unknown };
     if (typeof payload.detail === "string") return payload.detail;
@@ -439,7 +439,7 @@ function parseSegments(raw: unknown): KnowledgeDocumentSegment[] {
 /** Checks the view where it enters, so the viewer can trust its shape. */
 export function parseKnowledgeDocumentView(raw: unknown): KnowledgeDocumentView {
   if (!isRecord(raw) || !VIEW_MODES.includes(String(raw.mode))) {
-    throw new ChatRequestError("The document could not be read.");
+    throw new ChatRequestError("Couldn't open this document. Please try again.");
   }
   return {
     document_id: String(raw.document_id ?? ""),

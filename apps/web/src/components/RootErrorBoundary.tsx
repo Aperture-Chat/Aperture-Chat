@@ -34,7 +34,7 @@ export class RootErrorBoundary extends Component<Props, State> {
               <div className="auth-heading">
                 <h1 id="page-failed-title">Something went wrong on this page</h1>
                 <p>Your chats and saved drafts are safe. Reloading the page usually fixes this.</p>
-                <p>If it happens again, go to a new chat and tell your administrator what you were doing.</p>
+                <p>If this keeps happening, try starting a new chat or let your administrator know what you were doing.</p>
               </div>
               <div className="auth-actions">
                 <button type="button" className="primary-button auth-submit-button" autoFocus onClick={onReload}>

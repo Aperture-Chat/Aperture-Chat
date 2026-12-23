@@ -50,7 +50,7 @@ test("Stop does not send it; the person can still send it", async () => {
   pressEnter();
   await screen.findByText("Second question");
   fireEvent.click(screen.getByRole("button", { name: /^Stop/ }));
-  expect(await waiting().findByText("Not sent, because the reply did not finish.")).toBeInTheDocument();
+  expect(await waiting().findByText("Not sent because the previous reply didn't finish.")).toBeInTheDocument();
   await reply();
   expect(sent()).not.toContain("Second question");
 

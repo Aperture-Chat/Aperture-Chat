@@ -132,7 +132,7 @@ export function PromptEditorField({
         },
       });
       const improved = cleanImprovedPrompt(reply.content ?? "");
-      if (!improved) throw new ChatRequestError("The model did not return a usable rewrite.");
+      if (!improved) throw new ChatRequestError("Couldn't generate an improved version. Please try again.");
       setOriginalPrompt((current) => current ?? value);
       onChange(improved);
     } catch (nextError) {
@@ -156,9 +156,9 @@ export function PromptEditorField({
   const hasText = value.trim().length > 0;
   const improveDisabled = disabled || isImproving || !hasText || !modelId;
   const improveTooltip = !modelId
-    ? "Connect an available AI model before improving this prompt"
+    ? "Connect an AI model to use prompt improvement"
     : isImproving
-      ? "Improving your prompt..."
+      ? "Improving your prompt…"
       : `Improve this ${label.toLowerCase()} with AI while preserving its intent and safeguards`;
 
   const controls = (showExpand = true) => (
@@ -168,7 +168,7 @@ export function PromptEditorField({
           type="button"
           className="prompt-editor-action prompt-restore-button"
           aria-label={`Restore original ${label.toLowerCase()}`}
-          data-tooltip="Restore the version from before the last AI improvement"
+          data-tooltip="Revert to your original wording"
           disabled={disabled || isImproving}
           onClick={restoreOriginal}
         >
@@ -251,7 +251,7 @@ export function PromptEditorField({
                     type="button"
                     className="prompt-editor-collapse-button"
                     aria-label={`Collapse ${label.toLowerCase()}`}
-                    data-tooltip="Return to the standard editor"
+                    data-tooltip="Exit full-screen editor"
                     disabled={isImproving}
                     onClick={() => setExpanded(false)}
                   >

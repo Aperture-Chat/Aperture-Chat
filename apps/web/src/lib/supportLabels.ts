@@ -118,27 +118,47 @@ export function issueStateLabel(upstream: IssueReportUpstreamView): string | nul
   return `#${upstream.issue_number} open`;
 }
 
+function lookupLabel(table: Record<string, string>, value?: string | null): string {
+  return value ? table[value] ?? value : "";
+}
+
+const STANDALONE_EVENT_TEXT: Partial<Record<IssueReportEvent["kind"], (event: IssueReportEvent) => string>> = {
+  status: (event) => `Status changed to ${lookupLabel(STATUS_LABELS, event.to_value)}`,
+  reopened: () => "Reopened the report",
+  priority: (event) => `Priority changed to ${lookupLabel(PRIORITY_LABELS, event.to_value)}`,
+  kind: (event) => `Type changed to ${lookupLabel(KIND_LABELS, event.to_value)}`,
+  assignment: (event) => (event.to_value ? `Assigned to ${event.to_value}` : "Unassigned"),
+};
+
 /** One-line description of a non-comment timeline entry. */
 export function describeEvent(event: IssueReportEvent): string {
-  const label = (value?: string | null) =>
-    value ? (STATUS_LABELS as Record<string, string>)[value] ?? value : "";
-  switch (event.kind) {
-    case "status":
-      return `Status changed to ${label(event.to_value)}`;
-    case "reopened":
-      return "Reopened the report";
-    case "priority":
-      return `Priority changed to ${(PRIORITY_LABELS as Record<string, string>)[event.to_value ?? ""] ?? event.to_value}`;
-    case "kind":
-      return `Type changed to ${(KIND_LABELS as Record<string, string>)[event.to_value ?? ""] ?? event.to_value}`;
-    case "assignment":
-      return event.to_value ? `Assigned to ${event.to_value}` : "Unassigned";
-    case "upstream":
-      return event.body;
-    default:
-      return event.body;
-  }
+  const formatter = STANDALONE_EVENT_TEXT[event.kind];
+  return formatter ? formatter(event) : event.body;
 }
+
+const ACTOR_EVENT_TEXT: Partial<Record<IssueReportEvent["kind"], (event: IssueReportEvent) => string>> = {
+  status: (event) => `changed status to ${lookupLabel(STATUS_LABELS, event.to_value)}`,
+  reopened: () => "reopened the report",
+  priority: (event) => `changed priority to ${lookupLabel(PRIORITY_LABELS, event.to_value)}`,
+  kind: (event) => `changed type to ${lookupLabel(KIND_LABELS, event.to_value)}`,
+  assignment: (event) => (event.to_value ? `assigned this to ${event.to_value}` : "removed the assignee"),
+};
+
+/** Verb phrase paired with an actor name, e.g. "Alex changed status to In review". */
+export function describeActorEvent(event: IssueReportEvent): string {
+  const formatter = ACTOR_EVENT_TEXT[event.kind];
+  return formatter ? formatter(event) : describeEvent(event).replace(/^./, (letter) => letter.toLowerCase());
+}
+
+export const ROLE_LABELS: Record<string, string> = {
+  USER: "User",
+  POWER_USER: "Power user",
+  TEMP_USER: "Temporary user",
+  AUDITOR: "Auditor",
+  AGENT_APPROVER: "Agent approver",
+  TENANT_ADMIN: "Organization admin",
+  PLATFORM_OWNER: "Platform owner",
+};
 
 const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ["year", 365 * 24 * 3600],

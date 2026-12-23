@@ -3,8 +3,8 @@ import type { QueuedMessage } from "../lib/composerDrafts";
 import type { QueueStatus } from "../lib/useMessageQueue";
 
 function waitingFor(message: QueuedMessage, status: QueueStatus) {
-  if (message.paused && status !== "writing") return "Not sent, because the reply did not finish.";
-  if (message.paused) return "On hold. Press Send now to send it after this reply.";
+  if (message.paused && status !== "writing") return "Not sent because the previous reply didn't finish.";
+  if (message.paused) return "On hold. Choose Send now to send it once this reply finishes.";
   return status === "asking" ? "Waiting for your answer to the question above." : "Waiting for the reply to finish.";
 }
 
@@ -50,7 +50,7 @@ export function QueuedMessages({
                 type="button"
                 className="message-icon-action"
                 aria-label={`Change “${name}”`}
-                data-tooltip="Put this back in the message box to change it"
+                data-tooltip="Move this back to the message box to edit it"
                 onClick={() => onChange(message)}
               >
                 <Pencil size={16} />

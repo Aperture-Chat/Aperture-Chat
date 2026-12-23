@@ -177,7 +177,7 @@ test("agent workspace hides profile editing until Edit is clicked", async () => 
   selectTab("Knowledge");
   expect(
     await screen.findByRole("checkbox", {
-      name: /Litigation Playbook.*1842 files.*stale/i,
+      name: /Litigation Playbook.*1842 files.*Needs attention/i,
     }),
   ).toBeInTheDocument();
 
@@ -338,7 +338,7 @@ test("agent profile delete does not show legacy platform-owner API wording", asy
 
   expect(
     await screen.findByText(
-      "Agent profile was not deleted: This action is not available for this agent profile.",
+      "Couldn't delete this agent: This action is not available for this agent.",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/platform owners/i)).not.toBeInTheDocument();
@@ -374,7 +374,7 @@ test("clear agents deletes all configured agent profiles", async () => {
   );
   expect(currentData.models.some((model) => model.id === "agent-client-update")).toBe(false);
   expect(currentData.models.some((model) => model.id === "agent-extra-cleanup")).toBe(false);
-  expect(await screen.findByText("Cleared 2 agent profiles.")).toBeInTheDocument();
+  expect(await screen.findByText("Deleted 2 agents.")).toBeInTheDocument();
 });
 
 test("agent profile model selector syncs dynamic provider models", async () => {
@@ -407,14 +407,14 @@ test("agent profile model selector syncs dynamic provider models", async () => {
     }),
   ).toBeInTheDocument();
   expect(
-    screen.getByText("Agent model catalog synced."),
+    screen.getByText("Available AI models refreshed."),
   ).toBeInTheDocument();
 
   fireEvent.click(
     screen.getByRole("button", { name: "Dismiss notification" }),
   );
   expect(
-    screen.queryByText("Agent model catalog synced."),
+    screen.queryByText("Available AI models refreshed."),
   ).not.toBeInTheDocument();
 });
 
@@ -491,11 +491,11 @@ test.each(["missing", "disabled"] as const)("an agent with a %s base model canno
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const selector = screen.getByRole("combobox", { name: "AI model" });
   expect(selector).toHaveValue(availability === "missing" ? "" : base.id);
-  expect(screen.getByText(/saved model is unavailable/)).toBeInTheDocument();
+  expect(screen.getByText(/previous AI model is no longer available/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Renamed agent" } });
   expect(screen.getByRole("button", { name: "Save Profile" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Sync models" }));
-  await screen.findByText("Agent model catalog synced.");
+  await screen.findByText("Available AI models refreshed.");
   expect(selector).toHaveValue(availability === "missing" ? "" : base.id);
   expect(screen.getByRole("button", { name: "Save Profile" })).toBeDisabled();
 
@@ -525,7 +525,7 @@ test("Hermes memory loading and failures stay distinct from an empty memory list
   expect(screen.getByText("Loading saved memories…")).toBeInTheDocument();
   expect(screen.queryByText(/No memories saved yet/)).not.toBeInTheDocument();
   rejectLoad(new Error("Temporarily unavailable"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Saved memories could not be loaded");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load saved memories. Try again to see what this agent has learned.");
   expect(screen.queryByText(/No memories saved yet/)).not.toBeInTheDocument();
   fetchMock.mockResolvedValueOnce(new Response(JSON.stringify([{
     id: "memory-synthetic", tenant_id: "tenant-example", profile_id: "agent-client-update",
@@ -615,7 +615,7 @@ test("standard users cannot author agents until the ceiling and the group grant 
   expect(screen.queryByRole("button", { name: /New Agent/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Clear Agents/ })).not.toBeInTheDocument();
   expect(
-    screen.getByText(/unavailable under the current service policy/),
+    screen.getByText(/currently turned off for this workspace/i),
   ).toBeInTheDocument();
   cleanup();
 
@@ -625,7 +625,7 @@ test("standard users cannot author agents until the ceiling and the group grant 
   renderAgentWorkspace();
   expect(screen.queryByRole("button", { name: /New Agent/ })).not.toBeInTheDocument();
   expect(
-    screen.getByText(/do not include the Can build agents permission/),
+    screen.getByText(/have the "Can build agents" permission yet/),
   ).toBeInTheDocument();
   cleanup();
 
@@ -781,7 +781,7 @@ test("the AI model list offers only models that write, never picture models", ()
   const names = within(screen.getByRole("combobox", { name: "AI model" })).getAllByRole("option").map((option) => option.textContent);
   expect(names).toContain("OpenRouter: openai/gpt-4o-mini · OpenRouter");
   expect(names.some((name) => /MAI Image|GPT Image/.test(name ?? ""))).toBe(false);
-  expect(screen.getByText(/Picture models are not listed/)).toBeInTheDocument();
+  expect(screen.getByText(/Image-only models aren't listed here/)).toBeInTheDocument();
 });
 
 test("with no model connected, a new agent says how to get one", () => {
@@ -790,7 +790,7 @@ test("with no model connected, a new agent says how to get one", () => {
   fireEvent.click(screen.getByRole("button", { name: /New Agent/ }));
 
   expect(screen.getByRole("combobox", { name: "AI model" })).toHaveDisplayValue("No connected models available");
-  expect(screen.getByText("Connect and enable a model, then choose it here before saving.")).toBeInTheDocument();
+  expect(screen.getByText("Connect and enable an AI model first, then select it here before saving.")).toBeInTheDocument();
 });
 
 test("an agent saved on a picture model says so in words and waits for a model that writes", () => {
@@ -808,9 +808,9 @@ test("an agent saved on a picture model says so in words and waits for a model t
 
   const selector = screen.getByRole("combobox", { name: "AI model" });
   expect(selector).toHaveValue(picture.id);
-  expect(within(selector).getByRole("option", { name: /MAI Image 2.5 Pro \(makes pictures only\)/ })).toBeInTheDocument();
-  expect(screen.getByText(/runs on a picture model/)).toBeInTheDocument();
-  expect(screen.queryByText(/saved model is unavailable/)).not.toBeInTheDocument();
+  expect(within(selector).getByRole("option", { name: /MAI Image 2.5 Pro \(image-only model\)/ })).toBeInTheDocument();
+  expect(screen.getByText(/set to an image-only model/i)).toBeInTheDocument();
+  expect(screen.queryByText(/previous AI model is no longer available/)).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Agent name"), { target: { value: "Renamed agent" } });
   expect(screen.getByRole("button", { name: "Save Profile" })).toBeDisabled();
 

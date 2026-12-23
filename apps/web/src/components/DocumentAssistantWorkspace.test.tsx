@@ -954,7 +954,7 @@ test("every model call of one Drafts action runs at the one level Auto picked fo
   });
   fireEvent.submit(screen.getByRole("textbox", { name: "Ask the deck assistant" }).closest("form")!);
 
-  await waitFor(() => expect(screen.getAllByText(/structured output failed validation/).length).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getAllByText(/slide layout couldn't be used directly/).length).toBeGreaterThan(0));
   expect(chatRequests).toHaveLength(2);
   expect(sentEfforts(chatRequests)).toEqual(["high", "high"]);
   expect(chooseReasoningLevel).toHaveBeenCalledTimes(1);
@@ -987,7 +987,7 @@ test("applies assistant instructions as a provider-backed new document version",
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
   await waitFor(() => {
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   expect(chatRequests).toHaveLength(1);
   expect(
@@ -998,8 +998,8 @@ test("applies assistant instructions as a provider-backed new document version",
   expect(documentText()).toContain("Client-ready note:");
   expect(documentText()).toContain("Source control:");
   expect(
-    screen.getByText(/Provider revision completed through/),
-  ).toBeInTheDocument();
+    screen.getAllByText(/Revised with/).length,
+  ).toBeGreaterThan(0);
 });
 
 test("a changed-my-mind pivot starts a fresh draft instead of a focused revision", async () => {
@@ -1092,7 +1092,7 @@ test("treats an MLA request on a populated paper as an in-place transformation",
 
   deferredRevision.resolve();
   await waitFor(() => {
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   expect(documentText()).toContain("Professor Rivera");
   expect(documentText()).toContain("Reliable vascular networks");
@@ -1125,12 +1125,12 @@ test("leaves a populated paper unchanged when a whole-document transform drops i
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
   await waitFor(() => {
-    expect(screen.getAllByText(/in-place transformation must retain/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/shortened your .* document to/i).length).toBeGreaterThan(0);
   });
   expect(documentText()).toContain("Reliable vascular networks");
   expect(documentText()).toContain("ethical oversight");
   expect(documentText()).not.toContain("Taylor Example");
-  expect(screen.queryByText(/Version 2 applied from provider revision/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Version 2 saved with your revision/)).not.toBeInTheDocument();
 });
 
 test("keeps the current document visible until an explicit replacement succeeds", async () => {
@@ -1223,7 +1223,7 @@ test("clears revision instructions immediately and keeps a durable working lifec
 
   await waitFor(() => {
     expect(documentText()).toContain("expanded analysis adds concrete owners");
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   expect(instructionBox).toBeEnabled();
   expect(documentBody()).not.toHaveClass("is-ai-editing");
@@ -1238,7 +1238,7 @@ test("clears revision instructions immediately and keeps a durable working lifec
     events: expect.arrayContaining([
       expect.objectContaining({
         kind: "assistant",
-        text: expect.stringMatching(/Provider revision completed through/),
+        text: expect.stringMatching(/Revised with/),
       }),
     ]),
   });
@@ -1269,7 +1269,7 @@ test("applies an explicit two-page expansion only when two new pages are returne
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
   await waitFor(() => {
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   expect(documentBody().querySelectorAll("section.document-page")).toHaveLength(3);
   expect(documentText()).toContain("Added Analysis One");
@@ -1311,7 +1311,7 @@ test("preserves document tables as markdown table context during provider revisi
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
   await waitFor(() => {
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   const prompt = (chatRequests[0] as { messages: Array<{ content: string }> }).messages[0].content;
   expect(prompt).toContain("Preserve existing tables as Markdown pipe tables");
@@ -1358,7 +1358,7 @@ The mission paragraph and its surrounding content must remain intact.`,
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
   await waitFor(() => {
-    expect(screen.getByText(/Version 2 applied from provider revision/)).toBeInTheDocument();
+    expect(screen.getByText(/Version 2 saved with your revision/)).toBeInTheDocument();
   });
   const request = chatRequests[0] as {
     messages: Array<{ content: string }>;
@@ -1416,7 +1416,7 @@ This original finding must remain in the live editor.`,
   expect(documentText()).toContain("This original finding must remain in the live editor.");
   expect(documentBody().querySelector(`a[href="${sourceUrl}"]`)).toBeInTheDocument();
   expect(documentBody().querySelector(`img[src="${imageUrl}"]`)).toBeInTheDocument();
-  expect(screen.queryByText(/Version 2 applied from provider revision/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Version 2 saved with your revision/)).not.toBeInTheDocument();
 });
 
 test("restores a selected prior version in the editor", async () => {
@@ -1985,7 +1985,7 @@ test("persists document history across workspace reloads", async () => {
 
   expect(
     screen.getByRole("button", {
-      name: /Restore Investment Memo Draft from document history/,
+      name: /Open Investment Memo Draft/,
     }),
   ).toBeInTheDocument();
 
@@ -1997,7 +1997,7 @@ test("persists document history across workspace reloads", async () => {
 
   expect(
     screen.getByRole("button", {
-      name: /Restore Investment Memo Draft from document history/,
+      name: /Open Investment Memo Draft/,
     }),
   ).toBeInTheDocument();
 });
@@ -2034,7 +2034,7 @@ test("without connected models Drafts preserves prompts and manual document work
   fireEvent.click(screen.getByRole("button", { name: "Export" }));
   expect(screen.getByRole("dialog", { name: "Export document" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  expect(screen.getByRole("button", { name: /Restore Manually renamed document from document history/ })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Open Manually renamed document/ })).toBeInTheDocument();
   expect(chatRequests).toHaveLength(0);
 });
 
@@ -2757,7 +2757,7 @@ test("exports the available document formats with the right fallback file type",
     expect(screen.getByRole("button", { name: /Word document/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Markdown/ })).toBeInTheDocument();
     expect(
-      screen.getByText("Editable Word file with preview page breaks and embedded images."),
+      screen.getByText("Editable Word file (.docx) with page breaks and embedded images."),
     ).toBeInTheDocument();
     expect(screen.getByText("Best for plain text or web publishing.")).toBeInTheDocument();
     // A real PDF file is its own format; Print only opens the print dialog.
@@ -3666,7 +3666,7 @@ test("filling blanks keeps the clause's tab stops, underline, and blanks without
   );
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Ground Lease/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Ground Lease/ }));
   await waitFor(() => expect(documentText()).toContain("SITE DESCRIPTION:"));
 
   const clause = Array.from(documentBody().querySelectorAll("p")).find((paragraph) =>
@@ -4257,7 +4257,7 @@ test("typing / opens the block menu, filters it, and inserts a table in place of
   window.getSelection()?.addRange(caret);
   fireEvent.input(documentBody(), { inputType: "insertText", data: "/" });
 
-  const menu = screen.getByRole("listbox", { name: "Insert block" });
+  const menu = screen.getByRole("listbox", { name: "Insert item" });
   expect(within(menu).getByRole("option", { name: /Continue writing/ })).toBeInTheDocument();
   expect(within(menu).getByRole("option", { name: /Heading/ })).toBeInTheDocument();
 
@@ -4267,11 +4267,11 @@ test("typing / opens the block menu, filters it, and inserts a table in place of
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(caret);
   fireEvent.input(documentBody(), { inputType: "insertText", data: "b" });
-  const filtered = screen.getByRole("listbox", { name: "Insert block" });
+  const filtered = screen.getByRole("listbox", { name: "Insert item" });
   expect(within(filtered).getAllByRole("option").map((option) => option.textContent)).toEqual(["Table"]);
 
   fireEvent.keyDown(documentBody(), { key: "Enter" });
-  expect(screen.queryByRole("listbox", { name: "Insert block" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("listbox", { name: "Insert item" })).not.toBeInTheDocument();
   expect(documentBody().querySelector("table.document-data-table thead th")).not.toBeNull();
   expect(documentBody().querySelectorAll("table tr")).toHaveLength(3);
   expect(documentText()).not.toContain("/tab");
@@ -4673,7 +4673,7 @@ test("a PDF opens through the converter with its formatting and import notes", a
   expect(canvas.innerHTML).toContain("text-indent: 53.06px");
   expect(canvas.innerHTML).not.toContain("<script");
   expect(screen.getByLabelText("Document title")).toHaveValue("Engagement Letter");
-  expectProblem(/Engagement Letter\.pdf opened in the editor, but not exactly as it was\. Import note: Page 2 is a scanned image/);
+  expectProblem(/Engagement Letter\.pdf opened in the editor with a few differences: Page 2 is a scanned image/);
 });
 
 test("a PDF the converter cannot read says why and leaves the draft alone", async () => {
@@ -4826,7 +4826,7 @@ test("deck mode opens a PowerPoint file into the slide layout area", async () =>
   // The cover's subtitle is not repeated in its notes.
   expect(deck.slides[0].notes).toBe("");
   // What could not be opened is said on screen, by slide.
-  expectProblem(/Q3 Review\.pptx opened in the deck editor, but not exactly as it was\. Import note: The chart on slide 2 could not be brought in\./);
+  expectProblem(/Q3 Review\.pptx opened in the deck editor with a few differences: The chart on slide 2 could not be brought in\./);
 });
 
 test("deck open rejects non-PowerPoint files without touching the deck", async () => {
@@ -5005,7 +5005,7 @@ test("connects local source files and drafting settings to the workspace state",
   const lockedRail = screen.getByRole("radiogroup", { name: "Model reasoning level" });
   expect(within(lockedRail).getByRole("radio", { name: "Smart" })).toBeDisabled();
   expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent(
-    "does not support reasoning levels",
+    "doesn't support adjustable reasoning levels",
   );
 
   fireEvent.change(agentSelector, {
@@ -5023,8 +5023,8 @@ test("connects local source files and drafting settings to the workspace state",
 // Balanced as "medium", and Smart as "high".
 test.each([
   ["Fast", "Quicker answers, less time thinking.", "minimal"],
-  ["Balanced", "A middle ground between speed and depth.", "medium"],
-  ["Smart", "Takes longer and thinks it through.", "high"],
+  ["Balanced", "A good balance of speed and depth.", "medium"],
+  ["Smart", "Takes more time for deeper, more thorough answers.", "high"],
 ])("the %s reasoning stop in Drafts settings reaches the drafting request", async (stop, help, effort) => {
   const chatRequests = installChatCompletionFetchMock(providerPagedDraft("Reasoning Memo", 1, "Reasoning memo"));
   render(<DocumentAssistantWorkspace data={dataWithApprovedDraftModel("openrouter-openai-gpt-5-5")} brandName="Aperture Chat" />);
@@ -5178,7 +5178,7 @@ test("queued saves retain their document identity when another draft opens befor
   fireEvent.click(screen.getByRole("button", { name: "Save version" }));
   await waitFor(() => expect(creates).toBe(1));
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Draft B/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Draft B/ }));
   await waitFor(() => expect(documentText()).toContain("Original B."));
   documentBody().innerHTML = "<p>Updated B.</p>";
   fireEvent.input(documentBody());
@@ -5249,7 +5249,7 @@ test("reopening a draft during its first save joins the same queue across worksp
   first.unmount();
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Untitled Draft/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Untitled Draft/ }));
   documentBody().innerHTML = "<p>Newer reopened edits.</p>";
   fireEvent.input(documentBody());
   fireEvent.click(screen.getByRole("button", { name: "Save version" }));
@@ -5302,7 +5302,7 @@ test("a rename-only edit can be saved and survives reopening without duplicate h
   view.unmount();
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Renamed memo/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Renamed memo/ }));
   expect(screen.getByRole("textbox", { name: "Document title" })).toHaveValue("Renamed memo");
   expect(documentText()).toContain("Keep this body unchanged.");
 });
@@ -5357,7 +5357,7 @@ test("storage and network failures report Not saved and retain content for retry
     fireEvent.input(documentBody());
     fireEvent.click(screen.getByRole("button", { name: "Save version" }));
     await waitFor(() => expect(serverSaveIndicator()).toHaveTextContent("Not saved"));
-    expect(serverSaveIndicator()).toHaveTextContent("browser storage could not keep a copy");
+    expect(serverSaveIndicator()).toHaveTextContent("this browser couldn't save a backup copy");
     expect(serverSaveIndicator()).not.toHaveTextContent("kept on this device");
     expect(storedDraftHistory()).toHaveLength(0);
     expect(documentText()).toContain("This is the only remaining copy.");
@@ -5378,12 +5378,12 @@ test("unsaved history navigation can be cancelled or preserve a recovery copy be
   documentBody().innerHTML = "<p>Unsaved work worth keeping.</p>";
   fireEvent.input(documentBody());
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Saved target/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Saved target/ }));
   const dialog = await screen.findByRole("dialog", { name: "Unsaved draft edits" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
   expect(documentText()).toContain("Unsaved work worth keeping.");
   expect(screen.queryByRole("dialog", { name: "Unsaved draft edits" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Restore Saved target/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Saved target/ }));
   fireEvent.click(within(await screen.findByRole("dialog", { name: "Unsaved draft edits" })).getByRole("button", { name: "Save copy and continue" }));
   expect(documentText()).toContain("Target body.");
   expect(storedDraftHistory().find((item) => item.title?.includes("unsaved copy"))?.content).toContain("Unsaved work worth keeping.");
@@ -5423,7 +5423,7 @@ test("a failed recovery checkpoint keeps the current edits until explicit discar
   const storageWrite = vi.spyOn(window.localStorage, "setItem").mockImplementation(() => { throw new Error("Storage unavailable"); });
   try {
     fireEvent.click(within(screen.getByRole("dialog", { name: "Unsaved draft edits" })).getByRole("button", { name: "Save copy and continue" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Browser storage could not keep a recovery copy");
+    expect(screen.getByRole("alert")).toHaveTextContent("This browser couldn't save a backup copy");
     expect(documentText()).toContain("Cannot lose this.");
     fireEvent.click(within(screen.getByRole("dialog", { name: "Unsaved draft edits" })).getByRole("button", { name: "Keep editing" }));
     expect(documentText()).toContain("Cannot lose this.");
@@ -5484,7 +5484,7 @@ test("a failed server save reports Local only, keeps the scoped cache, and can r
   await waitFor(() => expect(serverSaveIndicator()).toHaveTextContent("Local only"));
   expect(serverSaveIndicator()).not.toHaveTextContent(/\bSaved\b/);
   expect(within(serverSaveIndicator()).getByRole("button", { name: "Local only" }))
-    .toHaveAttribute("data-tooltip", expect.stringContaining("Server save failed"));
+    .toHaveAttribute("data-tooltip", expect.stringContaining("Couldn't save to your account"));
   // The local cache retains the content even though the server rejected it.
   expect(storedDraftHistory()[0]).toMatchObject({
     content: expect.stringContaining("Keep me local."),
@@ -5515,7 +5515,7 @@ test("a draft whose title is past the server limit still saves, under a shortene
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Napoleon and Make Sure/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Napoleon and Make Sure/ }));
   await waitFor(() => expect(serverSaveIndicator()).toHaveTextContent("Local only"));
   fireEvent.click(within(serverSaveIndicator()).getByRole("button", { name: "Retry" }));
 
@@ -5558,7 +5558,7 @@ test("a concurrent server change surfaces as an explicit conflict, never a silen
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Bound Draft/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Bound Draft/ }));
   await waitFor(() => expect(documentText()).toContain("Cached copy."));
 
   const editor = documentBody();
@@ -5586,7 +5586,7 @@ test("conflict reload leaves local edits intact when their recovery copy cannot 
   });
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Conflict recovery/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Conflict recovery/ }));
   await waitFor(() => expect(documentText()).toContain("Server original."));
   documentBody().innerHTML = "<p>Local conflict edits.</p>";
   fireEvent.input(documentBody());
@@ -5597,7 +5597,7 @@ test("conflict reload leaves local edits intact when their recovery copy cannot 
     fireEvent.click(within(serverSaveIndicator()).getByRole("button", { name: "Reload server copy" }));
     await waitFor(() =>
       expect(within(serverSaveIndicator()).getByRole("button", { name: "Draft changed elsewhere" }))
-        .toHaveAttribute("data-tooltip", expect.stringContaining("could not preserve your local edits")),
+        .toHaveAttribute("data-tooltip", expect.stringContaining("couldn't save a backup of your edits")),
     );
     expect(documentText()).toContain("Local conflict edits.");
     expect(documentText()).not.toContain("Server original.");
@@ -5636,9 +5636,9 @@ test("legacy unscoped drafts stay quarantined until an explicit confirmed import
   expect(storedDraftHistory().some((entry) => entry.id === "legacy-memo")).toBe(false);
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  const legacySection = screen.getByLabelText("Legacy local drafts");
+  const legacySection = screen.getByLabelText("Earlier drafts on this device");
   expect(legacySection).toHaveTextContent("Legacy Memo");
-  expect(legacySection).toHaveTextContent(/never uploaded unless you explicitly import/);
+  expect(legacySection).toHaveTextContent(/won't be uploaded unless you/);
 
   fireEvent.click(
     within(legacySection).getByRole("button", { name: "Import Legacy Memo to my account" }),
@@ -5677,7 +5677,7 @@ test("restores cached draft HTML only through the sanitizer", async () => {
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(screen.getByRole("button", { name: /Restore Cached Draft/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Cached Draft/ }));
 
   await waitFor(() => expect(documentText()).toContain("Safe body."));
   const editorHtml = documentBody().innerHTML;
@@ -5698,7 +5698,7 @@ test("server draft content is sanitized before entering the editor", async () =>
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Server Stored Draft/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Server Stored Draft/ }));
 
   await waitFor(() => expect(documentText()).toContain("Server body."));
   expect(documentBody().innerHTML).not.toContain("onerror");
@@ -5788,7 +5788,9 @@ test("paragraph alignment writes a real text-align the exports understand", () =
   );
 
   openDocumentTools("Paragraph");
-  fireEvent.click(screen.getByRole("button", { name: "Align left" }));
+  const alignLeft = screen.getByRole("button", { name: "Align left" });
+  expect(alignLeft).toHaveAttribute("data-tooltip", "Align left the selected paragraphs");
+  fireEvent.click(alignLeft);
   expect(editor.innerHTML).not.toContain("text-align");
 });
 
@@ -6309,7 +6311,7 @@ test("invalid deck JSON retries then falls back to a real outline deck", async (
   fireEvent.submit(screen.getByRole("textbox", { name: "Ask the deck assistant" }).closest("form")!);
 
   await waitFor(() =>
-    expect(screen.getAllByText(/structured output failed validation/).length).toBeGreaterThan(0),
+    expect(screen.getAllByText(/slide layout couldn't be used directly/).length).toBeGreaterThan(0),
   );
   // One retry happened, then the deterministic outline fallback produced slides.
   expect(requests).toHaveLength(2);
@@ -6438,12 +6440,12 @@ test("deck templates drawer offers starters, brand upload, and honest AI image g
   expect(dialog).toHaveClass("deck-blade");
   expect(within(dialog).getByRole("button", { name: "Upload from this device" })).toBeInTheDocument();
   expect(within(dialog).getByRole("button", { name: "Generate AI picture" })).toBeDisabled();
-  const needsModel = "Your groups have no image model they can use. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.";
+  const needsModel = "No image model is available to your groups. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.";
   expect(within(dialog).getByRole("button", { name: "Generate AI picture" })).toHaveAttribute("data-tooltip", needsModel);
   // The reason is also written out under the button, where it cannot be missed.
   const notice = within(dialog).getByRole("status");
   expect(notice).toHaveTextContent(needsModel);
-  expect(within(notice).getByText("Your groups have no image model they can use.").tagName).toBe("STRONG");
+  expect(within(notice).getByText("No image model is available to your groups.").tagName).toBe("STRONG");
   expect(within(dialog).getByRole("button", { name: "Find web images" })).toBeInTheDocument();
 });
 
@@ -6685,7 +6687,7 @@ test("deck AI tools: without a highlight the AI edits the whole slide, images ne
   expect(toolbarImage).toBeDisabled();
   expect(toolbarImage).toHaveAttribute(
     "data-tooltip",
-    "Your groups have no image model they can use. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
+    "No image model is available to your groups. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
   );
   const composerToggle = screen.getByRole("button", { name: "Toggle AI slide images" });
   expect(composerToggle).toBeDisabled();
@@ -7353,11 +7355,11 @@ test("history preview, archive, unarchive and confirmed deletion preserve the dr
   }]));
   const view = render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole('button', { name: 'Document history' }));
-  const restore = screen.getByRole('button', { name: /Restore History audit from document history/ });
+  const restore = screen.getByRole('button', { name: /Open History audit/ });
   fireEvent.focus(restore);
   await waitFor(() => expect(screen.getByRole('status', { name: 'Preview of History audit' })).toHaveTextContent('Preview passage.'));
   fireEvent.click(screen.getByRole('button', { name: 'Archive History audit' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: /Restore History audit from document history/ })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Open History audit/ })).not.toBeInTheDocument());
   view.unmount();
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole('button', { name: 'Document history' }));
@@ -7366,10 +7368,10 @@ test("history preview, archive, unarchive and confirmed deletion preserve the dr
   fireEvent.click(screen.getByRole('button', { name: 'Active', exact: true }));
   fireEvent.click(screen.getByRole('button', { name: 'Delete History audit' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete draft' })).getByRole('button', { name: 'Cancel' }));
-  expect(screen.getByRole('button', { name: /Restore History audit from document history/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Open History audit/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Delete History audit' }));
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete draft' })).getByRole('button', { name: 'Delete draft' }));
-  await waitFor(() => expect(screen.queryByRole('button', { name: /Restore History audit from document history/ })).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Open History audit/ })).not.toBeInTheDocument());
   expect(JSON.parse(window.localStorage.getItem(SCOPED_DRAFT_CACHE_KEY)!)).toEqual([]);
 });
 
@@ -7530,11 +7532,11 @@ test("saved draft loading failures are visible and selecting the card retries", 
   installDraftsApiFetchMock({ list: () => jsonResponse([saved.document]), get: () => available ? jsonResponse(saved) : offlineResponse() });
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Retry review/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Retry review/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not open");
   expect(screen.getAllByText("Document history")).toHaveLength(1);
   available = true;
-  fireEvent.click(screen.getByRole("button", { name: /Restore Retry review/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Retry review/ }));
   await waitFor(() => expect(documentText()).toContain("Recovered review."));
 });
 
@@ -7597,11 +7599,11 @@ test("reopening the same document from deck mode rehydrates its newly mounted ed
   installDraftsApiFetchMock({ list: () => jsonResponse([saved.document]), get: () => jsonResponse(saved) });
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Remount review/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Remount review/ }));
   await waitFor(() => expect(documentText()).toContain("Document body survives mode changes."));
   fireEvent.click(screen.getByRole("button", { name: "Deck" }));
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(screen.getByRole("button", { name: /Restore Remount review/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Remount review/ }));
   await waitFor(() => expect(documentText()).toContain("Document body survives mode changes."));
 });
 
@@ -7626,7 +7628,7 @@ test("restoring an old account draft rebuilds pages and keeps page numbers outsi
   installDraftsApiFetchMock({ list: () => jsonResponse([saved.document]), get: () => jsonResponse(saved) });
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Archived paper/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Archived paper/ }));
   await waitFor(() => expect(documentBody().querySelectorAll("section.document-page").length).toBeGreaterThan(1));
   expect(documentBody().querySelector(".document-page-label")).toBeNull();
   expect(documentText()).not.toContain("Page 6");
@@ -7643,7 +7645,7 @@ test("restored explicit page breaks remain real boundaries without label text", 
   installDraftsApiFetchMock({ list: () => jsonResponse([saved.document]), get: () => jsonResponse(saved) });
   render(<DocumentAssistantWorkspace data={sampleData} />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Manual breaks/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Manual breaks/ }));
   await waitFor(() => expect(documentBody().querySelectorAll("section.document-page")).toHaveLength(2));
   expect(documentBody().querySelectorAll("section.document-page")[1]).toHaveAttribute("data-page-break-before", "manual");
   expect(documentText()).toBe("First page.Second page.");
@@ -7827,7 +7829,7 @@ test("the visual redline marks each change and draws fill-in blanks as lines, ne
   }]));
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Site Agreement/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Site Agreement/ }));
   await waitFor(() => expect(documentText()).toContain("known as"));
 
   const editor = documentBody();

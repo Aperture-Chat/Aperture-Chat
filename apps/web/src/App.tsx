@@ -462,7 +462,7 @@ export function App() {
         setAuthError(
           error instanceof Error
             ? error.message
-            : "Could not load sign-in configuration.",
+            : "Could not load sign-in options.",
         );
         setAuthOptions(null);
       })
@@ -527,7 +527,7 @@ export function App() {
         setBootstrapError(
           error instanceof Error
             ? error.message
-            : "Could not load platform configuration.",
+            : "Could not load your workspace settings.",
         );
       })
       .finally(() => {
@@ -579,7 +579,7 @@ export function App() {
         .catch((error: unknown) => {
           if (!mfaActive) return;
           setAuthError(
-            error instanceof Error ? error.message : "Multi-factor sign-in could not be completed.",
+            error instanceof Error ? error.message : "Two-step verification could not be completed.",
           );
         })
         .finally(() => {
@@ -609,7 +609,7 @@ export function App() {
       .catch((error: unknown) => {
         if (!active) return;
         setSessionToken(null);
-        setAuthError(error instanceof Error ? error.message : "SSO sign-in could not be completed.");
+        setAuthError(error instanceof Error ? error.message : "Single sign-on could not be completed.");
       })
       .finally(() => {
         if (active) setAuthLoading(false);
@@ -641,7 +641,7 @@ export function App() {
       setBootstrapError(null);
       queueFirstRunGuide(result.bootstrap.me);
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "Sign-in failed.");
+      setAuthError(error instanceof Error ? error.message : "Could not sign you in. Please try again.");
     } finally {
       setAuthLoading(false);
     }
@@ -688,7 +688,7 @@ export function App() {
       setBootstrapError(null);
       queueFirstRunGuide(result.bootstrap.me);
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : "First-owner setup failed.");
+      setAuthError(error instanceof Error ? error.message : "Could not create the owner account.");
     } finally {
       setAuthLoading(false);
     }
@@ -715,7 +715,7 @@ export function App() {
       void revokeSession(endedToken).catch(() => {
         if (getSessionToken() === null) {
           setSignOutNotice([
-            "Signed out on this device. The server could not confirm that the session was revoked.",
+            "Signed out on this device. We couldn't reach the workspace to confirm your session was closed.",
             notice,
           ].filter(Boolean).join(" "));
         }
@@ -1294,7 +1294,7 @@ export function App() {
           // The ceiling write already committed; show it even though the
           // workspace switch failed, so a retry can finish the change.
           throw new ConnectorUpdateError(
-            `${connector.name} is allowed across the deployment again, but this workspace's switch could not be saved. ${error instanceof Error ? error.message : "Retry the change to finish saving."}`,
+            `${connector.name} is available across the platform again, but it could not be turned on for this workspace. ${error instanceof Error ? error.message : "Try again to finish saving."}`,
             ceiling,
           );
         }
@@ -1740,13 +1740,13 @@ export function App() {
       memoryApi={memoryApi}
     >
       {loading && (
-        <div className="sr-status">Syncing {chatBrandName} controls...</div>
+        <div className="sr-status">Loading {chatBrandName}…</div>
       )}
       <SessionGuard userId={sessionUserId} onSignIn={() => requestWorkspaceNavigation("sign in again", returnToSignIn, { sessionEnded: true })} />
       {bootstrapError && (
         <div className="offline-banner" role="status">
-          {bootstrapError} Local configuration preview is visible; changes made
-          here are session-only.
+          {bootstrapError} Showing a local preview — changes made here won't be
+          saved.
         </div>
       )}
       {signOutQuestion}
@@ -1759,7 +1759,7 @@ export function App() {
           <button
             type="button"
             aria-label="Dismiss notification"
-            data-tooltip="Hide this notification message from the screen"
+            data-tooltip="Dismiss this notice"
             onClick={() => setAppNotice(null)}
           >
             ×
@@ -1919,8 +1919,8 @@ function transferredDraftTitle(threadTitle: string, content: string) {
   const base =
     threadTitle && threadTitle !== "New chat"
       ? threadTitle
-      : firstLine ?? "Transferred Chat Draft";
-  const cleaned = base.replace(/\s+/g, " ").trim() || "Transferred Chat Draft";
+          : firstLine ?? "Draft from chat";
+      const cleaned = base.replace(/\s+/g, " ").trim() || "Draft from chat";
   return cleaned.length > 80 ? `${cleaned.slice(0, 77).trimEnd()}...` : cleaned;
 }
 
@@ -1990,8 +1990,8 @@ function consumeConnectorOAuthReturn(): { success: boolean; message: string } | 
       success: outcome === "success",
       message:
         outcome === "success"
-          ? "Google Drive is connected. A refresh token is stored server-side; run Test connection on the connector to verify access."
-          : message || "The Google Drive OAuth flow did not complete.",
+          ? "Google Drive is connected and your credentials are saved securely. Run Test connection to verify access."
+          : message || "Could not finish connecting Google Drive.",
     };
   } catch {
     return null;

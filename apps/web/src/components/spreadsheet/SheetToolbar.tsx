@@ -592,7 +592,7 @@ function FillsNote({ target }: { target: StyleTarget }) {
   const plural = target.kind === "every" && target.count > 1;
   return (
     <p className="sheet-menu-note">
-      {plural ? "Cell fill colors inside the tables hide their style; picking one clears them." : "Cell fill colors inside the table hide its style; picking one clears them."}
+      {plural ? "Custom cell fill colors in these tables are covering their table style. Picking a style will clear them." : "Custom cell fill colors in this table are covering its table style. Picking a style will clear them."}
     </p>
   );
 }
@@ -721,7 +721,7 @@ function MoreTierE({ actions, close }: MoreProps) {
  * tier shows only while its keys are hidden (spreadsheet.css). */
 function MoreMenu(props: KeysProps) {
   return (
-    <ToolbarMenu label="More formatting" className="sheet-tier-more" icon={<span className="sheet-toolbar-label">More</span>} tooltip="Formatting that does not fit on the toolbar at this width" disabled={props.state.readOnly} wide>
+    <ToolbarMenu label="More formatting" className="sheet-tier-more" icon={<span className="sheet-toolbar-label">More</span>} tooltip="More formatting options" disabled={props.state.readOnly} wide>
       {(close) => (
         <div className="sheet-more-menu">
           <MoreTierA {...props} close={close} />

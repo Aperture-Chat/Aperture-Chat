@@ -295,7 +295,7 @@ function ArtifactCanvasTab({
         type="button"
         className="artifact-canvas-tab"
         aria-label={`Open the artifact canvas (${count} ${noun}${working ? ", writing" : ""})`}
-        data-tooltip={`Open the code from this chat in the artifact canvas (${count} ${noun})`}
+        data-tooltip={`Open code and live previews from this chat (${count} ${noun})`}
         onClick={onOpen}
       >
         <Code2 size={16} />
@@ -404,7 +404,7 @@ function ArtifactActions({
     <div className="artifact-canvas-actions">
       {leading}
       {showPreview && (
-        <button type="button" className="md-code-action" data-tooltip="Restart the preview from the beginning" onClick={onReload}>
+        <button type="button" className="md-code-action" data-tooltip="Reload preview" onClick={onReload}>
           <RotateCcw size={14} />
           Reload
         </button>
@@ -424,7 +424,7 @@ function ArtifactActions({
         className="icon-button artifact-canvas-expand"
         aria-label={expanded ? "Restore the canvas beside the chat" : "Expand the canvas to the full window"}
         aria-pressed={expanded}
-        data-tooltip={expanded ? "Restore beside the chat" : "Expand to the full window"}
+        data-tooltip={expanded ? "Return to side panel" : "Expand to full screen"}
         onClick={onToggleExpanded}
       >
         {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
@@ -433,7 +433,7 @@ function ArtifactActions({
         type="button"
         className="icon-button artifact-canvas-close"
         aria-label="Close the artifact canvas"
-        data-tooltip="Close the canvas (Esc)"
+        data-tooltip="Close panel (Esc)"
         onClick={onClose}
       >
         <X size={17} />
@@ -502,8 +502,8 @@ function ArtifactBody({
 }
 
 const VIEW_OPTIONS = [
-  { value: "preview" as const, label: "Preview", icon: <Eye size={14} />, tooltip: "Run the artifact" },
-  { value: "code" as const, label: "Code", icon: <Code2 size={14} />, tooltip: "Read the numbered source" },
+  { value: "preview" as const, label: "Preview", icon: <Eye size={14} />, tooltip: "View live preview" },
+  { value: "code" as const, label: "Code", icon: <Code2 size={14} />, tooltip: "View source code" },
 ];
 
 const NO_SAVE = { occurrence: 0 };

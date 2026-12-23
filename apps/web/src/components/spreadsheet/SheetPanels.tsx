@@ -342,7 +342,7 @@ function PivotPanel(props: Props & { pivotId: string | null }) {
       )}
       <div className="sheet-pivot-fields" role="table" aria-label="Pivot fields">
         <div className="sheet-pivot-row is-head" role="row"><span role="columnheader">Field</span><span role="columnheader">Use as</span></div>
-        {fields.length === 0 && <p className="sheet-panel-empty">No field names found in the first row of the source.</p>}
+        {fields.length === 0 && <p className="sheet-panel-empty">No column headers found in the first row of the source range.</p>}
         {fields.map((field) => (
           <div key={field} className="sheet-pivot-row" role="row">
             <span role="cell" className="sheet-pivot-name">{field}</span>
@@ -648,7 +648,7 @@ function ValidationPanel(props: Props) {
           <option value="whole">Whole numbers</option>
           <option value="decimal">Numbers</option>
           <option value="date">Dates</option>
-          <option value="textLength">Text of a length</option>
+          <option value="textLength">Text length</option>
         </SelectControl>
       </Field>
       {kind === "list" ? (
@@ -677,7 +677,7 @@ function ValidationPanel(props: Props) {
         </>
       )}
       <Check label="Reject entries that break the rule" checked={strict} onChange={setStrict} />
-      <Field label="Message when an entry breaks the rule"><input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Optional" /></Field>
+      <Field label="Error message for invalid entries"><input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Optional" /></Field>
       <div className="sheet-panel-actions">
         {existing && <button type="button" className="secondary-button" disabled={readOnly} onClick={() => { onApply(updateSheet(workbook, sheet.id, (current) => ({ ...current, validations: (current.validations ?? []).filter((rule) => rule.id !== existing.id) })), "Removed data validation"); props.onClose(); }}>Remove rule</button>}
         <button type="button" className="primary-button" disabled={readOnly} onClick={save}>{existing ? "Update" : "Add rule"}</button>
@@ -867,7 +867,7 @@ function NotePanel(props: Props) {
   useEffect(() => setText(current), [current, active.row, active.col]);
   return (
     <div className="sheet-panel-stack">
-      <p className="sheet-panel-note">Note on <strong>{cellKey(active.row, active.col)}</strong>. It shows when you point at the cell and exports to Excel as a comment.</p>
+      <p className="sheet-panel-note">Note on <strong>{cellKey(active.row, active.col)}</strong>. It appears when you hover over the cell and exports to Excel as a comment.</p>
       <textarea className="sheet-note-input" autoFocus value={text} maxLength={2000} rows={6} aria-label="Note text" onChange={(event) => setText(event.target.value)} />
       <div className="sheet-panel-actions">
         {current && <button type="button" className="secondary-button" disabled={readOnly} onClick={() => { onApply(setNote(workbook, sheet.id, active.row, active.col, ""), "Deleted note"); onClose(); }}>Delete note</button>}
@@ -884,7 +884,7 @@ function NamesPanel(props: Props) {
   const [name, setName] = useState("");
   const [ref, setRef] = useState(`${quoteSheetName(sheet.name)}!${formatRangeRef(selection).replace(/([A-Z]+)(\d+)/g, "$$$1$$$2")}`);
   const names = workbook.names ?? [];
-  const problem = name && (tableNameProblem(name) ?? (names.some((item) => item.name.toLowerCase() === name.toLowerCase()) ? "That name exists." : null));
+  const problem = name && (tableNameProblem(name) ?? (names.some((item) => item.name.toLowerCase() === name.toLowerCase()) ? "That name is already in use." : null));
   return (
     <div className="sheet-panel-stack">
       <div className="sheet-field-pair">
@@ -947,7 +947,7 @@ function DuplicatesPanel(props: Props) {
   return (
     <div className="sheet-panel-stack">
       <PartOfListChoice choice={choice} whole="Check the whole list" onChoose={choose} />
-      <p className="sheet-panel-note">Rows in <strong>{formatRangeRef(region)}</strong> whose checked columns repeat an earlier row are removed.</p>
+      <p className="sheet-panel-note">Removes duplicate rows in <strong>{formatRangeRef(region)}</strong> based on the checked columns, keeping the first occurrence.</p>
       <Check label="The first row is a header" checked={header} onChange={setHeader} />
       <div className="sheet-check-list">
         {columns.map((col) => <Check key={col} label={columnHeaderLabel(region, col, sheet.id, engine, header)} checked={picked.has(col)} onChange={(value) => { const next = new Set(picked); if (value) next.add(col); else next.delete(col); setPicked(next); }} />)}

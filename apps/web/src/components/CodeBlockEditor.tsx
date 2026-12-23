@@ -70,7 +70,7 @@ export function CodeEditButtons({
   return (
     <>
       {onUndo && (
-        <button className="md-code-action" type="button" data-tooltip="Put back the code from before your last edit" onClick={onUndo}>
+        <button className="md-code-action" type="button" data-tooltip="Undo your last edit" onClick={onUndo}>
           <RotateCcw size={14} />
           Undo
         </button>

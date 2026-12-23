@@ -45,7 +45,7 @@ def approve_run(
         run,
         "Send Notification",
         "Blocked",
-        "Approval recorded; email delivery is not configured in this environment",
+        "Approval recorded; email delivery isn't set up for this workspace yet",
     )
     run.logs.append({"time": _log_time(), "step": "Send Notification", "event": "Approval recorded; delivery not configured"})
     store.record_audit(actor, "agent.approval_granted", run_id, {"notification_token": "redacted", "delivery": "not-configured"})
@@ -120,15 +120,15 @@ def _log_time() -> str:
 
 def _require_agent_operator(actor: User) -> None:
     if actor.role not in AGENT_OPERATOR_ROLES:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Agent operator role is required.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You don't have permission to manage agent runs.")
 
 
 def _get_visible_run(run_id: str, actor: User, store: SeedStore) -> AgentRun:
     run = store.agent_runs.get(run_id)
     if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown agent run.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent run not found.")
     if actor.role != Role.PLATFORM_OWNER and run.tenant_id != actor.tenant_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown agent run.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent run not found.")
     return run
 
 

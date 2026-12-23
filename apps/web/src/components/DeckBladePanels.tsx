@@ -331,7 +331,7 @@ export function DeckPicturePanel({
         onClick={onUpload}
       >
         <Upload size={14} />
-        {working === "upload" ? "Reading picture…" : picture.src ? "Replace from this device" : "Upload from this device"}
+        {working === "upload" ? "Uploading picture…" : picture.src ? "Replace from this device" : "Upload from this device"}
       </button>
       <section className="deck-blade-section" aria-label="Find or generate a picture">
         <label className="deck-blade-field">
@@ -354,7 +354,7 @@ export function DeckPicturePanel({
         <div className="deck-blade-actions">
           <button
             type="button"
-            data-tooltip="Search Wikimedia Commons for freely licensed photos. Needs Web on."
+            data-tooltip="Search Wikimedia Commons for freely licensed photos (requires Web search to be turned on)"
             disabled={!canFindWeb}
             onClick={onFindWeb}
           >

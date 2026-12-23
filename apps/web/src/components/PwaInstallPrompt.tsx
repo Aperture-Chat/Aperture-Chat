@@ -61,7 +61,7 @@ export function PwaInstallPrompt({
             <p>
               {oneTapInstall
                 ? "Install for one-tap, full-screen access."
-                : "One tap from your home screen, full screen."}
+                : "Open in full screen with one tap from your home screen."}
             </p>
           </div>
           <button
@@ -95,7 +95,7 @@ export function PwaInstallPrompt({
             <li>
               <span className="pwa-install-step-badge">2</span>
               <span>
-                Scroll the share sheet and choose <SquarePlus size={14} aria-hidden /> "Add to
+                Scroll down and choose <SquarePlus size={14} aria-hidden /> "Add to
                 Home Screen".
               </span>
             </li>
@@ -133,10 +133,10 @@ export function PwaInstallPrompt({
                 className="primary-button"
                 type="button"
                 disabled={installing}
-                data-tooltip="Open this phone's install dialog for the app"
+                data-tooltip={`Install ${brandName} on your home screen`}
                 onClick={() => void installOnAndroid()}
               >
-                {installing ? "Opening install..." : "Install app"}
+                {installing ? "Opening…" : "Install app"}
               </button>
             </>
           ) : (

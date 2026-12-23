@@ -223,7 +223,7 @@ export const FormulaInput = forwardRef<FormulaInputHandle, Props>(function Formu
         aria-autocomplete="list"
         aria-expanded={suggestions.length > 0}
         placeholder={props.placeholder}
-        data-tooltip={variant === "bar" ? "What the chosen cell holds. Type here to change it, then press Enter." : undefined}
+        data-tooltip={variant === "bar" ? "Shows the value or formula in the selected cell. Edit it here and press Enter." : undefined}
         disabled={props.disabled}
         onChange={(event) => {
           onChange(event.target.value, event.target.selectionStart);

@@ -28,7 +28,7 @@ test("response action builder explains the script contract under the tenant bran
   expect(guide).toHaveAttribute("open");
   expect(screen.getAllByText(/sys\.stdin\.read/).length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByText(/APERTURE_ARTIFACT_DIR/).length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText(/Remove Open WebUI imports/)).toBeInTheDocument();
+  expect(screen.getByText(/Open WebUI APIs/)).toBeInTheDocument();
   expect(screen.getByText(/50 MB limit per file/)).toBeInTheDocument();
 });
 

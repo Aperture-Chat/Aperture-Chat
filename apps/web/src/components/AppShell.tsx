@@ -135,7 +135,7 @@ const NAV_TOOLTIPS: Record<
 > = {
   chat: "Start a fresh conversation with your workspace assistant",
   drafts: "Write and edit documents alongside the assistant",
-  review: "Ask the same questions of many documents and get a table of answers",
+  review: "Ask the same questions across multiple documents and compare answers in a table",
   agents: "Run agent workflows and schedule recurring automations",
   library: "Browse knowledge sources and manage the tools available in chat",
   admin: "Manage users, groups, SSO, model access, and connections",
@@ -1074,7 +1074,7 @@ function UserAppShell({
             aria-label={`More actions for ${item.title}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            data-tooltip="Pin, file, download, or delete this chat"
+            data-tooltip="Pin, move, download, archive, or delete this chat"
             onClick={(event) => toggleChatMenu(item.id, event.currentTarget)}
           >
             <Ellipsis size={16} />
@@ -1274,7 +1274,7 @@ function UserAppShell({
                   type="button"
                   aria-label="Search"
                   aria-keyshortcuts="Control+K Meta+K"
-                  data-tooltip="Search previous chats, including archived, plus agents, drafts, and indexed documents"
+                  data-tooltip="Search chats (including archived), drafts, agents, and library documents"
                   onClick={openPalette}
                 >
                   <Search size={19} />
@@ -1451,7 +1451,7 @@ function UserAppShell({
                 className="minor-row"
                 type="button"
                 aria-label="Help"
-                data-tooltip="Get guidance on knowledge sources and agent workflows"
+                data-tooltip="Watch guides, report a problem, or check your reports"
                 onClick={() => openUtilityDrawer("help")}
               >
                 <CircleHelp size={16} />
@@ -1504,7 +1504,7 @@ function UserAppShell({
             data-tooltip={
               pendingRequests > 0
                 ? `${pendingRequestsText(pendingRequests)}. Open your account to reach the Admin console.`
-                : "Open your account to edit your profile, password, and usage"
+                : "Open your account settings, security, and usage"
             }
             onClick={() => openUtilityDrawer("account")}
           >
@@ -1994,7 +1994,7 @@ function UtilityDrawer({
                         <button
                           type="button"
                           className="secondary-button compact"
-                          aria-label={`New chat in the folder ${folder.name}`}
+                          aria-label={`New chat in ${folder.name}`}
                           onClick={() => onNewChatInFolder(folder.id)}
                         >
                           New chat
@@ -2002,7 +2002,7 @@ function UtilityDrawer({
                         <button
                           type="button"
                           className="secondary-button compact"
-                          aria-label={`Folder settings of ${folder.name}`}
+                          aria-label={`Folder settings for ${folder.name}`}
                           onClick={() => onOpenFolderSettings(folder.id)}
                         >
                           Folder settings
@@ -2108,7 +2108,7 @@ function UtilityDrawer({
                 {darkMode ? <Sun size={16} /> : <Moon size={16} />}
                 <span>
                   <strong>{darkMode ? "Light mode" : "Dark mode"}</strong>
-                  <small>Switch interface theme.</small>
+                  <small>Switch between light and dark mode.</small>
                 </span>
               </button>
               {memoryAvailable && onOpenMemory && (
@@ -2127,11 +2127,11 @@ function UtilityDrawer({
               )}
               <div className="drawer-card">
                 <strong>Default model</strong>
-                <span>{availableModels[0]?.name ?? "No connected model"}</span>
+                <span>{availableModels[0]?.name ?? "No model available"}</span>
               </div>
               <div className="drawer-card">
-                <strong>Enabled connectors</strong>
-                <span>{data.connectors.filter((connector) => connector.tenant_enabled).length} tenant connectors</span>
+                <strong>Enabled connections</strong>
+                <span>{data.connectors.filter((connector) => connector.tenant_enabled).length} active in this workspace</span>
               </div>
             </div>
           )}

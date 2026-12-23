@@ -271,12 +271,12 @@ export function ChatPreview({
                   </section>
                 ))
               ) : (
-                <p className="chat-hover-preview-empty">This chat does not have previewable content yet.</p>
+                <p className="chat-hover-preview-empty">Nothing to preview in this chat yet.</p>
               )}
             </div>
             <div className="chat-hover-preview-footer">
               <span>Scroll to read · starts at top</span>
-              <span>{previewCountLabel(promptCount, "prompt")} · {previewCountLabel(outputCount, "output")}</span>
+              <span>{previewCountLabel(promptCount, "message")} · {previewCountLabel(outputCount, "reply", "replies")}</span>
             </div>
           </aside>,
           document.body,
@@ -304,14 +304,14 @@ function previewTurnsForThread(thread: ChatThread): PreviewTurn[] {
       attachmentNames,
       content,
       id: message.id,
-      label: `${message.role === "user" ? "Prompt" : "Output"} ${number}`,
+      label: `${message.role === "user" ? "Message" : "Reply"} ${number}`,
       role: message.role,
     }];
   });
 }
 
-function previewCountLabel(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+function previewCountLabel(count: number, noun: string, plural = `${noun}s`) {
+  return `${count} ${count === 1 ? noun : plural}`;
 }
 
 function containsVisual(content: string) {

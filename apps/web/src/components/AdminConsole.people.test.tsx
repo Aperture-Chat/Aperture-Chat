@@ -192,7 +192,7 @@ test("a refused change of the two-step setting gives the server's own reason", a
   });
   selectTab("Policies");
   // Still being read is not the same as could not be read.
-  expect(screen.queryByText(/could not be loaded/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/couldn't be loaded/i)).not.toBeInTheDocument();
   fireEvent.click(await screen.findByRole("switch", { name: "Require two-step verification" }));
   press("Require it", screen.getByRole("dialog"));
   expect(await screen.findByRole("alert")).toHaveTextContent("Set up an authenticator for yourself first.");
@@ -204,7 +204,7 @@ test("a two-step setting that cannot be read offers no switch to flip", async ()
     setTwoStepPolicy: vi.fn(),
   });
   selectTab("Policies");
-  expect(await screen.findByText(/could not be loaded/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't load this setting/i)).toBeInTheDocument();
   expect(screen.queryByRole("switch", { name: "Require two-step verification" })).not.toBeInTheDocument();
 });
 

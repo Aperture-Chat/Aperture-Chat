@@ -20,7 +20,7 @@ const COVERAGE = [
   "Chat messages, titles, and regenerated answers, before they are saved and every time they are shown",
   "Model replies, including streamed text, before they reach the browser",
   "User Prompt Activity, feedback notes, security alert snippets, and retention tags",
-  "Memories, issue reports, search results, Elastic export, and training datasets",
+  "Memories, issue reports, search results, Elastic exports, and training datasets",
 ];
 
 function errorMessage(error: unknown, fallback: string) {
@@ -70,7 +70,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
       setPolicy(await updatePrivacyPolicy(actorUserId, patch));
       setPreview(null);
     } catch (saveError) {
-      setError(errorMessage(saveError, "The setting was not saved."));
+      setError(errorMessage(saveError, "Could not save that setting. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -83,7 +83,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
     try {
       setPreview(await previewPrivacy(actorUserId, sample, policy?.categories));
     } catch (previewError) {
-      setError(errorMessage(previewError, "The preview could not run."));
+      setError(errorMessage(previewError, "Could not run the preview. Please try again."));
     } finally {
       setPreviewing(false);
     }
@@ -111,7 +111,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
             <strong>Conceal personal data</strong>
             <small>
               {enabled
-                ? "Detected values are replaced with labeled placeholders, such as SSN or Card number, everywhere they would be stored or shown."
+                ? "Detected personal details are replaced with labeled placeholders—such as SSN or Card number—anywhere they are saved or displayed."
                 : "Chats are stored and shown exactly as typed. Content filters attached to individual models still apply."}
             </small>
           </span>
@@ -129,7 +129,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
             <small>
               {policy?.conceal_from_model
                 ? "Typed prompts and attached file text are concealed before they reach the model provider, so the model only sees the placeholder."
-                : "The model reads the original value for that turn. It is still concealed everywhere it is stored or shown."}
+                : "The model sees the original value while answering your message, but it is still concealed everywhere the chat is saved or displayed."}
             </small>
           </span>
           <Toggle
@@ -158,7 +158,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
                     label={`Conceal ${category.label.toLowerCase()}`}
                     tooltip={
                       lastOne
-                        ? "At least one kind of personal data stays selected"
+                        ? "At least one category must stay selected"
                         : `Conceal ${category.label.toLowerCase()}`
                     }
                     onChange={(next) => {
@@ -180,7 +180,7 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
         <h3 className="privacy-section-title">Try it with sample text</h3>
         <div className="privacy-preview">
           <label htmlFor={sampleId} className="privacy-preview-label">
-            Sample text. The preview is not saved or logged, so realistic test values are fine.
+            Try sample text. Previews are never saved or logged, so test values are safe to paste here.
           </label>
           <textarea
             id={sampleId}
@@ -239,10 +239,10 @@ export function PersonalDataProtectionPanel({ actorUserId }: { actorUserId: stri
         <div className="policy-callout privacy-limits">
           <Info size={15} />
           <span>
-            Detection is pattern and checksum based, and it runs inside this deployment. It does not recognize names or
-            free-text descriptions of someone's health. Drafts are documents of record and are not altered, and uploaded files are stored as uploaded. Chats saved
-            before protection was on are concealed whenever they are shown or exported, and stored concealed the next
-            time they are saved.
+            Detection matches standard number formats and patterns and runs entirely inside your own deployment. It does not recognize people's names or
+            plain-language descriptions of someone's health. Drafts are treated as documents of record and are not altered, and uploaded files stay as uploaded. Chats saved
+            before this setting was turned on are concealed whenever they are viewed or exported, and saved concealed the next
+            time they are updated.
           </span>
         </div>
       </section>

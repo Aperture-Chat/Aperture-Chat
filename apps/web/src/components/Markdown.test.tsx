@@ -135,7 +135,7 @@ test("mermaid code fences render as diagrams with copy and export actions", asyn
 
   expect(document.querySelector(".md-diagram-panel")).toBeInTheDocument();
   expect(document.querySelector(".md-diagram-canvas")).toBeInTheDocument();
-  expect(screen.queryByText("Rendering diagram…")).not.toBeInTheDocument();
+  expect(screen.queryByText("Drawing diagram…")).not.toBeInTheDocument();
   await waitFor(() => expect(screen.getByRole("button", { name: "PNG" })).toBeInTheDocument());
   expect(screen.getByRole("button", { name: "SVG" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
@@ -304,7 +304,7 @@ test("conversation preview mode can render every complete rich block", () => {
 test("explicitly tagged non-mermaid code keeps the plain code panel", () => {
   render(<Markdown content={'```python\ngraph = "TD not a diagram"\n```'} />);
   expect(screen.getByText("python")).toBeInTheDocument();
-  expect(screen.queryByText("Rendering diagram…")).not.toBeInTheDocument();
+  expect(screen.queryByText("Drawing diagram…")).not.toBeInTheDocument();
 });
 
 test("display math blocks render through KaTeX for $$ and \\[ delimiters", () => {
@@ -537,8 +537,8 @@ test("ordinary yaml and json stay code blocks", () => {
 
 test("an invalid dedicated diagram fence stays a visual repair card, never a code panel", async () => {
   render(<Markdown content={'```steward-diagram\n{"rows": "broken"\n```'} />);
-  expect(screen.getByText("Rendering diagram…")).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByRole("img", { name: "Diagram source needs repair" })).toBeInTheDocument(), {
+  expect(screen.getByText("Drawing diagram…")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("img", { name: "Diagram couldn't be displayed" })).toBeInTheDocument(), {
     timeout: 4000,
   });
   expect(document.querySelector(".md-code-panel")).toBeNull();
@@ -650,13 +650,13 @@ test("code in a language with nothing to show has no Preview; Copy, Download, an
 test("a finished Python block offers Preview, and the tooltip says the code will be run", () => {
   render(<Markdown content={"```python\nprint('hi')\n```"} />);
   const preview = screen.getByRole("button", { name: "Preview" });
-  expect(preview).toHaveAttribute("data-tooltip", "Run this Python code and show what it prints");
+  expect(preview).toHaveAttribute("data-tooltip", "Run this Python code and view the output");
   for (const name of ["Copy", "Download", "Edit"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
 });
 
 test("a web page keeps today's Preview tooltip", () => {
   render(<Markdown content={"```html\n<h1>Hi</h1>\n```"} />);
-  expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute("data-tooltip", "Open this code in the artifact canvas");
+  expect(screen.getByRole("button", { name: "Preview" })).toHaveAttribute("data-tooltip", "Open live preview");
 });
 
 test("Python still being written has no Preview; the button appears when the reply finishes", () => {

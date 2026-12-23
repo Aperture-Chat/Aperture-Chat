@@ -30,7 +30,7 @@ test("the chooser lists the three Drafts editors and suggests the one the reques
   expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
     "Word document: An editable document that exports to Word or PDF",
     "Slide deck (suggested): Slides built from the reply's headings and points",
-    "Spreadsheet: Its table becomes a sheet, as edited here",
+    "Spreadsheet: Turns the table into a sheet",
   ]);
   expect(items[1]).toHaveFocus();
   expect(items[1]).toHaveClass("is-suggested");
@@ -45,14 +45,14 @@ test("the chooser lists the three Drafts editors and suggests the one the reques
 test("the spreadsheet line says what the reply's tables become", () => {
   const { menu } = openMenu(`${TABLE}\n\nText\n\n${TABLE.replace("1", "3")}`);
   expect(within(menu).getByRole("menuitem", { name: /^Spreadsheet/ })).toHaveAccessibleName(
-    "Spreadsheet (suggested): Its 2 tables become sheets, as edited here",
+    "Spreadsheet (suggested): Turns all 2 tables into sheets",
   );
 });
 
 test("a reply with no table still opens as a spreadsheet, down one column", () => {
   const { menu } = openMenu("Just prose.");
   expect(within(menu).getByRole("menuitem", { name: /^Spreadsheet/ })).toHaveAccessibleName(
-    "Spreadsheet: Its lines go down the first column",
+    "Spreadsheet: Places each line into the first column",
   );
   expect(within(menu).getByRole("menuitem", { name: /^Word document \(suggested\)/ })).toHaveFocus();
 });

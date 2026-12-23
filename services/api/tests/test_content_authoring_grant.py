@@ -54,7 +54,7 @@ def test_ungranted_user_cannot_create_knowledge_or_tools() -> None:
         resp = client.post(path, headers=headers(USER_ID), json=body)
         assert resp.status_code == 403
         assert phrase in resp.json()["detail"]
-        assert "tenant policy" in resp.json()["detail"]
+        assert "your groups" in resp.json()["detail"]
 
 
 def test_granted_user_creates_private_self_owned_knowledge_base() -> None:

@@ -209,8 +209,8 @@ def test_a_reply_without_web_keeps_its_instructions_and_reports_no_web_fact(monk
 def expect_unavailable(response: httpx.Response) -> None:
     assert response.status_code == 503, response.text
     assert response.json()["detail"] == (
-        "Web search (duckduckgo) is unavailable: it could not be reached. "
-        "Turn off Web for this reply to continue without it."
+        "Web search is unavailable right now (duckduckgo could not be reached). "
+        "Turn off Web to continue without web results."
     )
     assert response.headers["x-aperture-retryable"] == "false"
     assert PRIVATE_ADDRESS not in response.text

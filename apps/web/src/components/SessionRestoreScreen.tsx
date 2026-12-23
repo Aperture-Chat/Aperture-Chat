@@ -42,7 +42,7 @@ export function SessionRestoreScreen({
             )}
             <div>
               {brandMark.name && <span>{brandMark.name}</span>}
-              <strong>{error ? "Session recovery" : "Account sign-in"}</strong>
+              <strong>{error ? "Connection issue" : "Signing in"}</strong>
             </div>
           </div>
 
@@ -51,8 +51,8 @@ export function SessionRestoreScreen({
               <div className="auth-heading">
                 <h1 id="auth-title">Your workspace could not be loaded</h1>
                 <p>
-                  Your saved sign-in is still on this device; nothing was
-                  changed. Retry the connection or sign in again.
+                  You're still signed in on this device and nothing was lost.
+                  Try reconnecting or sign in again.
                 </p>
               </div>
               <div className="auth-error" role="alert">
@@ -81,12 +81,12 @@ export function SessionRestoreScreen({
           ) : (
             <>
               <div className="auth-heading">
-                <h1 id="auth-title">Restoring your session</h1>
-                <p>Confirming your account and loading workspace controls.</p>
+                <h1 id="auth-title">Opening your workspace</h1>
+                <p>Confirming your account and getting things ready.</p>
               </div>
               <div className="auth-provider-status" role="status">
                 <Loader2 className="auth-spinner" size={17} />
-                <span>Contacting {brandName}...</span>
+                <span>Connecting to {brandName}…</span>
               </div>
             </>
           )}

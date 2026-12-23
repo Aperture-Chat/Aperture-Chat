@@ -182,7 +182,7 @@ def test_ad_hoc_url_contract_rejects_more_than_three_or_blank_entries(
 
     assert too_many.status_code == 422
     assert blank.status_code == 422
-    assert blank.json()["detail"] == "Ad-hoc URL entries must not be blank."
+    assert blank.json()["detail"] == "Enter a web address to fetch."
 
 
 def test_a_linked_page_reaches_the_model_well_past_its_first_screen(

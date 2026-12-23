@@ -140,7 +140,7 @@ describe("the list", () => {
     show();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not reach the API.");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Read many documents at once")).toBeInTheDocument();
+    expect(await screen.findByText("Review multiple documents at once")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -151,7 +151,7 @@ describe("the list", () => {
     unmount();
     api.listReviews.mockClear();
     show(undefined, { me: { ...sampleData.me, role: "USER", group_ids: [] } });
-    expect(screen.getByText(/Your group does not have access to knowledge/)).toBeInTheDocument();
+    expect(screen.getByText(/Your group doesn't have access to Knowledge/)).toBeInTheDocument();
     expect(api.listReviews).not.toHaveBeenCalled();
   });
 });
@@ -169,7 +169,7 @@ describe("writing a review", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Contracts/ }));
     expect(screen.getByLabelText("Name")).toHaveValue("Contracts review");
     expect(await screen.findByRole("checkbox", { name: /Photo\.png/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Choose all 2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select all (2)" }));
     expect(screen.getByText("2 documents × 7 questions = 14 answers")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start review" }));
 
@@ -238,7 +238,7 @@ describe("writing a review", () => {
     );
     const { rerender } = render(page());
     fireEvent.click(await screen.findByRole("button", { name: /Invoices/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Choose all 2" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select all (2)" }));
     fireEvent.click(screen.getByRole("button", { name: "Start review" }));
     await waitFor(() => expect(onOpenReview).toHaveBeenCalled());
     rerender(page("review-new"));
@@ -255,9 +255,9 @@ describe("one review", () => {
     expect(within(rows[1]).getByRole("button", { name: "Rent, Main Street.pdf: $4,000 a month" })).toBeInTheDocument();
     expect(within(rows[1]).getByRole("button", { name: "Renews, Main Street.pdf: Not in this document" })).toBeInTheDocument();
     expect(within(rows[2]).getByRole("button", { name: "Rent, Oak Avenue.pdf: Could not answer" })).toBeInTheDocument();
-    expect(screen.getByText("2 answered · 1 not in the document · 1 failed")).toBeInTheDocument();
+    expect(screen.getByText("2 answered · 1 not found · 1 failed")).toBeInTheDocument();
     expect(screen.getByText("1 question could not be answered.").parentElement).toHaveTextContent("The model did not answer in time.");
-    fireEvent.click(screen.getByRole("button", { name: "Try 1 again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry 1 failed" }));
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith(data.me.id, "review-1", "missing"));
   });
 
@@ -279,7 +279,7 @@ describe("one review", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Next answer" }));
     const next = screen.getByRole("dialog", { name: "Renews: Main Street.pdf" });
     expect(next).toHaveTextContent("The model found no answer to this in the document.");
-    expect(next).toHaveTextContent("closest to the question, not all of it");
+    expect(next).toHaveTextContent("most relevant passages rather than the entire file");
     fireEvent.click(within(next).getByRole("button", { name: "Next answer" }));
     expect(screen.getByRole("dialog", { name: "Rent: Oak Avenue.pdf" })).toHaveTextContent("The model did not answer in time.");
 
@@ -301,7 +301,7 @@ describe("one review", () => {
 
     api.getReview.mockResolvedValue(detail());
     await act(() => vi.advanceTimersByTimeAsync(1_600));
-    expect(await screen.findByText("Finished. 2 answered · 1 not in the document · 1 failed.")).toBeInTheDocument();
+    expect(await screen.findByText("Finished. 2 answered · 1 not found · 1 failed.")).toBeInTheDocument();
     const reads = api.getReview.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(api.getReview).toHaveBeenCalledTimes(reads);
@@ -314,7 +314,7 @@ describe("one review", () => {
     await screen.findByRole("button", { name: "Stop" });
     api.getReview.mockResolvedValue(detail({ progress: { total: 4, answered: 1, not_found: 0, failed: 0, waiting: 3 } }));
     await act(() => vi.advanceTimersByTimeAsync(1_600));
-    expect(await screen.findByText("Stopped. 1 answered · 3 still to answer.")).toBeInTheDocument();
+    expect(await screen.findByText("Stopped. 1 answered · 3 remaining.")).toBeInTheDocument();
   });
 
   test("a slow connection is not asked again until it has answered", async () => {
@@ -340,7 +340,7 @@ describe("one review", () => {
       }),
     );
     show("review-1");
-    expect(await screen.findByRole("row", { name: /Document no longer available/ })).toHaveTextContent("you can no longer open it");
+    expect(await screen.findByRole("row", { name: /Document no longer available/ })).toHaveTextContent("was deleted or is no longer accessible");
   });
 
   test("edits keep the answers already given and ask only what is missing", async () => {
@@ -349,7 +349,7 @@ describe("one review", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add a question" }));
     fireEvent.change(screen.getByLabelText("Question 3"), { target: { value: "Who is the tenant?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save and answer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save and run" }));
     await waitFor(() => expect(api.runReview).toHaveBeenCalledWith(data.me.id, "review-1", "missing"));
     const [, , fields] = api.updateReview.mock.calls[0];
     expect(fields.columns.map((column: { id: string }) => column.id).slice(0, 2)).toEqual(["rent", "renews"]);
@@ -400,7 +400,7 @@ describe("one review", () => {
     );
     const { rerender } = render(page());
     fireEvent.click(await screen.findByRole("button", { name: /Invoices/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Choose all 2" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select all (2)" }));
     fireEvent.click(screen.getByRole("button", { name: "Start review" }));
     await waitFor(() => expect(api.runReview).toHaveBeenCalled());
     rerender(page("review-new"));

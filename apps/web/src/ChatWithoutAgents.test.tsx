@@ -69,7 +69,7 @@ test("an agent that needs approval first is named, with who can give it", async 
   await openApp();
   openOptions();
   await screen.findByRole("menuitemcheckbox", { name: /^Tools / });
-  expect(screen.getByText("Client Update Agent needs Hermes approval first. Ask your administrator.")).toBeInTheDocument();
+  expect(screen.getByText("Client Update Agent needs admin approval for Hermes before you can use it.")).toBeInTheDocument();
 });
 
 test("someone with an agent still sees it as an agent", async () => {

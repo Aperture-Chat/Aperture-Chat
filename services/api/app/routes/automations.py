@@ -122,7 +122,7 @@ def _get_visible(automation_id: str, actor: User, store: SeedStore) -> Automatio
     if automation is None or (
         not is_platform_owner(actor) and automation.tenant_id != actor.tenant_id
     ):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown automation.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Automation not found.")
     return automation
 
 
@@ -153,11 +153,11 @@ def _validate_shape(
 ) -> None:
     if surface not in VALID_SURFACES:
         raise HTTPException(
-            status_code=400, detail=f"Surface must be one of: {', '.join(sorted(VALID_SURFACES))}."
+            status_code=400, detail="Choose where to deliver results (chat or draft)."
         )
     if trigger_type not in VALID_TRIGGERS:
         raise HTTPException(
-            status_code=400, detail=f"Trigger must be one of: {', '.join(sorted(VALID_TRIGGERS))}."
+            status_code=400, detail="Choose a valid schedule type (once, daily, weekly, or custom)."
         )
     if not steps:
         raise HTTPException(status_code=400, detail="An automation needs at least one model step.")
@@ -170,12 +170,12 @@ def _validate_shape(
         if model is None:
             raise HTTPException(
                 status_code=404,
-                detail=f"Step {index} references an unknown model '{step.model_id}'.",
+                detail=f"The model selected for step {index} isn't available anymore. Choose another model.",
             )
         if model.tenant_id is not None and model.tenant_id != tenant_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Step {index} references a model outside the automation tenant.",
+                detail=f"The model selected for step {index} belongs to another organization.",
             )
         # Only models the actor is approved to use may be chained in.
         assert_model_access(actor, model, groups=store.groups)
@@ -226,11 +226,11 @@ def _creation_tenant(actor: User, store: SeedStore, requested: str | None) -> st
     else:
         if actor.tenant_id is None:
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Tenant scope is required."
+                status_code=status.HTTP_403_FORBIDDEN, detail="Your account must belong to a workspace to create automations."
             )
         tenant_id = actor.tenant_id
     if tenant_id not in store.tenants:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown tenant.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found.")
     return tenant_id
 
 
@@ -306,7 +306,7 @@ def _update_schedule(original: Automation, merged: Automation) -> None:
             merged.last_scheduled_fire_at = None
         elif merged.enabled:
             raise HTTPException(
-                status_code=400, detail="This one-time run already fired. Choose a new date or time."
+                status_code=400, detail="This one-time automation has already run. Choose a new date and time to run it again."
             )
     # An edit made just after a run's time must not cancel the run the next
     # scheduler pass is about to start.
@@ -330,7 +330,7 @@ def _merge_update(
         return Automation.model_validate({**automation.model_dump(), **updates}), updates
     except ValidationError as exc:
         field = exc.errors()[0]["loc"][0]
-        raise HTTPException(status_code=400, detail=f"Invalid automation field: {field}.") from exc
+        raise HTTPException(status_code=400, detail=f"Please check the '{field}' setting and try again.") from exc
 
 
 @router.patch("/{automation_id}")
@@ -471,7 +471,7 @@ def run_automation(
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Automation run failed unexpectedly.",
+            detail="Couldn't complete this automation run due to an unexpected error. Please try again.",
         ) from exc
 
     return {

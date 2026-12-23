@@ -276,8 +276,8 @@ def test_failed_refresh_keeps_previous_content_and_reports_error(
     assert synced.status_code == 200
     body = synced.json()
     assert body["status"] == "error"
-    assert "Could not refresh Deadlines" in body["provider_message"]
-    assert "Their previous content is kept." in body["provider_message"]
+    assert "Couldn't refresh Deadlines" in body["provider_message"]
+    assert "Previous content was kept." in body["provider_message"]
     [document] = _api_documents()
     texts = [c.text for c in get_store().knowledge_chunks_for(CONFIG_ID) if c.document_id == document.id]
     assert texts == ["deadline: July 8"]

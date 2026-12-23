@@ -26,14 +26,14 @@ const START = { modelLabel: "Analyst", web: false, knowledge: 0, attachments: 0 
 describe("sheetRunStart", () => {
   it("routes to the model and says it starts from a blank workbook", () => {
     expect(sheetRunStart({ ...START, web: true, workbook: blankWorkbook() })).toEqual([
-      { id: "route:model", label: "Routed to Analyst", detail: "With web search" },
+      { id: "route:model", label: "Sent to Analyst", detail: "With web search" },
       { id: "context:blank", label: "Starting from a blank workbook" },
     ]);
   });
 
   it("reads a filled workbook, counting its sheets and filled cells, with what the user switched on", () => {
     expect(sheetRunStart({ ...START, knowledge: 2, attachments: 1, workbook: FILLED })).toEqual([
-      { id: "route:model", label: "Routed to Analyst", detail: "With 2 knowledge sources and 1 attachment" },
+      { id: "route:model", label: "Sent to Analyst", detail: "With 2 knowledge sources and 1 attachment" },
       { id: "context:workbook", label: "Read the workbook", detail: "2 sheets · 3 filled cells" },
     ]);
   });

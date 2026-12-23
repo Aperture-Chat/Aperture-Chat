@@ -85,7 +85,7 @@ test("a refused hide leaves the source visible and reports the failure", async (
   );
   fireEvent.click(screen.getByRole("button", { name: "Hide iManage from the attach menu" }));
   await waitFor(() =>
-    expect(statuses.at(-1)).toEqual({ tone: "warning", message: "iManage was not changed. Configuration is outside your tenant." }),
+    expect(statuses.at(-1)).toEqual({ tone: "warning", message: "Couldn't update iManage: Configuration is outside your tenant." }),
   );
   expect(within(connectorBlock("iManage")).queryByText("Hidden")).not.toBeInTheDocument();
 });
@@ -142,12 +142,12 @@ test("missing and unconfirmed switch APIs do not fabricate a saved change", asyn
   const missing = renderPanel({}, cloneData(), (status) => statuses.push(status));
   fireEvent.click(screen.getByRole("switch", { name: "Enable MCP Servers" }));
   expect(screen.getByRole("switch", { name: "Enable MCP Servers" })).toHaveAttribute("aria-checked", "true");
-  expect(statuses.at(-1)?.message).toContain("was not changed");
+  expect(statuses.at(-1)?.message).toContain("Couldn't update");
   missing.unmount();
 
   renderPanel({ setConnectorEnabled: async () => undefined }, cloneData(), (status) => statuses.push(status));
   fireEvent.click(screen.getByRole("switch", { name: "Enable MCP Servers" }));
-  await waitFor(() => expect(statuses.at(-1)?.message).toContain("did not confirm the saved state"));
+  await waitFor(() => expect(statuses.at(-1)?.message).toContain("didn't confirm the change"));
   expect(screen.getByRole("switch", { name: "Enable MCP Servers" })).toHaveAttribute("aria-checked", "true");
   expect(statuses.some((status) => status.tone === "success")).toBe(false);
 });
@@ -192,7 +192,7 @@ test("failed credential saves keep the draft and block conflicting edits until t
   expect(within(form).getByLabelText(/Application \(client\) ID/)).toHaveValue("client-synthetic");
 
   fireEvent.click(within(form).getByRole("button", { name: /Save configuration/ }));
-  await waitFor(() => expect(statuses.at(-1)?.message).toContain("did not confirm the saved configuration"));
+  await waitFor(() => expect(statuses.at(-1)?.message).toContain("didn't confirm the saved settings"));
   expect(secret).toHaveValue("synthetic-secret");
   fireEvent.click(within(form).getByRole("button", { name: /Save configuration/ }));
   await waitFor(() => expect(statuses.at(-1)?.tone).toBe("success"));
@@ -251,7 +251,7 @@ test("a rejected switch change is reverted and reported", async () => {
 
   fireEvent.click(screen.getByRole("switch", { name: "Enable MCP Servers" }));
   await waitFor(() =>
-    expect(statuses.at(-1)?.message).toBe("MCP Servers was not changed. Connector is disabled by platform policy."),
+    expect(statuses.at(-1)?.message).toBe("Couldn't update MCP Servers: Connector is disabled by platform policy."),
   );
   expect(screen.getByRole("switch", { name: "Enable MCP Servers" })).toHaveAttribute("aria-checked", "true");
 });
@@ -329,7 +329,7 @@ test("iManage defaults to delegated user sign-in and keeps service credentials o
 
   expect(within(form).getByLabelText("Authentication method")).toHaveValue("oauth-client");
   expect(within(form).getByRole("option", { name: "Each user signs in (recommended)" })).toBeInTheDocument();
-  expect(within(form).getByText(/Chat users sign in individually/)).toBeInTheDocument();
+  expect(within(form).getByText(/People sign in individually/)).toBeInTheDocument();
   expect(within(form).queryByLabelText(/Service account username/)).not.toBeInTheDocument();
 
   fireEvent.change(within(form).getByLabelText("Authentication method"), { target: { value: "password" } });

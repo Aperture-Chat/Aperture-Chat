@@ -63,7 +63,7 @@ test("organization-required MFA hides disable but permits recovery-code replacem
 test("SSO users receive truthful identity-provider guidance instead of unsupported enrollment", async () => {
   const fetchMock = routes([["/api/auth/mfa/status", () => json(disabled)]]);
   render(<AccountSecurity user={{ ...localUser, auth_method: "sso" }} />);
-  expect(await screen.findByText(/Your organization manages sign-in/)).toBeInTheDocument();
+  expect(await screen.findByText(/Your organization manages your sign-in/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Set up authenticator" })).not.toBeInTheDocument();
   expect(fetchMock).toHaveBeenCalledTimes(1);
 });
@@ -108,14 +108,14 @@ test("replacement codes remain one-time visible until explicitly acknowledged", 
   expect(guard).toHaveBeenLastCalledWith(true);
   expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Copy recovery codes" }));
-  expect(await screen.findByRole("status")).toHaveTextContent(/Copy was unavailable|Codes copied/);
+  expect(await screen.findByRole("status")).toHaveTextContent(/Could not copy automatically|Codes copied/);
 });
 
 test("security status failure is retriable and never appears as verification disabled", async () => {
   let available = false;
   routes([["/api/auth/mfa/status", () => available ? json(enabled) : json({ detail: "Security settings unavailable." }, 503)]]);
   render(<AccountSecurity user={localUser} />);
-  const retry = await screen.findByRole("button", { name: "Retry security settings" });
+  const retry = await screen.findByRole("button", { name: "Try again" });
   expect(screen.queryByText("Off")).not.toBeInTheDocument();
   available = true;
   fireEvent.click(retry);

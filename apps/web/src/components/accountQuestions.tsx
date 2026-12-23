@@ -17,14 +17,14 @@ export function deletePersonQuestion(person: User, onConfirm: Work, onDeactivate
     children: (
       <>
         <p>
-          <strong>Erased:</strong> their chats, uploaded files, drafts (also the ones they shared), Review tables, and
+          <strong>Erased:</strong> their chats, uploaded files, drafts (including ones they shared), Review tables, and
           saved memory. This cannot be undone.
         </p>
         <p>
           <strong>Kept:</strong> the audit trail, and any prompts, skills, and knowledge bases they shared with others.
         </p>
         {onDeactivate && (
-          <p>If they are only leaving or away, deactivate them instead. They cannot sign in, and nothing is erased.</p>
+          <p>If they're leaving or away, deactivate their account instead. They won't be able to sign in, and nothing will be erased.</p>
         )}
       </>
     ),
@@ -43,8 +43,8 @@ export function deactivatePeopleQuestion(people: User[], onConfirm: Work): Confi
       <>
         {!one && <p><strong>{people.map((person) => person.display_name).join(", ")}</strong></p>}
         <p>
-          {one ? "They are" : "They are all"} signed out and cannot sign in until you activate{" "}
-          {one ? "the account" : "their accounts"} again.
+          {one ? "They'll be" : "They'll all be"} signed out immediately and won't be able to sign in until you
+          reactivate {one ? "their account" : "their accounts"}.
         </p>
         <p>Nothing is deleted. Their chats, files, and groups stay as they are.</p>
       </>
@@ -139,7 +139,7 @@ export function removeGroupsQuestion(data: BootstrapData, groups: Group[], onCon
         <p>{membersLose(members, these)}</p>
         <SharedList shares={sharedWith(data, ids)} these={these} />
         <TurnedOffList names={turnedOffWith(data, ids)} />
-        {without.length > 0 && <p>People cannot use {nameList(without)} until you choose another group.</p>}
+        {without.length > 0 && <p>People won't be able to use {nameList(without)} until you assign another group.</p>}
         <p>This cannot be undone.</p>
       </>
     ),
@@ -153,8 +153,8 @@ function membersLose(members: number, these: string): ReactNode {
   if (members === 0) return <>Nobody is in {these}.</>;
   return (
     <>
-      <strong>{count(members, "person", "people")}</strong> {members === 1 ? "is" : "are"} in {these} and will lose what
-      is shared with it right away. Their accounts and chats stay.
+      <strong>{count(members, "person", "people")}</strong> {members === 1 ? "is" : "are"} in {these} and will lose access
+      to items shared with {these === "this group" ? "it" : "them"} right away. Their accounts and chats stay intact.
     </>
   );
 }
@@ -166,8 +166,8 @@ export function deactivateOwnerQuestion(owner: User, onConfirm: Work): ConfirmQu
     children: (
       <>
         <p>
-          They are signed out and lose platform access until another owner activates the account again. Owner accounts
-          cannot be deleted.
+          They'll be signed out immediately and lose platform access until another owner reactivates the account. Owner
+          accounts cannot be deleted.
         </p>
         <p>Nothing is deleted.</p>
       </>
@@ -180,13 +180,13 @@ export function resetTwoStepQuestion(person: User, onConfirm: Work): ConfirmQues
     title: `Reset two-step verification for ${person.display_name}?`,
     children: (
       <>
-        <p>Do this when they have lost the phone or the app that gives them their code.</p>
+        <p>Use this if they've lost access to their phone or authenticator app.</p>
         <p>
-          They are signed out, and their old codes and recovery codes stop working. Next time they sign in without a
-          code, and can set up a new phone. If this workspace requires two-step verification, they are asked to set it
-          up right away.
+          They'll be signed out, and their current authenticator and recovery codes will stop working. Next time they
+          sign in, they won't need a code and can set up a new device. If this workspace requires two-step verification,
+          they'll be prompted to set it up right away.
         </p>
-        <p>First make sure the request really comes from them, for example by calling them.</p>
+        <p>Confirm the request really came from them first — for example, by phone or in person.</p>
       </>
     ),
     confirmLabel: "Reset",
@@ -201,7 +201,7 @@ export function signOutEverywhereQuestion(person: User, onConfirm: Work): Confir
     title: `Sign ${person.display_name} out everywhere?`,
     children: (
       <>
-        <p>They are signed out on every computer and phone, and can sign in again right away.</p>
+        <p>They'll be signed out on all devices, and can sign in again right away.</p>
         <p>Their account, chats, and files stay as they are. To keep them out, deactivate the account instead.</p>
       </>
     ),
@@ -213,7 +213,7 @@ export function signOutEverywhereQuestion(person: User, onConfirm: Work): Confir
 }
 
 const everyoneIn = (workspace: string, includesYou: boolean) => (
-  <strong>Everyone in {workspace}{includesYou ? ", including you," : ""} is signed out now.</strong>
+  <strong>Everyone in {workspace}{includesYou ? ", including you," : ""} will be signed out right away.</strong>
 );
 
 export function requireTwoStepQuestion(workspace: string, includesYou: boolean, onConfirm: Work): ConfirmQuestion {
@@ -221,12 +221,12 @@ export function requireTwoStepQuestion(workspace: string, includesYou: boolean, 
     title: "Require two-step verification?",
     children: (
       <>
-        <p>{everyoneIn(workspace, includesYou)} Tell people first, so that nobody is caught by surprise.</p>
+        <p>{everyoneIn(workspace, includesYou)} Let your team know first so nobody is caught by surprise.</p>
         <p>
-          The next time someone signs in with a password, they are asked to set up an authenticator app on their phone.
-          They cannot continue until they have. After that, every sign-in asks for a six-digit code from the app.
+          The next time someone signs in with a password, they'll need to set up an authenticator app before they can
+          continue. After that, each sign-in will ask for a 6-digit code from the app.
         </p>
-        <p>People who sign in through your own identity provider only have to sign in again.</p>
+        <p>People who use organization SSO will simply need to sign in again.</p>
       </>
     ),
     confirmLabel: "Require it",
@@ -247,8 +247,8 @@ export function stopRequiringTwoStepQuestion(
       <>
         <p>A password alone will be enough to sign in for anyone who has not set up an authenticator app.</p>
         <p>
-          {everyoneIn(workspace, includesYou)} People who already use an app are still asked for a code, until they turn
-          it off in their own account.
+          {everyoneIn(workspace, includesYou)} People who already use an authenticator app will keep being asked for a
+          code until they turn it off in their account.
         </p>
       </>
     ),

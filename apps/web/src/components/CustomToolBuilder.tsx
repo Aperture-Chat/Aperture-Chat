@@ -115,7 +115,7 @@ export function CustomToolBuilder({
       onSaved(record);
       onClose();
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "The response action did not save.");
+      setError(saveError instanceof Error ? saveError.message : "Couldn't save the response action. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -139,8 +139,9 @@ export function CustomToolBuilder({
           <div>
             <h2 id={titleId}>{tool ? `Edit ${tool.name}` : "New response action"}</h2>
             <p>
-              A response action adds an extra button to assistant messages. It receives the response text on stdin
-              and prints the result, so admins can add exports or formatters without adding MCP servers.
+              A response action adds a custom button to assistant messages — ideal for document exports or formatting
+              without setting up an external tool server. Your Python script reads the message text from standard input
+              and returns a message or downloadable file.
             </p>
           </div>
           <button
@@ -186,7 +187,7 @@ export function CustomToolBuilder({
             <input
               disabled={saving}
               value={description}
-              placeholder="What this action adds to assistant responses"
+              placeholder="Briefly describe what this action does"
               onChange={(event) => setDescription(event.target.value)}
             />
           </label>
@@ -204,9 +205,9 @@ export function CustomToolBuilder({
           </label>
 
           <p className="custom-tool-sandbox-note">
-            Response actions run in an isolated process with CPU, memory, and time limits, a throwaway working directory,
-            and no platform secrets or provider keys. They can reach the network from inside the platform
-            container, so only grant this action to groups you trust with that.
+            Response actions run in an isolated environment with CPU, memory, and time limits, a temporary workspace,
+            and no access to platform secrets or API keys. Because scripts can still make outbound network requests
+            from the server, only grant this action to groups you trust.
           </p>
 
           <details className="custom-tool-guide">
@@ -240,8 +241,9 @@ export function CustomToolBuilder({
                   and pydantic are available. Do not run pip installs inside a response action.
                 </li>
                 <li>
-                  <strong>Adapt scripts from other products:</strong> Remove Open WebUI imports, event hooks, browser
-                  callbacks, or other platform-specific APIs. Replace them with stdin, stdout, and the artifact folder.
+                  <strong>Adapt scripts from other platforms:</strong> Remove platform-specific imports, event hooks, or browser
+                  callbacks (such as Open WebUI APIs). Instead, read from standard input, print a short status message, and save
+                  files to the artifact folder.
                 </li>
               </ul>
               <div className="custom-tool-guide-example">
@@ -265,7 +267,7 @@ print("Your file is ready.")`}</pre>
           {groups.length > 0 && (
             <div className="custom-tool-groups">
               <strong>Who can run this action</strong>
-              <small>No groups selected means every active member of this workspace can use the button.</small>
+              <small>Leave all groups unchecked to let everyone in this workspace use this action.</small>
               <div className="model-group-check-grid">
                 {groups.map((group) => (
                   <label className="model-group-check" key={group.id}>
@@ -292,7 +294,7 @@ print("Your file is ready.")`}</pre>
               disabled={saving}
               value={testInput}
               rows={2}
-              placeholder="Paste sample text the script will receive on stdin."
+              placeholder="Paste a sample assistant response to test this script."
               onChange={(event) => setTestInput(event.target.value)}
             />
             <div className="model-filter-test-actions">
@@ -300,7 +302,7 @@ print("Your file is ready.")`}</pre>
                 className="secondary-button compact"
                 type="button"
                 disabled={!script.trim() || testing || saving}
-                data-tooltip="Run the script in the server sandbox against this sample"
+                data-tooltip="Test this script on the server using the sample text above"
                 onClick={() => void runTest()}
               >
                 <FlaskConical size={14} /> {testing ? "Running…" : "Run test"}
@@ -313,10 +315,10 @@ print("Your file is ready.")`}</pre>
               >
                 <p>
                   {testResult.status === "ok"
-                    ? `Finished in ${testResult.duration_ms} ms${testResult.truncated ? " (output truncated)" : ""}.`
+                    ? `Finished in ${testResult.duration_ms} ms${testResult.truncated ? " (output shortened)" : ""}.`
                     : testResult.status === "timeout"
-                      ? "The script timed out."
-                      : `The script exited with an error (code ${testResult.exit_code ?? "?"}).`}
+                      ? "The script ran past its time limit and was stopped."
+                      : `The script stopped with an error (exit code ${testResult.exit_code ?? "?"}).`}
                 </p>
                 {testResult.output && <pre>{testResult.output}</pre>}
                 {testResult.error && <pre className="custom-tool-test-stderr">{testResult.error}</pre>}

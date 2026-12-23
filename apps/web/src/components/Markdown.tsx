@@ -405,9 +405,9 @@ function MarkdownView({
 export const Markdown = memo(MarkdownView);
 
 const HERMES_ARTIFACT_LABELS: Record<string, string> = {
-  memory: "Hermes memory saved for this agent profile",
-  skill: "Hermes skill saved to the workspace skill library",
-  automation: "Hermes automation proposed — review and enable it under Agents · Automations",
+  memory: "Saved to this agent's Hermes memory",
+  skill: "Hermes skill saved to your workspace library",
+  automation: "Automation suggested by Hermes — review and enable it under Agents · Automations",
 };
 
 /** The API captures hermes-* fenced blocks into real stored records; the chat
@@ -584,7 +584,7 @@ function CodeBlockActions({
         <button
           className="md-code-action"
           type="button"
-          data-tooltip={previewKind === "python" ? "Run this Python code and show what it prints" : "Open this code in the artifact canvas"}
+          data-tooltip={previewKind === "python" ? "Run this Python code and view the output" : "Open live preview"}
           onClick={onPreview}
         >
           <Eye size={14} />
@@ -736,7 +736,7 @@ function MermaidDiagram({
       <figure className="md-diagram-panel is-loading" data-diagram-type={typeLabel}>
         <div className="md-diagram-loading">
           <LoaderCircle className="is-spinning" size={14} />
-          <span>Rendering diagram…</span>
+          <span>Drawing diagram…</span>
         </div>
       </figure>
     );
@@ -753,7 +753,7 @@ function MermaidDiagram({
           <button
             className="md-code-action"
             type="button"
-            data-tooltip="Copy the diagram source"
+            data-tooltip="Copy diagram code"
             onClick={() => void copySource()}
           >
             {copyStatus === "copied" ? <Check size={14} /> : <Copy size={14} />}
@@ -787,7 +787,7 @@ function MermaidDiagram({
           <button
             className="md-code-action"
             type="button"
-            data-tooltip={showSource ? "Return to the rendered diagram" : "View the diagram source"}
+            data-tooltip={showSource ? "View diagram" : "View diagram code"}
             onClick={() => setShowSource((current) => !current)}
           >
             {showSource ? <Eye size={14} /> : <Code2 size={14} />}
@@ -821,7 +821,7 @@ function MermaidDiagram({
         <p className="md-diagram-notice">
           <TriangleAlert size={13} />
           <span>
-            {renderError || "This diagram could not be rendered."} Open Code to inspect the source
+            {renderError || "Couldn't display this diagram."} Open Code to view the source
             {onUpdate ? ", or Edit to fix it" : ""}.
           </span>
         </p>

@@ -155,7 +155,7 @@ test("a saved diagram with no source and no picture is named in the export warni
   );
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Lost diagram memo/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Lost diagram memo/ }));
   const body = screen.getByRole("textbox", { name: "Document body" });
   await waitFor(() => expect(body.textContent).toContain("Before the diagram."));
 

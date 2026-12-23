@@ -74,7 +74,7 @@ describe("StreamSwitch", () => {
     render(<StreamSwitch checked onToggle={onToggle} />);
     const box = screen.getByRole("checkbox", { name: "Stream replies" });
     expect(box).toBeChecked();
-    expect(box.closest("label")).toHaveTextContent("Show the words as they are written.");
+    expect(box.closest("label")).toHaveTextContent("Show replies as they're written.");
     expect(box.closest("label")).toHaveTextContent("On");
     fireEvent.click(box);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -92,13 +92,13 @@ describe("AskSwitch", () => {
     const { rerender } = render(<AskSwitch checked onToggle={onToggle} />);
     const box = screen.getByRole("checkbox", { name: "Ask me when unclear" });
     expect(box).toBeChecked();
-    expect(box.closest("label")).toHaveTextContent("Ask first when a request is unclear.");
+    expect(box.closest("label")).toHaveTextContent("Ask clarifying questions before answering.");
     expect(box.closest("label")).toHaveTextContent("On");
     fireEvent.click(box);
     expect(onToggle).toHaveBeenCalledTimes(1);
 
     rerender(<AskSwitch checked={false} onToggle={onToggle} />);
-    expect(box.closest("label")).toHaveTextContent("Decide, then say what was assumed.");
+    expect(box.closest("label")).toHaveTextContent("Make a reasonable choice and explain what was assumed.");
     expect(box.closest("label")).toHaveTextContent("Off");
   });
 });
@@ -122,8 +122,8 @@ describe("option details", () => {
   });
 
   test("agents that wait for approval are named, one or several", () => {
-    expect(lockedAgentsNote(["Intake"])).toBe("Intake needs Hermes approval first. Ask your administrator.");
-    expect(lockedAgentsNote(["Intake", "Docket"])).toBe("Intake and Docket need Hermes approval first. Ask your administrator.");
+    expect(lockedAgentsNote(["Intake"])).toBe("Intake needs admin approval for Hermes before you can use it.");
+    expect(lockedAgentsNote(["Intake", "Docket"])).toBe("Intake and Docket need admin approval for Hermes before you can use them.");
   });
 
   test("without agents, the switch is about the person's own tools", () => {
@@ -194,7 +194,7 @@ describe("ResourceTiles", () => {
     expect(agents).toHaveTextContent("1 in use");
     expect(agents).toHaveClass("is-active");
     const prompts = screen.getByRole("button", { name: /^Prompts/ });
-    expect(prompts).toHaveTextContent("Saved wording to reuse");
+    expect(prompts).toHaveTextContent("Reusable saved prompts");
     expect(prompts).not.toHaveClass("is-active");
   });
 
@@ -351,14 +351,14 @@ describe("ReasoningRail", () => {
 
   test("the help line follows the chosen level", () => {
     expect(reasoningHelp("fast", true, "Model")).toBe("Quicker answers, less time thinking.");
-    expect(reasoningHelp("balanced", true, "Model")).toBe("A middle ground between speed and depth.");
-    expect(reasoningHelp("smart", true, "Model")).toBe("Takes longer and thinks it through.");
-    expect(reasoningHelp("smart", false, "GPT Mini")).toBe("GPT Mini does not support reasoning levels.");
+    expect(reasoningHelp("balanced", true, "Model")).toBe("A good balance of speed and depth.");
+    expect(reasoningHelp("smart", true, "Model")).toBe("Takes more time for deeper, more thorough answers.");
+    expect(reasoningHelp("smart", false, "GPT Mini")).toBe("GPT Mini doesn't support adjustable reasoning levels.");
   });
 
   test("the help line says Aperture picks the level under Auto", () => {
-    expect(reasoningHelp("smart", true, "Model", true)).toBe("Aperture picks the level for each message.");
-    expect(reasoningHelp("smart", false, "GPT Mini", true)).toBe("GPT Mini does not support reasoning levels.");
+    expect(reasoningHelp("smart", true, "Model", true)).toBe("Automatically adjusts depth based on each message.");
+    expect(reasoningHelp("smart", false, "GPT Mini", true)).toBe("GPT Mini doesn't support adjustable reasoning levels.");
   });
 
   test("under Auto the rail shows the pick, legibly, and cannot be moved", () => {
@@ -409,8 +409,8 @@ describe("Matter row", () => {
     expect(matterOptionDetail({ matterId: "matter-1", label: "100234-0001", waiting: true })).toBe(
       "Filed under 100234-0001 when you send.",
     );
-    expect(matterOptionDetail({ matterId: "matter-1", label: null, loading: true })).toBe("Filed under a matter.");
-    expect(matterOptionDetail({ matterId: "matter-1", label: null })).toBe("Filed under a matter you can no longer open.");
+    expect(matterOptionDetail({ matterId: "matter-1", label: null, loading: true })).toBe("Loading matter…");
+    expect(matterOptionDetail({ matterId: "matter-1", label: null })).toBe("Filed under a matter you no longer have access to.");
     expect(matterOptionDetail({ matterId: null, label: null, error: "This matter is being deleted." })).toBe(
       "Not filed: This matter is being deleted.",
     );

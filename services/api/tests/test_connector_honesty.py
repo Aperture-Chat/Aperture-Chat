@@ -629,7 +629,7 @@ def test_group_chat_permission_gates_chat_completion() -> None:
         json={"model": "gpt-4o", "messages": [{"role": "user", "content": "hi"}]},
     )
     assert blocked.status_code == 403
-    assert blocked.json()["detail"] == "Chat access is disabled for your platform groups by tenant policy."
+    assert blocked.json()["detail"] == "Chat access isn't enabled for your groups. Ask an administrator for access."
 
     _set_litigation_permissions(chat_access=True)
     allowed = client.post(
@@ -639,7 +639,7 @@ def test_group_chat_permission_gates_chat_completion() -> None:
     )
     # The gate passes; the unconfigured Azure provider then honestly 503s.
     assert allowed.status_code == 503
-    assert "Azure OpenAI is not configured for live completions" in allowed.json()["detail"]
+    assert "Azure OpenAI isn't ready yet" in allowed.json()["detail"]
 
 
 def test_group_knowledge_tools_and_agents_permissions_gate_routes() -> None:
@@ -649,7 +649,7 @@ def test_group_knowledge_tools_and_agents_permissions_gate_routes() -> None:
         headers=headers("user-jane"),
     )
     assert knowledge_blocked.status_code == 403
-    assert knowledge_blocked.json()["detail"] == "Knowledge access is disabled for your platform groups by tenant policy."
+    assert knowledge_blocked.json()["detail"] == "Knowledge access isn't enabled for your groups. Ask an administrator for access."
 
     search_blocked = client.post(
         "/api/knowledge/search",
@@ -676,12 +676,12 @@ def test_group_knowledge_tools_and_agents_permissions_gate_routes() -> None:
         },
     )
     assert tools_blocked.status_code == 403
-    assert tools_blocked.json()["detail"] == "Tool access is disabled for your platform groups by tenant policy."
+    assert tools_blocked.json()["detail"] == "Tool access isn't enabled for your groups. Ask an administrator for access."
 
     _set_litigation_permissions(tools_access=True, agents_access=False)
     agents_blocked = client.get("/api/agents/runs", headers=headers("user-jane"))
     assert agents_blocked.status_code == 403
-    assert agents_blocked.json()["detail"] == "Agent access is disabled for your platform groups by tenant policy."
+    assert agents_blocked.json()["detail"] == "Agent access isn't enabled for your groups. Ask an administrator for access."
 
     _set_litigation_permissions(agents_access=True)
     agents_ok = client.get("/api/agents/runs", headers=headers("user-jane"))

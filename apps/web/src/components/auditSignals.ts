@@ -49,14 +49,14 @@ export function warningEventsSignal(events: AuditEvent[], format: Format): Audit
     group: "security",
     label: "Warning events",
     value: String(records.length),
-    detail: "elevated audit events",
+    detail: "warning events in loaded history",
     issue: false,
     description:
-      "Warning-severity audit events in the loaded range: deletions, failed syncs, settings changes, deactivations, and API key activity.",
+      "Notable workspace events in the loaded audit history, including deletions, failed syncs, settings changes, account deactivations, and API key updates.",
     sections: [
       {
         label: "Warning audit events",
-        emptyText: "No warning-severity audit events are present in this snapshot.",
+        emptyText: "No warning events found.",
         items: records.map((event) => eventRow(event, format)),
       },
     ],
@@ -84,11 +84,11 @@ export function alertResponseSignal(alerts: SecurityAlert[], users: User[], form
     detail: median === null ? "no alerts acknowledged yet" : "median time to acknowledge",
     issue: staleOpen.length > 0,
     description:
-      "How quickly DLP and misuse alerts are reviewed. Open alerts older than 24 hours are flagged so they do not go stale.",
+      "How quickly security alerts are reviewed. Alerts left open for more than 24 hours are highlighted so nothing gets missed.",
     sections: [
       {
         label: "Open longer than 24 hours",
-        emptyText: "Every open alert was raised within the last 24 hours.",
+        emptyText: "No open alerts are older than 24 hours.",
         items: staleOpen.map(({ alert, age }) => ({
           label: alert.rule_label,
           detail: `${alert.user_name || alert.user_id} · open ${formatElapsed(age)} · raised ${format(alert.created_at)}`,
@@ -96,7 +96,7 @@ export function alertResponseSignal(alerts: SecurityAlert[], users: User[], form
       },
       {
         label: "Acknowledged alerts",
-        emptyText: "No alerts with an acknowledgement time are loaded.",
+        emptyText: "No alerts have been acknowledged yet.",
         items: acknowledged.map(({ alert, elapsed }) => ({
           label: alert.rule_label,
           detail: `${alert.user_name || alert.user_id} · acknowledged by ${
@@ -118,7 +118,7 @@ export function afterHoursSignal(events: AuditEvent[], format: Format): AuditSum
     detail: "changes outside 7 AM–7 PM or on weekends",
     issue: critical.length > 0,
     description:
-      "Configuration, access, and security changes made outside 7 AM–7 PM or on weekends, in your local time. Routine chat, sign-in, and knowledge traffic is excluded.",
+      "Settings, access, and security changes made outside 7 AM–7 PM or on weekends (in your local time). Regular chat, sign-ins, and knowledge lookups are excluded.",
     sections: [
       {
         label: "Critical after-hours changes",
@@ -140,14 +140,14 @@ export function failedOperationsSignal(events: AuditEvent[], format: Format): Au
     group: "security",
     label: "Failed operations",
     value: String(records.length),
-    detail: "failed syncs, validations, and runs",
+    detail: "failed syncs, tests, and runs",
     issue: records.length > 0,
     description:
-      "Audit events recording an operation that failed, such as provider or catalog syncs, runtime validations, email tests, and automation runs.",
+      "Recent operations that didn't succeed, such as provider syncs, connection tests, test emails, and automation runs.",
     sections: [
       {
         label: "Failed operations",
-        emptyText: "No failed operations are present in this snapshot.",
+        emptyText: "No failed operations found.",
         items: records.map((event) => eventRow(event, format)),
       },
     ],
@@ -163,14 +163,14 @@ export function roleChangesSignal(events: AuditEvent[], format: Format, formatRo
     group: "identity",
     label: "Role changes",
     value: String(records.length),
-    detail: "user role changes in range",
+    detail: "role changes in loaded history",
     issue: false,
     description:
-      "Every recorded change to a user's role. Promotions widen access, so each change should match an approved request.",
+      "Recent changes to people's roles. Because higher roles grant broader access, verify that each change was expected.",
     sections: [
       {
         label: "Role changes",
-        emptyText: "No user roles were changed in this snapshot.",
+        emptyText: "No role changes found.",
         items: records.map((event) => {
           const role = typeof event.metadata?.role === "string" ? formatRole(event.metadata.role) : "";
           return {
@@ -193,16 +193,16 @@ export function credentialChangesSignal(events: AuditEvent[], format: Format): A
     detail: "MFA, password, session, and API key events",
     issue: mfaRemoved.length > 0,
     description:
-      "Sign-in credential activity: MFA enrolment and removal, password changes and resets, revoked sessions, and personal API keys. Removing MFA is flagged.",
+      "Account security changes, including MFA setup or removal, password updates, signed-out sessions, and personal API keys. Removing MFA is highlighted for review.",
     sections: [
       {
         label: "MFA removed or reset",
-        emptyText: "No account removed or reset multi-factor authentication.",
+        emptyText: "No accounts removed or reset MFA.",
         items: mfaRemoved.map((event) => eventRow(event, format)),
       },
       {
         label: "Other credential events",
-        emptyText: "No other credential events are present in this snapshot.",
+        emptyText: "No other credential changes found.",
         items: records.filter((event) => !mfaRemoved.includes(event)).map((event) => eventRow(event, format)),
       },
     ],
@@ -217,7 +217,7 @@ export function accessRequestsSignal(users: User[], format: Format): AuditSummar
     value: String(records.length),
     detail: "sign-up requests awaiting review",
     issue: records.length > 0,
-    description: "People who requested access from the sign-in screen and are waiting for an administrator decision.",
+    description: "People who requested an account from the sign-in page and are waiting for an admin to review their request.",
     sections: [
       {
         label: "Pending access requests",
@@ -241,13 +241,13 @@ export function passwordAdminsSignal(users: User[], requireSsoForAdmins: boolean
     value: String(admins.length),
     detail: "tenant admins not using SSO",
     issue: requireSsoForAdmins && admins.length > 0,
-    description: `Active administrators who sign in with a local password instead of single sign-on. The require-SSO-for-admins policy is currently ${
-      requireSsoForAdmins ? "on, so these accounts are out of policy" : "off"
+    description: `Active admins who sign in with a password instead of single sign-on. The "Require SSO for admins" policy is currently ${
+      requireSsoForAdmins ? "on, so these accounts need to be switched to SSO" : "off"
     }.`,
     sections: [
       {
         label: "Tenant admins on password sign-in",
-        emptyText: "Every active tenant admin signs in through SSO or SCIM.",
+        emptyText: "All active tenant admins sign in through SSO.",
         items: admins.map((user) => ({ label: user.display_name || user.email, detail: `${user.email} · last active: ${describeLastActive(user.last_active)}` })),
       },
       ...(owners.length
@@ -274,7 +274,7 @@ export function neverSignedInSignal(users: User[], formatRole: Format): AuditSum
     detail: "active accounts with no sign-in",
     issue: false,
     description:
-      "Active accounts that have not signed in yet. Unused accounts widen the attack surface; deactivate any that are no longer needed.",
+      "Active accounts that have never signed in. Consider deactivating accounts that are no longer needed.",
     sections: [
       {
         label: "Active accounts without a sign-in",
@@ -310,11 +310,11 @@ export function expiringKeysSignal(keys: ProviderKey[]): AuditSummaryItem {
     detail: `provider keys expiring within ${KEY_EXPIRY_WINDOW_DAYS} days`,
     issue: records.length > 0,
     description:
-      "Provider key metadata whose expiry date falls within the next 30 days, so secrets can be rotated before requests fail. Secret values are never included.",
+      "Provider API keys set to expire within the next 30 days, so you can replace them before chat is interrupted. Secret values are never shown here.",
     sections: [
       {
-        label: "Keys nearing expiry",
-        emptyText: `No tracked provider keys expire in the next ${KEY_EXPIRY_WINDOW_DAYS} days.`,
+        label: "Keys expiring within 30 days",
+        emptyText: `No provider API keys expire in the next ${KEY_EXPIRY_WINDOW_DAYS} days.`,
         items: records.map(({ key, remaining }) => ({
           label: key.name,
           detail: `${key.provider_name} · ${key.environment} · expires ${key.expires} (${formatElapsed(remaining)} left) · ${key.masked_value}`,
@@ -330,18 +330,18 @@ export function failedValidationsSignal(providers: Provider[], format: Format): 
   );
   return {
     group: "providers",
-    label: "Failed validations",
+    label: "Failed provider checks",
     value: String(records.length),
-    detail: "providers failing their live test",
+    detail: "providers failing connection check",
     issue: records.length > 0,
-    description: "Providers whose most recent live runtime test failed, including authentication failures from rejected keys.",
+    description: "AI providers whose latest connection test failed, including rejected or expired API keys.",
     sections: [
       {
-        label: "Providers failing validation",
-        emptyText: "No provider's latest runtime test failed.",
+        label: "Providers failing connection check",
+        emptyText: "All tested providers passed their latest connection check.",
         items: records.map((provider) => ({
           label: provider.name,
-          detail: `${provider.kind} · ${provider.last_validation_status === "auth_failed" ? "authentication failed" : "runtime test failed"}${
+          detail: `${provider.kind} · ${provider.last_validation_status === "auth_failed" ? "authentication failed" : "connection test failed"}${
             provider.last_validated_at ? ` · tested ${format(provider.last_validated_at)}` : ""
           }${provider.last_validation_model_id ? ` · ${provider.last_validation_model_id}` : ""}`,
         })),
@@ -360,7 +360,7 @@ export function pendingApprovalsSignal(agentRuns: AgentRun[], format: Format, gr
     value: String(records.length),
     detail: "agent actions awaiting review",
     issue: records.length > 0,
-    description: "Pending approval gates raised by agent runs before a protected action can continue.",
+    description: "Agent actions waiting for someone to approve them before continuing.",
     sections: [
       {
         label: "Pending approvals",
@@ -382,11 +382,11 @@ export function automationFailuresSignal(automations: Automation[], format: Form
     value: String(records.length),
     detail: "automations whose last run failed",
     issue: records.length > 0,
-    description: "Automations whose most recent run failed, with the failure detail recorded for that run when available.",
+    description: "Automations whose most recent run didn't complete, along with the error details when available.",
     sections: [
       {
         label: "Failing automations",
-        emptyText: "No automation's latest run failed.",
+        emptyText: "No automations failed on their latest run.",
         items: records.map((automation) => {
           const lastRun = automation.run_history?.find((run) => run.at === automation.last_run_at);
           return {

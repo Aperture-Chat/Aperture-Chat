@@ -38,8 +38,8 @@ export type DraftAccessLost = "deleted" | "revoked";
 /** What the person is told once access is lost, wherever it is said. */
 export function draftAccessLostMessage(cause: DraftAccessLost): string {
   return cause === "deleted"
-    ? "The owner deleted this shared draft. This window still shows the last copy, but it is no longer saved."
-    : "This draft is no longer shared with you. This window still shows the last copy, but changes are no longer saved.";
+    ? "The owner deleted this shared draft. You can still view the last copy here, but changes can no longer be saved."
+    : "This draft is no longer shared with you. You can still view the last copy here, but changes can no longer be saved.";
 }
 
 function liveSaveStatus(live: DraftLiveSaveState): DraftSaveStatus {
@@ -59,7 +59,7 @@ function liveSaveStatus(live: DraftLiveSaveState): DraftSaveStatus {
     return {
       tone: "local-only",
       label: "Not saved yet",
-      detail: `${live.message} Your changes are kept in this window and save again in ${seconds} seconds.`,
+      detail: `${live.message} Your changes are kept here and will retry in ${seconds === 1 ? "1 second" : `${seconds} seconds`}.`,
       action: { kind: "retry-live" },
     };
   }

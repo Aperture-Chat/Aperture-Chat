@@ -61,7 +61,7 @@ export function ModelAccessRequestsPanel({
       if (action === "approve") {
         const groupId = groupChoice[requestId] ?? view.eligible_group_ids[0] ?? "";
         if (!groupId) {
-          setNotice("Choose the group that should carry this model before approving.");
+          setNotice("Choose a group for this model before approving.");
           return;
         }
         const result = await approveModelAccessRequest(actorUserId, requestId, { group_id: groupId });
@@ -77,7 +77,7 @@ export function ModelAccessRequestsPanel({
       setRequests((current) => (current ?? []).filter((item) => item.request.id !== requestId));
       onResolved?.();
     } catch (caught) {
-      setNotice(caught instanceof ChatRequestError ? caught.message : "The request could not be updated.");
+      setNotice(caught instanceof ChatRequestError ? caught.message : "Could not update this request. Please try again.");
     } finally {
       setBusyId(null);
     }
@@ -87,7 +87,7 @@ export function ModelAccessRequestsPanel({
     <Panel
       className="model-access-requests-panel"
       title="Access requests"
-      subtitle="People asking to use a model their groups do not grant. Approving adds them to a group that carries it."
+      subtitle="People requesting access to a model their current groups don't include. Approving adds them to a group that has it."
       actions={
         <button
           className="secondary-button"
@@ -123,9 +123,9 @@ export function ModelAccessRequestsPanel({
                   <strong>{view.requester_display_name}</strong>
                   <small>{view.requester_email}</small>
                   <span>
-                    Wants <strong>{view.model_name}</strong> ({view.model_provider_name}).
+                    Requested <strong>{view.model_name}</strong> ({view.model_provider_name}).
                   </span>
-                  <small>Server reason: {view.decision.reason}</small>
+                  <small>Why they don't have access: {view.decision.reason}</small>
                   {view.request.note && <small>Note: “{view.request.note}”</small>}
                 </div>
                 <div className="model-access-request-actions">
@@ -143,14 +143,14 @@ export function ModelAccessRequestsPanel({
                       {options.map((group) => (
                         <option key={group.id} value={group.id}>
                           {group.name}
-                          {view.eligible_group_ids.includes(group.id) ? "" : " (also grant model to group)"}
+                          {view.eligible_group_ids.includes(group.id) ? "" : " (also enables model for this group)"}
                         </option>
                       ))}
                     </SelectControl>
                   </label>
                   {widens && (
                     <small className="muted-copy">
-                      This group does not carry the model yet; approving grants it to everyone in the group.
+                      This group doesn't have access to this model yet. Approving will also turn it on for everyone in the group.
                     </small>
                   )}
                   <div className="model-access-request-buttons">

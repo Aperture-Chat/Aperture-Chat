@@ -419,3 +419,36 @@ test("sharing a report keeps the keyboard in its dialog and gives it back", asyn
     "Share with the Aperture Chat maintainers",
   );
 });
+
+test("tenant-admin empty state omits maintainer sharing, security explainer avoids public GitHub claim, and reporter role renders cleanly", async () => {
+  const { unmount } = render(<SupportTicketsConsole variant="admin" api={consoleApi()} />);
+  expect(await screen.findByText("Read the report, reply to the sender, or update its status.")).toBeInTheDocument();
+  expect(screen.queryByText(/maintainers/i)).not.toBeInTheDocument();
+  unmount();
+
+  const secReport = ticket({
+    id: "sec-1",
+    number: 9,
+    kind: "security",
+    subject: "Token leak question",
+    diagnostics: { reporter_role: "TENANT_ADMIN", app_version: "0.5.36" },
+  });
+  const ownerApi = consoleApi({
+    queue: vi.fn(async () => queue([secReport])),
+    get: vi.fn(async () => detail(secReport)),
+    draftUpstream: vi.fn(async () => ({ ...draft, visibility: "private" as const })),
+    shareUpstream: vi.fn(),
+    refreshUpstream: vi.fn(),
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
+  });
+  render(<SupportTicketsConsole variant="owner" api={ownerApi} />);
+  fireEvent.click(await screen.findByRole("button", { name: /#9 Token leak question/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Technical details" }));
+  expect(await screen.findByText("Organization admin")).toBeInTheDocument();
+  expect(screen.queryByText("TENANT_ADMIN")).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: /Report privately/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Share with the Aperture Chat maintainers" });
+  expect(dialog.textContent ?? "").toMatch(/never posted publicly/i);
+  expect(dialog.textContent ?? "").not.toMatch(/opens a GitHub issue/i);
+});

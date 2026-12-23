@@ -22,7 +22,7 @@ const KIND_HINTS: Record<MemoryKind, string> = {
   directive: "Rules the assistant follows on every reply.",
   profile: "Your role, expertise, and working context.",
   project: "Matters and workstreams you keep coming back to.",
-  fact: "Anything else durable you have mentioned.",
+  fact: "Other helpful details you've shared.",
 };
 
 const KIND_ORDER: MemoryKind[] = ["directive", "preference", "profile", "project", "fact"];
@@ -56,7 +56,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
         if (active) setCollection(next);
       })
       .catch((loadError: unknown) => {
-        if (active) setError(messageFor(loadError, "Your memories could not be loaded."));
+        if (active) setError(messageFor(loadError, "Couldn't load your saved memories. Please try again."));
       });
     return () => {
       active = false;
@@ -88,7 +88,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
     try {
       await action();
     } catch (actionError) {
-      setError(messageFor(actionError, "That change was not saved."));
+      setError(messageFor(actionError, "Couldn't save that change. Please try again."));
     } finally {
       setPending((current) => (current === key ? null : current));
     }
@@ -218,7 +218,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
             <div className="permission-row">
               <span>
                 <strong>Learn from my conversations</strong>
-                <small>Notice durable preferences on its own instead of only what you ask it to remember.</small>
+                <small>Pick up ongoing preferences automatically, not just when you ask it to remember.</small>
               </span>
               <Toggle
                 checked={settings.auto_capture_enabled}
@@ -238,7 +238,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
               id={draftId}
               type="text"
               value={draft}
-              placeholder="Prefers a short summary before the detail"
+              placeholder="e.g. Start with a short summary before the details"
               maxLength={400}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
@@ -313,7 +313,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
                       <button
                         className="memory-content"
                         type="button"
-                        data-tooltip="Click to correct the wording"
+                        data-tooltip="Click to edit"
                         onClick={() => {
                           setEditingId(memory.id);
                           setEditingText(memory.content);
@@ -330,7 +330,7 @@ export function MemoryManager({ api, onClose }: { api: MemoryManagerApi; onClose
                       aria-label={memory.pinned ? `Unpin: ${memory.content}` : `Pin: ${memory.content}`}
                       data-tooltip={
                         memory.pinned
-                          ? "Unpin so this can age out like any other memory"
+                          ? "Unpin so this can be retired automatically when no longer relevant"
                           : "Pin so this is always applied and never retired automatically"
                       }
                       onClick={() => togglePin(memory)}

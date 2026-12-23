@@ -198,7 +198,7 @@ function PreviewPane({ svg, renderFailed, validating }: ReturnType<typeof useDia
       {renderFailed && !validating && (
         <p className="diagram-editor-warning">
           <TriangleAlert size={14} />
-          <span>The diagram no longer renders — undo the last change or fix the source before saving.</span>
+          <span>Couldn't display the diagram — undo your last change or fix the diagram code before saving.</span>
         </p>
       )}
       {svg ? (
@@ -207,7 +207,7 @@ function PreviewPane({ svg, renderFailed, validating }: ReturnType<typeof useDia
         !renderFailed && (
           <div className="md-diagram-loading">
             <LoaderCircle className="is-spinning" size={14} />
-            <span>Rendering preview…</span>
+            <span>Building preview…</span>
           </div>
         )
       )}
@@ -221,7 +221,7 @@ function ModeSwitch({ showSource, noun, onToggle }: { showSource: boolean; noun:
       <button
         className="md-code-action"
         type="button"
-        data-tooltip={showSource ? "Edit the diagram as a simple list" : "Edit the Mermaid source directly"}
+        data-tooltip={showSource ? "Edit the diagram as a simple list" : "Edit the diagram's text code (Mermaid) directly"}
         onClick={onToggle}
       >
         {showSource ? <LayoutList size={14} /> : <Code2 size={14} />}
@@ -232,7 +232,7 @@ function ModeSwitch({ showSource, noun, onToggle }: { showSource: boolean; noun:
 }
 
 function editorHint(hasOutline: boolean, outline: DiagramOutline | null): string {
-  const what = !hasOutline ? "This diagram type is edited as source." : (outline?.hint ?? "Fix the source to return to the list.");
+  const what = !hasOutline ? "This diagram type is edited as text code." : (outline?.hint ?? "Fix the diagram code to return to the list.");
   return `${what} The preview updates as you type.`;
 }
 
@@ -268,7 +268,7 @@ function EditorActions({
 }) {
   return (
     <div className="modal-actions">
-      {saveFailed && <span className="diagram-editor-save-error">Saving failed — try again.</span>}
+      {saveFailed && <span className="diagram-editor-save-error">Couldn't save your changes. Please try again.</span>}
       <button className="secondary-button compact" type="button" onClick={onClose}>
         Cancel
       </button>

@@ -58,13 +58,13 @@ export function DocumentSlashMenu({ getAnchor, items, activeIndex, query, onPick
     <div
       className="document-slash-menu"
       role="listbox"
-      aria-label="Insert block"
+      aria-label="Insert item"
       style={position}
       ref={listRef}
       onMouseDown={(event) => event.preventDefault()}
     >
       {items.length === 0 ? (
-        <p className="document-slash-empty">No matching blocks for “{query}”.</p>
+        <p className="document-slash-empty">Nothing matches “{query}”.</p>
       ) : (
         items.map((item, index) => {
           const header = item.group !== lastGroup ? item.group : null;

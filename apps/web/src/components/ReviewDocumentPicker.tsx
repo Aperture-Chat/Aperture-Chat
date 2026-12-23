@@ -12,7 +12,7 @@ type Documents = { state: "loading" | "ready" | "failed"; items: KnowledgeDocume
 /** Short lists need no search field. */
 const SEARCH_FROM = 9;
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Please try again.");
 
 /** A file the indexer could not read has no text to ask about. */
 const isReadable = (document: KnowledgeDocument) => document.chunk_count > 0;
@@ -69,7 +69,7 @@ function useAddFiles(
       }
     }
     const unreadable = [...added.values()].filter((document) => !isReadable(document));
-    problems.push(...unreadable.map((document) => `${document.name}: no text could be read from it`));
+    problems.push(...unreadable.map((document) => `${document.name}: no readable text was found`));
     await onAdded([...added.values()]).catch((error) => problems.push(errorText(error)));
     setUpload({ working: null, problems });
   };
@@ -92,7 +92,7 @@ function DocumentRow({
         <input type="checkbox" checked={checked} disabled={!readable} onChange={onToggle} />
         <span>
           <strong>{document.name}</strong>
-          {!readable && <small>No text could be read from this file.</small>}
+          {!readable && <small>No readable text was found in this file.</small>}
         </span>
       </label>
     </li>
@@ -135,11 +135,11 @@ function DocumentList({
           </label>
         )}
         <button className="secondary-button compact-button" type="button" disabled={readable.length === 0} onClick={() => onSetAll(readable, !allOn)}>
-          {allOn ? "Clear these" : `Choose all ${readable.length}`}
+          {allOn ? "Deselect all" : `Select all (${readable.length})`}
         </button>
       </div>
       {shown.length === 0 ? (
-        <p className="review-pick-note">No document here is called that.</p>
+        <p className="review-pick-note">No matching documents found.</p>
       ) : (
         <ul className="review-pick-list">
           {shown.map((document) => (
@@ -152,14 +152,14 @@ function DocumentList({
 }
 
 function ChosenDocuments({ chosen, onChange }: { chosen: Chosen; onChange: (next: Chosen) => void }) {
-  if (chosen.length === 0) return <p className="review-chosen-count">No documents chosen yet.</p>;
+  if (chosen.length === 0) return <p className="review-chosen-count">No documents selected yet.</p>;
   const over = chosen.length > MAX_REVIEW_DOCUMENTS;
   return (
     <details className="review-chosen">
       <summary>
         <span className={over ? "is-problem" : undefined}>
-          {chosen.length} {chosen.length === 1 ? "document" : "documents"} chosen
-          {over ? ` (${MAX_REVIEW_DOCUMENTS} is the most)` : ""}
+          {chosen.length} {chosen.length === 1 ? "document" : "documents"} selected
+          {over ? ` (maximum ${MAX_REVIEW_DOCUMENTS})` : ""}
         </span>
       </summary>
       <ul>
@@ -169,7 +169,7 @@ function ChosenDocuments({ chosen, onChange }: { chosen: Chosen; onChange: (next
             <button
               className="icon-button"
               type="button"
-              aria-label={`Take out ${document.name}`}
+              aria-label={`Remove ${document.name}`}
               onClick={() => onChange(chosen.filter((item) => item.id !== document.id))}
             >
               <X size={14} />
@@ -294,7 +294,7 @@ export function ReviewDocumentPicker({
   if (bases.length === 0) {
     return (
       <p className="review-pick-note">
-        You have no documents to read yet. Add some in the Library, under Knowledge, or ask your administrator to share a
+        No documents are available to review yet. Upload files in the Library under Knowledge, or ask your administrator to share a
         knowledge base with your group.
       </p>
     );

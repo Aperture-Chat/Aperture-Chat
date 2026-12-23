@@ -132,7 +132,7 @@ async def submit_issue_report(
     if tenant_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No organization exists to record this report in.",
+            detail="Couldn't submit your report because no organization is linked to your account.",
         )
     _consume(f"report:{tenant_id}:{actor.id}", _REPORTS_PER_MINUTE)
 
@@ -151,7 +151,7 @@ async def submit_issue_report(
         content = await read_upload_within_limit(
             screenshot,
             MAX_ISSUE_SCREENSHOT_BYTES,
-            detail="Screenshot exceeds the 10 MB upload limit.",
+            detail="That screenshot is too large. Screenshots can be up to 10 MB.",
         )
         screenshot_size_bytes = len(content)
         saved = await run_in_threadpool(
@@ -163,7 +163,7 @@ async def submit_issue_report(
         if not saved:
             raise HTTPException(
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                detail="The screenshot could not be read as a supported image.",
+                detail="Couldn't read that screenshot. Please use a PNG, JPEG, GIF, or WebP image.",
             )
 
     # Saving, auditing, and queueing a share all touch the database.
@@ -686,7 +686,7 @@ def _admin_reports(actor: User, store: SeedStore, *, limit: int) -> list[IssueRe
     if actor.role == Role.PLATFORM_OWNER:
         return repository.list_reports(limit=limit)
     if actor.tenant_id is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges are required.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You need administrator access to view these reports.")
     visible = _admin_visible_user_ids(actor, store)
     return [
         report

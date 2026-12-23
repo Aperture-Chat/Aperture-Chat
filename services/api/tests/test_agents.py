@@ -51,7 +51,7 @@ def test_agent_approval_and_rejection_are_controlled_actions() -> None:
     # Approval is recorded, but nothing sends the notification, so the delivery
     # step must not read as done.
     assert approved["steps"][-1]["status"] == "Blocked"
-    assert "not configured" in approved["steps"][-1]["detail"]
+    assert "isn't set up" in approved["steps"][-1]["detail"]
 
     second_approval = client.post("/api/agents/runs/run-hermes-client-update/approve", headers=headers("user-admin"))
     assert second_approval.status_code == 409
@@ -68,11 +68,11 @@ def test_agent_approval_and_rejection_are_controlled_actions() -> None:
 def test_agent_actions_are_role_and_run_scoped() -> None:
     forbidden = client.post("/api/agents/runs/run-hermes-client-update/pause", headers=headers("user-jane"))
     assert forbidden.status_code == 403
-    assert forbidden.json()["detail"] == "Agent operator role is required."
+    assert forbidden.json()["detail"] == "You don't have permission to manage agent runs."
 
     unknown = client.post("/api/agents/runs/missing-run/approve", headers=headers("user-admin"))
     assert unknown.status_code == 404
-    assert unknown.json()["detail"] == "Unknown agent run."
+    assert unknown.json()["detail"] == "Agent run not found."
 
     owner_runs = client.get("/api/agents/runs", headers=headers("user-owner"))
     assert owner_runs.status_code == 200

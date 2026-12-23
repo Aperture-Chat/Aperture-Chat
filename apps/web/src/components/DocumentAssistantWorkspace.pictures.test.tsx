@@ -255,7 +255,7 @@ describe("Insert › Web image asks what the picture should show", () => {
     typeCommand("/");
     typeCommand("/image");
     expect(
-      within(screen.getByRole("listbox", { name: "Insert block" })).getAllByRole("option").map((option) => option.textContent),
+      within(screen.getByRole("listbox", { name: "Insert item" })).getAllByRole("option").map((option) => option.textContent),
     ).toEqual(["Image from the web", "Picture from a file"]);
     fireEvent.keyDown(documentBody(), { key: "Enter" });
 
@@ -363,7 +363,7 @@ describe("Insert › Web image asks what the picture should show", () => {
     fireEvent.change(subjectField(form), { target: { value: "Lighthouse" } });
 
     expect(
-      within(form).getByText("Web is off, so no photo can be searched for. Turn on Web to search Wikimedia Commons."),
+      within(form).getByText("Web search is off, so web photos can't be searched. Turn on Web to search Wikimedia Commons."),
     ).toBeInTheDocument();
     expect(within(form).getByRole("button", { name: "Find picture" })).toBeDisabled();
     fireEvent.submit(form);
@@ -377,7 +377,7 @@ describe("Insert › Web image asks what the picture should show", () => {
     const form = openWebImageForm();
 
     expect(
-      within(form).getByText("Web is off, so no photo is searched for. An illustration is drawn from these words instead."),
+      within(form).getByText("Web search is off, so no web photos will be searched. An AI illustration will be created from your description instead."),
     ).toBeInTheDocument();
     fireEvent.change(subjectField(form), { target: { value: "Lighthouse" } });
     fireEvent.click(within(form).getByRole("button", { name: "Find picture" }));
@@ -431,7 +431,7 @@ describe("a typed picture request", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     expect(
       await within(rail).findByText(
-        "No picture of lighthouse was added. Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons. No image model is turned on to draw an illustration instead.",
+        "No picture of lighthouse was added. Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons. No image model is turned on to draw an illustration instead.",
       ),
     ).toBeInTheDocument();
     expect(api.pictureSearches()).toEqual([]);
@@ -445,7 +445,7 @@ describe("a typed picture request", () => {
 
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     const reply = await within(rail).findByText(/No picture of lighthouse was added\./);
-    expect(reply).toHaveTextContent("The picture search was refused, so nothing was searched. Web search is turned off for this workspace.");
+    expect(reply).toHaveTextContent("The picture search wasn't allowed, so nothing was searched. Web search is turned off for this workspace.");
     expect(reply.textContent).not.toMatch(/could not be reached/i);
   });
 
@@ -483,7 +483,7 @@ describe("when the workspace has web search off", () => {
 
     const form = openWebImageForm();
     expect(
-      within(form).getByText("Web search is turned off for this model by your workspace, so no photo can be searched for."),
+      within(form).getByText("Web search isn't enabled for this model in your workspace, so web photos can't be searched."),
     ).toBeInTheDocument();
     fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     ask("Add a picture of a lighthouse");
@@ -491,7 +491,7 @@ describe("when the workspace has web search off", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     const reply = await within(rail).findByText(/No picture of lighthouse was added\./);
     expect(reply).toHaveTextContent(
-      "Web search is turned off for this model by your workspace, so no photos were searched for.",
+      "Web search isn't enabled for this model in your workspace, so no photos were searched.",
     );
     expect(document.body.textContent).not.toMatch(/turn on web/i);
     expect(api.pictureSearches()).toEqual([]);
@@ -522,7 +522,7 @@ describe("the pictures of a newly written draft", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     const reply = await within(rail).findByText(/No pictures could be added/);
     expect(reply).toHaveTextContent(
-      "The picture search was refused, so nothing was searched. Web is off. Nothing was searched.",
+      "The picture search wasn't allowed, so nothing was searched. Web is off. Nothing was searched.",
     );
     expect(reply.textContent).not.toMatch(/could not be reached/i);
     expect(api.pictureSearches()).toHaveLength(1);
@@ -539,7 +539,7 @@ describe("the pictures of a newly written draft", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     const reply = await within(rail).findByText(/No pictures could be added/);
     expect(reply).toHaveTextContent(
-      "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons.",
+      "Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons.",
     );
     expect(api.pictureSearches()).toEqual([]);
   });
@@ -659,7 +659,7 @@ describe("the deck picture panel", () => {
     expect(findWebImages(blade)).toBeDisabled();
     expect(findWebImages(blade)).toHaveAttribute(
       "data-tooltip",
-      "Search Wikimedia Commons for freely licensed photos. Needs Web on.",
+      "Search Wikimedia Commons for freely licensed photos (requires Web search to be turned on)",
     );
     expect(api.pictureSearches()).toEqual([]);
   });
@@ -748,7 +748,7 @@ describe("the deck picture panel", () => {
     fireEvent.click(findWebImages(blade));
 
     expect(within(blade).getByRole("alert")).toHaveTextContent(
-      "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons.",
+      "Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons.",
     );
     expect(api.pictureSearches()).toEqual([]);
   });
@@ -762,7 +762,7 @@ describe("the deck picture panel", () => {
     fireEvent.click(findWebImages(blade));
 
     expect(within(blade).getByRole("alert")).toHaveTextContent(
-      "Web search is turned off for this model by your workspace, so no photos were searched for.",
+      "Web search isn't enabled for this model in your workspace, so no photos were searched.",
     );
     expect(within(blade).getByRole("alert").textContent).not.toMatch(/turn on web/i);
     expect(api.pictureSearches()).toEqual([]);
@@ -777,14 +777,14 @@ describe("the deck picture panel", () => {
 
     const alert = await within(blade).findByRole("alert");
     expect(alert).toHaveTextContent(
-      "The picture search was refused, so nothing was searched. Web search is turned off for this workspace.",
+      "The picture search wasn't allowed, so nothing was searched. Web search is turned off for this workspace.",
     );
     expect(alert.textContent).not.toMatch(/could not be (completed|reached)/i);
   });
 
   test.each([
     ["the server answers 502", () => json({ detail: "Wikimedia Commons could not be reached." }, 502), "Wikimedia Commons could not be reached."],
-    ["the request never reaches the API", () => { throw new TypeError("Failed to fetch"); }, "Could not reach the API."],
+    ["the request never reaches the API", () => { throw new TypeError("Failed to fetch"); }, "Could not reach the API. Check your connection and try again."],
   ])("when %s the search could not be completed, and that is not worded as a refusal", async (_name, respond, cause) => {
     install(respond as () => Response);
     renderDeck();
@@ -793,7 +793,7 @@ describe("the deck picture panel", () => {
     fireEvent.click(findWebImages(blade));
 
     const alert = await within(blade).findByRole("alert");
-    expect(alert).toHaveTextContent(`The picture search could not be completed. ${cause}`);
+    expect(alert).toHaveTextContent(`Couldn't complete the picture search. ${cause}`);
     expect(alert.textContent).not.toMatch(/refused/i);
   });
 
@@ -873,7 +873,7 @@ describe("a deck request that asks for pictures", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     expect(
       await within(rail).findByText(
-        "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons. The 1 described slide picture keeps its empty placeholder.",
+        "Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons. The 1 described slide picture keeps its empty placeholder.",
       ),
     ).toBeInTheDocument();
     expect(api.pictureSearches()).toEqual([]);
@@ -889,7 +889,7 @@ describe("a deck request that asks for pictures", () => {
     const rail = screen.getByRole("region", { name: "Draft assistant activity" });
     expect(
       await within(rail).findByText(
-        "No AI pictures or slide backgrounds were added. Your groups have no image model they can use. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on. You can still upload a picture or a background yourself.",
+        "No AI pictures or slide backgrounds were added. No image model is available to your groups. In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on. You can still upload a picture or a background yourself.",
       ),
     ).toBeInTheDocument();
     expect(api.outsideHosts()).toEqual([]);

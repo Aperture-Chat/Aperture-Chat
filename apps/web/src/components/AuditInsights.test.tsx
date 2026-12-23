@@ -128,7 +128,7 @@ test("audit insights chart the selected range and open the records behind a mark
   const personDialog = screen.getByRole("dialog", { name: "Sam Lee" });
   const acknowledgedSection = within(personDialog).getByText("Acknowledged alerts").closest("section")!;
   expect(within(acknowledgedSection).getByText("Jailbreak attempt")).toBeInTheDocument();
-  fireEvent.click(within(personDialog).getByRole("button", { name: "Close Sam Lee investigation" }));
+  fireEvent.click(within(personDialog).getByRole("button", { name: "Close Sam Lee details" }));
 
   fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
   expect(screen.getByText("4 audit events · 2 security alerts")).toBeInTheDocument();
@@ -139,7 +139,7 @@ test("audit insights warn when the loaded page cannot cover the whole range", ()
 
   expect(screen.queryByText(/Earlier days may be incomplete/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("radio", { name: "30 days" }));
-  expect(screen.getByText(/Earlier days may be incomplete: the newest 4 audit events reach back only to/)).toBeInTheDocument();
+    expect(screen.getByText(/only the latest 4 audit events are loaded \(back to/)).toBeInTheDocument();
 });
 
 test("audit signals derive response time, after-hours changes, and failures from loaded records", () => {
@@ -228,7 +228,7 @@ test("signal board opens groups that need attention, folds clear ones, and remem
   ];
   const { unmount } = render(<AuditSummaryBoard items={items} groups={groups} />);
 
-  expect(screen.getByText("1 of 3 signals need attention")).toBeInTheDocument();
+  expect(screen.getByText("1 of 3 checks need attention")).toBeInTheDocument();
   const security = screen.getByRole("region", { name: "Security signals" });
   const identity = screen.getByRole("region", { name: "Identity & access" });
   expect(within(security).getByRole("button", { name: /Security signals/ })).toHaveAttribute("aria-expanded", "true");

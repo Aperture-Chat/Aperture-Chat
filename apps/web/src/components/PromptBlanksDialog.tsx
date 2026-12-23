@@ -39,7 +39,7 @@ export function PromptBlanksDialog({
         <header>
           <div>
             <h2 id={`${id}-title`}>{name}</h2>
-            <p>Fill in what is different this time. Anything you leave empty stays in the message in brackets.</p>
+            <p>Fill in the details for this request. Any blank fields will stay in brackets so you can edit them later.</p>
           </div>
           <button className="icon-button" type="button" aria-label="Close without adding this prompt" onClick={onClose}><X size={17} /></button>
         </header>

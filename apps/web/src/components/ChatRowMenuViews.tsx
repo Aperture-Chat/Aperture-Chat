@@ -32,7 +32,7 @@ export function DownloadChatView({
       if (leftOut.length === 0) return onDone();
       setNotes(leftOut);
     } catch {
-      setNotes(["The file could not be made. Please try again."]);
+      setNotes(["Couldn't create the file. Please try again."]);
     }
     setMaking(null);
   };
@@ -68,7 +68,7 @@ export function DeleteChatView({ onDelete, onKeep, onDone }: { onDelete: () => u
   return (
     <>
       <strong>Delete this chat?</strong>
-      <p>It cannot be brought back.</p>
+      <p>This can't be undone.</p>
       <button type="button" role="menuitem" disabled={deleting} onClick={onKeep}>
         <X size={14} />
         <span>Keep this chat</span>

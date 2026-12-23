@@ -94,7 +94,7 @@ test("renders nothing when everything is on the server, otherwise opens a panel 
   fireEvent.click(screen.getByRole("button", { name: "2 items only on this device" }));
   const dialog = screen.getByRole("dialog", { name: "Only on this device" });
   expect(within(dialog).getByText("Thread a")).toBeInTheDocument();
-  expect(within(dialog).getByText(/Local deck \(deck\) — never uploaded/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/Local deck \(deck\) — saved only on this device/)).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Retry all" }));
   expect(retry).toHaveBeenCalledOnce();
   fireEvent.click(within(dialog).getByRole("button", { name: "Open Drafts" }));
@@ -143,7 +143,7 @@ test("clear list persists across remounts, preserves work and reports new edits"
   localStorage.setItem(cacheKey, JSON.stringify([{ ...drafts[0], content: "<p>Edited</p>" }]));
   fireEvent(window, new Event("aperture-document-history-updated"));
   fireEvent.click(screen.getByRole("button", { name: "1 item only on this device" }));
-  expect(screen.getByText(/Keep draft — never uploaded/)).toBeInTheDocument();
+  expect(screen.getByText(/Keep draft — saved only on this device/)).toBeInTheDocument();
   expect(screen.queryByText("Thread a")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Close unsynced work dialog" }));
   second.rerender(<UnsyncedWorkBadge {...props} chat={{ ...chat, threads: [{ ...chat.threads[0], messages: [{ ...chat.threads[0].messages[0], content: "New message text" }] }] }} />);

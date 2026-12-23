@@ -255,7 +255,7 @@ test("with the browser's storage full and the account out of reach, a new draft 
   transferLongReply();
 
   await waitFor(keptOnThisDevice);
-  expect(saveStatus()).not.toHaveTextContent("browser storage could not keep a copy");
+  expect(saveStatus()).not.toHaveTextContent("this browser couldn't save a backup copy");
   const harbor = browserCopies().find((entry) => entry.title === "Harbor memo");
   expect(harbor?.content).toContain("The light at dawn.");
   expect(harbor?.serverId ?? null).toBeNull();
@@ -286,7 +286,7 @@ test("with storage turned off and the account out of reach, the person is told t
   });
   transferLongReply();
 
-  await waitFor(() => expect(saveStatus().querySelector("[data-tooltip]")).toHaveAttribute("data-tooltip", expect.stringContaining("browser storage could not keep a copy")));
+  await waitFor(() => expect(saveStatus().querySelector("[data-tooltip]")).toHaveAttribute("data-tooltip", expect.stringContaining("this browser couldn't save a backup copy")));
 });
 
 test("after a reload, a draft whose browser copy made room opens from the account, and keeps its copy once opened", async () => {
@@ -304,7 +304,7 @@ test("after a reload, a draft whose browser copy made room opens from the accoun
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
   await waitFor(() => expect(api.listed()).toHaveLength(listedBefore + 1));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Picture memo 1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Picture memo 1/ }));
 
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Document body" })).toHaveTextContent("Picture memo 1 as the account keeps it."));
   expect(api.asked("/api/drafts/account-1").length).toBeGreaterThan(0);
@@ -330,7 +330,7 @@ test("a copy whose account draft was deleted elsewhere is kept whole, and opens 
   expect(contentOf("kept-1")).toHaveLength(COPY_CHARS + 7);
   expect(browserCopies().filter((entry) => entry.content === "").map((entry) => entry.id)).toEqual(["kept-2"]);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Deleted elsewhere/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Deleted elsewhere/ }));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Document body" }).textContent).toMatch(/^A{100}/));
 });
 
@@ -339,7 +339,7 @@ test("a stub whose account draft is gone says so when it cannot be opened", asyn
   install({ missing: ["account-1"] });
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Picture memo 1/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Picture memo 1/ }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("“Picture memo 1” is no longer in your account.");
 });
@@ -373,7 +373,7 @@ test("an older workbook copy that made room still shows as a spreadsheet", async
   first.unmount();
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  const card = await screen.findByRole("button", { name: /Restore Budget workbook/ });
+  const card = await screen.findByRole("button", { name: /Open Budget workbook/ });
   expect(card.querySelector(".lucide-sheet")).not.toBeNull();
 });
 
@@ -388,7 +388,7 @@ function deferred<T>() {
 /** Opens a draft from the history panel of the workspace in `scope`. */
 async function openFromHistory(scope: HTMLElement, title: string) {
   fireEvent.click(within(scope).getByRole("button", { name: "Document history" }));
-  fireEvent.click(await within(scope).findByRole("button", { name: new RegExp(`Restore ${title}`) }));
+  fireEvent.click(await within(scope).findByRole("button", { name: new RegExp(`^Open ${title}`) }));
 }
 
 function askAssistant(scope: HTMLElement, instruction: string) {
@@ -407,7 +407,7 @@ test("edits the account has not received are never emptied to make room, even af
   editor.innerHTML = `<p>Unsaved edit. ${"E".repeat(40_000)}</p>${editor.innerHTML}`;
   fireEvent.input(editor);
   askAssistant(first.container, "Polish the opening paragraph.");
-  await within(first.container).findByText(/Provider revision could not complete/);
+  await within(first.container).findByText(/Couldn't complete the revision/);
   expect(contentOf("kept-1")).toContain("Unsaved edit.");
 
   // The person leaves; the failed revision's copy is now the only place the
@@ -526,7 +526,7 @@ test("a revision that changes nothing while a save is still on its way leaves th
   await within(view.container).findByText("The assistant found nothing needed to change.");
 
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  const card = await within(view.container).findByRole("button", { name: /Restore Renamed brief/ });
+  const card = await within(view.container).findByRole("button", { name: /Open Renamed brief/ });
   expect(card.getAttribute("aria-label")).toContain("Local changes");
   expect(summarizeUnsyncedWork({ threads: [] }, SCOPE).total).toBe(1);
   put.resolve(json({ error: "offline" }, 503));
@@ -567,7 +567,7 @@ test("edits left by a failed revision are not replaced by a newer account copy w
   editor.innerHTML = "<p>Clause 1: Unsaved manual work.</p>";
   fireEvent.input(editor);
   askAssistant(first.container, "Polish the opening paragraph.");
-  await within(first.container).findByText(/Provider revision could not complete/);
+  await within(first.container).findByText(/Couldn't complete the revision/);
   first.unmount();
 
   // Another device moves the account draft on; this device opens it again.
@@ -609,7 +609,7 @@ test("archiving a draft when storage is tight never empties the draft that is op
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
   fireEvent.click(await within(view.container).findByRole("button", { name: "Archive Scratch note" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Browser storage could not save the history change. Please retry.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't save this change in this browser. Please try again.");
   expect(window.localStorage.getItem(CACHE_KEY)).toBe(before);
   expect(within(view.container).getByRole("button", { name: "Archive Scratch note" })).toBeInTheDocument();
 });
@@ -751,7 +751,7 @@ test("opening by its address a draft this browser already keeps shows one card f
 
   expect(browserCopies().filter((entry) => entry.serverId === "account-1").map((entry) => entry.id)).toEqual(["kept-1"]);
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  expect(await within(view.container).findAllByRole("button", { name: /Restore Client brief/ })).toHaveLength(1);
+  expect(await within(view.container).findAllByRole("button", { name: /Open Client brief/ })).toHaveLength(1);
 });
 
 test("opening by its address a draft whose copy here holds unsent edits leaves that copy as it is", async () => {
@@ -1056,8 +1056,8 @@ test("a first save cut off by a reload finishes by itself once the account's lis
   expect(account.drafts()).toMatchObject([{ id: "draft-1", content: "<p>Harbor memo body.</p>", revision: 1 }]);
   expect(browserCopies()).toHaveLength(1);
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  expect(await within(view.container).findAllByRole("button", { name: /^Restore Harbor memo/ })).toHaveLength(1);
-  expect(within(view.container).queryByRole("button", { name: /Restore Harbor memo.*Local only/ })).toBeNull();
+  expect(await within(view.container).findAllByRole("button", { name: /^Open Harbor memo/ })).toHaveLength(1);
+  expect(within(view.container).queryByRole("button", { name: /Open Harbor memo.*Local only/ })).toBeNull();
 });
 
 test("a waiting copy with no key is left for the person to send, never sent by itself", async () => {
@@ -1224,7 +1224,7 @@ test("a different person signing in on an open workspace, online, never sees or 
 
   expect(window.localStorage.getItem(OTHER_CACHE_KEY) ?? "").not.toContain("Acquisition price");
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  expect(within(view.container).queryByRole("button", { name: /Restore Confidential term sheet/ })).toBeNull();
+  expect(within(view.container).queryByRole("button", { name: /Open Confidential term sheet/ })).toBeNull();
   expect(sent.filter((request) => request.method !== "GET")).toHaveLength(0);
   expect(browserCopies().filter((entry) => entry.content.includes("Acquisition price"))).toHaveLength(1);
 });
@@ -1584,7 +1584,7 @@ test("the preview of a copy waiting to be saved shows what this browser holds, n
   const account = installKeyedAccount({ drafts: [{ id: "draft-1", title: "Lease", content: "<p>Their edits.</p>", revision: 2, kind: "document" }] });
   const view = render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  const card = await within(view.container).findByRole("button", { name: /Restore Lease/ });
+  const card = await within(view.container).findByRole("button", { name: /Open Lease/ });
   fireEvent.mouseEnter(card.closest(".draft-history-entry")!);
 
   expect(await screen.findByText(/Our waiting edits\./)).toBeInTheDocument();
@@ -1599,7 +1599,7 @@ test("a copy emptied to make room for chat text is fetched from the account when
   const account = installKeyedAccount({ drafts: [{ id: "account-1", title: "Old memo", content: body, revision: 1, kind: "document" }] });
   const view = render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(within(view.container).getByRole("button", { name: "Document history" }));
-  await within(view.container).findByRole("button", { name: /Restore Old memo/ });
+  await within(view.container).findByRole("button", { name: /Open Old memo/ });
 
   limitBrowserStorage(JSON.stringify(browserCopies()).length + 120_000);
   let stored = false;
@@ -1609,7 +1609,7 @@ test("a copy emptied to make room for chat text is fetched from the account when
   expect(stored).toBe(true);
   expect(contentOf("kept-1")).toBe("");
 
-  fireEvent.click(await within(view.container).findByRole("button", { name: /Restore Old memo/ }));
+  fireEvent.click(await within(view.container).findByRole("button", { name: /Open Old memo/ }));
   await waitFor(() => expect(editorIn(view.container)).toHaveTextContent("Old memo body."));
   expect(account.reads("account-1")).toHaveLength(1);
 });

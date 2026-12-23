@@ -339,7 +339,7 @@ export async function sendChat(
     if (error instanceof ChatRequestError) throw error;
     if (error instanceof DOMException && error.name === "AbortError") {
       throw new ChatRequestError(
-        "The response is still running longer than this browser session allows. Try again with a higher VITE_CHAT_TIMEOUT_MS deployment setting.",
+        "This reply is taking longer than expected and timed out. Please try again, or contact your administrator if this keeps happening.",
       );
     }
     throw new ChatRequestError("Could not reach the model. Check your connection and try again.");
@@ -428,7 +428,7 @@ function segmentJoiner(baseText: string): string {
   return !baseText || baseText.endsWith("\n") || baseText.endsWith(" ") ? "" : "\n\n";
 }
 
-const CANCELLED_RESPONSE_MESSAGE = "The response was cancelled before it finished.";
+const CANCELLED_RESPONSE_MESSAGE = "Stopped before the reply finished.";
 
 /** Hands a well-formed activity event to the caller; anything else is dropped. */
 function reportActivity(raw: unknown, onActivity?: (activity: ChatStreamActivity) => void) {
@@ -760,7 +760,7 @@ function transportFailure(error: unknown, signal: AbortSignal | undefined, parti
     return new StreamDropError("Could not reach the model. Check your connection and try again.", partialText);
   }
   if (signal?.aborted) return new ChatRequestError(CANCELLED_RESPONSE_MESSAGE, undefined, partialText);
-  return new StreamDropError("The chat stream stalled before the completion marker arrived.", partialText);
+  return new StreamDropError("The connection stalled before the reply finished.", partialText);
 }
 
 /** An event field that is a plain object, else null. */
@@ -773,7 +773,7 @@ function parseEventData(data: string, partialText: string): unknown {
   try {
     return JSON.parse(data);
   } catch {
-    throw new ChatRequestError("The chat API returned a malformed streaming event.", undefined, partialText);
+    throw new ChatRequestError("Received an unexpected response while reading the reply. Please try again.", undefined, partialText);
   }
 }
 
@@ -785,10 +785,10 @@ function framePositionOf(line: string): number | null {
 function eventStreamBody(response: Response): ReadableStream<Uint8Array> {
   const contentType = (response.headers.get("content-type") || "").toLowerCase();
   if (!contentType.includes("text/event-stream")) {
-    throw new ChatRequestError(`The chat API returned an unsupported content type: ${contentType || "unknown"}.`);
+    throw new ChatRequestError(`Received an unexpected response format (${contentType || "unknown"}). Please try again.`);
   }
   if (!response.body) {
-    throw new ChatRequestError("The chat API opened a stream without a response body.");
+    throw new ChatRequestError("The connection ended with an empty response. Please try again.");
   }
   return response.body;
 }
@@ -835,10 +835,10 @@ class EventStreamReader {
     this.watchdog.bump();
     await this.consume(body.getReader());
     if (!this.doneEventSeen) {
-      throw new StreamDropError("The chat stream ended before the completion marker arrived.", this.fullText);
+      throw new StreamDropError("The connection dropped before the reply finished.", this.fullText);
     }
     if (!this.fullText && !this.questions) {
-      throw new ChatRequestError("The model returned an empty response.", undefined, undefined, true);
+      throw new ChatRequestError("No response came back from the model. Please try again.", undefined, undefined, true);
     }
     return {
       // A paused reply's lead-in travels with its questions.
@@ -991,7 +991,7 @@ function chatRequestBody(
 function chatReplyFromCompletion(data: ChatCompletionResponse): ChatAssistantReply {
   const content = data.choices?.[0]?.message?.content;
   if (typeof content !== "string" || content.length === 0) {
-    throw new ChatRequestError("The model returned an empty response.");
+    throw new ChatRequestError("No response came back from the model. Please try again.");
   }
   return {
     content,
@@ -1029,7 +1029,7 @@ export async function uploadChatAttachment(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The upload was cancelled before the API responded.");
+      throw new ChatRequestError("The upload was canceled before it finished.");
     }
     throw new ChatRequestError("Could not upload the attachment. Check your connection and try again.");
   }
@@ -1058,7 +1058,7 @@ export async function loadChatAttachmentPreview(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The attachment preview request was cancelled.");
+      throw new ChatRequestError("The attachment preview was canceled.");
     }
     throw new ChatRequestError("Could not load the attachment preview. Check your connection and try again.");
   }
@@ -1067,7 +1067,7 @@ export async function loadChatAttachmentPreview(
   }
   const contentType = (response.headers.get("Content-Type") || "").split(";", 1)[0].trim().toLowerCase();
   if (!contentType.startsWith("image/")) {
-    throw new ChatRequestError("The attachment preview response was not an image.");
+    throw new ChatRequestError("This attachment can't be previewed as an image.");
   }
   return response.blob();
 }
@@ -1090,7 +1090,7 @@ export async function transcribeDictation(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The dictation was cancelled before the API responded.");
+      throw new ChatRequestError("Dictation was canceled before transcription finished.");
     }
     throw new ChatRequestError("Could not send the dictation. Check your connection and try again.");
   }

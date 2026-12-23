@@ -57,7 +57,7 @@ export function RetentionPanel({
   return (
     <Panel
       title={<><DatabaseZap size={18} /> Data Retention</>}
-      subtitle="Manage retention schedules, client and matter labels, and legal holds in one place. Chats stay forever until you enable a schedule."
+      subtitle="Set how long chats are kept, apply client and matter labels, and place legal holds to protect chats from deletion. Chats are kept forever until you turn on a schedule."
       defaultCollapsed
     >
       {children && <div className="retention-view-switch" role="group" aria-label="Data retention view">
@@ -68,18 +68,18 @@ export function RetentionPanel({
       {actorUserId && policy && onPolicySaved && <RetentionGovernance actorUserId={actorUserId} policy={policy} onSaved={onPolicySaved} />}
       <div className="permission-row policy-toggle-row">
         <span>
-          <strong>Tag chats that use MCP connections</strong>
-          <small>
-            {policy?.mcp_tagging_enabled
-              ? "Every chat that invokes an MCP server is tagged with that connection so it can be targeted for holds, archiving, or purge later."
-              : "No tags are recorded. Turn this on before connecting sources like Box so their chats stay identifiable."}
-          </small>
-        </span>
-        <Toggle
-          checked={Boolean(policy?.mcp_tagging_enabled)}
-          disabled={disabled}
-          label="Tag chats that use MCP connections"
-          tooltip="Record a retention tag on every chat that invokes an MCP server"
+            <strong>Tag chats that use connected apps (MCP)</strong>
+            <small>
+              {policy?.mcp_tagging_enabled
+                ? "Every chat that uses a connected app (MCP) is tagged with that connection so you can place holds on, archive, or delete those chats later."
+                : "Connected-app tags are off. Turn this on before connecting sources like Box so those chats are easy to find later."}
+            </small>
+          </span>
+          <Toggle
+            checked={Boolean(policy?.mcp_tagging_enabled)}
+            disabled={disabled}
+            label="Tag chats that use connected apps (MCP)"
+            tooltip="Automatically tag every chat that uses a connected app (MCP)"
           onChange={(next) => onPolicyChange({ mcp_tagging_enabled: next })}
         />
       </div>
@@ -88,15 +88,15 @@ export function RetentionPanel({
           <strong>Tag chats with file uploads</strong>
           <small>
             {policy?.attachment_tagging_enabled
-              ? "Every chat whose messages carried uploaded files is tagged as document- or image-bearing so those conversations can be targeted too."
-              : "Chats with uploaded documents are not tagged. Turn this on so document-bearing conversations stay identifiable."}
-          </small>
-        </span>
-        <Toggle
-          checked={Boolean(policy?.attachment_tagging_enabled)}
-          disabled={disabled}
-          label="Tag chats with file uploads"
-          tooltip="Record a retention tag on every chat whose messages carried uploaded files"
+                    ? "Every chat with uploaded files is tagged as containing documents or images so you can manage those chats separately."
+                    : "Chats with uploaded files are not tagged. Turn this on so conversations with attachments are easy to find later."}
+                </small>
+              </span>
+              <Toggle
+                checked={Boolean(policy?.attachment_tagging_enabled)}
+                disabled={disabled}
+                label="Tag chats with file uploads"
+                tooltip="Automatically tag every chat that includes uploaded files"
           onChange={(next) => onPolicyChange({ attachment_tagging_enabled: next })}
         />
       </div>
@@ -105,15 +105,15 @@ export function RetentionPanel({
           <strong>Tag chats by subject</strong>
           <small>
             {policy?.subject_tagging_enabled
-              ? "Each new conversation is classified once into a curated taxonomy (legal, financial, medical, code, …) using the chat's own model."
-              : "Conversations are not classified. Turning this on runs one small background completion per new conversation to label it (for example legal / litigation or financial / ira)."}
-          </small>
-        </span>
-        <Toggle
-          checked={Boolean(policy?.subject_tagging_enabled)}
-          disabled={disabled}
-          label="Tag chats by subject"
-          tooltip="Classify each conversation once into the retention subject taxonomy using its own model"
+                    ? "Each new conversation is automatically labeled by topic (such as legal, financial, medical, or code) using the chat's own model."
+                    : "Topic labeling is off. Turning this on uses a quick background AI check on each new conversation to label its subject (for example, legal / litigation or financial / IRA)."}
+                </small>
+              </span>
+              <Toggle
+                checked={Boolean(policy?.subject_tagging_enabled)}
+                disabled={disabled}
+                label="Tag chats by subject"
+                tooltip="Automatically label each new conversation by subject using its own model"
           onChange={(next) => onPolicyChange({ subject_tagging_enabled: next })}
         />
       </div>
@@ -273,11 +273,11 @@ export function RetentionTagsView({
       <div className="audit-empty-state">
         <DatabaseZap size={20} />
         <span>
-          <strong>No chats to govern yet</strong>
+          <strong>No chats to manage yet</strong>
           <small>
-            Every chat in this organization appears here — tagged or not — for batch
-            archiving and deletion. Turn tagging on under Policies so MCP, document, and
-            subject labels accumulate.
+            Every chat in this workspace appears here—tagged or not—so you can archive,
+            delete, or place legal holds in bulk. Turn on automatic tagging under Schedule
+            and rules to label chats by connected app, uploaded files, or subject.
           </small>
         </span>
       </div>
@@ -344,7 +344,7 @@ export function RetentionTagsView({
             />
             <span>
               {selected.length === 0
-                ? "Select chats for a batch action"
+                ? "Select chats to archive, delete, or hold"
                 : `${selected.length} selected`}
             </span>
           </label>
@@ -398,7 +398,7 @@ export function RetentionTagsView({
       ) : (
         <ul className="retention-tagged-list scrollable-log-list">
           {rows.map((row) => {
-            const title = row.title ?? "(unsaved or deleted chat)";
+            const title = row.title ?? "Untitled or deleted chat";
             return (
               <li key={row.thread_id} className="retention-tagged-row">
                 {onBatchAction && (
@@ -497,7 +497,7 @@ export function RetentionTagsView({
               <p className="prompt-output-thread-note">
                 {previewRecords === null && !previewFailed && "Loading the conversation…"}
                 {previewFailed &&
-                  "The conversation could not be loaded. It may not be saved yet, or it belongs to a chat you cannot audit."}
+                  "Could not load this conversation. It may not be saved yet, or you may not have permission to view it."}
                 {previewRecords !== null &&
                   (conversation.length === 0
                     ? "No saved exchanges were found for this chat."
@@ -526,10 +526,10 @@ export function RetentionTagsView({
                     </section>
                     <section
                       className="prompt-output-message is-response"
-                      aria-label="Saved model output"
-                    >
-                      <header>
-                        <span><Bot size={15} /> Model output</span>
+                        aria-label="Saved assistant reply"
+                      >
+                        <header>
+                          <span><Bot size={15} /> Assistant reply</span>
                       </header>
                       {record.response_content ? (
                         <div className="prompt-output-rendered">
@@ -537,7 +537,7 @@ export function RetentionTagsView({
                         </div>
                       ) : (
                         <div className="prompt-output-empty">
-                          No saved model output is attached to this prompt.
+                          No reply was saved for this prompt.
                         </div>
                       )}
                     </section>
@@ -546,8 +546,8 @@ export function RetentionTagsView({
               </div>
 
               <footer className="modal-foot">
-                <MessageSquareText size={14} /> This preview shows persisted text; it does not run
-                the model again.
+                <MessageSquareText size={14} /> This preview shows the saved conversation; opening it
+                does not run the AI again.
               </footer>
             </section>
           </div>,

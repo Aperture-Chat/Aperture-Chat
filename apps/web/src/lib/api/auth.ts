@@ -106,7 +106,7 @@ export async function requestWorkspaceAccess(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new ChatRequestError("Could not reach the access request service.");
+    throw new ChatRequestError("Couldn't submit your access request. Check your connection and try again.");
   }
   if (!response.ok) {
     throw new ChatRequestError(await readApiError(response), response.status);
@@ -157,9 +157,9 @@ async function mfaPost<ResponseBody>(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new MfaRequestError("The verification request was cancelled before the API responded.");
+      throw new MfaRequestError("Verification was canceled before it finished.");
     }
-    throw new MfaRequestError("Could not reach multi-factor verification. Check the API connection and try again.");
+    throw new MfaRequestError("Couldn't connect to verify your code. Check your internet connection and try again.");
   }
   if (!response.ok) {
     const retryAfterHeader = response.headers.get("Retry-After");
@@ -302,7 +302,7 @@ function deliverMfaChallenge(challenge: MfaPreauthChallenge): Promise<Normalized
   return new Promise((resolve, reject) => {
     if (queuedMfaDelivery) {
       queuedMfaDelivery.reject(
-        new MfaRequestError("This sign-in was superseded by a newer verification challenge."),
+        new MfaRequestError("A newer sign-in attempt started. Please continue with the latest one."),
       );
     }
     queuedMfaDelivery = { challenge, resolve, reject };
@@ -369,9 +369,9 @@ export async function resumeSession(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The sign-in request was cancelled before the API responded.");
+      throw new ChatRequestError("Sign-in was canceled before it finished.");
     }
-    throw new ChatRequestError("Could not reach the API to finish sign-in. Check the connection and try again.");
+    throw new ChatRequestError("Couldn't connect to finish signing in. Check your internet connection and try again.");
   }
   if (!response.ok) {
     throw new ChatRequestError(await readApiError(response), response.status);
@@ -394,7 +394,7 @@ export async function revokeSession(token: string): Promise<void> {
     });
     // An expired or already revoked session has nothing left to revoke.
     if (!response.ok && response.status !== 401) {
-      throw new ChatRequestError("The server could not confirm session revocation.", response.status);
+      throw new ChatRequestError("Couldn't confirm that you were signed out. Please try again.", response.status);
     }
   } finally {
     clearTimeout(timeout);
@@ -409,9 +409,9 @@ export async function loadAuthOptions(options: ApiMutationOptions = {}): Promise
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The sign-in request was cancelled before the API responded.");
+      throw new ChatRequestError("Sign-in was canceled before it finished.");
     }
-    throw new ChatRequestError("Could not reach sign-in configuration. Check the API connection and try again.");
+    throw new ChatRequestError("Couldn't load sign-in options. Check your internet connection and try again.");
   }
 
   if (!response.ok) {
@@ -434,9 +434,9 @@ export async function loginWithAuth(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The sign-in request was cancelled before the API responded.");
+      throw new ChatRequestError("Sign-in was canceled before it finished.");
     }
-    throw new ChatRequestError("Could not reach sign-in. Check the API connection and try again.");
+    throw new ChatRequestError("Couldn't connect to sign in. Check your internet connection and try again.");
   }
 
   if (!response.ok) {
@@ -468,9 +468,9 @@ export async function bootstrapPlatformOwner(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ChatRequestError("The setup request was cancelled before the API responded.");
+      throw new ChatRequestError("Setup was canceled before it finished.");
     }
-    throw new ChatRequestError("Could not reach first-owner setup. Check the API connection and try again.");
+    throw new ChatRequestError("Couldn't connect to complete owner setup. Check your internet connection and try again.");
   }
 
   if (!response.ok) {

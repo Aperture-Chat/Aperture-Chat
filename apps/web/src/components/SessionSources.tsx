@@ -63,7 +63,7 @@ function SourcePlace({ citation, opensAtPassage = false }: { citation: ChatCitat
         // Only `cited: true` proves the reply wrote this marker.
         <span
           className="session-source-marker"
-          data-tooltip={citation.cited === true ? `Cited inline as [${marker}]` : `Passage ${marker}`}
+          data-tooltip={citation.cited === true ? `Cited in the reply as [${marker}]` : `Passage ${marker}`}
         >
           {marker}
         </span>

@@ -17,7 +17,7 @@ export function ReadAloudButton({ replyRef, content }: { replyRef: RefObject<HTM
       className="message-icon-action"
       type="button"
       aria-label={reading ? "Stop reading" : "Read aloud"}
-      data-tooltip={reading ? "Stop reading this response" : "Hear this response read by your computer"}
+      data-tooltip={reading ? "Stop reading aloud" : "Read this reply aloud"}
       onClick={() => {
         if (reading) stopReading(key);
         else if (replyRef.current) readAloud(key, wordsToRead(replyRef.current));

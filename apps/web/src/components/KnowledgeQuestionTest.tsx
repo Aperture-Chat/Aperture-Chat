@@ -43,7 +43,8 @@ export function KnowledgeQuestionTest({
     <>
       <form className="knowledge-source-form" aria-label="Test a question" onSubmit={(event) => void ask(event)}>
         <p className="agent-tab-intro">
-          Type a question to see which passages an assistant would find here. You see only what you are allowed to see.
+          Enter a question to preview the excerpts an assistant would find in this knowledge base. Results reflect your
+          current access permissions.
         </p>
         <div className="knowledge-form-grid">
           <label className="knowledge-form-wide">
@@ -57,7 +58,7 @@ export function KnowledgeQuestionTest({
         </div>
         <div className="knowledge-form-actions">
           <button className="primary-button compact-button" type="submit" disabled={asking}>
-            <StableLabel label={asking ? "Searching..." : "Show passages"} reserve={["Searching...", "Show passages"]} />
+            <StableLabel label={asking ? "Searching..." : "Show matches"} reserve={["Searching...", "Show matches"]} />
           </button>
         </div>
       </form>
@@ -71,7 +72,7 @@ function QuestionOutcome({ outcome, onOpen }: { outcome: Outcome; onOpen: (reque
     return (
       <div className="ws-notice is-danger" role="alert">
         <AlertTriangle size={15} />
-        <span>The question was not tested: {outcome.reason}</span>
+        <span>Couldn't search this knowledge base: {outcome.reason}</span>
       </div>
     );
   }
@@ -79,15 +80,15 @@ function QuestionOutcome({ outcome, onOpen }: { outcome: Outcome; onOpen: (reque
   if (!count) {
     return (
       <p className="knowledge-empty-list" role="status">
-        Nothing in this knowledge base answers that. Try asking it in other words.
+        No matching results were found in this knowledge base. Try rephrasing your question.
       </p>
     );
   }
   return (
-    <section className="knowledge-documents" aria-label="Passages found">
+    <section className="knowledge-documents" aria-label="Search matches">
       <div className="knowledge-list-head">
         <span className="ws-section-label" role="status">
-          {count === 1 ? "1 passage found" : `${count} passages found, best first`}
+          {count === 1 ? "1 match found" : `${count} matches found (most relevant first)`}
         </span>
       </div>
       <ol className="knowledge-document-rows knowledge-found-passages">

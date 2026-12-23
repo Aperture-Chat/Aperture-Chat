@@ -56,7 +56,7 @@ test("the IdP group mapping buttons sit in one spaced, level row that wraps", ()
 
   // The buttons themselves are as they were.
   for (const button of [add, save]) expect(button).toHaveClass("secondary-button", "compact");
-  expect(add).toHaveAttribute("data-tooltip", "Add a row that maps an IdP group value to a tenant group");
+  expect(add).toHaveAttribute("data-tooltip", "Add a row matching a provider group to a workspace group");
   expect(save).toHaveAttribute("data-tooltip", "Save these group mappings to the SSO configuration");
 });
 

@@ -295,7 +295,7 @@ def test_malformed_nonstream_usage_fails_closed_after_raw_success(
     )
 
     assert response.status_code == 503
-    assert "could not be recorded exactly" in response.json()["detail"]
+    assert "Couldn't verify usage with the model provider" in response.json()["detail"]
     assert _daily_usage() is None
     assert _permit_statuses() == ["failed"]
     assert calls == 1
@@ -405,7 +405,7 @@ def test_upstream_stream_error_fails_permit_without_inventing_usage(
     )
 
     assert response.status_code == 200
-    assert "did not return a completion" in response.text
+    assert "couldn't generate a response" in response.text
     assert "data: [DONE]" in response.text
     assert _daily_usage() is None
     assert _permit_statuses() == ["failed"]
@@ -677,7 +677,7 @@ def test_missing_budget_fails_before_provider_io(
     )
 
     assert response.status_code == 503
-    assert "accounting is unavailable" in response.json()["detail"]
+    assert "tracking is temporarily unavailable" in response.json()["detail"]
     assert calls == 0
     assert _permit_statuses() == []
 

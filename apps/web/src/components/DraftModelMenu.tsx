@@ -11,7 +11,7 @@ export function DraftModelMenu({
   agents,
   selectedAgent,
   defaultAgentId,
-  unavailableReason = "Ask your admin to connect a model provider and grant access.",
+  unavailableReason = "Ask your admin to connect an AI model and grant you access.",
   onSelect,
   onSetDefault,
 }: {
@@ -130,7 +130,7 @@ export function DraftModelMenu({
         aria-expanded={isOpen}
         aria-label="Document drafting model"
         aria-describedby={!hasAgents ? `${listId}-unavailable` : undefined}
-        data-tooltip={hasAgents ? "Choose which AI model drafts and revises this document" : unavailableReason}
+        data-tooltip={hasAgents ? "Choose which AI model drafts and revises this draft" : unavailableReason}
         disabled={!hasAgents}
         onClick={() => isOpen ? close() : openPicker()}
         onKeyDown={(event) => {
@@ -160,7 +160,7 @@ export function DraftModelMenu({
                 tabIndex={agent.id === active?.id ? 0 : -1}
                 aria-selected={agent.id === selected?.id}
                 className={`model-option ${agent.id === selected?.id ? "is-selected" : ""}`}
-                data-tooltip={`Draft and revise this document with ${agent.name}`}
+                data-tooltip={`Draft and revise this draft with ${agent.name}`}
                 onFocus={() => setActiveId(agent.id)}
                 onClick={() => { onSelect(agent.id); close(); }}
               >

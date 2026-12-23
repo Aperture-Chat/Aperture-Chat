@@ -145,7 +145,7 @@ export function ModelSelect({
         aria-controls={open ? listId : undefined}
         aria-expanded={open}
         aria-label={hasModels ? "Select model" : "No connected models"}
-        data-tooltip={hasModels ? "Choose which AI model answers your messages" : "Ask your admin to connect a model provider to start chatting"}
+        data-tooltip={hasModels ? "Choose which AI model answers your messages" : "Ask your administrator to connect a model provider to start chatting"}
         disabled={!hasModels}
         onClick={() => open ? close() : openPicker()}
         onKeyDown={(event) => {

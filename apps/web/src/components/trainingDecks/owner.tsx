@@ -1006,7 +1006,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     outcomes: [
       "A new key is vaulted and tested",
       "An old key is replaced without interrupting chat",
-      "Expired keys are recognised and retired",
+      "Expired keys are recognized and retired",
     ],
     prerequisites: [
       "A platform owner account.",
@@ -2591,7 +2591,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     id: "sso-security",
     audioSrc: "training/owner/sso-security.mp3",
     title: "Go live: groups, MFA, and enforcement",
-    description: "Map identity-provider groups, prove they sync, choose the MFA rule, enforce SSO, and recognize the refusals people may see.",
+    description: "Map identity-provider groups, verify they sync, set two-step verification rules, enforce SSO, and understand sign-in errors people may see.",
     icon: "mfa",
     track: "Single sign-on",
     outcomes: ["Groups map at sign-in", "SSO enforced for the domain", "Recovery path kept"],
@@ -2714,8 +2714,8 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
   {
     id: "policies-connectors",
     audioSrc: "training/owner/policies-connectors.mp3",
-    title: "Policies, budget, and the connector ceiling",
-    description: "Set the organization's policy ceiling, cap workspace usage with a budget, and decide which connectors any workspace may use.",
+    title: "Policies, budgets, and workspace connectors",
+    description: "Set organization-wide policy limits, cap workspace usage with a budget, and choose which connectors workspaces may use.",
     icon: "policy",
     track: "Policies and branding",
     outcomes: [
@@ -3796,7 +3796,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
     id: "owner-alerts",
     audioSrc: "training/owner/owner-alerts.mp3",
     title: "Alerts and email delivery",
-    description: "Connect a real SMTP relay, send a test email, create an alert rule, and confirm a real alert email arrives when the rule fires.",
+    description: "Connect your email relay (SMTP), send a test email, create an alert rule, and confirm alert emails arrive when triggered.",
     icon: "alerts",
     track: "Monitoring and compliance",
     outcomes: [
@@ -4414,7 +4414,7 @@ const OWNER_DECK: TrainingDeck = {
     href: "docs/aperture-owner-guide.pdf",
     title: "Platform owner guide (PDF)",
     description:
-      "The user and administrator guides plus every owner surface — providers, keys, models, SSO, branding, policies, budgets, and the connector ceiling, analytics, support reports, audit, and alert delivery.",
+      "The user and administrator guides plus every Platform owner console tab — providers, keys, models, SSO, branding, policies, budgets, workspace connectors, analytics, support reports, audit, and alert delivery.",
     tooltip: "Download the printable platform owner guide covering the entire platform",
   },
 };
@@ -4475,8 +4475,8 @@ export function OwnerDocumentationModal({
       docTitleId="owner-doc-title"
       videoTitleId="owner-video-title"
       title="Platform owner documentation"
-      description="Narrated walkthroughs of the current console: first-run setup, providers, keys, models, roles, SSO, policies, budgets, and the connector ceiling, branding, search, analytics, support reports, audit, alerts, Elastic export, and retention."
-      backTooltip="Return to the full list of training videos"
+      description="Narrated walkthroughs of every Platform owner console tab: first-run setup, providers, keys, models, roles, SSO, policies, budgets, workspace connectors, branding, search, analytics, support reports, audit, alerts, Elastic export, and retention."
+      backTooltip="Return to the full list of owner walkthroughs"
       headerLinks={headerLinks}
       onClose={onClose}
     />

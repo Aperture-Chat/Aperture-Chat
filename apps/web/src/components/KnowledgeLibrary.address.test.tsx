@@ -245,7 +245,7 @@ function openQuestions(overrides: Partial<KnowledgeBase> = {}) {
 
 function ask(question: string) {
   fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: question } });
-  fireEvent.click(screen.getByRole("button", { name: /Show passages/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Show matches/ }));
 }
 
 test("testing a question shows the passages this base would answer with, and where they are", async () => {
@@ -254,9 +254,9 @@ test("testing a question shows the passages this base would answer with, and whe
 
   ask("  Who repairs the roof? ");
 
-  const found = await screen.findByRole("region", { name: "Passages found" });
+  const found = await screen.findByRole("region", { name: "Search matches" });
   expect(asked).toEqual([{ query: "Who repairs the roof?", knowledge_config_ids: ["kb-leases"], limit: 4 }]);
-  expect(within(found).getByText("2 passages found, best first")).toBeInTheDocument();
+  expect(within(found).getByText("2 matches found (most relevant first)")).toBeInTheDocument();
   const [first, second] = within(found).getAllByRole("listitem");
   expect(first).toHaveTextContent("Harbor lease.pdf");
   expect(first).toHaveTextContent("Page 4");
@@ -282,7 +282,7 @@ test("a question with no answer here says so plainly", async () => {
 
   ask("What is the capital of France?");
 
-  expect(await screen.findByText(/Nothing in this knowledge base answers that/)).toBeInTheDocument();
+  expect(await screen.findByText(/No matching results were found in this knowledge base/)).toBeInTheDocument();
 });
 
 test("a question that could not be tested says why and can be asked again", async () => {
@@ -293,7 +293,7 @@ test("a question that could not be tested says why and can be asked again", asyn
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Knowledge access is turned off for your groups.");
   expect(screen.getByRole("textbox", { name: "Your question" })).toHaveValue("Who repairs the roof?");
-  expect(screen.getByRole("button", { name: /Show passages/ })).toBeEnabled();
+  expect(screen.getByRole("button", { name: /Show matches/ })).toBeEnabled();
 });
 
 test("an empty question is not sent", () => {

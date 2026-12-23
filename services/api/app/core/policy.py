@@ -63,7 +63,7 @@ def require_admin_or_owner(user: User) -> None:
     if user.role not in {Role.PLATFORM_OWNER, Role.TENANT_ADMIN}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin privileges are required.",
+            detail="You need administrator access to do this.",
         )
 
 
@@ -181,18 +181,18 @@ GATE_PROVIDER_CONNECTED = "provider_connected"
 
 # Server-owned, tenant-neutral wording shown to the person who cannot use the model.
 MODEL_ACCESS_REASONS: dict[str, str] = {
-    GATE_EXPLICIT_DENY: "Access to this model has been explicitly denied for your account.",
+    GATE_EXPLICIT_DENY: "Access to this model is turned off for your account.",
     GATE_GROUP_GRANT: (
         "Not granted to any of your groups. An administrator can add you to a group that has this model."
     ),
-    GATE_PLATFORM_ENABLED: "Disabled by the platform owner for the whole organization.",
+    GATE_PLATFORM_ENABLED: "Turned off across your organization. Contact your administrator if you need access.",
     GATE_ACCOUNT_PENDING: (
         "Your account has no group yet. An administrator needs to finish your access setup."
     ),
     GATE_TENANT_SCOPE: "This model belongs to another organization.",
     GATE_TEMP_USER_CONTRACT: "Temporary accounts can use only the designated temporary-access models.",
     GATE_AGENT_PROFILE_VISIBILITY: "This agent is private or shared with groups you are not in.",
-    GATE_AGENTS_ACCESS: "Agent access is disabled for your platform groups by tenant policy.",
+    GATE_AGENTS_ACCESS: "Your groups don't have access to agents. Ask an administrator to enable agent access.",
     GATE_PROVIDER_CONNECTED: "The provider behind this model is not connected right now.",
 }
 
@@ -209,7 +209,7 @@ def _agent_gates(
     sharing = ModelAccessGate(
         GATE_AGENT_PROFILE_VISIBILITY,
         visible,
-        "Agent is shared with you." if visible else "Agent visibility excludes your account.",
+        "Agent is shared with you." if visible else "This agent isn't shared with your account.",
     )
     if not visible:
         return (sharing,)
@@ -267,7 +267,7 @@ def explain_model_access(
     if not record(
         GATE_EXPLICIT_DENY,
         not explicit_deny,
-        "An explicit deny applies." if explicit_deny else "No explicit deny is recorded.",
+        "Blocked for your account." if explicit_deny else "Not blocked for your account.",
     ):
         return finish(False, GATE_EXPLICIT_DENY)
 
@@ -305,7 +305,7 @@ def explain_model_access(
         return finish(False, GATE_PLATFORM_ENABLED)
 
     if is_platform_owner(user):
-        record(GATE_GROUP_GRANT, True, "Platform owners are not gated by group grants.")
+        record(GATE_GROUP_GRANT, True, "Platform owners have access without a group grant.")
         return finish(True, None)
 
     pending = is_pending_platform_user(user)
@@ -320,7 +320,7 @@ def explain_model_access(
     record(
         GATE_GROUP_GRANT,
         granted,
-        "One of your groups grants this model." if granted else "None of your groups grant this model.",
+        "Included in one of your groups." if granted else "Not included in any of your groups.",
     )
     return finish(granted, None if granted else GATE_GROUP_GRANT)
 
@@ -345,7 +345,7 @@ def assert_model_access(
             detail=(
                 decision.reason
                 if decision.reason_code == GATE_AGENTS_ACCESS
-                else "Model access is restricted by platform, tenant, group, or explicit deny policy."
+                else "You don't have access to this model. Ask an administrator to add you to a group that includes it."
             ),
         )
 
@@ -391,7 +391,7 @@ def assert_agent_profile_access(
     if not is_workspace_agent_profile(model):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Agent profile access is restricted by tenant, group, or private visibility policy.",
+            detail="You don't have access to this agent.",
         )
     assert_model_access(user, model, groups=groups)
 
@@ -503,7 +503,7 @@ def assert_knowledge_access(user: User, config: KnowledgeConfig) -> None:
     if not knowledge_access_allowed(user, config):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Knowledge access is restricted by tenant, group, or source ACL policy.",
+            detail="You don't have access to this knowledge base.",
         )
 
 
@@ -607,9 +607,9 @@ def assert_api_access(
 ) -> None:
     if not api_access_allowed(user, groups, platform_settings):
         detail = (
-            "Downstream API access is unavailable under the current service policy."
+            "Personal API access isn't enabled for this workspace."
             if not platform_settings.downstream_api_enabled
-            else "API access is disabled for your platform groups by tenant policy."
+            else "Your groups don't have API access. Ask an administrator to turn it on."
         )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -667,7 +667,7 @@ def assert_knowledge_authoring(user: User, groups: Mapping[str, Group]) -> None:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="User-created knowledge bases are disabled for your platform groups by tenant policy.",
+        detail="Creating knowledge bases isn't enabled for your groups. Ask an administrator for access.",
     )
 
 
@@ -695,7 +695,7 @@ def assert_api_source_authoring(user: User, groups: Mapping[str, Group]) -> None
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="API sources are disabled for your platform groups by tenant policy.",
+        detail="Connecting API sources isn't enabled for your groups. Ask an administrator for access.",
     )
 
 
@@ -723,7 +723,7 @@ def assert_tool_authoring(user: User, groups: Mapping[str, Group]) -> None:
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail="User-created tools are disabled for your platform groups by tenant policy.",
+        detail="Creating custom tools isn't enabled for your groups. Ask an administrator for access.",
     )
 
 
@@ -735,9 +735,9 @@ def assert_agent_authoring(
     if agent_authoring_allowed(user, groups, platform_settings):
         return
     detail = (
-        "User-created agent profiles are unavailable under the current service policy."
+        "Creating custom agents isn't enabled for this workspace."
         if not platform_settings.users_can_create_models
-        else "Agent authoring is disabled for your platform groups by tenant policy."
+        else "Creating custom agents isn't enabled for your groups. Ask an administrator for access."
     )
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
@@ -746,7 +746,7 @@ def assert_group_permission(user: User, groups: Mapping[str, Group], permission:
     if not group_permission_allowed(user, groups, permission):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"{capability} is disabled for your platform groups by tenant policy.",
+            detail=f"{capability} isn't enabled for your groups. Ask an administrator for access.",
         )
 
 
@@ -830,7 +830,7 @@ def tool_listed_for(user: User, config: ToolConfig) -> bool:
     return not is_pending_platform_user(user) and _tool_shared_with(user, config)
 
 
-TOOL_ACCESS_DENIED = "Tool access is restricted by tenant, group, or tool policy."
+TOOL_ACCESS_DENIED = "You don't have access to this tool."
 
 
 def assert_tool_access(user: User, config: ToolConfig) -> None:

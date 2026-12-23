@@ -150,7 +150,7 @@ test("a draft that changed meanwhile opens as the account has it, keeps the unse
   await open(() => expect(box(editor.name)).toHaveTextContent("Rent is $9, from the other computer."));
   expect(holding(editor.words)).toHaveLength(1);
   expect(account.sent).toEqual([]);
-  expect(await screen.findByText(/The changes you made here are not in it\. They are kept in Document history/, { selector: ".draft-notice p" })).toBeVisible();
+  expect(await screen.findByText(/Your earlier edits on this device weren't lost — you can find them in Document history/, { selector: ".draft-notice p" })).toBeVisible();
 });
 
 test("a draft other people work on opens as they left it, with the unsent words kept and said", async () => {
@@ -161,7 +161,7 @@ test("a draft other people work on opens as they left it, with the unsent words 
 
   await open(() => expect(box(editor.name)).toHaveTextContent("Rent is $1."));
   expect(holding(editor.words)).toHaveLength(1);
-  expect(await screen.findByText(/The changes you made here are not in it\. They are kept in Document history/, { selector: ".draft-notice p" })).toBeVisible();
+  expect(await screen.findByText(/Your earlier edits on this device weren't lost — you can find them in Document history/, { selector: ".draft-notice p" })).toBeVisible();
 });
 
 test("a save the account received, though this browser never heard so, opens as saved with nothing to warn of", async () => {

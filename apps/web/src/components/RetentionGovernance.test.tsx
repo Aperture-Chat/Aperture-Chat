@@ -67,9 +67,9 @@ test("the kept-for line names one year, and counts other lengths in days", () =>
     expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "1 day");
     view.rerender(<RetentionGovernance actorUserId="synthetic" policy={policy} onSaved={vi.fn()}/>);
     expect(keepFor()).toBe("Keep chats for Forever");
-    fireEvent.click(screen.getByRole("checkbox", { name: "Apply time limits only to labels with a rule" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Apply time limits only to chats with a label rule" }));
     expect(keepFor()).toBe("Keep chats for each label’s schedule");
-    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "Only classified chats");
+    expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", "Only labeled chats");
 });
 test("a source's own rule counts one day as a day", () => {
     const source = { id: "northwind", kind: "client" as const, name: "Northwind", aliases: [] };

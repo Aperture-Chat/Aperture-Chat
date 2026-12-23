@@ -48,7 +48,7 @@ test("a new draft refused because the document changed says so", async () => {
   await act(async () => answer());
 
   await waitFor(() =>
-    expect(screen.getAllByText(/The document changed while the assistant was working, so the new draft was not substituted\./).length).toBeGreaterThan(0),
+    expect(screen.getAllByText(/The document changed while the assistant was working, so your edits were kept/).length).toBeGreaterThan(0),
   );
   expect(screen.queryByText(/request failed before a draft was returned/)).toBeNull();
   // The document the person had is still there.
@@ -71,7 +71,7 @@ test("a new draft that fails leaves the document the person had on the page", as
   fireEvent.change(screen.getByLabelText("Ask the document assistant"), { target: { value: "Write a fresh memo about the tide tables." } });
   fireEvent.click(screen.getByRole("button", { name: "Apply instruction" }));
 
-  await waitFor(() => expect(screen.getAllByText(/could not complete/).length).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getAllByText(/couldn't complete/i).length).toBeGreaterThan(0));
   expect(screen.getByRole("textbox", { name: "Document body" })).toHaveTextContent("The light at dawn.");
   expect(screen.queryByText(/Draft run needs attention/)).toBeNull();
 });

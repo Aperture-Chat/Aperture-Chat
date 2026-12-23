@@ -353,7 +353,7 @@ def test_without_another_model_an_unserved_reply_ends_with_the_upstreams_reason(
     assert _text(events) == ""
     assert _switches(events) == []
     error = next(event for event in events if "error" in event)
-    assert error["error"] == f"Test Router did not return a completion: Azure could not serve gpt-4o-mini: {BLOCKED}"
+    assert error["error"] == f"Test Router couldn't generate a response: Azure could not serve gpt-4o-mini: {BLOCKED}"
     assert error["retryable"] is True
     assert not any(event.get("done") for event in events)
 
@@ -488,7 +488,7 @@ def test_a_draft_with_no_model_to_switch_to_fails_with_the_upstreams_reason(monk
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        f"Test Router did not return a completion: Azure could not serve gpt-4o-mini: {BLOCKED}"
+        f"Test Router couldn't generate a response: Azure could not serve gpt-4o-mini: {BLOCKED}"
     )
     assert asked == ["gpt-4o-mini"]
     assert _fallback_audit() == []

@@ -12,7 +12,7 @@ describe("versionChoice", () => {
   });
 
   it("shortens a long summary so the closed picker reads whole", () => {
-    expect(versionChoice(version("Manual spreadsheet edit snapshot"))).toBe("Version 3 · Manual spreadsheet edit…");
+    expect(versionChoice(version("Saved spreadsheet edits"))).toBe("Version 3 · Saved spreadsheet edits");
     expect(versionChoice(version("x".repeat(25)))).toBe(`Version 3 · ${"x".repeat(23)}…`);
   });
 
@@ -67,7 +67,7 @@ describe("SheetVersionCompare", () => {
 
   it("says when two versions hold the same cells", () => {
     const { dialog } = showCompare([V1, { ...V1, id: "v1b", label: "Version 2" }]);
-    expect(within(dialog).getByRole("status")).toHaveTextContent("These versions hold the same cells.");
+    expect(within(dialog).getByRole("status")).toHaveTextContent("No differences between these versions.");
   });
 
   it("lists sheets removed when the base is the newer version", () => {

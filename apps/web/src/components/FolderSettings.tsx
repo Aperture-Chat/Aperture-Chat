@@ -48,7 +48,7 @@ function useFolderSave(form: FolderForm, onSave: (edit: FolderEdit) => Promise<C
       form.startOver();
       setHidden(true);
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "The folder could not be saved. Please try again.");
+      setProblem(error instanceof Error ? error.message : "Couldn't save folder settings. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -76,7 +76,7 @@ function useAskBeforeUnload(unsaved: boolean) {
 
 type Choice = { id: string; label: string; detail: string };
 
-const OFF = "Turned off. Chats go on without it until it is turned on again.";
+const OFF = "Turned off. Chats won't use this until it's enabled again.";
 const files = (count: number) => `${count.toLocaleString()} ${count === 1 ? "file" : "files"}`;
 
 /** Every knowledge base there is to pick, and those the folder already names
@@ -87,8 +87,8 @@ function knowledgeChoices(knowledgeBases: KnowledgeBase[], held: string[]): Choi
     ...knowledgeBases.filter((base) => base.enabled || held.includes(base.id)).map((base) => ({ id: base.id, label: base.name, detail: base.enabled ? files(base.document_count) : OFF })),
     ...[...new Set(held)].filter((id) => !known.has(id)).map((id) => ({
       id,
-      label: "A knowledge base you can no longer open",
-      detail: "Chats go on without it. Untick it to take it out.",
+      label: "Unavailable knowledge base",
+      detail: "You no longer have access to this knowledge base. Uncheck it to remove it.",
     })),
   ];
 }
@@ -97,7 +97,7 @@ function KnowledgeChoices({ choices, picked, onChange }: { choices: Choice[]; pi
   return (
     <fieldset className="agent-selection-group folder-settings-knowledge">
       <legend>Knowledge bases for every chat in this folder</legend>
-      <p className="folder-settings-hint">The assistant looks in the ones you tick, for every message.</p>
+      <p className="folder-settings-hint">The assistant will search the selected knowledge bases for every message in this folder.</p>
       {choices.length === 0 && <p className="folder-settings-hint">There are no knowledge bases yet. You can add one in the Library, under Knowledge.</p>}
       <div className="agent-choice-grid">
         {choices.map(({ id, label, detail }) => (
@@ -121,7 +121,7 @@ function NotesField({ value, fieldRef, onChange }: { value: string; fieldRef: Re
     <div className="folder-settings-field">
       <label htmlFor={id}>Notes for every chat in this folder</label>
       <p id={`${id}-hint`} className="folder-settings-hint">
-        Say what the assistant should always know or do here. For example: “We act for the tenant. Keep answers to one page.”
+        Tell the assistant what to keep in mind for chats in this folder. For example: “We represent the buyer. Keep answers to one page.”
       </p>
       <textarea id={id} ref={fieldRef} rows={7} value={value} aria-describedby={`${id}-hint`} onChange={(event) => onChange(event.target.value)} />
       {value.length > NOTES_NEARLY_FULL && (
@@ -139,7 +139,7 @@ function OuterFolders({ folders }: { folders: ChatFolder[] }) {
   if (giving.length === 0) return null;
   return (
     <p className="folder-settings-hint">
-      Chats here also use what is set for {inWords(giving.map((folder) => folder.name))}, which this folder is inside.
+      Chats here also use the settings from parent {giving.length === 1 ? "folder" : "folders"} {inWords(giving.map((folder) => folder.name))}.
     </p>
   );
 }
@@ -167,7 +167,7 @@ function SaveActions({ problem, hidden, saving, onSave, onCancel }: {
     return (
       <>
         <p className="folder-settings-message" role="status">
-          Saved. Personal details in the notes were hidden, because your organization protects them. This is what is kept.
+          Saved. Personal details in your notes were concealed under your organization's privacy policy. Review the saved version above.
         </p>
         <button type="button" className="primary-button" onClick={onCancel}>Close</button>
       </>
@@ -231,8 +231,8 @@ export function FolderSettings({ folder, outer, knowledgeBases, onSave, onClose 
         <div className="modal-head">
           <span className="modal-icon"><Folder size={20} /></span>
           <div>
-            <h2 id={titleId}>Settings of {folder.name}</h2>
-            <p>Every chat in this folder uses these, starting with its next message.</p>
+            <h2 id={titleId}>{folder.name} settings</h2>
+            <p>These settings apply to every chat in this folder, starting with the next message.</p>
           </div>
           <button type="button" className="icon-button" aria-label="Close folder settings" disabled={saving} onClick={leave}>
             <X size={17} />

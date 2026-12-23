@@ -638,7 +638,7 @@ def test_profile_website_requires_http_or_https() -> None:
     )
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "Website must use an http(s) URL."
+    assert response.json()["detail"] == "Enter a valid website address starting with https:// or http://."
 
 
 def test_first_run_guide_marker_persists_on_user() -> None:
@@ -679,7 +679,7 @@ def test_profile_photo_rejects_non_image_references() -> None:
     )
 
     assert response.status_code == 400
-    assert "Profile photo" in response.json()["detail"]
+    assert "Choose a supported image file" in response.json()["detail"]
 
 
 def test_profile_photo_accepts_uploaded_data_url_up_to_five_mb() -> None:

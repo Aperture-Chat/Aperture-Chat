@@ -62,7 +62,7 @@ function QuestionRow({
             onChange={(event) => onChange({ label: event.target.value })}
           />
           <SelectControl
-            aria-label={`Kind of answer for question ${number}`}
+            aria-label={`Answer format for question ${number}`}
             value={question.answer_format}
             onChange={(event) => onChange({ answer_format: event.target.value as ReviewAnswerFormat })}
           >
@@ -120,7 +120,7 @@ function QuestionList({ questions, onChange }: { questions: QuestionDraft[]; onC
           className="secondary-button compact-button"
           type="button"
           disabled={questions.length >= MAX_REVIEW_QUESTIONS}
-          data-tooltip={`A review holds up to ${MAX_REVIEW_QUESTIONS} questions`}
+          data-tooltip={`You can add up to ${MAX_REVIEW_QUESTIONS} questions per review`}
           onClick={add}
         >
           <Plus size={14} /> Add a question
@@ -145,7 +145,7 @@ function sizeSentence(form: ReviewForm): string {
   const documents = form.documents.length;
   const questions = form.questions.filter((question) => !isBlankQuestion(question)).length;
   const answers = answersNeeded(form);
-  if (answers === 0) return "Choose documents and write questions to see how many answers this needs.";
+  if (answers === 0) return "Choose documents and add questions to see the total number of answers.";
   return `${documents} ${documents === 1 ? "document" : "documents"} × ${questions} ${questions === 1 ? "question" : "questions"} = ${answers} ${answers === 1 ? "answer" : "answers"}`;
 }
 
@@ -192,7 +192,7 @@ function EditorButtons({
         {pending === "save" ? "Saving…" : "Save for later"}
       </button>
       <button className="primary-button" type="button" disabled={waiting} onClick={() => onSubmit("run")}>
-        {pending === "run" && <LoaderCircle className="is-spinning" size={15} />} {editing ? "Save and answer" : "Start review"}
+        {pending === "run" && <LoaderCircle className="is-spinning" size={15} />} {editing ? "Save and run" : "Start review"}
       </button>
     </>
   );
@@ -246,7 +246,7 @@ export function ReviewEditor({
       <div className="automation-editor-section">
         <header>
           <strong>Documents</strong>
-          <p>Each document becomes a row. You can mix documents from several knowledge bases.</p>
+          <p>Each document becomes a row. You can include documents from multiple knowledge bases.</p>
         </header>
         <ReviewDocumentPicker
           data={data}
@@ -262,7 +262,7 @@ export function ReviewEditor({
       <div className="automation-editor-section">
         <header>
           <strong>Questions</strong>
-          <p>Each question becomes a column and is asked of every document.</p>
+          <p>Each question becomes a column and is asked for every document.</p>
         </header>
         <div className="automation-editor-fields">
           <QuestionList questions={form.questions} onChange={(questions) => change({ questions })} />
@@ -272,7 +272,7 @@ export function ReviewEditor({
       <div className="automation-editor-section">
         <header>
           <strong>Name and model</strong>
-          <p>The model reads each document and answers from it alone.</p>
+          <p>The model reads each document individually and answers using only that file.</p>
         </header>
         <NameAndModel form={form} models={models} onChange={change} />
       </div>

@@ -156,8 +156,8 @@ def test_budget_errors_map_to_honest_http_ready_fail_closed_data() -> None:
     assert exceeded.code == "daily_token_budget_exceeded"
     assert exceeded.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
     assert exceeded.detail == (
-        "The workspace daily token budget has been reached. "
-        "Requests are blocked until the next UTC day."
+        "Your workspace has reached its daily usage limit. "
+        "It resets at the start of the next day (UTC)."
     )
     assert exceeded.retry_after_seconds == 3600
     assert exceeded.reset_at == now + timedelta(hours=1)
@@ -176,7 +176,7 @@ def test_budget_errors_map_to_honest_http_ready_fail_closed_data() -> None:
     )
     assert overflowed.status_code == 429
     assert overflowed.code == "usage_accounting_overflowed"
-    assert "safe numeric limit" in overflowed.detail
+    assert "reached its maximum" in overflowed.detail
     assert overflowed.headers == {"Retry-After": "3600", NOT_RETRYABLE_HEADER: "false"}
 
     cases = [
@@ -221,14 +221,14 @@ def test_the_retry_signal_keeps_the_name_browsers_already_read() -> None:
 @pytest.mark.parametrize(
     ("scope", "sentence"),
     [
-        ("user", "Your daily token budget has been reached. Requests are blocked until the next UTC day."),
+        ("user", "You've reached your daily usage limit. It resets at the start of the next day (UTC)."),
         (
             "group",
-            "Your group's daily token budget has been reached. Requests are blocked until the next UTC day.",
+            "Your group has reached its daily usage limit. It resets at the start of the next day (UTC).",
         ),
         (
             "tenant",
-            "The workspace daily token budget has been reached. Requests are blocked until the next UTC day.",
+            "Your workspace has reached its daily usage limit. It resets at the start of the next day (UTC).",
         ),
     ],
 )

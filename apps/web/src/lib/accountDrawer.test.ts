@@ -103,7 +103,7 @@ test("the security summary follows the real state", () => {
   expect(mfaSummary({ ...mfa, recovery_codes_remaining: 0 }, "local")).toBe("On · No recovery codes left");
   expect(mfaSummary({ ...mfa, enabled: false }, "local")).toBe("Off");
   expect(mfaSummary({ ...mfa, enabled: false, tenant_required: true }, "local")).toBe("Required by your organization");
-  expect(mfaSummary({ ...mfa, enabled: false }, "sso")).toBe("Managed by your identity provider");
+  expect(mfaSummary({ ...mfa, enabled: false }, "sso")).toBe("Managed by your organization");
 });
 
 test("finished replies skip pending replies and prompts", () => {
@@ -155,7 +155,7 @@ test("cap titles name the period, and a group cap names the group", () => {
   expect(capTitle(cap)).toBe("Daily tokens");
   expect(capTitle({ ...cap, budget_period: "week" })).toBe("Weekly tokens");
   expect(capTitle({ ...cap, budget_period: "month" })).toBe("Monthly tokens");
-  expect(capTitle({ ...cap, budget_period: "lifetime" })).toBe("Temporary token grant");
+  expect(capTitle({ ...cap, budget_period: "lifetime" })).toBe("Temporary token limit");
   expect(capTitle({ ...cap, scope: "group", label: "Litigation", budget_period: "month" })).toBe("Litigation · monthly");
 });
 
@@ -271,7 +271,7 @@ test("a website must be a web address", () => {
 });
 
 test("a photo address must be an image reference", () => {
-  const bad = "Use an http(s), relative, or uploaded image for your profile photo.";
+  const bad = "Enter a valid image web address (starting with https://) or upload a photo from your device.";
   expect(profileDraftProblem({ ...draft, avatarUrl: "javascript:alert(1)" })).toBe(bad);
   expect(profileDraftProblem({ ...draft, avatarUrl: "ftp://example.test/a.png" })).toBe(bad);
   expect(profileDraftProblem({ ...draft, avatarUrl: "plain words" })).toBe(bad);
@@ -282,7 +282,7 @@ test("a photo address must be an image reference", () => {
 });
 
 test("an uploaded photo must be base64 data", () => {
-  const invalid = "Uploaded profile photo data is invalid.";
+  const invalid = "That image file could not be read. Try uploading a different photo.";
   expect(profileDraftProblem({ ...draft, avatarUrl: "data:image/png,not-base64" })).toBe(invalid);
   expect(profileDraftProblem({ ...draft, avatarUrl: "data:image/png;base64" })).toBe(invalid);
   expect(profileDraftProblem({ ...draft, avatarUrl: "data:image/png;BASE64,AAAA" })).toBeNull();

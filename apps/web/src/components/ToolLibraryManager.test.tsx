@@ -401,7 +401,7 @@ test.each(MODES)("the creator shares a new %s with the groups they tick", async 
   fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Specific groups" }));
   // Specific groups with none ticked would quietly mean everyone, so it is refused.
   fireEvent.click(within(form).getByRole("button", { name: SAVE_LABEL[mode] }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Tick at least one group, or choose Everyone.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select at least one group, or choose Everyone.");
   expect(fetchMock).not.toHaveBeenCalled();
   fireEvent.click(within(screen.getByRole("form")).getByRole("checkbox", { name: /Litigation/ }));
   fireEvent.click(within(screen.getByRole("form")).getByRole("checkbox", { name: /Corporate/ }));
@@ -531,7 +531,7 @@ test.each(MODES)("a tenant administrator choosing Only me for a %s is told their
   renderToolLibrary(mode);
   fillNew(mode);
   fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Only me" }));
-  expect(screen.getByText("Other administrators can't see it. Your service team can.")).toHaveClass("lib-field-hint");
+  expect(screen.getByText("Other administrators won't see it, though your service team still can.")).toHaveClass("lib-field-hint");
   expect(document.body).not.toHaveTextContent(/platform owner/i);
 });
 
@@ -552,7 +552,7 @@ test.each(MODES)("the %s editor says what each choice means for administrators",
   const field = audienceRail().closest("fieldset")!;
   expect(field.querySelectorAll("small.lib-field-hint")).toHaveLength(0);
   fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Only me" }));
-  expect(screen.getByText("Other administrators can't see it. Platform owners can.")).toHaveClass("lib-field-hint");
+  expect(screen.getByText("Other administrators won't see it, though platform owners still can.")).toHaveClass("lib-field-hint");
   fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Specific groups" }));
   expect(screen.getByText("Administrators can also open and edit it.")).toHaveClass("lib-field-hint");
 });

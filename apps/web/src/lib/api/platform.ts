@@ -232,9 +232,9 @@ export async function usageBudgetRequest<ResponseBody>(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new UsageBudgetRequestError("The request was cancelled before the API responded.");
+      throw new UsageBudgetRequestError("The request was canceled before the server responded.");
     }
-    throw new UsageBudgetRequestError("Could not reach the API. Check your connection and try again.");
+    throw new UsageBudgetRequestError("Couldn't reach the server. Check your internet connection and try again.");
   }
 
   if (!response.ok) {
@@ -257,7 +257,7 @@ export async function usageBudgetRequest<ResponseBody>(
 function requiredTenantSlug(tenantSlug: string): string {
   const normalized = tenantSlug.trim();
   if (!normalized) {
-    throw new UsageBudgetRequestError("Select a tenant before reading or changing its usage budget.");
+    throw new UsageBudgetRequestError("Choose an organization before viewing or updating its usage budget.");
   }
   return normalized;
 }
