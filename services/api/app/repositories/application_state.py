@@ -80,6 +80,13 @@ from app.db.orm import (
     UserTotpFactorRow,
 )
 from app.core.search_index import entry_for_thread
+from app.repositories.record_paging import (
+    OlderThan,
+    changed_earlier,
+    sent_earlier,
+    written_earlier,
+)
+from app.repositories.legal_holds import assert_user_not_held
 from app.repositories.search_index import remove_entry, write_entry
 from app.models.schemas import (
     AlertNotification,
@@ -87,6 +94,7 @@ from app.models.schemas import (
     ChatAttachment,
     ChatFeedbackRecord,
     ChatFolder,
+    ChatMessage,
     ChatSession,
     ChatThreadReadState,
     ChatThread,
@@ -98,6 +106,7 @@ from app.models.schemas import (
 )
 from app.core.attachment_documents import attachment_ref
 from app.core.attachment_previews import delete_attachment_preview
+from app.core.chat_merge import held_messages
 from app.core.knowledge_originals import KnowledgeOriginalStore
 from app.core.sessions import MAX_MFA_FACTOR_GENERATION
 
@@ -106,7 +115,11 @@ T = TypeVar("T")
 Index = int | slice
 
 
-class RetentionDeletedError(ValueError):
+class ChatDeletedError(ValueError):
+    """A stale save attempted to restore a chat that was deleted."""
+
+
+class RetentionDeletedError(ChatDeletedError):
     """A stale save attempted to restore a disposed chat."""
 
 
@@ -262,6 +275,16 @@ def _freeze_usage(record: UsageRecord) -> UsageRecord:
 
 def _freeze_notification(notification: AlertNotification) -> AlertNotification:
     return _FrozenAlertNotification.model_validate(notification.model_dump(mode="python"))
+
+
+def _assert_chat_not_deleted(session: Session, thread_id: str) -> None:
+    """A deleted chat is never saved again, whichever page still has it."""
+    tombstone = session.get(ChatRetentionTombstoneRow, thread_id)
+    if tombstone is None:
+        return
+    if tombstone.deleted_by_user_id is not None:
+        raise ChatDeletedError("This chat was deleted. Start a new chat.")
+    raise RetentionDeletedError("This conversation was deleted by retention policy. Start a new chat.")
 
 
 def _frozen_chat_thread(row: ChatThreadRow) -> ChatThread:
@@ -505,6 +528,15 @@ class ChatThreadExportRow:
 
 
 @dataclass(frozen=True, slots=True)
+class ChatFiling:
+    """Whose a chat is and the folder it is in, without its messages."""
+
+    owner_user_id: str
+    tenant_id: str
+    folder_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ChatThreadMetadataRow:
     """Thread fields that change in place, without re-saving the thread."""
 
@@ -731,6 +763,7 @@ class ApplicationStateRepository:
         newest_first: bool = True,
         limit: int | None = None,
         offset: int = 0,
+        older_than: OlderThan | None = None,
     ) -> list[AuditEvent]:
         _validate_limit(limit)
         if offset < 0:
@@ -743,6 +776,7 @@ class ApplicationStateRepository:
             created_from=created_from,
             created_through=created_through,
         )
+        filters += written_earlier(AuditEventRow, older_than)
 
         def operation(session: Session) -> list[AuditEvent]:
             ordering = (
@@ -1000,6 +1034,7 @@ class ApplicationStateRepository:
         newest_first: bool = True,
         limit: int | None = None,
         offset: int = 0,
+        older_than: OlderThan | None = None,
     ) -> list[UsageRecord]:
         _validate_limit(limit)
         if offset < 0:
@@ -1011,6 +1046,7 @@ class ApplicationStateRepository:
             created_from=created_from,
             created_through=created_through,
         )
+        filters += written_earlier(UsageRecordRow, older_than)
 
         def operation(session: Session) -> list[UsageRecord]:
             ordering = (
@@ -1599,9 +1635,9 @@ class ApplicationStateRepository:
         copied = ChatThread.model_validate(thread.model_dump(mode="python"))
 
         def operation(session: Session) -> ChatThread:
-            if session.get(ChatRetentionTombstoneRow, copied.id) is not None:
-                raise RetentionDeletedError("This conversation was deleted by retention policy. Start a new chat.")
+            _assert_chat_not_deleted(session, copied.id)
             existing = self._chat_thread_row(session, copied.id)
+            copied.messages = self._messages_held(session, existing, copied.messages)
             prior_activity = existing.last_activity_at if existing is not None else None
             incoming_messages = copied.model_dump(mode="json")["messages"]
             content_changed = existing is None or existing.messages != incoming_messages
@@ -1645,6 +1681,15 @@ class ApplicationStateRepository:
             return saved
 
         return self.run_transaction(operation)
+
+    def _messages_held(
+        self, session: Session, existing: ChatThreadRow | None, incoming: list[ChatMessage]
+    ) -> list[ChatMessage]:
+        """The last word on a legal hold, for every writer: whatever a save
+        leaves out of a held chat or rewrites in it stays as it is stored."""
+        if existing is None or not self._thread_held(session, existing.id, existing.tenant_id):
+            return incoming
+        return held_messages(_frozen_chat_thread(existing).messages, incoming)
 
     @staticmethod
     def _link_thread_attachments(
@@ -1837,7 +1882,26 @@ class ApplicationStateRepository:
 
         return self.run_transaction(operation)
 
-    def delete_chat_thread(self, thread_id: str, *, protect_holds: bool = False) -> ChatThread | None:
+    def chat_thread_was_deleted(self, thread_id: str) -> bool:
+        """Whether a person or a retention policy deleted this chat."""
+
+        return self.run_transaction(
+            lambda session: session.get(ChatRetentionTombstoneRow, thread_id) is not None
+        )
+
+    def chat_thread_on_hold(self, thread_id: str, tenant_id: str) -> bool:
+        return self.run_transaction(lambda session: self._thread_held(session, thread_id, tenant_id))
+
+    def delete_chat_thread(
+        self, thread_id: str, *, protect_holds: bool = False, deleted_by_user_id: str | None = None
+    ) -> ChatThread | None:
+        """Delete a chat for good.
+
+        The id stays marked as deleted, so a browser that still holds a copy
+        cannot save the chat back. ``deleted_by_user_id`` is the person who
+        deleted it; None when retention did.
+        """
+
         # Preview files are the only stored copy of uploaded images; collect
         # the doomed IDs inside the transaction and unlink after it commits.
         doomed_attachment_ids: list[str] = []
@@ -1864,6 +1928,15 @@ class ApplicationStateRepository:
             )
             session.delete(row)
             remove_entry(session, "chat", thread_id)
+            session.add(
+                ChatRetentionTombstoneRow(
+                    thread_id=thread_id,
+                    tenant_id=thread.tenant_id,
+                    deleted_at=datetime.now(UTC),
+                    policy_revision="",
+                    deleted_by_user_id=deleted_by_user_id,
+                )
+            )
             return thread
 
         thread = self.run_transaction(operation)
@@ -2032,6 +2105,17 @@ class ApplicationStateRepository:
 
         return self.run_transaction(operation)
 
+    def chat_filing(self, thread_id: str) -> ChatFiling | None:
+        """Where a saved chat is filed, or None for a chat that is not saved."""
+
+        columns = (ChatThreadRow.owner_user_id, ChatThreadRow.tenant_id, ChatThreadRow.folder_id)
+
+        def operation(session: Session) -> ChatFiling | None:
+            row = session.execute(select(*columns).where(ChatThreadRow.id == thread_id)).one_or_none()
+            return ChatFiling(*row) if row is not None else None
+
+        return self.run_transaction(operation)
+
     def list_chat_folders(
         self,
         *,
@@ -2116,6 +2200,15 @@ class ApplicationStateRepository:
             )
             if cleared_ids:
                 session.execute(update(ChatThreadRow).where(*matching).values(folder_id=None))
+            session.execute(
+                update(ChatFolderRow)
+                .where(
+                    ChatFolderRow.parent_id == folder_id,
+                    ChatFolderRow.tenant_id == row.tenant_id,
+                    ChatFolderRow.owner_user_id == row.owner_user_id,
+                )
+                .values(parent_id=row.parent_id)
+            )
             session.delete(row)
             return folder, cleared_ids
 
@@ -2285,10 +2378,14 @@ class ApplicationStateRepository:
         *,
         tenant_id: str | None = None,
         thread_id: str | None = None,
+        visible_user_ids: Collection[str] | None = None,
         limit: int | None = 200,
+        older_than: OlderThan | None = None,
     ) -> list[ChatFeedbackRecord]:
         _validate_limit(limit)
-        filters: list[Any] = []
+        filters: list[Any] = changed_earlier(ChatFeedbackRow, older_than)
+        if visible_user_ids is not None:
+            filters.append(ChatFeedbackRow.user_id.in_(list(visible_user_ids)))
         if tenant_id is not None:
             filters.append(ChatFeedbackRow.tenant_id == tenant_id)
         if thread_id is not None:
@@ -4356,7 +4453,11 @@ class ApplicationStateRepository:
         updated_at: datetime | None = None,
         updated_by: str | None = None,
     ) -> dict[str, int]:
-        """Atomically remove current user-owned A5 rows and retain a watermark."""
+        """Atomically remove current user-owned A5 rows and retain a watermark.
+
+        Raises ``LegalHoldError``, and removes nothing, while an active hold
+        covers any of them.
+        """
 
         self._validate_session_watermark(issued_before_ms)
         reason, updated_by = _watermark_metadata(reason, updated_by)
@@ -4366,6 +4467,7 @@ class ApplicationStateRepository:
         doomed_attachment_ids: list[str] = []
 
         def operation(session: Session) -> dict[str, int]:
+            assert_user_not_held(session, user_id)
             doomed_thread_ids = list(
                 session.execute(
                     select(ChatThreadRow.id).where(ChatThreadRow.owner_user_id == user_id)
@@ -4396,6 +4498,12 @@ class ApplicationStateRepository:
             )
             session.execute(
                 delete(SearchIndexEntryRow).where(SearchIndexEntryRow.owner_user_id == user_id)
+            )
+            # The chats they deleted stay deleted; whose they were is forgotten.
+            session.execute(
+                update(ChatRetentionTombstoneRow)
+                .where(ChatRetentionTombstoneRow.deleted_by_user_id == user_id)
+                .values(deleted_by_user_id="")
             )
             removed_folders = (
                 session.execute(
@@ -5601,6 +5709,7 @@ class ApplicationStateRepository:
         created_through: datetime | None = None,
         newest_first: bool = True,
         limit: int | None = None,
+        older_than: OlderThan | None = None,
     ) -> list[AlertNotification]:
         _validate_limit(limit)
         filters = self._notification_filters(
@@ -5611,6 +5720,7 @@ class ApplicationStateRepository:
             created_from=created_from,
             created_through=created_through,
         )
+        filters += sent_earlier(AlertNotificationRow, older_than)
 
         def operation(session: Session) -> list[AlertNotification]:
             if newest_first:

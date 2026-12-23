@@ -12,6 +12,7 @@ from sqlalchemy.exc import StatementError
 
 from app.db.engine import CHAT_STATE_IMPORT_REVISION, create_application_engine, upgrade_database
 from app.db.orm import (
+    ChatRetentionTombstoneRow,
     ChatStateImportRow,
     RevokedSessionRow,
     RuntimeStateImportRow,
@@ -27,7 +28,7 @@ from app.models.schemas import (
     UsageRecord,
     UserApiKeyRecord,
 )
-from app.repositories.application_state import ApplicationStateRepository
+from app.repositories.application_state import ApplicationStateRepository, ChatDeletedError
 
 
 NOW = datetime(2026, 7, 20, 18, 30, tzinfo=UTC)
@@ -683,5 +684,28 @@ def test_chat_import_marker_requires_matching_a4_receipt_and_live_head() -> None
         assert not repository.verify_chat_import_marker(
             {"chat_state_import": {**canonical, "api_key_count": 99}}
         )
+    finally:
+        repository.close()
+
+
+def test_a_removed_persons_name_leaves_the_marks_of_chats_they_deleted() -> None:
+    repository = _repository()
+    try:
+        for thread_id in ("thread-one", "thread-two"):
+            repository.upsert_chat_thread(_thread(thread_id))
+        repository.delete_chat_thread("thread-one", deleted_by_user_id="user-one")
+        repository.delete_chat_thread("thread-two", deleted_by_user_id="user-two")
+
+        repository.purge_a5_user("user-one", "tenant-one", 1_721_500_000_001)
+
+        marks = repository.run_transaction(
+            lambda session: {
+                row.thread_id: row.deleted_by_user_id
+                for row in session.scalars(select(ChatRetentionTombstoneRow))
+            }
+        )
+        assert marks == {"thread-one": "", "thread-two": "user-two"}
+        with pytest.raises(ChatDeletedError, match="This chat was deleted"):
+            repository.upsert_chat_thread(_thread("thread-one"))
     finally:
         repository.close()

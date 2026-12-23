@@ -249,8 +249,8 @@ def test_tenant_admin_document_acl_matches_vector_visibility(review_api) -> None
 
     response = api.post("/api/review/matrices", json=payload, headers=headers("user-admin"))
 
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Review document access is restricted by source ACL policy."
+    # Tenant admins read every base in their tenant in chat, so here too.
+    assert response.status_code == 201
 
 
 def test_review_content_filter_configuration_fails_closed_before_dispatch(review_api) -> None:
@@ -403,7 +403,9 @@ def test_review_exports_escape_formula_like_column_labels(review_api) -> None:
 
     assert "'=WEBSERVICE(bad)" in csv_response.text
     workbook = load_workbook(BytesIO(xlsx_response.content), read_only=True)
-    assert workbook["Review"]["B1"].value == "'=WEBSERVICE(bad)"
+    # Text, never a formula, so a workbook needs no apostrophe in front.
+    header = workbook["Review"]["B1"]
+    assert (header.value, header.data_type) == ("=WEBSERVICE(bad)", "s")
 
 
 def test_review_answer_size_cap_fails_cell_honestly() -> None:
@@ -1032,13 +1034,11 @@ def test_matrix_update_compare_and_set_rejects_stale_editor() -> None:
 
     review_store.update_matrix(
         first_update,
-        clear_cells=False,
         expected_updated_at=first_read.updated_at,
     )
     with pytest.raises(ReviewConflict, match="changed while"):
         review_store.update_matrix(
             second_update,
-            clear_cells=False,
             expected_updated_at=second_read.updated_at,
         )
     assert review_store.get_matrix(matrix.id).name == "First"
@@ -1094,7 +1094,7 @@ def test_review_store_atomically_bounds_queue_and_rejects_active_mutations() -> 
     with pytest.raises(ReviewLimitExceeded, match="limited to 1"):
         review_store.begin_run(second.id)
     with pytest.raises(ReviewConflict, match="cannot be changed"):
-        review_store.update_matrix(first.model_copy(update={"name": "No"}), clear_cells=False)
+        review_store.update_matrix(first.model_copy(update={"name": "No"}))
     with pytest.raises(ReviewConflict, match="cannot be deleted"):
         review_store.delete_matrix(first.id)
     review_store.close()
@@ -1215,6 +1215,9 @@ def _add_page_chunks(seed_store) -> None:
                     "reviewneedle response deadline exposure amount forced failure "
                     "supported contract evidence"
                 ),
+                # Passages reach the model in the document's order; this one
+                # opens the document, so the stub's [K1] cites it.
+                ordinal=-1,
                 page_start=page,
                 page_end=page,
                 locator=f"Paragraph {page}",

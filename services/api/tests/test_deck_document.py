@@ -97,19 +97,99 @@ def test_structural_bounds_and_schema_are_enforced() -> None:
         canonicalize_deck_json(json.dumps(too_many))
     with pytest.raises(DeckValidationError, match="layout"):
         canonicalize_deck_json(json.dumps(_deck(slides=[{"layout": "hero"}])))
-    truncated = json.loads(
-        canonicalize_deck_json(
-            json.dumps(_deck(slides=[{"layout": "title-bullets", "title": "x", "bullets": [{"runs": [{"text": "b"}], "level": 0}] * 12}]))
-        )
-    )
-    assert len(truncated["slides"][0]["bullets"]) == 8
-    with pytest.raises(DeckValidationError, match="exceeds 2000"):
-        canonicalize_deck_json(json.dumps(_deck(slides=[{"layout": "closing", "title": "x", "body": "y" * 2001}])))
     huge = _deck(slides=[{"layout": "section", "title": "x", "subtitle": "", "notes": "n" * 4000}] * 100)
     payload = json.dumps(huge)
     assert len(payload.encode()) < deck.MAX_DECK_CONTENT_BYTES
     with pytest.raises(DeckValidationError, match="content limit"):
         canonicalize_deck_json("{" + " " * deck.MAX_DECK_CONTENT_BYTES + "}")
+
+
+def _lines(count: int) -> list[dict[str, object]]:
+    return [{"runs": [{"text": f"Line {index + 1}"}], "level": index % 3} for index in range(count)]
+
+
+def test_every_word_a_person_can_put_on_a_slide_comes_back_whole() -> None:
+    slides = [
+        {"id": "a", "layout": "title-bullets", "title": "t" * 1_200, "bullets": _lines(60), "notes": "n" * 9_000},
+        {"id": "b", "layout": "two-column", "title": "x", "left": _lines(20), "right": _lines(30)},
+        {"id": "c", "layout": "closing", "title": "x", "body": "y" * 6_000},
+        {"id": "d", "layout": "quote", "quote": "q" * 3_000, "attribution": "w" * 800},
+        {"id": "e", "layout": "image-caption", "title": "x", "image": {"src": "", "alt": ""}, "caption": "c" * 900},
+        {"id": "f", "layout": "title-bullets", "title": "x", "bullets": [{"runs": [{"text": "z" * 5_000}], "level": 0}],
+         "added": [{"id": "list-1", "box": SPOT, "bullets": _lines(25)}, {"id": "text-1", "box": SPOT, "text": "p" * 5_000}]},
+    ]
+    saved = _slides(canonicalize_deck_json(json.dumps(_deck(slides=slides))))
+    assert saved[0]["title"] == [{"text": "t" * 1_200}]
+    assert saved[0]["bullets"] == _lines(60)
+    assert saved[0]["notes"] == "n" * 9_000
+    assert (saved[1]["left"], saved[1]["right"]) == (_lines(20), _lines(30))
+    assert saved[2]["body"] == [{"text": "y" * 6_000}]
+    assert (saved[3]["quote"], saved[3]["attribution"]) == ([{"text": "q" * 3_000}], [{"text": "w" * 800}])
+    assert saved[4]["caption"] == [{"text": "c" * 900}]
+    assert saved[5]["bullets"] == [{"runs": [{"text": "z" * 5_000}], "level": 0}]
+    added = saved[5]["added"]
+    assert added[0]["bullets"] == _lines(25)  # type: ignore[index]
+    assert added[1]["text"] == [{"text": "p" * 5_000}]  # type: ignore[index]
+
+
+TOO_LONG = "y" * (deck.MAX_DECK_TEXT_CHARS + 1)
+
+
+@pytest.mark.parametrize(
+    ("slide", "says"),
+    [
+        ({"layout": "closing", "title": TOO_LONG, "body": ""}, "On slide 2, the title is too long to save"),
+        ({"layout": "closing", "title": "x", "body": TOO_LONG}, "On slide 2, the text is too long to save"),
+        ({"layout": "closing", "title": "x", "body": [{"text": "y" * 15_000}, {"text": "y" * 15_000, "bold": True}]}, "On slide 2, the text is too long to save"),
+        ({"layout": "quote", "quote": "x", "attribution": TOO_LONG}, "On slide 2, the quote's source is too long to save"),
+        ({"layout": "title-bullets", "title": "x", "bullets": [{"runs": [{"text": TOO_LONG}], "level": 0}]}, "On slide 2, the list is too long to save"),
+        ({"layout": "title-bullets", "title": "x", "bullets": [{"runs": [{"text": "y" * 15_000}, {"text": "y" * 15_000}], "level": 0}]}, "On slide 2, the list is too long to save"),
+        ({"layout": "two-column", "title": "x", "left": [], "right": _lines(deck.MAX_DECK_LIST_ITEMS + 1)}, "On slide 2, the right column has more than 500 lines"),
+        ({"layout": "section", "title": "x", "subtitle": "", "notes": TOO_LONG}, "On slide 2, the speaker notes are too long to save"),
+        ({"layout": "section", "title": "x", "subtitle": "", "added": [{"id": "text-1", "box": {"x": 1, "y": 1, "w": 99, "h": 99}, "text": TOO_LONG}]}, "On slide 2, a text box you added is too long to save"),
+        ({"layout": "section", "title": "x", "subtitle": "", "added": [{"id": "list-1", "box": {"x": 1, "y": 1, "w": 99, "h": 99}, "bullets": _lines(deck.MAX_DECK_LIST_ITEMS + 1)}]}, "On slide 2, a list you added has more than 500 lines"),
+    ],
+)
+def test_words_over_the_ceiling_are_refused_by_name_and_never_cut(slide: dict[str, object], says: str) -> None:
+    first = {"layout": "section", "title": "Fine", "subtitle": ""}
+    with pytest.raises(DeckValidationError) as refused:
+        canonicalize_deck_json(json.dumps(_deck(slides=[first, slide])))
+    assert str(refused.value).startswith(says)
+    assert "another slide" in str(refused.value) or "Shorten" in str(refused.value)
+
+
+def test_words_a_layout_has_no_room_for_are_kept_with_the_slide() -> None:
+    held = {"layout": "two-column", "left": _lines(2), "right": _lines(3), "image": {"src": PNG, "alt": "Harbor"}}
+    slide = {"id": "a", "layout": "statement", "title": [{"text": "Fees"}], "body": [], "notes": "", "setAside": held}
+    stored = canonicalize_deck_json(json.dumps(_deck(slides=[slide])))
+    assert _slides(stored) == [slide]
+    assert canonicalize_deck_json(stored) == stored
+    # They are on no slide, so a search does not find the deck by them.
+    assert "Line 1" not in deck_plain_text(stored)
+
+
+@pytest.mark.parametrize(
+    "held", [None, "x", {"left": _lines(1)}, {"layout": ["quote"], "left": _lines(1)}, {"layout": "hero", "left": _lines(1)}, {"layout": "quote"}, {"layout": "quote", "left": [], "image": {"src": "", "alt": ""}}]
+)
+def test_a_set_aside_that_holds_nothing_usable_is_dropped(held: object) -> None:
+    slide = {"id": "a", "layout": "statement", "title": [], "body": [], "notes": ""}
+    assert _slides(canonicalize_deck_json(json.dumps(_deck(slides=[{**slide, "setAside": held}])))) == [slide]
+
+
+def test_what_is_set_aside_is_checked_like_the_rest() -> None:
+    def held(content: dict[str, object]) -> str:
+        slide = {"layout": "statement", "title": "x", "body": "", "setAside": {"layout": "two-column", **content}}
+        return canonicalize_deck_json(json.dumps(_deck(slides=[slide])))
+
+    with pytest.raises(DeckValidationError, match="image.src"):
+        held({"image": {"src": "javascript:alert(1)", "alt": ""}})
+    with pytest.raises(DeckValidationError, match="On slide 1, the words kept from its earlier layout have more than 500 lines"):
+        held({"left": _lines(deck.MAX_DECK_LIST_ITEMS + 1)})
+
+
+def test_a_list_may_reach_the_ceiling() -> None:
+    slide = {"layout": "title-bullets", "title": "x", "bullets": _lines(deck.MAX_DECK_LIST_ITEMS)}
+    assert len(_slides(canonicalize_deck_json(json.dumps(_deck(slides=[slide]))))[0]["bullets"]) == deck.MAX_DECK_LIST_ITEMS  # type: ignore[arg-type]
 
 
 def test_duplicate_and_invalid_slide_ids_are_repaired() -> None:
@@ -139,7 +219,9 @@ def test_constants_are_pinned_to_the_client_fixture() -> None:
     assert limits["sanitizer_version"] == deck.DECK_SANITIZER_VERSION
     assert limits["max_content_bytes"] == deck.MAX_DECK_CONTENT_BYTES
     assert limits["max_slides"] == deck.MAX_DECK_SLIDES
-    assert limits["max_bullets_per_slide"] == deck.MAX_DECK_BULLETS_PER_SLIDE
+    assert limits["max_list_items"] == deck.MAX_DECK_LIST_ITEMS
+    assert limits["max_text_chars"] == deck.MAX_DECK_TEXT_CHARS
+    assert limits["max_added_blocks"] == deck.MAX_DECK_ADDED_BLOCKS
     assert limits["max_slide_background_chars"] == deck.MAX_SLIDE_BACKGROUND_CHARS
     assert limits["max_background_library_entries"] == deck.MAX_BACKGROUND_LIBRARY_ENTRIES
     assert set(limits["layouts"]) == deck.DECK_LAYOUTS
@@ -329,8 +411,6 @@ def test_added_blocks_are_bounded_and_their_content_is_checked() -> None:
         with_added([many[0], {"id": "text-2", "box": SPOT, "text": 7}])
     with pytest.raises(DeckValidationError, match=r"added\[0\].bullets"):
         with_added([{"id": "list-1", "box": SPOT, "bullets": "x"}])
-    with pytest.raises(DeckValidationError, match="exceeds 2000"):
-        with_added([{"id": "text-1", "box": SPOT, "text": "y" * 2001}])
 
 
 def test_an_added_blocks_box_is_pulled_back_onto_the_slide_from_any_side() -> None:

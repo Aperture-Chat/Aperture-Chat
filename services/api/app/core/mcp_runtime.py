@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import shlex
 import subprocess
 import threading
@@ -22,6 +23,13 @@ _MCP_PROTOCOL_VERSION = "2025-03-26"
 _HTTP_TRANSPORTS = {"http", "https", "streamable-http", "streamable_http"}
 _SSE_TRANSPORTS = {"sse", "http+sse", "http-sse"}
 _MAX_MCP_HTTP_BYTES = 2 * 1024 * 1024
+
+# What any program needs to start, find its files, and reach the network.
+_SHARED_ENV = frozenset(
+    "PATH HOME USER LOGNAME SHELL TERM LANG TZ TMPDIR TMP TEMP SYSTEMROOT "
+    "HTTP_PROXY HTTPS_PROXY NO_PROXY ALL_PROXY http_proxy https_proxy no_proxy all_proxy "
+    "SSL_CERT_FILE SSL_CERT_DIR REQUESTS_CA_BUNDLE CURL_CA_BUNDLE NODE_EXTRA_CA_CERTS".split()
+)
 
 
 class McpRuntimeError(Exception):
@@ -98,10 +106,31 @@ def mcp_env_from_auth(
     return env
 
 
-def _subprocess_env(extra_env: dict[str, str] | None) -> dict[str, str] | None:
-    if not extra_env:
-        return None
-    return {**os.environ, **extra_env}
+def without_sign_in(text: str, env: dict[str, str]) -> str:
+    """``text`` with a connection's own sign-in taken out: a program can repeat
+    it, in an answer or in an error, and it must reach no model and no record."""
+    for name in ("MCP_OAUTH_ACCESS_TOKEN", "MCP_BEARER_TOKEN"):
+        if env.get(name):
+            text = text.replace(env[name], "[hidden]")
+    return text
+
+
+def _subprocess_env(extra_env: dict[str, str] | None) -> dict[str, str]:
+    """What a connected program may see: enough to run, its own sign-in, and
+    whatever the operator names in APERTURE_MCP_PASS_ENV. This server's own
+    environment holds its signing secret and provider keys."""
+
+    named = re.split(r"[\s,]+", os.environ.get("APERTURE_MCP_PASS_ENV", ""))
+    shared = {*_SHARED_ENV, *(name for name in named if not name.startswith("APERTURE_"))}
+    inherited = {name: value for name, value in os.environ.items() if name in shared or name.startswith("LC_")}
+    return {**inherited, **(extra_env or {})}
+
+
+class McpListedTool(McpToolSummary):
+    """A tool as its server lists it, with the server's own marks for what it
+    does (``readOnlyHint``, ``destructiveHint``)."""
+
+    annotations: dict[str, Any] | None = None
 
 
 @dataclass
@@ -1045,12 +1074,14 @@ def _first_error(messages: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def _tool_summary(raw_tool: dict[str, Any]) -> McpToolSummary:
+def _tool_summary(raw_tool: dict[str, Any]) -> McpListedTool:
     input_schema = raw_tool.get("inputSchema")
-    return McpToolSummary(
+    annotations = raw_tool.get("annotations")
+    return McpListedTool(
         name=str(raw_tool.get("name") or "unnamed_tool"),
         description=str(raw_tool["description"]) if raw_tool.get("description") is not None else None,
         input_schema=input_schema if isinstance(input_schema, dict) else None,
+        annotations=annotations if isinstance(annotations, dict) else None,
     )
 
 

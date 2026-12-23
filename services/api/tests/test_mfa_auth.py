@@ -601,7 +601,7 @@ def test_unhandled_auth_failure_is_generic_and_never_cacheable(
 def test_identity_lifecycle_clears_flows_and_resets_or_purges_factor() -> None:
     user, password = _local_user()
     _secret, _codes, assured_token, _generation = _enroll_local_factor(password)
-    challenge_before_group_change = _login(password).json()["challenge_token"]
+    challenge_during_group_change = _login(password).json()["challenge_token"]
 
     group_change = client.patch(
         f"/api/admin/users/{user.id}",
@@ -609,14 +609,15 @@ def test_identity_lifecycle_clears_flows_and_resets_or_purges_factor() -> None:
         json={"group_ids": ["group-default-users"]},
     )
     assert group_change.status_code == 200, group_change.text
-    assert client.get(
-        "/api/auth/session",
-        headers=_session_headers(assured_token),
-    ).status_code == 401
+    # Groups are read afresh on every request, so nobody is signed out, or
+    # interrupted while signing in, to change them.
+    resumed = client.get("/api/auth/session", headers=_session_headers(assured_token))
+    assert resumed.status_code == 200
+    assert resumed.json()["user"]["group_ids"] == ["group-default-users"]
     assert client.post(
         "/api/auth/mfa/preauth/status",
-        json={"challenge_token": challenge_before_group_change},
-    ).status_code == 401
+        json={"challenge_token": challenge_during_group_change},
+    ).status_code == 200
     _policy, factor_after_group, _unused = get_store().application_state_repository.get_mfa_posture(
         user_id=user.id,
         tenant_id=user.tenant_id,

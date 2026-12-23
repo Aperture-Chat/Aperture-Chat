@@ -21,6 +21,7 @@ import hashlib
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -35,7 +36,8 @@ from app.core.knowledge_ingestion import chunk_text
 from app.core.knowledge_walls import wall_group_ids
 from app.core.policy import knowledge_chunk_visible_to_user as chunk_visible_to_actor
 from app.core.site_crawl import normalize_url, same_site, site_keys, site_recipes
-from app.core.sparse_vectors import normalize_search_token, sparse_text_vector
+from app.core.search_terms import fold_text
+from app.core.sparse_vectors import normalize_search_token
 from app.core.web_fetch import FetchedWebSource, fetch_web_source
 from app.core.web_search import WebSearchResult, web_search_client_from_config
 from app.models.schemas import KnowledgeChunk, KnowledgeConfig, KnowledgeDocument, User
@@ -70,7 +72,7 @@ _QUESTION_NOISE = frozenset(
         "you", "your",
     }
 )
-_WORD = re.compile(r"[A-Za-z0-9]+")
+_WORD = re.compile(r"[^\W_]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,10 +113,10 @@ class LiveLookupResult:
 
 
 def _meaningful(word: str) -> str | None:
-    lowered = word.lower()
-    if lowered in _QUESTION_NOISE:
+    folded = fold_text(word)
+    if folded in _QUESTION_NOISE:
         return None
-    token = normalize_search_token(lowered)
+    token = normalize_search_token(folded)
     return None if token is None or token in _QUESTION_NOISE else token
 
 
@@ -139,8 +141,13 @@ def lookup_phrase(query: str) -> str:
     return " ".join(islice(kept, _MAX_PHRASE_WORDS))
 
 
+def _word_counts(text: str) -> Counter[str]:
+    """How often each word stands in the text, in the letters ``query_terms`` uses."""
+    return Counter(filter(None, map(normalize_search_token, _WORD.findall(fold_text(text)))))
+
+
 def _coverage(terms: Sequence[str], text: str) -> tuple[int, float]:
-    tokens = sparse_text_vector(text)
+    tokens = _word_counts(text)
     matched = [term for term in terms if term in tokens]
     return len(matched), sum(tokens[term] for term in matched)
 
@@ -153,9 +160,9 @@ def _passage_score(terms: Sequence[str], text: str) -> float:
 
 
 def _link_score(terms: Sequence[str], text: str, url: str) -> float:
-    anchor = sparse_text_vector(text)
+    anchor = _word_counts(text)
     parts = urlsplit(url)
-    location = sparse_text_vector(unquote(f"{parts.path} {parts.query}"))
+    location = _word_counts(unquote(f"{parts.path} {parts.query}"))
     score = sum(1.0 if term in anchor else 0.75 if term in location else 0.0 for term in terms)
     return score / len(terms)
 

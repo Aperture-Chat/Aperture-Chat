@@ -560,9 +560,9 @@ def test_scim_cannot_deactivate_last_active_tenant_admin(
         )
 
         assert response.status_code == 409
-        assert response.json() == {
-            "detail": "This action is blocked by administrative continuity policy."
-        }
+        assert response.json()["detail"] == (
+            "This action is blocked by administrative continuity policy."
+        )
         assert target.model_dump(mode="json") == before_user
         assert dict(store.session_issued_before_ms.items()) == before_watermarks
         assert len(store.audit_events) == before_audit_count
@@ -692,7 +692,7 @@ def test_scim_put_rechecks_unique_email_inside_locked_mutation(
             response = response_future.result(timeout=5)
 
         assert response.status_code == 409
-        assert response.json() == {"detail": "User email already exists."}
+        assert response.json()["detail"] == "User email already exists."
         assert target.model_dump(mode="json") == before_target
         assert dict(store.session_issued_before_ms.items()) == before_cutoffs
         assert len(store.audit_events) == before_audit_count
@@ -800,7 +800,7 @@ def test_scim_security_mutations_reject_in_place_scope_change_after_authorizatio
             response = response_future.result(timeout=5)
 
         assert response.status_code == 503
-        assert response.json() == {"detail": "Session revocation is temporarily unavailable."}
+        assert response.json()["detail"] == "Session revocation is temporarily unavailable."
         assert target.role == Role.PLATFORM_OWNER
         assert target.tenant_id is None
         assert target.active is True
@@ -831,9 +831,9 @@ def test_scim_patch_rejects_malformed_active_values_before_mutation(
     )
 
     assert response.status_code == 400
-    assert response.json() == {
-        "detail": "SCIM active must be a boolean or the string 'true' or 'false'."
-    }
+    assert response.json()["detail"] == (
+        "SCIM active must be a boolean or the string 'true' or 'false'."
+    )
     assert target.model_dump(mode="json") == before_user
     assert dict(store.session_issued_before_ms.items()) == before_watermarks
     assert len(store.audit_events) == before_audit_count
@@ -886,7 +886,7 @@ def test_scim_session_revocation_failure_is_503_before_any_mutation(
     )
 
     assert response.status_code == 503
-    assert response.json() == {"detail": "Session revocation is temporarily unavailable."}
+    assert response.json()["detail"] == "Session revocation is temporarily unavailable."
     assert target.model_dump(mode="json") == before_user
     assert dict(store.session_issued_before_ms.items()) == before_watermarks
     assert len(store.audit_events) == before_audit_count

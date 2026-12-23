@@ -1909,7 +1909,7 @@ def test_admin_can_run_visible_agent_profile_without_platform_model_enablement(m
         upstream_model_id="openai/gpt-4o-mini",
         platform_enabled=False,
         is_custom=True,
-        created_by="Alex Morgan",
+        created_by="user-admin",
         visibility="tenant",
         meta_prompt="Use the tenant drafting workflow.",
     )

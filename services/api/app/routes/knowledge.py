@@ -1,7 +1,7 @@
 import json
 import logging
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from html import escape
@@ -35,6 +35,13 @@ from app.core.api_source_fetch import (
     fetch_api_source,
     parse_header_lines,
 )
+from app.core.knowledge_duplicates import (
+    already_here_note,
+    document_holding,
+    file_digest,
+    same_name_note,
+    web_address,
+)
 from app.core.knowledge_folders import (
     REMOVED_FOLDER_PATHS_KEY,
     FolderPathError,
@@ -47,6 +54,7 @@ from app.core.knowledge_folders import (
     remember_removed,
     removed_paths,
 )
+from app.core.knowledge_matches import close_matches
 from app.core.knowledge_originals import DocumentRef
 from app.core.knowledge_walls import (
     DOCUMENT_WALLS_SETTING,
@@ -63,6 +71,7 @@ from app.core.document_presentation import (
 from app.core.document_rendition import PreparedDocument
 from app.core.document_view import text_segments
 from app.core.document_metadata import (
+    PROPERTIES_LOCATOR,
     bounded_metadata,
     metadata_summary,
 )
@@ -372,7 +381,7 @@ def search(
     for config_id in dict.fromkeys(config_ids):
         readable_config_ids.append(_get_readable_config(config_id, actor, store).id)
     limit = max(1, min(payload.limit, 20))
-    hits = store.retrieve_knowledge(actor, readable_config_ids, query, limit=limit)
+    hits = close_matches(store.retrieve_knowledge(actor, readable_config_ids, query, limit=limit))
     store.record_audit(
         actor,
         "knowledge.vector_search",
@@ -531,11 +540,9 @@ async def upload_documents(
 ) -> KnowledgeSyncResponse:
     config = _get_operable_config(config_id, actor, store)
     synced_at = _sync_time()
-    new_documents: list[KnowledgeDocument] = []
-    new_chunks: list[KnowledgeChunk] = []
-    notes: list[str] = []
-    uploaded_bytes = 0
-    uploads: list[_IndexedUpload] = []
+    # Keyed by the bytes themselves, so one batch never holds two copies.
+    uploads: dict[str, _IndexedUpload] = {}
+    copies: list[str] = []
     usage = _LazyUsage(
         lambda: _begin_knowledge_media_usage(
             usage_orchestrator,
@@ -549,9 +556,16 @@ async def upload_documents(
     with _metered_upload(usage):
         for file in files:
             name = _safe_source_name(file.filename, fallback="uploaded-source")
-            indexed = await _index_uploaded_file(
+            byte_count = await _validated_upload_size(file, name)
+            digest = await run_in_threadpool(file_digest, file.file)
+            # Asked before reading, so a copy costs no transcription or page reading.
+            copy = await run_in_threadpool(_held_copy, store, config, uploads, digest, byte_count)
+            if copy is not None:
+                copies.append(already_here_note(name, copy))
+                continue
+            uploads[digest] = await _index_uploaded_file(
                 file,
-                _UploadPlacement(name, await _validated_upload_size(file, name)),
+                _UploadPlacement(name, byte_count),
                 config=config,
                 actor=actor,
                 store=store,
@@ -559,54 +573,161 @@ async def upload_documents(
                 new_vision_reader=new_vision_reader,
                 synced_at=synced_at,
             )
-            uploads.append(indexed)
-            uploaded_bytes += indexed.byte_count
-            notes.extend(indexed.notes)
-            new_documents.append(indexed.document)
-            new_chunks.extend(indexed.chunks)
-    readable = [document for document in new_documents if document.status != "metadata-only"]
-    passages = sum(document.chunk_count for document in readable)
-    provider_message = " ".join(
-        [
-            f"Indexed {len(readable)} of {len(new_documents)} uploaded "
-            f"file{'' if len(new_documents) == 1 else 's'} "
-            f"({passages:,} passage{'' if passages == 1 else 's'}).",
-            *notes,
-        ]
+    return await run_in_threadpool(
+        _add_uploads, store, config, actor, uploads, copies, synced_at=synced_at
     )
-    config, documents, synced_at = await run_in_threadpool(
-        _append_indexed_sources,
-        store,
-        config,
-        new_documents,
-        new_chunks,
-        synced_at=synced_at,
-        provider_status="live",
-        provider_message=provider_message,
+
+
+def _held_copy(
+    store: SeedStore,
+    config: KnowledgeConfig,
+    uploads: Mapping[str, "_IndexedUpload"],
+    digest: str,
+    byte_count: int,
+) -> KnowledgeDocument | None:
+    if digest in uploads:
+        return uploads[digest].document
+    return document_holding(
+        store.knowledge_originals,
+        store.knowledge_documents_for(config.id),
+        digest=digest,
+        byte_count=byte_count,
     )
-    # Only once the documents exist, so a batch that fails partway keeps no bytes.
-    await run_in_threadpool(_retain_uploads, store, config, uploads)
-    await run_in_threadpool(
-        store.record_audit,
+
+
+# Held while uploads are compared with the base and added to it, so two copies
+# sent at the same moment cannot each find the other missing.
+_ADDING_UPLOADS = Lock()
+
+
+def _add_uploads(
+    store: SeedStore,
+    config: KnowledgeConfig,
+    actor: User,
+    uploads: Mapping[str, "_IndexedUpload"],
+    copies: list[str],
+    *,
+    synced_at: str,
+) -> KnowledgeSyncResponse:
+    """Add the uploads the base still lacks and say what became of the rest."""
+    with _ADDING_UPLOADS:
+        added, notes = _uploads_to_add(store, config, uploads)
+        if added:
+            result = _sync_response(
+                _append_indexed_sources(
+                    store,
+                    config,
+                    [upload.document for upload in added],
+                    [chunk for upload in added for chunk in upload.chunks],
+                    synced_at=synced_at,
+                    provider_status="live",
+                    provider_message=" ".join([_indexed_message(added), *copies, *notes]),
+                )
+            )
+            # Only once the documents exist, so a batch that fails partway keeps no bytes.
+            _retain_uploads(store, config, added)
+        else:
+            result = _unchanged_response(store, config, " ".join([*copies, *notes]))
+    store.record_audit(
         actor,
         "knowledge.documents_uploaded",
         config.id,
         {
-            "document_count": len(new_documents),
-            "chunk_count": len(new_chunks),
+            "document_count": len(added),
+            "already_present": len(copies) + len(uploads) - len(added),
+            "chunk_count": sum(len(upload.chunks) for upload in added),
             "source_type": config.source_type,
-            "uploaded_bytes": uploaded_bytes,
+            "uploaded_bytes": sum(upload.byte_count for upload in added),
         },
         # append_knowledge_sources already saved the base's new counts.
         runtime_state_changed=False,
     )
+    return result
+
+
+def _uploads_to_add(
+    store: SeedStore, config: KnowledgeConfig, uploads: Mapping[str, "_IndexedUpload"]
+) -> tuple[list["_IndexedUpload"], list[str]]:
+    documents = store.knowledge_documents_for(config.id)
+    added: list[_IndexedUpload] = []
+    notes: list[str] = []
+    for digest, upload in uploads.items():
+        name = upload.document.name
+        copy = document_holding(
+            store.knowledge_originals, documents, digest=digest, byte_count=upload.byte_count
+        ) or _document_reading_the_same(store, documents, upload)
+        if copy is not None:
+            notes.append(already_here_note(name, copy))
+            continue
+        added.append(upload)
+        notes.extend(upload.notes)
+        if any(document.name == name for document in documents):
+            notes.append(same_name_note(name))
+    return added, notes
+
+
+def _document_reading_the_same(
+    store: SeedStore, documents: list[KnowledgeDocument], upload: "_IndexedUpload"
+) -> KnowledgeDocument | None:
+    """A file of this name and wording, for documents added before originals were kept."""
+    wording = _body_text(upload.chunks)
+    return next(
+        (
+            document
+            for document in documents
+            if document.name == upload.document.name
+            and store.knowledge_originals.path(
+                DocumentRef(document.tenant_id, document.knowledge_config_id, document.id)
+            )
+            is None
+            and _stored_body_text(store, document) == wording
+        ),
+        None,
+    )
+
+
+def _stored_body_text(store: SeedStore, document: KnowledgeDocument) -> list[str]:
+    return _body_text(store.knowledge_document_chunks(document.knowledge_config_id, document.id))
+
+
+def _body_text(chunks: list[KnowledgeChunk]) -> list[str]:
+    """What the document says, without the passage that lists the file's properties."""
+    return [chunk.text for chunk in chunks if chunk.locator != PROPERTIES_LOCATOR]
+
+
+def _indexed_message(uploads: list["_IndexedUpload"]) -> str:
+    readable = [upload for upload in uploads if upload.document.status != "metadata-only"]
+    passages = _passages_label(sum(upload.document.chunk_count for upload in readable))
+    files = f"file{'' if len(uploads) == 1 else 's'}"
+    return f"Indexed {len(readable)} of {len(uploads)} uploaded {files} ({passages})."
+
+
+def _sync_response(
+    saved: tuple[KnowledgeConfig, list[KnowledgeDocument], str],
+) -> KnowledgeSyncResponse:
+    """What the store just saved, as the Library reads it."""
+    config, documents, synced_at = saved
     return KnowledgeSyncResponse(
         config=config,
         documents=documents,
-        status="synced",
+        status=str(config.settings["status"]),
         synced_at=synced_at,
-        provider_status="live",
-        provider_message=provider_message,
+        provider_status=str(config.settings["provider_status"]),
+        provider_message=str(config.settings["provider_message"]),
+    )
+
+
+def _unchanged_response(
+    store: SeedStore, config: KnowledgeConfig, message: str
+) -> KnowledgeSyncResponse:
+    """The base as it stands, with why nothing was added to it."""
+    return KnowledgeSyncResponse(
+        config=config,
+        documents=store.knowledge_documents_for(config.id),
+        status=str(config.settings.get("status") or "draft"),
+        synced_at=str(config.settings.get("last_sync") or "Not synced"),
+        provider_status="unchanged",
+        provider_message=message,
     )
 
 
@@ -682,11 +803,12 @@ async def sync_folder_file(
             synced_at=synced_at,
         )
     message = _folder_file_message(change, folder_path, indexed)
-    config = await run_in_threadpool(
-        _store_folder_file,
+    config, _documents, _synced = await run_in_threadpool(
+        _store_document,
         store,
         config,
-        indexed,
+        indexed.document,
+        indexed.chunks,
         replace=existing is not None,
         synced_at=synced_at,
         message=message,
@@ -704,7 +826,7 @@ async def sync_folder_file(
             "source_type": config.source_type,
             "uploaded_bytes": indexed.byte_count,
         },
-        # _store_folder_file already saved the base's new counts.
+        # _store_document already saved the base's new counts.
         runtime_state_changed=False,
     )
     return KnowledgeFolderFileResponse(
@@ -738,36 +860,35 @@ def _passages_label(count: int) -> str:
     return f"{count:,} passage{'' if count == 1 else 's'}"
 
 
-def _store_folder_file(
+def _store_document(
     store: SeedStore,
     config: KnowledgeConfig,
-    indexed: "_IndexedUpload",
+    document: KnowledgeDocument,
+    chunks: list[KnowledgeChunk],
     *,
     replace: bool,
     synced_at: str,
     message: str,
-) -> KnowledgeConfig:
-    """Append a new folder file, or swap an existing one in place by document id."""
+) -> tuple[KnowledgeConfig, list[KnowledgeDocument], str]:
+    """Append a new document, or swap an existing one in place by its id."""
     if replace:
-        store.replace_knowledge_document(config, indexed.document, indexed.chunks)
-        config, _documents, _synced = store.record_knowledge_sync(
+        store.replace_knowledge_document(config, document, chunks)
+        return store.record_knowledge_sync(
             config,
             status=knowledge_sync_status("live"),
             synced_at=synced_at,
             provider_status="live",
             provider_message=message,
         )
-        return config
-    config, _documents, _synced = _append_indexed_sources(
+    return _append_indexed_sources(
         store,
         config,
-        [indexed.document],
-        indexed.chunks,
+        [document],
+        chunks,
         synced_at=synced_at,
         provider_status="live",
         provider_message=message,
     )
-    return config
 
 
 @router.delete("/{config_id}/documents/{document_id}")
@@ -787,14 +908,17 @@ def delete_document(
         _save_linked_sources(
             config, [source for source in sources if source.get("document_id") != document_id]
         )
-        for source in removed_sources:
-            if source.get("secret_ref"):
-                store.delete_configuration_secret("knowledge-api-source", str(source["secret_ref"]))
+        if any(source.get("secret_ref") for source in removed_sources):
+            store.delete_configuration_secret(
+                "knowledge-api-source", _api_source_secret_id(config.id, document_id)
+            )
     overrides = document_wall_overrides(config.settings)
     if overrides.pop(document_id, None) is not None:
         config.settings = {**config.settings, DOCUMENT_WALLS_SETTING: overrides}
     _remember_removed_folder_file(config, store, document_id)
     result = store.delete_knowledge_document(config, document_id, synced_at=synced_at)
+    if result is None and removed_sources:
+        result = _record_waiting_source_removed(config, store, removed_sources[0])
     if result is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Unknown knowledge document."
@@ -820,6 +944,20 @@ def delete_document(
         synced_at=synced_at,
         provider_status="live",
         provider_message=provider_message,
+    )
+
+
+def _record_waiting_source_removed(
+    config: KnowledgeConfig, store: SeedStore, source: dict[str, Any]
+) -> tuple[KnowledgeConfig, list[KnowledgeDocument], str]:
+    """An API source nobody has signed in to yet is listed, but holds no document."""
+    still_waiting = any(item.get("awaiting_authorization") for item in _linked_sources(config))
+    return store.record_knowledge_sync(
+        config,
+        status=str(config.settings.get("status") or "draft"),
+        synced_at=str(config.settings.get("last_sync") or "Not synced"),
+        provider_status="pending" if still_waiting else "live",
+        provider_message=f"Removed {source.get('name') or 'the API source'}. It was still waiting for its sign-in.",
     )
 
 
@@ -1206,69 +1344,129 @@ def add_web_source(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Web source URL is required."
         )
     manual_text = (payload.text or "").strip()
+    held = _web_documents_at(store, config, url)
+    page = None if manual_text else _page_read_from(config, held)
     if manual_text:
-        document, chunks = _document_from_text(
-            config,
-            name=payload.name.strip() or url,
-            source_type="web",
-            source_uri=url,
-            text=manual_text,
-            synced_at=synced_at,
+        read = _pasted_web_text(
+            config, url=url, name=payload.name.strip(), text=manual_text, synced_at=synced_at
         )
-        read = _WebSourceRead(
-            document,
-            chunks,
-            f"Indexed the text you provided for {url}; the page itself was not fetched.",
-        )
+        if any(_stored_body_text(store, document) == _body_text(read.chunks) for document in held):
+            return _unchanged_response(
+                store,
+                config,
+                f"This text from {url} is already in this knowledge base, so it was not added again.",
+            )
     else:
         # Fetch failures raise an HTTP error so no fake "indexed" document is created.
         read = _read_web_source(
             config,
             url=url,
-            name=payload.name.strip(),
+            name=payload.name.strip() or (page.name if page else ""),
             crawl_depth=payload.crawl_depth,
             max_pages=payload.max_pages,
             live_lookup=payload.live_lookup,
             synced_at=synced_at,
+            document_id=page.id if page else None,
         )
-    _save_linked_sources(
-        config,
-        [
-            *_linked_sources(config),
-            {
-                "document_id": read.document.id,
-                "kind": "web",
-                "name": read.document.name,
-                "url": url,
-                # Pasted text has no live page behind it, so Sync leaves it alone.
-                "refresh": not manual_text,
-                **read.fields,
-            },
-        ],
-    )
-    config, documents, synced_at = _append_indexed_sources(
-        store,
-        config,
-        [read.document],
-        read.chunks,
-        synced_at=synced_at,
-        provider_status="live",
-        provider_message=read.message,
+    # Pasted text has no live page behind it, so Sync leaves it alone.
+    _save_web_recipe(config, read, url=url, refresh=not manual_text)
+    result = _sync_response(
+        _store_document(
+            store,
+            config,
+            read.document,
+            read.chunks,
+            replace=page is not None,
+            synced_at=synced_at,
+            message=_web_source_message(url, read.message, held=bool(held), page=page is not None),
+        )
     )
     store.record_audit(
         actor,
         "knowledge.web_source_added",
         config.id,
-        {"url": url, "chunk_count": len(read.chunks), "fetched": not manual_text, **read.audit},
+        {
+            "url": url,
+            "chunk_count": len(read.chunks),
+            "fetched": not manual_text,
+            "read_again": page is not None,
+            **read.audit,
+        },
     )
-    return KnowledgeSyncResponse(
-        config=config,
-        documents=documents,
-        status=knowledge_sync_status("live"),
+    return result
+
+
+def _save_web_recipe(
+    config: KnowledgeConfig, read: "_WebSourceRead", *, url: str, refresh: bool
+) -> None:
+    """Remember how the page was read, in place of what was remembered before."""
+    others = [
+        source
+        for source in _linked_sources(config)
+        if source.get("document_id") != read.document.id
+    ]
+    recipe = {
+        "document_id": read.document.id,
+        "kind": "web",
+        "name": read.document.name,
+        "url": url,
+        "refresh": refresh,
+        **read.fields,
+    }
+    _save_linked_sources(config, [*others, recipe])
+
+
+def _web_documents_at(
+    store: SeedStore, config: KnowledgeConfig, url: str
+) -> list[KnowledgeDocument]:
+    address = web_address(url)
+    return [
+        document
+        for document in store.knowledge_documents_for(config.id)
+        if document.source_type == "web" and web_address(document.source_uri) == address
+    ]
+
+
+def _page_read_from(
+    config: KnowledgeConfig, documents: list[KnowledgeDocument]
+) -> KnowledgeDocument | None:
+    """The document that was read from the page itself, not from text a person pasted."""
+    read_from_page = {
+        source.get("document_id") for source in _linked_sources(config) if _refetchable(source)
+    }
+    return next((document for document in documents if document.id in read_from_page), None)
+
+
+def _pasted_web_text(
+    config: KnowledgeConfig, *, url: str, name: str, text: str, synced_at: str
+) -> "_WebSourceRead":
+    document, chunks = _document_from_text(
+        config,
+        name=name or url,
+        source_type="web",
+        source_uri=url,
+        text=text,
         synced_at=synced_at,
-        provider_status="live",
-        provider_message=read.message,
     )
+    return _WebSourceRead(
+        document,
+        chunks,
+        f"Indexed the text you provided for {url}; the page itself was not fetched.",
+    )
+
+
+def _web_source_message(url: str, outcome: str, *, held: bool, page: bool) -> str:
+    if page:
+        return (
+            f"{url} was already in this knowledge base, so it was read again instead of "
+            f"added twice. {outcome}"
+        )
+    if held:
+        return (
+            f"{outcome} This knowledge base already had something from this address. "
+            "Both are kept. Remove one if you no longer need it."
+        )
+    return outcome
 
 
 @router.post("/{config_id}/api-sources")
@@ -1351,7 +1549,13 @@ def add_api_source(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="OAuth needs a client ID, authorization URL, and token URL.",
             )
-        settings = dict(config.settings)
+        # A sign-in still stored belongs to a provider that was removed from
+        # this base. It is forgotten, so it is never sent to this one.
+        store.delete_configuration_secret("knowledge-oauth-token", config.id)
+        store.delete_configuration_secret("knowledge-api-source", f"{config.id}:oauth-client")
+        settings = {
+            key: value for key, value in config.settings.items() if key not in _OAUTH_SIGNED_IN_SETTINGS
+        }
         settings["api_source_oauth"] = {
             "name": name,
             "client_id": client_id,
@@ -1366,36 +1570,35 @@ def add_api_source(
             store.set_configuration_secret(
                 "knowledge-api-source", f"{config.id}:oauth-client", secret_value
             )
-        source["awaiting_authorization"] = _stored_oauth_token(config, store) is None
-        if source["awaiting_authorization"]:
-            _save_linked_sources(config, [*_linked_sources(config), source])
-            provider_message = (
-                f"Saved {name}. Sign in with the provider to finish connecting; the data is "
-                "indexed as soon as access is granted."
-            )
-            store.record_audit(
-                actor,
-                "knowledge.api_source_added",
-                config.id,
-                _api_source_audit(source, awaiting_authorization=True),
-            )
-            config, documents, synced_at = store.record_knowledge_sync(
-                config,
-                status=str(config.settings.get("status") or "draft"),
-                synced_at=str(config.settings.get("last_sync") or "Not synced"),
-                provider_status="pending",
-                provider_message=provider_message,
-            )
-            return KnowledgeSyncResponse(
-                config=config,
-                documents=documents,
-                status=str(config.settings.get("status") or "draft"),
-                synced_at=synced_at,
-                provider_status="pending",
-                provider_message=provider_message,
-            )
+        source["awaiting_authorization"] = True
+        _save_linked_sources(config, [*_linked_sources(config), source])
+        provider_message = (
+            f"Saved {name}. Sign in with the provider to finish connecting; the data is "
+            "indexed as soon as access is granted."
+        )
+        store.record_audit(
+            actor,
+            "knowledge.api_source_added",
+            config.id,
+            _api_source_audit(source, awaiting_authorization=True),
+        )
+        config, documents, synced_at = store.record_knowledge_sync(
+            config,
+            status=str(config.settings.get("status") or "draft"),
+            synced_at=str(config.settings.get("last_sync") or "Not synced"),
+            provider_status="pending",
+            provider_message=provider_message,
+        )
+        return KnowledgeSyncResponse(
+            config=config,
+            documents=documents,
+            status=str(config.settings.get("status") or "draft"),
+            synced_at=synced_at,
+            provider_status="pending",
+            provider_message=provider_message,
+        )
 
-    secret_ref = f"{config.id}:{document_id}" if secret_value and auth_type != "oauth-client" else None
+    secret_ref = _api_source_secret_id(config.id, document_id) if secret_value else None
     fetched = _fetch_linked_api_source(config, source, store, secret_override=secret_value)
     synced_at = _sync_time()
     document, chunks = _document_from_text(
@@ -1521,6 +1724,7 @@ def _fail_knowledge_media_usage(context: UsageBudgetRequestContext) -> None:
 CONNECTOR_SOURCE_TYPES = frozenset({"box", "microsoft-graph", "google-drive", "imanage"})
 _API_AUTH_TYPES = frozenset({"none", "api-key", "bearer-token", "oauth-client"})
 _LINKED_SOURCES_KEY = LINKED_SOURCES_KEY
+_OAUTH_SIGNED_IN_SETTINGS = frozenset({"oauth_token_status", "oauth_token_type", "oauth_scope"})
 
 
 def _linked_sources(config: KnowledgeConfig) -> list[dict[str, Any]]:
@@ -2041,9 +2245,9 @@ def _fetch_linked_api_source(
     credential_query: tuple[str, str] | None = None
     token_payload: dict[str, Any] | None = None
     if auth_type in {"api-key", "bearer-token"}:
-        secret = secret_override
-        if secret is None and source.get("secret_ref"):
-            secret = store.configuration_secret("knowledge-api-source", str(source["secret_ref"]))
+        secret = secret_override or store.configuration_secret(
+            "knowledge-api-source", _api_source_secret_id(config.id, source.get("document_id"))
+        )
         if not secret:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -2092,6 +2296,15 @@ def _fetch_linked_api_source(
                 except ApiSourceError as retry_exc:
                     raise HTTPException(status_code=retry_exc.status_code, detail=retry_exc.detail) from retry_exc
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
+def _api_source_secret_id(config_id: str, document_id: object) -> str:
+    """Where one API source's own key is stored.
+
+    Always worked out from the base and the document, never read from the
+    settings, so a source can reach or delete only its own key.
+    """
+    return f"{config_id}:{document_id}"
 
 
 def _api_fetch_message(name: str, fetched: FetchedApiSource, chunk_count: int) -> str:

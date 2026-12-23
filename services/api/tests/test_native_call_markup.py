@@ -139,8 +139,47 @@ def test_a_call_the_platform_does_not_know_becomes_a_step_it_can_refuse() -> Non
 
     assert whole_turn_steps(as_fenced_blocks(reply))[0] == (
         Step("search_web", "Kansas 60-511"),
-        Step("get_weather", "Paris"),
+        Step("use_tool", "get_weather", {"city": "Paris"}),
     )
+
+
+@pytest.mark.parametrize("called", ["use_tool", "aperture-use_tool", "UseTool"])
+def test_a_connected_tool_asked_for_in_native_markup_keeps_all_its_inputs(called: str) -> None:
+    inputs = {"start": "3 May", "limit": 2, "people": ["Jane", "Casey"], "private": False}
+    calls = [_provider_call(called, {"tool": "find_events", "arguments": inputs})]
+
+    turn = "".join(fenced_native_calls([], provider_calls=lambda: calls))
+
+    assert whole_turn_steps(turn)[0] == (Step("use_tool", "find_events", inputs),)
+
+
+def test_inputs_handed_over_as_text_are_read() -> None:
+    reply = _envelope(
+        '<|open|>call tool="use_tool" index="1"<|sep|>'
+        '<|open|>argument key="tool" type="string"<|sep|>find_events<|close|>argument<|sep|>'
+        '<|open|>argument key="arguments" type="string"<|sep|>{"start": "3 May"}<|close|>argument<|sep|>'
+        "<|close|>call<|sep|>"
+    )
+
+    assert whole_turn_steps(as_fenced_blocks(reply))[0] == (Step("use_tool", "find_events", {"start": "3 May"}),)
+
+
+@pytest.mark.parametrize("inputs", [{}, {"start": "3 May", "people": ["Jane"]}])
+def test_a_connected_tool_called_by_its_own_name_is_that_tool(inputs: dict[str, object]) -> None:
+    calls = [_provider_call("find_events", inputs)]
+
+    turn = "".join(fenced_native_calls([], provider_calls=lambda: calls))
+
+    assert whole_turn_steps(turn)[0] == (Step("use_tool", "find_events", inputs),)
+
+
+def test_a_tool_call_that_names_no_tool_is_refused_rather_than_shown() -> None:
+    calls = [_provider_call("use_tool", {})]
+
+    steps = whole_turn_steps("".join(fenced_native_calls([], provider_calls=lambda: calls)))[0]
+
+    assert steps is not None
+    assert [step.kind for step in steps] == ["use_tool with nothing to look for"]
 
 
 def test_steps_handed_over_as_text_under_a_made_up_tool_name_are_still_read() -> None:

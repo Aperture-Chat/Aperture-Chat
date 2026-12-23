@@ -17,7 +17,9 @@ continues: more steps, or the answer.
 Glossary:
 
 - *step*: one piece of work the model asks for: a *kind* and its *argument*
-  (the query, address, or expression).
+  (the query, address, expression, or the name of a connected tool).
+- *inputs*: what a tool step gives its tool, as the model wrote it; the tool's
+  runner checks it (see ``tool_steps``).
 - *step block*: the fenced block listing a round's steps.
 - *round*: one model turn that ended in a step block, with its results.
 - *runner*: the function that carries out one kind of step this turn. A kind
@@ -50,6 +52,7 @@ MAX_STEPS_PER_ROUND = 4
 MAX_STEP_ROUNDS = 3
 ARGUMENT_CHARS = 400
 ABOUT_CHARS = 80
+TOOL_STEP = "use_tool"
 
 # Every kind of step, in the order the prompt lists them, with what the model
 # is told about each.
@@ -67,9 +70,15 @@ STEP_KINDS: dict[str, str] = {
         'calculate ("expression"): exact arithmetic, such as 1250000 * 0.065 / 12; '
         "use it for every figure you compute, and write 15% as 0.15"
     ),
+    TOOL_STEP: (
+        'use_tool ("tool", "arguments"): use one of the connected tools listed below, by the name '
+        'shown there, with its inputs as a JSON object: {"do": "use_tool", "tool": "<name>", '
+        '"arguments": {"<input>": <value>}}'
+    ),
 }
 
 _ARGUMENT_KEYS = ("query", "url", "expression", "input")
+_TOOL_KEYS = ("tool", "name", *_ARGUMENT_KEYS)
 _STEP_FENCE = FenceTag(STEP_TAG)
 
 
@@ -77,14 +86,17 @@ _STEP_FENCE = FenceTag(STEP_TAG)
 class Step:
     kind: str
     argument: str
+    inputs: object = None
 
 
 @dataclass(frozen=True)
 class StepResult:
-    """What a runner found: how many things, and the lines the model reads."""
+    """What a runner found: how many things, and the lines the model reads.
+    ``about`` names what was used, in the platform's words rather than the model's."""
 
     found: int
     lines: tuple[str, ...] = ()
+    about: str = ""
 
 
 @dataclass(frozen=True)
@@ -93,26 +105,47 @@ class StepOutcome:
     ok: bool
     found: int
     lines: tuple[str, ...]
+    about: str = ""
 
 
 class StepFailed(Exception):
     """A step could not be carried out; the message tells the model why."""
 
+    def __init__(self, reason: str, *, about: str = "") -> None:
+        super().__init__(reason)
+        self.about = about
 
-StepRunner = Callable[[str], StepResult]
+
+# Takes the step's argument; a tool step's runner takes its inputs as well.
+StepRunner = Callable[..., StepResult]
 
 
-def _one_line(value: object, limit: int) -> str:
+def one_line(value: object, limit: int) -> str:
     """Plain text on one line, shortened with an ellipsis past ``limit``."""
     text = " ".join(value.split()) if isinstance(value, str) else ""
     return text if len(text) <= limit else f"{text[: limit - 1]}…"
 
 
+def _first_line_of(raw: Mapping[str, object], keys: Iterable[str]) -> str:
+    return next(filter(None, (one_line(raw.get(key), ARGUMENT_CHARS) for key in keys)), "")
+
+
+def _tool_step(named: str, raw: Mapping[str, object]) -> Step | None:
+    """A step that uses a connected tool. ``named`` is what the model wrote as
+    the step's kind: ``use_tool``, or the tool itself."""
+    tool = _first_line_of(raw, _TOOL_KEYS) if named.lower() == TOOL_STEP else named
+    inputs = raw.get("arguments")
+    return Step(TOOL_STEP, tool, inputs) if tool or inputs is not None else None
+
+
 def _step(raw: object) -> Step | None:
     if not isinstance(raw, dict):
         return None
-    kind = _one_line(raw.get("do"), ARGUMENT_CHARS).lower()
-    argument = next(filter(None, (_one_line(raw.get(key), ARGUMENT_CHARS) for key in _ARGUMENT_KEYS)), "")
+    named = one_line(raw.get("do"), ARGUMENT_CHARS)
+    kind = named.lower()
+    if kind == TOOL_STEP or (kind and kind not in STEP_KINDS and "arguments" in raw):
+        return _tool_step(named, raw)
+    argument = _first_line_of(raw, _ARGUMENT_KEYS)
     return Step(kind, argument) if kind and argument else None
 
 
@@ -194,16 +227,16 @@ def _outcome(step: Step, runners: Mapping[str, StepRunner]) -> StepOutcome:
     if runner is None:
         return StepOutcome(step, False, 0, ("This step is not available for this reply.",))
     try:
-        result = runner(step.argument)
+        result = runner(step.argument, step.inputs) if step.kind == TOOL_STEP else runner(step.argument)
     except StepFailed as exc:
-        return StepOutcome(step, False, 0, (str(exc),))
+        return StepOutcome(step, False, 0, (str(exc),), exc.about)
     except Exception:
         # A step is extra help for the reply. One that breaks in a way nobody
         # planned for must not end the reply: the model is told it failed, and
         # the cause goes to the log, not into the prompt or the page.
         logger.exception("Research step %s failed unexpectedly", step.kind)
         return StepOutcome(step, False, 0, ("This step could not be completed.",))
-    return StepOutcome(step, True, result.found, result.lines)
+    return StepOutcome(step, True, result.found, result.lines, result.about)
 
 
 def run_steps(steps: Iterable[Step], runners: Mapping[str, StepRunner]) -> list[StepOutcome]:
@@ -239,9 +272,10 @@ def step_activity(
     screen: Callable[[str], str] | None = None,
     show_about: bool = True,
 ) -> dict[str, Any]:
-    """The work-trace fact for one step. ``about`` is the model's own wording
-    of what it looked for, so it passes through ``screen`` like reply text, and
-    is left out entirely when the reply is being held for content screening."""
+    """The work-trace fact for one step. ``about`` passes through ``screen``
+    like reply text. It names the tool a step used; otherwise it is the model's
+    own wording of what it looked for, which is left out entirely when the
+    reply is being held for content screening."""
     fact: dict[str, Any] = {
         "kind": "step",
         "number": number,
@@ -249,9 +283,9 @@ def step_activity(
         "ok": outcome.ok,
         "found": outcome.found,
     }
-    if show_about:
-        about = screen(outcome.step.argument) if screen else outcome.step.argument
-        fact["about"] = _one_line(about, ABOUT_CHARS)
+    if outcome.about or show_about:
+        about = outcome.about or outcome.step.argument
+        fact["about"] = one_line(screen(about) if screen else about, ABOUT_CHARS)
     return fact
 
 

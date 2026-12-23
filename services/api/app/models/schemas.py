@@ -5,13 +5,31 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.core import clock
+from app.core.knowledge_settings import for_operator
 from app.core.provider_credential_expiry import parse_provider_credential_expiry
 from app.core.usage_budget import NANODOLLARS_PER_DOLLAR, SIGNED_BIGINT_MAX
+
+
+# Names in requests are trimmed, required, and kept to a length people can read
+# in a list. Stored records carry no limit, so a longer name saved earlier still
+# loads and can be changed.
+RecordName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+PersonName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+# A page or API source left without a name is named after its address.
+SourceName = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 
 
 def now_utc() -> datetime:
@@ -391,7 +409,7 @@ class UserCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
     email: str
-    display_name: str
+    display_name: PersonName
     role: Role = Role.USER
     entra_object_id: str | None = None
     group_ids: list[str] = Field(default_factory=list)
@@ -402,7 +420,7 @@ class UserCreateRequest(BaseModel):
 class UserUpdateRequest(BaseModel):
     tenant_id: str | None = None
     email: str | None = None
-    display_name: str | None = None
+    display_name: PersonName | None = None
     role: Role | None = None
     entra_object_id: str | None = None
     group_ids: list[str] | None = None
@@ -643,7 +661,7 @@ def default_user_group_for_tenant(tenant_id: str) -> Group:
 class GroupCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     distinguished_name: str | None = None
     entra_object_id: str | None = None
     synced: bool = True
@@ -658,7 +676,7 @@ class GroupSelfMembershipRequest(BaseModel):
 
 
 class GroupUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     distinguished_name: str | None = None
     entra_object_id: str | None = None
     synced: bool | None = None
@@ -698,7 +716,7 @@ class Provider(BaseModel):
 
 class ProviderCreateRequest(BaseModel):
     id: str | None = None
-    name: str
+    name: RecordName
     kind: str
     region: str
     base_url: str | None = None
@@ -712,7 +730,7 @@ class ProviderCreateRequest(BaseModel):
 
 
 class ProviderUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     kind: str | None = None
     region: str | None = None
     base_url: str | None = None
@@ -769,13 +787,18 @@ class ModelConfig(BaseModel):
     admin_delete_locked: bool = False
     content_filter_ids: list[str] = Field(default_factory=list)
     capabilities: ModelCapabilities | None = None
+    # Workspaces whose administrators may choose this model's groups even
+    # while it has none there; see app.core.model_delegation.
+    delegated_tenant_ids: list[str] = Field(default_factory=list)
+    # The groups it had where it is now turned off, to give it back to.
+    groups_before_off: list[str] = Field(default_factory=list)
 
 
 class ModelCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
     provider_id: str
-    name: str
+    name: RecordName
     upstream_model_id: str | None = None
     system_prompt: str | None = None
     meta_prompt: str | None = None
@@ -799,7 +822,7 @@ class ModelCreateRequest(BaseModel):
 class ModelUpdateRequest(BaseModel):
     tenant_id: str | None = None
     provider_id: str | None = None
-    name: str | None = None
+    name: RecordName | None = None
     upstream_model_id: str | None = None
     system_prompt: str | None = None
     meta_prompt: str | None = None
@@ -822,6 +845,9 @@ class ModelUpdateRequest(BaseModel):
 
 class AdminModelAccessUpdateRequest(BaseModel):
     group_ids: list[str]
+    # Turning a model on again: give it back to the groups it had before it was
+    # turned off, and use ``group_ids`` only when there are none to give back.
+    restore_previous_groups: bool = False
 
 
 class ModelAccessGateResponse(BaseModel):
@@ -1046,7 +1072,7 @@ class PromptTemplate(LibraryAudience):
 class PromptTemplateCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     description: str = ""
     content: str
     category: str = "general"
@@ -1057,7 +1083,7 @@ class PromptTemplateCreateRequest(BaseModel):
 
 
 class PromptTemplateUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     description: str | None = None
     content: str | None = None
     category: str | None = None
@@ -1100,7 +1126,7 @@ class CompanionMemory(BaseModel):
 class SkillFileCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     description: str = ""
     content: str
     category: str = "workflow"
@@ -1112,7 +1138,7 @@ class SkillFileCreateRequest(BaseModel):
 
 
 class SkillFileUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     description: str | None = None
     content: str | None = None
     category: str | None = None
@@ -1223,7 +1249,7 @@ class ProviderKeyCreateRequest(BaseModel):
     id: str | None = None
     provider_id: str
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     environment: str = "Production"
     status: str = "Active"
     expires: str = "Not set"
@@ -1266,7 +1292,7 @@ class Connector(BaseModel):
 
 
 class ConnectorUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     category: str | None = None
     platform_enabled: bool | None = None
     tenant_enabled: bool | None = None
@@ -1320,6 +1346,10 @@ class SsoConfig(TenantScopedSecretRecord):
     client_id: str
     scopes: list[str] = Field(default_factory=list)
     mapped_groups: dict[str, str] = Field(default_factory=dict)
+    # Whether someone has really signed in through this exact setup; until
+    # then it cannot replace passwords. None for setups saved before this was
+    # recorded; see app.core.sso_enforcement.
+    sign_in_proven: bool | None = False
 
 
 class SsoConfigCreateRequest(BaseModel):
@@ -1453,7 +1483,7 @@ class KnowledgeSearchRequest(BaseModel):
 
 
 class KnowledgeWebSourceCreateRequest(BaseModel):
-    name: str
+    name: SourceName
     url: str
     text: str | None = None
     # 0 reads only this page; 1-3 also read same-site pages it links to, that
@@ -1467,7 +1497,7 @@ class KnowledgeWebSourceCreateRequest(BaseModel):
 class KnowledgeApiSourceCreateRequest(BaseModel):
     """One HTTP request whose response is fetched, indexed, and re-fetched on sync."""
 
-    name: str
+    name: SourceName
     base_url: str
     # Appended to base_url, e.g. "/v1/matters?status=open".
     path: str | None = Field(default=None, validation_alias=AliasChoices("path", "resource_id"))
@@ -1494,8 +1524,18 @@ class KnowledgeIndexStatus(BaseModel):
     pending_by_document: dict[str, int] = Field(default_factory=dict)
 
 
-class KnowledgeSyncResponse(BaseModel):
+class _ManagedKnowledgeResponse(BaseModel):
+    """What a person managing a base gets back: the base, never its credentials."""
+
     config: KnowledgeConfig
+
+    @field_validator("config")
+    @classmethod
+    def _hide_credentials(cls, config: KnowledgeConfig) -> KnowledgeConfig:
+        return for_operator(config)
+
+
+class KnowledgeSyncResponse(_ManagedKnowledgeResponse):
     documents: list[KnowledgeDocument]
     status: str
     synced_at: str
@@ -1503,10 +1543,9 @@ class KnowledgeSyncResponse(BaseModel):
     provider_message: str | None = None
 
 
-class KnowledgeFolderFileResponse(BaseModel):
+class KnowledgeFolderFileResponse(_ManagedKnowledgeResponse):
     """One folder file after a sync: what happened to it and the base it is in."""
 
-    config: KnowledgeConfig
     document: KnowledgeDocument
     action: Literal["added", "updated", "unchanged"]
     provider_message: str
@@ -1521,7 +1560,7 @@ class KnowledgeSearchResponse(BaseModel):
 class KnowledgeConfigCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     source_type: str
     connector_config_id: str | None = None
     enabled: bool = True
@@ -1532,7 +1571,7 @@ class KnowledgeConfigCreateRequest(BaseModel):
 
 
 class KnowledgeConfigUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     source_type: str | None = None
     connector_config_id: str | None = None
     enabled: bool | None = None
@@ -1571,7 +1610,7 @@ class ToolConfig(TenantScopedSecretRecord):
 class ToolConfigCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     tool_type: str
     endpoint_url: str | None = None
     enabled: bool = True
@@ -1583,7 +1622,7 @@ class ToolConfigCreateRequest(BaseModel):
 
 
 class ToolConfigUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     tool_type: str | None = None
     endpoint_url: str | None = None
     enabled: bool | None = None
@@ -3050,6 +3089,8 @@ class ChatSession(BaseModel):
     folder_id: str | None = None
     matter_id: str | None = None
     used_agent: bool = False
+    # The agent the person chose for this chat (a model id); None for no agent.
+    agent_id: str | None = None
     updated_at: str
 
 
@@ -3059,14 +3100,31 @@ class ChatFolder(BaseModel):
     owner_user_id: str
     name: str
     matter_id: str | None = None
+    # The folder this one sits inside; None at the top.
+    parent_id: str | None = None
     created_at: str
+    # Standing notes and knowledge bases every chat in it uses. A folder
+    # inside another uses the outer one's too (see app.core.chat_folders).
+    instructions: str = ""
+    knowledge_config_ids: list[str] = Field(default_factory=list)
 
 
 class ChatFolderUpsertRequest(BaseModel):
+    """A folder as a page saves it.
+
+    A page that does not name a field does not know of it yet, so that field
+    is left as it is (``model_fields_set``).
+    """
+
     id: str = Field(min_length=1, max_length=200)
     tenant_id: str | None = None
     name: str = Field(min_length=1, max_length=160)
+    parent_id: str | None = Field(default=None, max_length=200)
     created_at: str | None = None
+    instructions: str = Field(default="", max_length=8000)
+    knowledge_config_ids: list[Annotated[str, Field(max_length=255)]] = Field(
+        default_factory=list, max_length=50
+    )
 
 
 class ChatAttachment(BaseModel):
@@ -3196,7 +3254,26 @@ class ChatThread(ChatSession):
     last_read_message_id: str | None = None
 
 
+# What a page did to one message since the server last confirmed the chat to it.
+ChatMessageChange = Literal["added", "changed", "removed"]
+# The parts of a chat that are not its messages and that its owner can change.
+ChatThreadDetail = Literal["title", "model_id", "pinned", "archived", "folder_id", "used_agent", "agent_id"]
+
+
+class ChatThreadChanges(BaseModel):
+    """What a save changed, so the server never has to guess it from what is missing.
+
+    A message left out of a save is not a removal: the page may never have
+    seen it. Only a message named here as removed is taken out.
+    """
+
+    messages: dict[str, ChatMessageChange] = Field(default_factory=dict)
+    details: list[ChatThreadDetail] = Field(default_factory=list)
+
+
 class ChatThreadUpsertRequest(BaseModel):
+    # None from a page opened before saves said what they changed.
+    changes: ChatThreadChanges | None = None
     tenant_id: str | None = None
     owner_user_id: str | None = None
     title: str = "New chat"
@@ -3206,10 +3283,29 @@ class ChatThreadUpsertRequest(BaseModel):
     archived: bool = False
     folder_id: str | None = None
     used_agent: bool = False
+    agent_id: str | None = Field(default=None, max_length=255)
     updated_at: str = "Just now"
     messages: list[ChatMessage] = Field(default_factory=list)
     # Lets a save carry a read that raced ahead of it; merged forward-only.
     last_read_message_id: str | None = Field(default=None, max_length=255)
+
+
+class ChatThreadDetailsRequest(BaseModel):
+    """A change to a chat that leaves its messages alone. Only the fields sent change."""
+
+    model_id: str = Field(default="", min_length=1, max_length=255)
+    pinned: bool = False
+    archived: bool = False
+    folder_id: str | None = Field(default=None, max_length=255)
+    agent_id: str | None = Field(default=None, max_length=255)
+
+
+class SavedChatThread(ChatThread):
+    """A chat as its save left it."""
+
+    # The save tried to remove or change what a legal hold protects, so that
+    # part of it was not made.
+    kept_for_hold: bool = False
 
 
 class ChatThreadReadRequest(BaseModel):
@@ -3242,6 +3338,9 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     surface: str = "chat"
     thread_id: str | None = None
+    # Chat only: the folder a chat that is not saved yet is started in. A saved
+    # chat's own folder counts instead. See app.core.chat_folders.
+    folder_id: str | None = None
     # Chat replies with a run id are generated by a server-owned run that
     # outlives this request: the page only follows it (app.core.chat_runs).
     run_id: str | None = Field(
@@ -3401,6 +3500,9 @@ class AutomationRunRecord(BaseModel):
     # Where the run's output was delivered, when it was delivered anywhere.
     thread_id: str | None = None
     draft_id: str | None = None
+    # Who ran it, whose own chats or drafts hold the result: the creator on
+    # schedule, or whoever pressed Run now. None for runs recorded before this.
+    run_by: str | None = None
 
 
 class Automation(BaseModel):
@@ -3444,7 +3546,7 @@ class Automation(BaseModel):
 class AutomationCreateRequest(BaseModel):
     id: str | None = None
     tenant_id: str | None = None
-    name: str
+    name: RecordName
     surface: str = "chat"
     trigger_type: str = "weekly"
     run_at: str | None = None
@@ -3458,7 +3560,7 @@ class AutomationCreateRequest(BaseModel):
 
 
 class AutomationUpdateRequest(BaseModel):
-    name: str | None = None
+    name: RecordName | None = None
     surface: str | None = None
     trigger_type: str | None = None
     run_at: str | None = None

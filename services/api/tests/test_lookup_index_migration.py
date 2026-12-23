@@ -70,8 +70,8 @@ def _plan(engine: Engine, sql: str) -> str:
         return " ".join(str(row[-1]) for row in connection.execute(text(f"EXPLAIN QUERY PLAN {sql}")))
 
 
-def test_head_is_this_migration_and_the_orm_declares_both_indexes() -> None:
-    assert HEAD_REVISION == AFTER
+def test_the_head_includes_this_migration_and_the_orm_declares_both_indexes() -> None:
+    assert HEAD_REVISION >= AFTER
     for table, (name, columns) in INDEXES.items():
         declared = {index.name: [column.name for column in index.columns] for index in Base.metadata.tables[table].indexes}
         assert declared[name] == columns

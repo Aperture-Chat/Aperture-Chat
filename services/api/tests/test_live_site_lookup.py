@@ -108,6 +108,25 @@ def test_lookup_phrase_keeps_short_numbers_for_site_search_boxes() -> None:
     assert lookup_phrase("Please find case 42 filed by Harbor Logistics") == "case 42 filed Harbor Logistics"
 
 
+def test_names_with_accents_and_other_alphabets_stay_whole() -> None:
+    assert query_terms("What did José Peña file in Zürich?") == ("jose", "pena", "file", "zurich")
+    assert query_terms("Договор аренды") == ("договор", "аренды")
+    # The site's own search box is given the name as it was typed.
+    assert lookup_phrase("What did José Peña file in Zürich?") == "José Peña file Zürich"
+
+
+@pytest.mark.parametrize("written", ["José Peña", "Jose Pena"])
+def test_a_page_is_found_by_a_name_with_or_without_its_accents(written: str) -> None:
+    page = ("Attorney", f"Attorney\n\n{written} was admitted in 2011.\n\nOffice hours are nine to five.")
+    address = "https://www.registry.test/compounds/ethanol"
+    site = FakeSite({address: page})
+
+    result = live_site_lookup("Is José Pena in ethanol?", [source()], fetch_page=site)
+
+    assert [chunk.source_uri for chunk in result.chunks] == [address]
+    assert f"{written} was admitted in 2011" in result.chunks[0].text
+
+
 # -- ranking and fetching ---------------------------------------------------
 
 

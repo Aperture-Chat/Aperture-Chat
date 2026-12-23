@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import UTC
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -26,7 +26,13 @@ from app.core.automation_runner import (
     record_run_success,
     with_next_run,
 )
-from app.core.automation_schedule import Schedule, upcoming_runs, validate_schedule
+from app.core.automation_schedule import (
+    Schedule,
+    next_occurrence,
+    pending_one_time_run,
+    upcoming_runs,
+    validate_schedule,
+)
 from app.core.model_gateway import ModelGatewayError, get_model_gateway_client
 from app.core.policy import (
     assert_hermes_agent_unlocked,
@@ -67,6 +73,18 @@ def _assert_valid_schedule(schedule: Schedule) -> None:
     problem = validate_schedule(schedule)
     if problem is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=problem)
+
+
+def _assert_run_ahead(schedule: Schedule) -> None:
+    """Switching on a schedule with nothing left to run promises a run that never comes."""
+    if next_occurrence(schedule, clock.now()) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "The date and time chosen for this run have already passed. "
+                "Choose a later one, or keep the automation paused."
+            ),
+        )
 
 
 def _record_run_failure_without_masking(
@@ -183,14 +201,7 @@ def preview_schedule(
     Uses the scheduler's own math, so the preview is exactly what will fire.
     """
     del actor  # authenticated, but the preview touches no stored data
-    schedule = Schedule(
-        trigger_type=payload.trigger_type,
-        run_at=payload.run_at,
-        weekly_day=payload.weekly_day,
-        time_of_day=payload.time_of_day,
-        cron_expression=payload.cron_expression,
-        timezone=payload.timezone,
-    )
+    schedule = Schedule.of(payload)
     problem = validate_schedule(schedule)
     if problem is not None:
         return {"valid": False, "error": problem, "next_runs": []}
@@ -238,16 +249,10 @@ def create_automation(
         store=store,
         tenant_id=tenant_id,
     )
-    _assert_valid_schedule(
-        Schedule(
-            trigger_type=payload.trigger_type,
-            run_at=payload.run_at,
-            weekly_day=payload.weekly_day,
-            time_of_day=payload.time_of_day,
-            cron_expression=payload.cron_expression,
-            timezone=payload.timezone,
-        )
-    )
+    schedule = Schedule.of(payload)
+    _assert_valid_schedule(schedule)
+    if payload.enabled:
+        _assert_run_ahead(schedule)
     automation_id = payload.id or f"automation-{uuid4()}"
     automation = Automation(
         id=automation_id,
@@ -283,23 +288,31 @@ def create_automation(
     return with_next_run(automation)
 
 
+def _same_instant(first: datetime | None, second: datetime | None) -> bool:
+    if first is None or second is None:
+        return first is second
+    # In a repeated hour, datetime equality can reject the same instant
+    # expressed in UTC and local time. Compare elapsed time instead.
+    return first.astimezone(UTC) == second.astimezone(UTC)
+
+
 def _update_schedule(original: Automation, merged: Automation) -> None:
     schedule = Schedule.of(merged)
     _assert_valid_schedule(schedule)
-    if merged.trigger_type != "once" or not original.last_scheduled_fire_at:
-        return
-    previous = Schedule.of(original).one_time_run()
-    requested = schedule.one_time_run()
-    assert requested is not None  # Validated one-time schedule.
-    # In a repeated hour, datetime equality can reject the same instant
-    # expressed in UTC and local time. Compare elapsed time instead.
-    if previous is None or requested.astimezone(UTC) != previous.astimezone(UTC):
-        # A new instant is a new occurrence. Keep the previous run history.
-        merged.last_scheduled_fire_at = None
-    elif merged.enabled:
-        raise HTTPException(
-            status_code=400, detail="This one-time run already fired. Choose a new date or time."
-        )
+    same_run = _same_instant(Schedule.of(original).one_time_run(), schedule.one_time_run())
+    if merged.trigger_type == "once" and original.last_scheduled_fire_at:
+        if not same_run:
+            # A new instant is a new occurrence. Keep the previous run history.
+            merged.last_scheduled_fire_at = None
+        elif merged.enabled:
+            raise HTTPException(
+                status_code=400, detail="This one-time run already fired. Choose a new date or time."
+            )
+    # An edit made just after a run's time must not cancel the run the next
+    # scheduler pass is about to start.
+    about_to_start = original.enabled and same_run and pending_one_time_run(schedule, clock.now())
+    if merged.enabled and not about_to_start:
+        _assert_run_ahead(schedule)
 
 
 def _merge_update(
@@ -445,7 +458,7 @@ def run_automation(
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Automation run failed at the model gateway: {exc}",
+            detail=str(exc),
         ) from exc
     except Exception as exc:
         _record_run_failure_without_masking(

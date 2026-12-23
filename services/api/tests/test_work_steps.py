@@ -92,6 +92,42 @@ def test_a_block_with_nothing_usable_is_not_a_step_block(raw: str) -> None:
     assert parse_step_block(raw) is None
 
 
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ({"do": "use_tool", "tool": "Find_Events", "arguments": {"start": "3 May"}}, Step("use_tool", "Find_Events", {"start": "3 May"})),
+        ({"do": "Use_Tool", "name": "find", "query": "not the tool"}, Step("use_tool", "find")),
+        ({"do": "use_tool", "query": "find"}, Step("use_tool", "find")),
+        ({"do": "use_tool", "arguments": {}}, Step("use_tool", "", {})),
+        ({"do": "Find_Events", "arguments": {"start": "3 May"}}, Step("use_tool", "Find_Events", {"start": "3 May"})),
+        ({"do": "calculate", "expression": "2 + 2", "arguments": {}}, Step("calculate", "2 + 2")),
+    ],
+)
+def test_a_tool_step_names_its_tool_and_keeps_its_inputs_as_written(written: dict[str, object], read: Step) -> None:
+    assert parse_step_block(json.dumps({"steps": [written]})) == (read,)
+
+
+@pytest.mark.parametrize("written", [{"do": "use_tool"}, {"do": "find_events"}, {"do": "", "arguments": {}}])
+def test_a_step_that_names_no_tool_and_no_inputs_is_not_a_step(written: dict[str, object]) -> None:
+    assert parse_step_block(json.dumps({"steps": [written]})) is None
+
+
+def test_a_tool_step_hands_its_runner_the_tool_and_its_inputs_and_keeps_what_was_used() -> None:
+    def runner(tool: str, inputs: object) -> StepResult:
+        if tool == "send":
+            raise StepFailed("Not approved.", about="Mail: send")
+        return StepResult(1, (f"{tool} {inputs}",), "Calendar: find")
+
+    used, refused = run_steps([Step("use_tool", "find", {"a": 1}), Step("use_tool", "send", {})], {"use_tool": runner})
+
+    assert (used.ok, used.lines, used.about) == (True, ("find {'a': 1}",), "Calendar: find")
+    assert (refused.ok, refused.lines, refused.about) == (False, ("Not approved.",), "Mail: send")
+    # The tool's own name is the platform's word for it, so it is shown even
+    # while the reply is held for screening. It is still concealed.
+    assert step_activity(used, number=1, show_about=False)["about"] == "Calendar: find"
+    assert step_activity(used, number=1, screen=str.upper)["about"] == "CALENDAR: FIND"
+
+
 def test_steps_missing_a_kind_or_an_argument_are_skipped_and_the_rest_kept() -> None:
     steps = parse_step_block(
         json.dumps({"steps": [{"do": "search_web"}, "junk", {"do": "calculate", "input": "1 + 1"}]})

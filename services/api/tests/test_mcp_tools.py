@@ -838,3 +838,25 @@ def test_approve_rejects_when_mcp_connector_is_off() -> None:
     store.connectors["mcp"].tenant_enabled = True
     restored = client.post("/api/tools/tool-hermes-agent-mcp/approve", headers=headers("user-admin"))
     assert restored.status_code == 200
+
+
+def test_a_connected_program_never_receives_the_servers_own_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.mcp_runtime import _subprocess_env
+
+    monkeypatch.setenv("APERTURE_SESSION_SECRET", "signing-secret")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "provider-key")
+    monkeypatch.setenv("REGISTRY_TOKEN", "named-by-the-operator")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("APERTURE_MCP_PASS_ENV", "REGISTRY_TOKEN, NOT_SET, APERTURE_SESSION_SECRET")
+
+    for extra in (None, {"MCP_BEARER_TOKEN": "its-own-token"}):
+        env = _subprocess_env(extra)
+        assert "signing-secret" not in env.values()
+        assert "provider-key" not in env.values()
+        assert env["PATH"]
+        assert env["HTTPS_PROXY"] == "http://proxy.example:3128"
+        assert env["REGISTRY_TOKEN"] == "named-by-the-operator"
+        assert "NOT_SET" not in env
+        assert env.get("MCP_BEARER_TOKEN") == (extra or {}).get("MCP_BEARER_TOKEN")

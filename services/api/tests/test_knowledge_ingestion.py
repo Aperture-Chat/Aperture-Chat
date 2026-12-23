@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Iterator
 from email.message import EmailMessage
 from io import BytesIO
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -469,6 +470,64 @@ def test_image_upload_uses_local_ocr_text(monkeypatch: pytest.MonkeyPatch) -> No
     text = extract_text("scanned-deadline.png", image_buffer.getvalue())
 
     assert text == "Scanned discovery deadline extracted in 45 seconds."
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_a_pdf_that_spells_out_its_ligatures_reads_as_it_looks() -> None:
+    # A genuine export whose font joins "Th" and draws its own "i": the letters
+    # are only given as /ActualText, which pypdf leaves out.
+    content = (FIXTURES / "actual-text-ligatures.pdf").read_bytes()
+
+    segments = extract_segments("lease.pdf", content)
+
+    assert [(segment.page_start, segment.text) for segment in segments] == [
+        (1, "This lease is made between Harbor Point Holdings and Bluebird Bakery."),
+        (2, "Rent: $4,250.00"),
+    ]
+
+
+def test_only_misread_pdf_pages_are_read_a_second_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[list[int]] = []
+    real = knowledge_ingestion._pdfium_page_texts
+
+    def spy(source, indexes):
+        asked.append(indexes)
+        return real(source, indexes)
+
+    monkeypatch.setattr(knowledge_ingestion, "_pdfium_page_texts", spy)
+    extract_segments("lease.pdf", (FIXTURES / "actual-text-ligatures.pdf").read_bytes())
+    extract_segments("print.pdf", (FIXTURES / "chromium-print-sample.pdf").read_bytes())
+
+    assert asked == [[0]]
+
+
+@pytest.mark.parametrize(
+    ("text", "misread"),
+    [
+        ("Plain text\twith a tab,\r\na new line\x0c and a page feed", False),
+        ("Café – “quoted” § 4 \u2022", False),
+        ("Thi\x02s lease", True),
+        ("Ren\ufffd", True),
+        ("\uf0b7 A bullet from a symbol font", False),
+    ],
+)
+def test_a_misread_page_shows_characters_no_document_contains(text: str, misread: bool) -> None:
+    assert knowledge_ingestion._looks_misread(text) is misread
+
+
+def test_a_page_the_second_reader_cannot_open_keeps_its_first_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(knowledge_ingestion, "_pdfium_page_texts", lambda source, indexes: {})
+
+    segments = extract_segments(
+        "lease.pdf", (FIXTURES / "actual-text-ligatures.pdf").read_bytes()
+    )
+
+    assert segments[0].text.startswith("Thi")
+    assert "\x02" not in segments[0].text
 
 
 def test_image_only_pdf_pages_fall_back_to_local_ocr(

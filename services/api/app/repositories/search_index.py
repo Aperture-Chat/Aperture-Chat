@@ -5,24 +5,26 @@ They carry only coarse scoping columns (tenant, owner, visibility) so a query
 can be bounded in SQL; authorization is still decided by the live record in
 ``routes/search.py``. The index is rebuildable at any time.
 
-Text matching uses the portable LIKE mode on a pre-lowercased ``search_text``
-column. Dialect-specific acceleration (FTS5 / tsvector) can replace ``query``
+Text matching uses the portable LIKE mode on ``search_text``, which holds only
+the words, without case or accents, each after a space (see
+``core/text_relevance.py``). Dialect-specific acceleration (FTS5 / tsvector) can replace ``query``
 without changing callers; ``search_index_state.fts_mode`` records what is in use.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Literal, TypeVar
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, case, delete, func, or_, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
+from app.core.text_relevance import needles, relevance, spaced_words
 from app.db.engine import create_session_factory, engine_write_lock
 from app.db.orm import SearchIndexEntryRow, SearchIndexStateRow
 
@@ -31,9 +33,9 @@ T = TypeVar("T")
 SearchIndexKind = Literal["chat", "draft", "agent", "automation", "matter", "review", "knowledge"]
 SearchIndexVisibility = Literal["owner", "tenant", "groups", "private", "matter"]
 
-INDEX_VERSION = 1
+# 2: words without accents. Older rows are lower-cased text as it was written.
+INDEX_VERSION = 2
 MAX_BODY_CHARS = 64 * 1024
-_TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9]+")
 
 
 class SearchIndexUnavailable(Exception):
@@ -90,7 +92,7 @@ def entry_id(kind: str, resource_id: str) -> str:
 
 
 def build_search_text(title: str, body: str) -> str:
-    return " ".join(f"{title}\n{body}".casefold().split())
+    return spaced_words(f"{title}\n{body}")
 
 
 def _bounded_body(body: str) -> str:
@@ -133,15 +135,6 @@ def remove_entry(session: Session, kind: str, resource_id: str) -> None:
     session.execute(
         delete(SearchIndexEntryRow).where(SearchIndexEntryRow.id == entry_id(kind, resource_id))
     )
-
-
-def lexical_score(search_text: str, query: str) -> float:
-    folded = query.casefold()
-    terms = {term.casefold() for term in _TOKEN_PATTERN.findall(query)}
-    score = float(sum(search_text.count(term) for term in terms))
-    if folded in search_text:
-        score += 4.0
-    return score
 
 
 class SearchIndexRepository:
@@ -274,6 +267,20 @@ class SearchIndexRepository:
 
         return self._run_write(operation)
 
+    def outdated_tenants(self) -> set[str]:
+        """Tenants with rows written the way an earlier version wrote them."""
+
+        def operation(session: Session) -> set[str]:
+            return set(
+                session.scalars(
+                    select(SearchIndexEntryRow.tenant_id)
+                    .where(SearchIndexEntryRow.index_version < INDEX_VERSION)
+                    .distinct()
+                )
+            )
+
+        return self._run_read(operation)
+
     def reset_state(self, tenant_id: str) -> None:
         def operation(session: Session) -> None:
             row = session.get(SearchIndexStateRow, tenant_id)
@@ -317,11 +324,13 @@ class SearchIndexRepository:
     ) -> list[SearchIndexCandidate]:
         """Bounded LIKE candidates for one tenant; owner-scoped kinds add the owner filter.
 
-        Every query term must appear somewhere in ``search_text``; ranking
-        reuses the route's lexical score so ordering matches the scan path.
+        Every word must appear somewhere in ``search_text``. Titles that hold
+        the words are taken before newer passing mentions, and the ranking is
+        the route's own, so ordering matches the scan path.
         """
 
-        terms = [term.casefold() for term in _TOKEN_PATTERN.findall(text)]
+        terms = needles(text)
+        as_typed = text.casefold().split()
         if not terms or not kinds:
             return []
         limit = max(1, min(int(limit), 500))
@@ -333,11 +342,21 @@ class SearchIndexRepository:
             )
             if owner_user_id is not None:
                 statement = statement.where(SearchIndexEntryRow.owner_user_id == owner_user_id)
-            for term in terms:
-                statement = statement.where(
-                    SearchIndexEntryRow.search_text.like(f"%{_escape_like(term)}%", escape="\\")
+            statement = statement.where(
+                or_(
+                    and_(*(_holds(SearchIndexEntryRow.search_text, term) for term in terms)),
+                    and_(
+                        SearchIndexEntryRow.index_version < INDEX_VERSION,
+                        *(_holds(SearchIndexEntryRow.search_text, word) for word in as_typed),
+                    ),
                 )
-            statement = statement.order_by(SearchIndexEntryRow.source_updated_at.desc()).limit(limit)
+            )
+            in_title = and_(
+                *(_holds(func.lower(SearchIndexEntryRow.title), term.strip()) for term in terms)
+            )
+            statement = statement.order_by(
+                case((in_title, 0), else_=1), SearchIndexEntryRow.source_updated_at.desc()
+            ).limit(limit)
             candidates = [
                 SearchIndexCandidate(
                     kind=row.kind,
@@ -347,7 +366,7 @@ class SearchIndexRepository:
                     body=row.body,
                     matter_id=row.matter_id,
                     archived=row.archived,
-                    score=lexical_score(row.search_text, text),
+                    score=relevance(row.title, row.body, text),
                 )
                 for row in session.scalars(statement)
             ]
@@ -389,6 +408,10 @@ class SearchIndexRepository:
             except SQLAlchemyError as exc:
                 raise SearchIndexUnavailable("Search index is unavailable.") from exc
         raise SearchIndexUnavailable("Search index is unavailable.")
+
+
+def _holds(column: ColumnElement[str], text: str) -> ColumnElement[bool]:
+    return column.like(f"%{_escape_like(text)}%", escape="\\")
 
 
 def _escape_like(value: str) -> str:

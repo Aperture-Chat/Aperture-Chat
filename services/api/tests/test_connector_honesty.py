@@ -209,6 +209,8 @@ def test_oauth_env_from_token_payload_builds_mcp_env() -> None:
 
 def test_enforced_sso_blocks_local_login_and_disabling_enforcement_keeps_sso_enabled() -> None:
     seed_local_user("user-local-example", "local.tester@example.com", Role.USER)
+    # Someone has really signed in through it, so it may replace passwords.
+    get_store().sso_configs["sso-entra-example"].sign_in_proven = True
     # SSO management is owner-first by default; delegate so the tenant admin
     # can flip enforcement below.
     delegated = client.patch(
@@ -260,6 +262,7 @@ def test_enforced_sso_blocks_local_login_and_disabling_enforcement_keeps_sso_ena
 
 def test_require_sso_for_admins_setting_gates_local_admin_login() -> None:
     seed_local_user("user-local-admin", "local.admin@acme-internal.test", Role.TENANT_ADMIN)
+    get_store().sso_configs["sso-entra-example"].sign_in_proven = True
 
     baseline = client.post(
         "/api/auth/login",

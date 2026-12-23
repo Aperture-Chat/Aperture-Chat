@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import logging
 import mimetypes
 import os
@@ -11,7 +12,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 from email import policy
 from email.parser import BytesParser
-from io import BytesIO
+from io import BytesIO, StringIO
 from typing import Any, BinaryIO, Protocol
 
 from defusedxml import ElementTree
@@ -53,7 +54,6 @@ _MAX_OCR_WORKERS = 16
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 _TEXT_EXTENSIONS = {
-    ".csv",
     ".json",
     ".log",
     ".md",
@@ -81,13 +81,15 @@ class ExtractedSegment:
     ``page_start`` and ``page_end`` are one-based physical PDF/image page
     numbers. ``locator`` carries other honest source positions such as a slide
     or worksheet name. Callers must leave fields empty when the source format
-    does not expose a reliable location.
+    does not expose a reliable location. ``table`` marks text whose paragraphs
+    are the rows of one table, headings first.
     """
 
     text: str
     page_start: int | None = None
     page_end: int | None = None
     locator: str | None = None
+    table: bool = False
 
 
 class PageReader(Protocol):
@@ -208,6 +210,7 @@ def _extract_segments_from_source(
 _KIND_RULES: tuple[tuple[str, frozenset[str], frozenset[str]], ...] = (
     ("docx", frozenset({".docx"}), frozenset({_DOCX_MIME_TYPE})),
     ("xlsx", frozenset({".xlsx"}), frozenset({_XLSX_MIME_TYPE})),
+    ("csv", frozenset({".csv", ".tsv"}), frozenset({"text/csv", "text/tab-separated-values"})),
     ("pptx", frozenset({".pptx"}), frozenset({_PPTX_MIME_TYPE})),
     ("eml", frozenset({".eml"}), frozenset(_EML_MIME_TYPES)),
     ("msg", frozenset({".msg"}), frozenset(_MSG_MIME_TYPES)),
@@ -246,6 +249,34 @@ def _is_plain_text(extension: str, mime: str) -> bool:
 def _read_text(source: BinarySource, options: _Options) -> list[ExtractedSegment]:
     text = decode_text(_read_source_bytes(source, max_chars=options.max_chars))
     return [ExtractedSegment(text=text)] if text else []
+
+
+def _read_csv(source: BinarySource, options: _Options) -> list[ExtractedSegment]:
+    text = decode_text(_read_source_bytes(source, max_chars=options.max_chars))
+    try:
+        rows = list(csv.reader(StringIO(text, newline=""), delimiter=_separator(text)))
+    except csv.Error:
+        return _read_text(source, options)
+    return _table_segments(rows)
+
+
+def _separator(text: str) -> str:
+    """What sits between the cells, judged by the first line that has any."""
+    for line in StringIO(text):
+        unquoted = re.sub(r'"[^"]*"', "", line)
+        separator = max(",;\t|", key=unquoted.count)
+        if separator in unquoted:
+            return separator
+    return ","
+
+
+def _table_segments(
+    rows: Iterable[Iterable[object]], *, locator: str | None = None
+) -> list[ExtractedSegment]:
+    """One table's rows as text, a paragraph each, without empty rows or trailing cells."""
+    lines = (" | ".join(map(_cell_text, row)).rstrip(" |") for row in rows)
+    text = "\n\n".join(line for line in lines if line)
+    return [ExtractedSegment(text=text, locator=locator, table=True)] if text else []
 
 
 def _read_rtf(source: BinarySource, options: _Options) -> list[ExtractedSegment]:
@@ -312,20 +343,40 @@ def chunk_segments(
     Text from different pages, slides, or sheets is never merged into one chunk;
     doing so would make a citation point at a location containing only part of
     the retrieved passage. Long individual segments retain the usual overlap.
+    A table is cut between rows, and each of its passages opens with its headings.
     """
 
-    chunks: list[ExtractedSegment] = []
-    for segment in segments:
-        for text in chunk_text(segment.text, max_chars=max_chars, overlap=overlap):
-            chunks.append(
-                ExtractedSegment(
-                    text=text,
-                    page_start=segment.page_start,
-                    page_end=segment.page_end,
-                    locator=segment.locator,
-                )
-            )
-    return chunks
+    return [
+        replace(segment, text=text)
+        for segment in segments
+        for text in (
+            _chunk_table(segment.text, max_chars=max_chars)
+            if segment.table
+            else chunk_text(segment.text, max_chars=max_chars, overlap=overlap)
+        )
+    ]
+
+
+def _chunk_table(text: str, *, max_chars: int) -> list[str]:
+    safe_max = max(200, max_chars)
+    rows = _normalize_text(text).split("\n\n")
+    heading = _table_heading(rows, safe_max // 2)
+    builder = _ChunkBuilder(safe_max, 0, heading="\n\n".join(heading))
+    for row in filter(None, rows[len(heading) :]):
+        if builder.has_content and len(row) > builder.room():
+            builder.flush()
+        _pack_paragraph(builder, row)
+    builder.flush()
+    return builder.chunks
+
+
+def _table_heading(rows: list[str], max_chars: int) -> list[str]:
+    """The rows to repeat in every passage: the first with several cells and any
+    title above it. None when no row has several cells, when nothing follows
+    them, or when they would crowd out the rows themselves."""
+    count = next((place for place, row in enumerate(rows, 1) if " | " in row), len(rows))
+    heading = rows[:count]
+    return heading if count < len(rows) and len("\n\n".join(heading)) <= max_chars else []
 
 
 def properties_passages(metadata: Mapping[str, str]) -> list[ExtractedSegment]:
@@ -592,19 +643,13 @@ def _extract_xlsx_segments(source: BinarySource) -> list[ExtractedSegment]:
             data_only=True,
             keep_links=False,
         )
-        segments: list[ExtractedSegment] = []
-        for worksheet in workbook.worksheets:
-            rows: list[str] = []
-            for values in worksheet.iter_rows(values_only=True):
-                cells = [_spreadsheet_cell_text(value) for value in values]
-                while cells and not cells[-1]:
-                    cells.pop()
-                if cells:
-                    rows.append(" | ".join(cells))
-            text = "\n\n".join(rows)
-            if text:
-                segments.append(ExtractedSegment(text=text, locator=f"Sheet: {worksheet.title}"))
-        return segments
+        return [
+            segment
+            for worksheet in workbook.worksheets
+            for segment in _table_segments(
+                worksheet.iter_rows(values_only=True), locator=f"Sheet: {worksheet.title}"
+            )
+        ]
     except Exception:
         return []
     finally:
@@ -612,12 +657,12 @@ def _extract_xlsx_segments(source: BinarySource) -> list[ExtractedSegment]:
             workbook.close()
 
 
-def _spreadsheet_cell_text(value: object) -> str:
+def _cell_text(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    return str(value).strip()
+    return " ".join(str(value).split())
 
 
 def _read_pptx(source: BinarySource, options: _Options) -> list[ExtractedSegment]:
@@ -934,7 +979,7 @@ def _read_pdf(source: BinarySource, options: _Options) -> list[ExtractedSegment]
     try:
         _rewind_source(source)
         reader = PdfReader(BytesIO(source) if isinstance(source, bytes) else source)
-        typed = [_normalize_text(page.extract_text() or "") for page in reader.pages]
+        typed = _typed_pages(source, [page.extract_text() or "" for page in reader.pages])
         annotations = [_pdf_page_annotations(page) for page in reader.pages]
     except Exception:
         return []
@@ -953,6 +998,53 @@ def _read_pdf(source: BinarySource, options: _Options) -> list[ExtractedSegment]
     segments = [segment for segment in segments if segment.text]
     form = _pdf_form_segment(reader)
     return segments + ([form] if form is not None else [])
+
+
+# Characters that only appear when a PDF's letters were decoded wrongly.
+_MISREAD_CHARACTERS = re.compile(r"[\x00-\x08\x0e-\x1f\ufffd]")
+# PDFium marks a hyphen that only breaks a line with one of these.
+_PDFIUM_LINE_HYPHEN = re.compile(r"[\x02\ufffe](?:\r?\n)?")
+
+
+def _looks_misread(text: str) -> bool:
+    return _MISREAD_CHARACTERS.search(text) is not None
+
+
+def _typed_pages(source: BinarySource, pages: list[str]) -> list[str]:
+    """Each page's own text. pypdf ignores /ActualText, which some programs use
+    for joined letters, and gives raw codes instead ("Thi\\x02s lease"). Those
+    pages are read again with PDFium, which spells them as they look."""
+
+    misread = [index for index, text in enumerate(pages) if _looks_misread(text)]
+    corrected = _pdfium_page_texts(source, misread) if misread else {}
+    return [
+        _normalize_text(_MISREAD_CHARACTERS.sub("", corrected.get(index) or text))
+        for index, text in enumerate(pages)
+    ]
+
+
+def _pdfium_page_texts(source: BinarySource, page_indexes: list[int]) -> dict[int, str]:
+    try:
+        import pypdfium2 as pdfium  # type: ignore[import-not-found]
+    except ImportError:
+        return {}
+    texts: dict[int, str] = {}
+    pdf = None
+    _rewind_source(source)
+    try:
+        with PDFIUM_LOCK:
+            pdf = pdfium.PdfDocument(source)
+        for index in page_indexes:
+            # One page at a time, so a long file never holds the lock for long.
+            with PDFIUM_LOCK:
+                texts[index] = _PDFIUM_LINE_HYPHEN.sub("", pdf[index].get_textpage().get_text_range())
+    except Exception:
+        return texts
+    finally:
+        if pdf is not None:
+            with PDFIUM_LOCK:
+                pdf.close()
+    return texts
 
 
 @dataclass(frozen=True, slots=True)
@@ -1421,14 +1513,7 @@ def _limit_segments(
         text = normalized[:remaining].rstrip()
         if not text:
             break
-        limited.append(
-            ExtractedSegment(
-                text=text,
-                page_start=segment.page_start,
-                page_end=segment.page_end,
-                locator=segment.locator,
-            )
-        )
+        limited.append(replace(segment, text=text))
         remaining -= len(text)
         if remaining <= 0:
             break
@@ -1456,12 +1541,14 @@ def _normalize_text(text: str) -> str:
 
 
 class _ChunkBuilder:
-    """Build chunks one at a time, counting the overlap prefix toward the limit."""
+    """Build chunks one at a time, counting what each opens with toward the limit:
+    a fixed heading, or the tail of the chunk before."""
 
     __slots__ = (
         "chunks",
         "fresh_room",
         "has_content",
+        "heading",
         "max_chars",
         "min_fill_room",
         "overlap",
@@ -1469,18 +1556,17 @@ class _ChunkBuilder:
         "_size",
     )
 
-    def __init__(self, max_chars: int, overlap: int) -> None:
+    def __init__(self, max_chars: int, overlap: int, *, heading: str = "") -> None:
         self.chunks: list[str] = []
         self.max_chars = max_chars
         self.overlap = overlap
         # With less room than this left, start a new chunk rather than split a paragraph.
         self.min_fill_room = max_chars // 4
-        # Room every new chunk is guaranteed after its overlap prefix and separator.
-        self.fresh_room = max_chars - overlap - 2 if overlap else max_chars
-        # False while the chunk holds nothing but the previous chunk's overlap tail.
-        self.has_content = False
-        self._pieces: list[str] = []
-        self._size = 0
+        self.heading = heading
+        # Room every new chunk is guaranteed after its opening and separator.
+        opening = len(heading) or overlap
+        self.fresh_room = max_chars - opening - 2 if opening else max_chars
+        self._open("")
 
     def room(self) -> int:
         """Characters available for the next piece after its separator."""
@@ -1501,9 +1587,13 @@ class _ChunkBuilder:
             return
         chunk = "\n\n".join(self._pieces)
         self.chunks.append(chunk)
-        prefix = chunk[-self.overlap :].strip() if self.overlap > 0 else ""
+        self._open(chunk[-self.overlap :].strip() if self.overlap > 0 else "")
+
+    def _open(self, tail: str) -> None:
+        prefix = self.heading or tail
         self._pieces = [prefix] if prefix else []
         self._size = len(prefix)
+        # False while the chunk holds nothing but its opening.
         self.has_content = False
 
 
@@ -1590,6 +1680,7 @@ def _fill_cut(
 _SEGMENT_READERS: dict[str, Callable[[BinarySource, _Options], list[ExtractedSegment]]] = {
     "docx": _read_docx,
     "xlsx": _read_xlsx,
+    "csv": _read_csv,
     "pptx": _read_pptx,
     "eml": _read_eml,
     "msg": _read_msg,

@@ -25,11 +25,15 @@ from app.core import clock, hermes
 from app.core.automation_schedule import (
     Schedule,
     next_occurrence,
+    pending_one_time_run,
     resolve_zone,
 )
-from app.core.citation_use import cited_numbers, strip_citation_markers
+from app.core.citation_use import strip_citation_markers
 from app.core.connector_availability import connector_enabled_for_tenant
+from app.core.content_filters import resolve_model_content_filters
+from app.core.draft_citations import with_draft_sources
 from app.core.markdown_document import markdown_to_document_html
+from app.core.knowledge_matches import NO_CLOSE_MATCH, none_matches
 from app.core.model_gateway import (
     DEFAULT_COMPLETION_TOKEN_BUDGET,
     ModelGatewayClient,
@@ -58,8 +62,11 @@ from app.core.usage_budget_runtime import (
 from app.models.schemas import (
     Automation,
     AutomationRunRecord,
+    ChatCitation,
     ChatMessage,
     ChatThread,
+    ContentFilter,
+    KnowledgeChunk,
     ModelConfig,
     TenantPrivacyPolicy,
     User,
@@ -170,11 +177,28 @@ def _step_web_search_tools(
     return [tool]
 
 
-def _cited_sources(output: str, passage_sources: list[str]) -> list[str]:
-    """The distinct source names the step's output cited, by [K#] passage number."""
-    numbered = dict(enumerate(passage_sources, start=1))
-    cited = cited_numbers(output, "K", numbered)
-    return list(dict.fromkeys(numbered[number] for number in sorted(cited)))
+def _step_citations(
+    output: str,
+    passages: list[KnowledgeChunk],
+    policy: TenantPrivacyPolicy,
+    filters: list[ContentFilter],
+) -> list[ChatCitation]:
+    """The passages a step's output cites, judged and screened as chat does it.
+
+    ``passages`` are in prompt order: the first is [K1].
+    """
+    # Late import, for the same reason as in _step_context.
+    from app.routes.chat import _reply_citations, _runtime_citations
+
+    citations = _runtime_citations(passages, [], [], [], True)
+    turn: dict[str, object] = {
+        "citations": citations,
+        "citation_texts": {citation.id: citation.snippet for citation in citations},
+        "knowledge_hits": [{"chunk_id": hit.id, "text": hit.text} for hit in passages],
+        "privacy_enabled": policy.enabled,
+        "privacy_categories": list(policy.categories),
+    }
+    return _reply_citations(output, turn, filters=filters)
 
 
 def _web_sources_from_annotations(message: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -211,8 +235,8 @@ def _step_context(
     step_input: str,
     *,
     step_label: str,
-) -> tuple[list[str], list[str]]:
-    """System sections a step's model or agent contributes, plus source names.
+) -> tuple[list[str], list[KnowledgeChunk]]:
+    """System sections a step's model or agent contributes, plus its passages.
 
     Mirrors chat's runtime prompt: a model's own system and meta prompts and
     its prompt templates and skill files always apply; an agent profile also
@@ -224,6 +248,7 @@ def _step_context(
     # Late import: the chat route owns the canonical resolvers and access
     # checks; importing lazily keeps core free of a load-time route import.
     from app.routes.chat import (
+        _dedupe_knowledge_hits,
         _resolve_knowledge_config,
         _resolve_prompt_templates,
         _resolve_skill_files,
@@ -231,7 +256,7 @@ def _step_context(
 
     is_agent = is_workspace_agent_profile(model)
     sections: list[str] = []
-    sources: list[str] = []
+    passages: list[KnowledgeChunk] = []
     try:
         if is_agent:
             assert_agent_profile_access(actor, model, groups=store.groups)
@@ -255,7 +280,7 @@ def _step_context(
                     f"Skill file — {label}:\n{_excerpt(skill.content, AGENT_STEP_EXCERPT_CHARS)}"
                 )
         if not is_agent:
-            return sections, sources
+            return sections, passages
         if model.agentic_companion == hermes.HERMES_COMPANION and hermes_companion_allowed(
             actor, store.groups
         ):
@@ -289,28 +314,24 @@ def _step_context(
                 if query
                 else []
             )
-            seen: set[str] = set()
-            passages: list[str] = []
-            for hit in hits:
-                if hit.id in seen:
-                    continue
-                seen.add(hit.id)
-                passages.append(
-                    f"[K{len(passages) + 1}] {hit.source_name}: "
-                    f"{_excerpt(' '.join(hit.text.split()), AGENT_STEP_PASSAGE_CHARS)}"
-                )
-                sources.append(hit.source_name)
+            passages = _dedupe_knowledge_hits(hits)
             if passages:
+                note = f"{NO_CLOSE_MATCH}\n" if none_matches([hit.score for hit in passages]) else ""
                 sections.append(
                     "Reference passages retrieved from this agent's knowledge. Ground your "
                     "answer in them where relevant and cite them as [K1], [K2], ...:\n"
-                    + "\n".join(passages)
+                    + note
+                    + "\n".join(
+                        f"[K{number}] {hit.source_name}: "
+                        f"{_excerpt(' '.join(hit.text.split()), AGENT_STEP_PASSAGE_CHARS)}"
+                        for number, hit in enumerate(passages, start=1)
+                    )
                 )
     except HTTPException as exc:
         raise HTTPException(
             status_code=exc.status_code, detail=f"{step_label}: {exc.detail}"
         ) from exc
-    return sections, sources
+    return sections, passages
 
 
 def _model_input(text: str, policy: TenantPrivacyPolicy) -> str:
@@ -376,7 +397,7 @@ def execute_chain(
         if index > 1:
             carry = _run_text(strip_citation_markers(carry), privacy)
         step_input = carry or "Begin the automation."
-        context_sections, knowledge_sources = _step_context(
+        context_sections, passages = _step_context(
             store, actor, model, step_input, step_label=f"Step {index} ({model.name})"
         )
         instruction = step.instruction.strip()
@@ -449,6 +470,9 @@ def execute_chain(
                         f"- [{title}]({url})" for title, url in sources
                     )
             content = _run_text(content, privacy)
+            citations = _step_citations(
+                content, passages, privacy, resolve_model_content_filters(store, model)
+            )
             transcript.append(
                 {
                     "step": index,
@@ -458,9 +482,10 @@ def execute_chain(
                     "output": content,
                     "truncated": truncated,
                     "agent": is_workspace_agent_profile(model),
-                    "knowledge_sources": [
-                        _run_text(name, privacy) for name in _cited_sources(content, knowledge_sources)
-                    ],
+                    "knowledge_sources": list(
+                        dict.fromkeys(citation.source_name for citation in citations)
+                    ),
+                    "citations": [citation.model_dump(mode="json") for citation in citations],
                 }
             )
             carry = content
@@ -604,6 +629,7 @@ def record_run_success(
         steps=len(automation.steps),
         thread_id=thread_id,
         draft_id=draft_id,
+        run_by=actor.id,
     )
     automation.last_run_at = run_at
     automation.last_run_status = "succeeded"
@@ -652,6 +678,7 @@ def record_run_failure(
         detail=error,
         duration_ms=duration_ms,
         steps=len(automation.steps),
+        run_by=actor.id,
     )
     automation.last_run_at = run_at
     automation.last_run_status = f"failed: {error}"
@@ -720,6 +747,15 @@ def _local_stamp(automation: Automation, now: datetime, *, with_time: bool = Fal
     return f"{local.strftime('%b %d, %Y %H:%M')} {local.tzname() or 'UTC'}"
 
 
+def _result_citations(transcript: list[dict[str, object]]) -> list[ChatCitation]:
+    """The sources of a run's result, which is its last step's output.
+
+    Source numbers are per step, so an earlier step's would name other passages.
+    """
+    raw = transcript[-1].get("citations") if transcript else None
+    return [ChatCitation.model_validate(item) for item in raw] if isinstance(raw, list) else []
+
+
 def delivery_thread(
     automation: Automation,
     owner: User,
@@ -733,6 +769,7 @@ def delivery_thread(
     """A chat thread carrying a run's real output to its owner."""
     stamp = _local_stamp(automation, now, with_time=True)
     iso = now.isoformat()
+    last_model_id = automation.steps[-1].model_id if automation.steps else ""
     metadata = {
         "automation_id": automation.id,
         "automation_name": automation.name,
@@ -743,7 +780,9 @@ def delivery_thread(
         tenant_id=automation.tenant_id,
         owner_user_id=owner.id,
         title=f"{automation.name} — {stamp}",
-        model_id=automation.steps[-1].model_id if automation.steps else "",
+        model_id=last_model_id,
+        # The chat goes on with the agent that wrote the result.
+        agent_id=last_model_id if transcript and transcript[-1].get("agent") else None,
         group_id="",
         updated_at=iso,
         messages=[
@@ -763,6 +802,7 @@ def delivery_thread(
                 createdAt=stamp,
                 createdAtIso=iso,
                 metadata={**metadata, "steps": len(transcript)},
+                citations=_result_citations(transcript),
             ),
         ],
     )
@@ -788,14 +828,17 @@ def deliver_run_output(
         # Late import: the draft repository pulls in the SQL session stack.
         from app.repositories.matters import MatterDraftRepository
 
-        name = _run_text(automation.name, privacy_policy_for(store, automation.tenant_id))
+        privacy = privacy_policy_for(store, automation.tenant_id)
+        name = _run_text(automation.name, privacy)
         title = f"{name} — {_local_stamp(automation, now)}"[:DRAFT_TITLE_CHARS]
+        # Taking out a marker can join fragments into a newly recognizable value.
+        text = _run_text(with_draft_sources(final_output, _result_citations(transcript)), privacy)
         repository = MatterDraftRepository(store.application_state_repository.engine)
         snapshot = repository.create_draft(
             tenant_id=automation.tenant_id,
             owner_user_id=owner.id,
             title=title,
-            content=markdown_to_document_html(final_output),
+            content=markdown_to_document_html(text),
             kind="document",
         )
         return None, snapshot.document.id
@@ -811,14 +854,15 @@ def with_next_run(automation: Automation, now: datetime | None = None) -> Automa
     """A copy carrying `next_run_at` for display; None when nothing is scheduled."""
     upcoming: datetime | None = None
     schedule = Schedule.of(automation)
+    now = now or clock.now()
     if automation.enabled and automation.steps:
         if automation.trigger_type == "once":
-            # A one-time run fires at run_at, or on the next pass if run_at has
-            # passed unfired; once fired it has nothing further scheduled.
+            # A one-time run fires at run_at, or on the next pass when it is a
+            # little late; once fired or missed it has nothing scheduled.
             if not automation.last_scheduled_fire_at:
-                upcoming = schedule.one_time_run()
+                upcoming = pending_one_time_run(schedule, now)
         else:
-            upcoming = next_occurrence(schedule, now or clock.now())
+            upcoming = next_occurrence(schedule, now)
     return automation.model_copy(
         update={"next_run_at": upcoming.isoformat() if upcoming is not None else None}
     )

@@ -141,6 +141,7 @@ def test_a5_fresh_upgrade_has_expected_authority_tables_and_indexes(tmp_path: Pa
             "folder_id",
             "matter_id",
             "used_agent",
+            "agent_id",
             "updated_at",
             "created_at",
             "last_activity_at",
