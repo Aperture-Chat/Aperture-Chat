@@ -64,13 +64,14 @@ Requests to configured model providers, cloud connectors, and web search leave
 your deployment when those features are used. Choose providers and access
 policies appropriate for your organization's data.
 
-> **Current release [v0.5.35](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.35)**
-> The new walkthroughs show where to start each task, and automations now
-> follow the schedule preview across clock changes and apply your workspace’s
-> personal data settings at each step.
-> v0.5.34 made the workspace quicker to open and gave each newly saved draft
-> its own address.
-> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0534) and
+> **Current release [v0.5.36](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.36)**
+> Adds Review tables, workspace-wide Search, folders with standing notes and
+> knowledge, live MCP tool steps, Drafts local pictures and persisted versions,
+> gateway content filters across every route, and auth, SSO, SCIM, and
+> legal-hold hardening.
+> v0.5.35 refreshed all three training libraries and guides and aligned
+> automation scheduling with personal data protection.
+> See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0535) and
 > [all releases](https://github.com/Aperture-Chat/Aperture-Chat/releases).
 
 ## Features
@@ -306,7 +307,7 @@ then open a terminal in the extracted directory:
 ```bash
 cp .env.example .env
 # Edit .env before continuing:
-#   APERTURE_IMAGE_TAG=v0.5.35
+#   APERTURE_IMAGE_TAG=v0.5.36
 #   APERTURE_SECRET_KEY=<a unique, high-entropy secret of at least 32 characters>
 docker compose -f docker-compose.release.yml --profile local pull
 docker compose -f docker-compose.release.yml --profile local up -d
@@ -327,7 +328,7 @@ With Docker Compose, Python 3, a DNS hostname, and ports 80/443 available, run
 the installer from a reviewed release bundle:
 
 ```bash
-python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.35 --start
+python3 scripts/install-release.py --directory ./deployment --domain chat.example.com --tag v0.5.36 --start
 ```
 
 Replace the domain and version. The installer writes private configuration, a
@@ -362,10 +363,10 @@ to `ghcr.io/aperture-chat/aperture-chat-api` and
 
 | Tag | Use |
 | --- | --- |
-| `v0.5.35` | Reviewed stable release. Prefer a specific version for deployments. |
+| `v0.5.36` | Reviewed stable release. Prefer a specific version for deployments. |
 | `latest` | Moving alias for the newest stable release. |
 | `dev`, `test`, `main` | Moving image pairs for each release branch. |
-| `v0.5.35-dev`, `v0.5.35-test`, `v0.5.35-main` | Moving branch aliases for commits carrying that version. |
+| `v0.5.36-dev`, `v0.5.36-test`, `v0.5.36-main` | Moving branch aliases for commits carrying that version. |
 | `<branch>-<full-commit-sha>` | Commit-addressed builds. Record manifest digests for exact reproducibility. |
 
 Changes are promoted **dev → test → main**. Both test images must be inspectable
