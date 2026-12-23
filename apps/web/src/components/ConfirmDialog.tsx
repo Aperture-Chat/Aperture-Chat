@@ -85,7 +85,7 @@ function TypedNameField({ name, value, fieldRef, disabled, onChange, onEnter }: 
         value={value}
         // The label is already an instruction. Without this the tooltip
         // helper repeats it over the field.
-        data-tooltip={`Retype ${name} exactly to unlock the button`}
+        data-tooltip={`Enter "${name}" exactly to enable confirmation`}
         placeholder={name}
         autoComplete="off"
         spellCheck={false}

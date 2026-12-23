@@ -150,16 +150,16 @@ export function KnowledgeDropZone({
 
 function DropZoneHelp({ limits }: { limits: KnowledgeLimits | null }) {
   const sizeLimit = limits ? ` · up to ${limits.upload_max_mb.toLocaleString()} MB each` : "";
-  const ocr = limits?.ocr_enabled ? ` Scanned pages are read with OCR (first ${limits.ocr_max_pages.toLocaleString()} pages).` : "";
+  const ocr = limits?.ocr_enabled ? ` Text on scanned pages is read automatically (first ${limits.ocr_max_pages.toLocaleString()} pages).` : "";
   const vision = limits?.vision_ocr?.available
     ? ` Handwriting, stamps, and pictures are read by ${limits.vision_ocr.model_name}.`
     : "";
   return (
     <small>
-      PDF, Word, Excel, PowerPoint, email, images, text, audio, and video{sizeLimit}. Files are searchable as soon as
-      they finish.{ocr}
-      {vision} File properties such as author, dates, labels, and custom fields are kept and searchable. Drop several
-      folders at once to add a whole project; each folder keeps its subfolders and can stay in sync.
+      PDF, Word, Excel, PowerPoint, email, images, text, audio, and video{sizeLimit}. Files become searchable as soon
+      as they finish uploading.{ocr}
+      {vision} File properties such as author, dates, labels, and custom fields are kept and searchable. You can drop
+      multiple folders at once to add a whole project; each keeps its subfolders and can stay in sync.
     </small>
   );
 }
@@ -205,7 +205,7 @@ async function chooseFolder(openInput: () => void, { onFolders, onNotice }: Fold
     // The picker opened but reading was refused. The plain input needs a
     // fresh click when the browser no longer counts this one.
     if (navigator.userActivation?.isActive === false) {
-      onNotice("This browser reads folders another way. Choose “choose a folder” again to pick it.");
+      onNotice("Your browser requires a second click to open a folder. Select “choose a folder” again to pick it.");
     } else {
       openInput();
     }
@@ -297,7 +297,7 @@ async function pickFolderNamed(actions: FolderActions, name: string): Promise<Fo
     if (picked && "handle" in picked && picked.name === name) return picked.handle;
     if (picked) actions.say(name, wrongFolderMessage(name, picked.name));
   } catch {
-    actions.say(name, "This browser did not allow Aperture to read the folder. Use Sync now to choose it another way.");
+    actions.say(name, "Your browser didn't allow Aperture to read this folder. Select Sync now to choose it again.");
   }
   return null;
 }
@@ -313,7 +313,7 @@ async function readableKeptHandle(actions: FolderActions, name: string, refusal:
 
 async function syncFolderNow(actions: FolderActions, name: string) {
   if (actions.service.keptFolder(actions.userId, actions.knowledgeId, name)) {
-    const handle = await readableKeptHandle(actions, name, "Aperture was not allowed to read this folder. Choose Sync now again and allow it.");
+    const handle = await readableKeptHandle(actions, name, "Aperture doesn't have permission to read this folder yet. Select Sync now and allow access when prompted.");
     if (handle) startSync(actions, { name, handle });
     return;
   }
@@ -332,7 +332,7 @@ async function keepFolderInSync(actions: FolderActions, name: string, on: boolea
     return;
   }
   const handle = service.keptFolder(userId, knowledgeId, name)
-    ? await readableKeptHandle(actions, name, "Aperture was not allowed to read this folder, so it can't stay in sync.")
+    ? await readableKeptHandle(actions, name, "Aperture doesn't have permission to read this folder, so automatic sync couldn't be turned on.")
     : await pickFolderNamed(actions, name);
   if (!handle) return;
   await service.setKeepInSync(userId, knowledgeId, name, true, handle);
@@ -544,7 +544,7 @@ export function runStatusText(run: FolderRun): string {
     case "failed":
       return `Could not sync: ${run.message}`;
     case "needs-permission":
-      return "Paused. This browser needs your OK to read the folder again. Choose Allow and sync.";
+      return "Paused. Your browser needs permission to read this folder again — select Allow and sync to resume.";
   }
 }
 

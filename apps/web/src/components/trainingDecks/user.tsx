@@ -904,7 +904,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     description: "Ask for an account, then sign in with a temporary password, your own password, Organization SSO, or an authenticator code.",
     icon: "chat",
     track: "Get started",
-    outcomes: ["Access requested", "Temporary password replaced", "Signed in with a password or Organization SSO", "Welcome card reached"],
+    outcomes: ["Access requested", "Temporary password replaced", "Signed in with a password or Organization SSO", "Workspace home opened"],
     prerequisites: [
       "Your workspace address, which your organization gives you (for example https://your-instance.example).",
       "Your work email address.",
@@ -1746,7 +1746,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "send-options",
     audioSrc: "training/user/send-options.mp3",
     title: "Knowledge, Web, Agent, and reply settings",
-    description: "Ground a reply in a knowledge base and check its sources, and choose Web, an agent, reasoning, streaming, and resources for a message.",
+    description: "Ground a reply in a knowledge base, inspect citations, and configure Web search, agents, reasoning, streaming, and resources.",
     icon: "send",
     track: "Chat",
     outcomes: ["Reply grounded in a knowledge base", "Sources opened", "Web, Agent, reasoning, and streaming understood", "Resource added from the browser"],
@@ -2085,7 +2085,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     description: "Dictate a message when your workspace has a transcription model, ask an image model for pictures, and copy, view, and download diagrams.",
     icon: "dictation",
     track: "Chat",
-    outcomes: ["Dictation and its requirement understood", "Image downloaded", "Diagram code viewed and downloaded"],
+    outcomes: ["Voice dictation and setup requirements understood", "Image downloaded", "Diagram code viewed and downloaded"],
     prerequisites: [
       "For dictation: a microphone, permission for this site to use it, and a transcription model (Gemini Flash, or a speech model such as Whisper) set up by your platform owner.",
       "For images: an image-generation model available to you in the model selector.",
@@ -2205,7 +2205,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "work-traces",
     audioSrc: "training/user/work-traces.mp3",
     title: "Follow the work trace and act on replies",
-    description: "Read what was really done for a reply, rate it with a note, branch it into a new chat, and send it to Drafts as a document, a deck, or a spreadsheet.",
+    description: "See the steps behind a reply, rate it with a note, branch it into a new chat, or send it to Drafts as a document, deck, or spreadsheet.",
     icon: "trace",
     track: "Chat",
     outcomes: ["Running and finished trace read", "Feedback sent with a note", "Reply branched", "Reply transferred to Drafts in the format you chose"],
@@ -2617,7 +2617,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "edit-replies",
     audioSrc: "training/user/edit-replies.mp3",
     title: "Edit tables and diagrams in a reply",
-    description: "Correct a table where it sits, send it to a spreadsheet, and restyle, rearrange, and export a diagram, all without asking the model again.",
+    description: "Edit a table directly in chat, open it as a spreadsheet, or restyle, rearrange, and export a diagram — without re-running the model.",
     icon: "drafts",
     track: "Chat",
     outcomes: ["Table corrected in the reply", "Edited table opened as a spreadsheet", "Diagram restyled and rearranged", "Diagram saved as a picture"],
@@ -3526,7 +3526,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "chat-to-drafts",
     audioSrc: "training/user/chat-to-drafts.mp3",
     title: "Hand a chat request to Drafts",
-    description: "Ask chat for a document, a slide deck, or a spreadsheet, then have Drafts build it as an editable, saved draft, or keep it in chat, or change the request first.",
+    description: "Ask chat for a document, slide deck, or spreadsheet, then hand it off to Drafts as an editable file — or keep it in chat or revise your request first.",
     icon: "drafts",
     track: "Drafts, decks, and spreadsheets",
     outcomes: ["Chat offers Drafts for a document, deck, or spreadsheet request", "Document written and saved in Drafts", "Deck and workbook built in their editors", "Request kept in chat, or returned for editing"],
@@ -3993,7 +3993,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     description: "Turn a document into slides, build a deck from an outline or a starter template, give it one of seven theme designs or your own brand, present it, and export a PowerPoint file.",
     icon: "deck",
     track: "Drafts, decks, and spreadsheets",
-    outcomes: ["Deck created from a document, an outline, and a template", "Theme design or brand template applied", "Deck presented in presenter view", "Real .pptx exported"],
+    outcomes: ["Deck created from a document, an outline, and a template", "Theme design or brand template applied", "Deck presented in presenter view", "PowerPoint (.pptx) file exported"],
     prerequisites: [
       "An available model for the deck assistant. Converting a document, templates, layouts, notes, presenting, and export work without one.",
       "Optional: your organization's PowerPoint brand template (.pptx or .potx, up to 30 MB, no macros).",
@@ -4215,7 +4215,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "deck-editing",
     audioSrc: "training/user/deck-editing.mp3",
     title: "Edit slides: layouts, pictures, and text",
-    description: "Add slides from the layout panel, change a slide's layout, make one point with a Statement, Big number, or Picture + bullets slide, add a picture with alt text, format slide text, fix text that no longer fits, and edit a slide with AI.",
+    description: "Add and switch slide layouts, highlight key points, insert images with alt text, format and fit text, and refine slides with AI.",
     icon: "deck",
     track: "Drafts, decks, and spreadsheets",
     outcomes: ["Slide added with the layout you chose", "One point made with a Statement or Big number slide", "Picture added with alt text", "Slide text formatted and fitted", "Slide edited with AI, checked, and saved"],
@@ -4727,7 +4727,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "spreadsheet-editing",
     audioSrc: "training/user/spreadsheet-editing.mp3",
     title: "Work in a spreadsheet: formulas, tables, charts, and files",
-    description: "Start from a template or your own file, turn data into a table with formulas that use column names, summarize it with a pivot table and a chart, add rules that format, check, and filter it, then export an Excel file and compare versions.",
+    description: "Start from a template or your own file, build tables with column-name formulas, summarize with pivot tables and charts, apply formatting and filter rules, and export to Excel.",
     icon: "drafts",
     track: "Drafts, decks, and spreadsheets",
     outcomes: ["A table whose formulas use column names", "A pivot table and chart built from the data", "Rules that format, restrict, and filter the data", "An Excel file exported, reopened, and checked"],
@@ -5381,7 +5381,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "knowledge",
     audioSrc: "training/user/knowledge.mp3",
     title: "Knowledge bases",
-    description: "Build a knowledge base from files, a website, or an API, read what each file carries about itself, choose how scans are read, and ask a question that cites it.",
+    description: "Build a knowledge base from files, websites, or APIs, inspect file properties, choose how scanned pages are read, and ask questions with citations.",
     icon: "knowledge",
     track: "Agents, knowledge, and automations",
     outcomes: ["Knowledge base created", "Files and a website indexed", "File properties read", "Cited answer from your documents and a page looked up on the spot"],
@@ -5725,7 +5725,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     description: "Build an automation that runs a prompt through one or more models on a schedule, deliver it to a new chat or a new draft, run it now, and read its history.",
     icon: "automation",
     track: "Agents, knowledge, and automations",
-    outcomes: ["Automation built with two steps", "Schedule chosen (Daily, Weekly, Once, or Custom)", "Run now delivered a real chat and a real draft", "Run history read and automation paused"],
+    outcomes: ["Automation built with two steps", "Schedule chosen (Daily, Weekly, Once, or Custom)", "Manual run delivered to a new chat and draft", "Run history read and automation paused"],
     prerequisites: [
       "At least one model available to you. Without one, Automations says no approved models are available and New automation is off.",
       "The prompt you want to run, and when it should run (the time zone matters).",
@@ -5928,7 +5928,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "organize",
     audioSrc: "training/user/organize.mp3",
     title: "Organize and find your work",
-    description: "Create folders and file chats in them, pin, archive and restore, rename chats, and hide your chat list.",
+    description: "Organize chats in folders, pin, rename, archive, and restore conversations, and toggle your chat list.",
     icon: "organize",
     track: "Organize and personalize",
     outcomes: ["Folder created and a chat filed", "Chat pinned", "Chat archived and restored", "Chat renamed and list hidden"],
@@ -6290,7 +6290,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     id: "account-mobile-help",
     audioSrc: "training/user/account-mobile-help.mp3",
     title: "Personalize, use mobile, and get help",
-    description: "Find your way around Account: edit your profile, read your usage, manage a personal API key, and review archived chats. Then set light or dark mode, install the app, and find Help.",
+    description: "Edit your profile, check usage, manage a personal API key, review archived chats, switch themes, install the app, and get Help.",
     icon: "organize",
     track: "Organize and personalize",
     outcomes: ["Profile saved and usage read", "API key created, rotated, and revoked", "Appearance and theme schedule set", "App installed, and Help found"],
@@ -6818,7 +6818,7 @@ const USER_DECK: TrainingDeck = {
   pdf: {
     href: "docs/aperture-user-guide.pdf",
     title: "User guide (PDF)",
-    description: "Every topic in this playlist as a printable step-by-step guide — nothing assumed.",
+    description: "Every walkthrough in this playlist as a printable step-by-step guide.",
     tooltip: "Download the step-by-step user guide to keep, print, or share",
   },
 };
@@ -6833,7 +6833,7 @@ export function UserGuidePlaylist({ brandName }: { brandName?: string | null }) 
     <TrainingGuidePlaylist
       deck={USER_DECK}
       brandName={brandName}
-      introTagline="Real platform screens with callouts, captions, and transcripts — from your first message and cross-session memory to slide decks, diagrams, search, and scheduled automations."
+      introTagline="Current workspace screens with highlights, captions, and transcripts — from your first message and saved memory to slide decks, diagrams, search, and scheduled automations."
     />
   );
 }

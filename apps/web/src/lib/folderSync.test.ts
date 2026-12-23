@@ -295,7 +295,7 @@ test("a refused or unexpected failure is reported too", async () => {
   const first = harness({ readHandle: vi.fn(async () => Promise.reject(refused)) });
   await first.sync.sync({ userId: USER, knowledgeId: BASE, source: { name: "M", handle: handle("M") } });
   expect(first.sync.getState().runs.get(runKey(BASE, "M"))).toMatchObject({
-    message: "This browser did not allow Aperture to read the folder.",
+    message: "Your browser didn't allow Aperture to read this folder.",
   });
   const second = harness({ listFolders: vi.fn(async () => Promise.reject(new Error("Network down"))) });
   await second.sync.sync({ userId: USER, knowledgeId: BASE, source: { name: "M", files: [local("M/a.txt")] } });
@@ -347,10 +347,10 @@ test("progress counts files as they finish", async () => {
 
 test("failures without useful words still read as sentences", async () => {
   const cases: Array<[unknown, string]> = [
-    [new DOMException("no", "SecurityError"), "This browser did not allow Aperture to read the folder."],
+    [new DOMException("no", "SecurityError"), "Your browser didn't allow Aperture to read this folder."],
     [new DOMException("Type was wrong", "TypeMismatchError"), "Type was wrong"],
-    [new Error(""), "Unknown error."],
-    ["plain text", "Unknown error."],
+    [new Error(""), "Something went wrong. Please try again."],
+    ["plain text", "Something went wrong. Please try again."],
   ];
   for (const [error, message] of cases) {
     const { sync } = harness({ readHandle: vi.fn(async () => Promise.reject(error)) });
@@ -359,5 +359,5 @@ test("failures without useful words still read as sentences", async () => {
   }
   const sending = harness({ sendFile: vi.fn(async () => Promise.reject(new Error(""))) });
   const result = await sending.sync.sync({ userId: USER, knowledgeId: BASE, source: { name: "M", files: [local("M/a.txt")] } });
-  expect(result?.failed).toEqual([{ path: "M/a.txt", message: "Unknown error." }]);
+  expect(result?.failed).toEqual([{ path: "M/a.txt", message: "Something went wrong. Please try again." }]);
 });

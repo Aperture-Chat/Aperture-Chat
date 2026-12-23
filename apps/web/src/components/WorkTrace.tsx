@@ -115,7 +115,7 @@ function ThinkingTraces({ traces }: { traces: string[] }) {
     <details className="work-trace-thinking">
       <summary>
         <Bot size={13} aria-hidden="true" />
-        <span>Thinking the model exposed</span>
+        <span>Model reasoning</span>
         <ChevronDown size={13} className="work-trace-thinking-caret" aria-hidden="true" />
       </summary>
       <div className="work-trace-thinking-body">
@@ -144,7 +144,7 @@ function ToggleButton({
       type="button"
       aria-expanded={expanded}
       aria-label={expanded ? "Collapse work trace" : "Expand work trace"}
-      data-tooltip={expanded ? "Fold the trace back to one line" : "Show every step of this run"}
+      data-tooltip={expanded ? "Collapse steps to one line" : "Show each step taken"}
       onClick={onToggle}
     >
       {children}
@@ -198,7 +198,7 @@ export function WorkTraceStreamStatus({ message }: { message: ChatMessage }) {
   return (
     <div className="message-stream-status" role="status" aria-live="polite">
       <span className="message-stream-dot" aria-hidden="true" />
-      <span className="sr-only">Streaming reply…</span>
+      <span className="sr-only">Writing reply…</span>
       <span aria-hidden="true">{currentText(view.current)}</span>
     </div>
   );
@@ -326,7 +326,7 @@ function RunningBar({
           className="work-trace-stop"
           type="button"
           aria-label="Stop this response"
-          data-tooltip="Stop this response; the conversation is kept"
+          data-tooltip="Stop generating this reply; your conversation will be kept"
           onClick={onStop}
         >
           · stop

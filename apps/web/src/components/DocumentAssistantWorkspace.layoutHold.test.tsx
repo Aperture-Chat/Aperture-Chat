@@ -199,7 +199,7 @@ test("restoring a draft from History while a request is being read ends the read
 
   // Open History and restore the saved draft while intake is still in flight.
   fireEvent.click(screen.getByRole("button", { name: /History/i }));
-  fireEvent.click(screen.getByRole("button", { name: /Restore Saved diagram draft from document history/i }));
+  fireEvent.click(screen.getByRole("button", { name: /Open Saved diagram draft/i }));
 
   await waitFor(() => expect(streamAborted).toBe(true));
   await waitFor(() =>
@@ -340,7 +340,7 @@ test("a second workspace showing a running revision shows it finished", async ()
   // Workspace B opens the running revision entry from History.
   fireEvent.click(slotB.getByRole("button", { name: /History/i }));
   fireEvent.click(
-    slotB.getByRole("button", { name: /Restore Harbor memo from document history \(Drafting\)/i }),
+    slotB.getByRole("button", { name: /Open Harbor memo \(Drafting\)/i }),
   );
   await waitFor(() =>
     expect(slotB.getByRole("textbox", { name: "Document body" })).toHaveTextContent("Original harbor note."),

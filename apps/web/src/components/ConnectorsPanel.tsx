@@ -81,7 +81,7 @@ type ConnectorFormProfile = {
 export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
   "google-drive": {
     authModes: [
-      { value: "oauth-client", label: "Google OAuth (recommended)" },
+      { value: "oauth-client", label: "Google sign-in (OAuth, recommended)" },
       { value: "manual-token", label: "Paste access token (testing only)" },
     ],
     fields: [
@@ -97,18 +97,18 @@ export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
         key: "folder_id",
         label: "Drive folder ID",
         placeholder: "1AbCdEfGhIjKlMnOpQrStUvWxYz",
-        hint: "From the folder URL. Leave blank to index from the Drive root.",
+        hint: "Found in the folder's web address. Leave blank to include your entire Drive.",
       },
       { key: "source_label", label: "Source label", placeholder: "Policy Library" },
     ],
     secretLabel: { "oauth-client": "OAuth client secret", "manual-token": "Access token" },
     oauthConnectMode: "oauth-client",
     setupNote:
-      "Scope requested: drive.readonly. Add {API base}/api/connector-oauth/callback as an authorized redirect URI on the OAuth client. The Connect Google Drive button here authorizes the workspace account used for knowledge sync; chat users connect their own Google account from the attach menu and only see their own files.",
+      "Permission requested: drive.readonly. Add {API base}/api/connector-oauth/callback as an authorized redirect URI in Google Cloud. Selecting Connect Google Drive authorizes the workspace account used for knowledge sync. In chat, each person connects their own Google account from the attach menu and only sees their own files.",
   },
   "microsoft-graph": {
     authModes: [
-      { value: "client-credentials", label: "App-only (client credentials, recommended)" },
+      { value: "client-credentials", label: "App credentials (recommended)" },
       { value: "manual-token", label: "Paste access token (testing only)" },
     ],
     fields: [
@@ -128,11 +128,11 @@ export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
       },
       { key: "site_id", label: "SharePoint site ID", hint: "Optional; for SharePoint libraries." },
       { key: "drive_id", label: "Drive ID", hint: "Optional; for shared drives." },
-      { key: "drive_item_id", label: "Root folder / item ID", hint: "Optional; item to index from." },
+      { key: "drive_item_id", label: "Root folder / item ID", hint: "Optional; starting folder or item to sync." },
     ],
     secretLabel: { "client-credentials": "Client secret", "manual-token": "Access token" },
     setupNote:
-      "Grant the app Files.Read.All (and Sites.Read.All for SharePoint) as application permissions and click 'Grant admin consent' in Entra — these power knowledge sync. For chat attachments, users sign in with their own Microsoft account: also add the same scopes as delegated permissions and register {API base}/api/connector-oauth/callback as a Web redirect URI.",
+      "In Microsoft Entra, grant Files.Read.All (and Sites.Read.All for SharePoint) as application permissions and select 'Grant admin consent' for knowledge sync. For chat attachments, also add those as delegated permissions and register {API base}/api/connector-oauth/callback as a Web redirect URI so people can sign in with their own Microsoft account.",
   },
   box: {
     authModes: [
@@ -165,7 +165,7 @@ export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
         label: "Instance URL",
         required: true,
         placeholder: "https://cloudimanage.com",
-        hint: "Your iManage cloud or on-prem Work server URL.",
+        hint: "Your iManage Cloud or on-premises Work server URL.",
       },
       {
         key: "client_id",
@@ -178,19 +178,19 @@ export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
         key: "user_authorization_url",
         label: "User authorization URL",
         modes: ["oauth-client", "password"],
-        placeholder: "Derived from the instance URL",
+        placeholder: "Filled in automatically from the instance URL",
         hint: "Optional override for on-premises deployments. Default: {Instance URL}/auth/oauth2/authorize.",
       },
       {
         key: "user_token_url",
         label: "User token URL",
         modes: ["oauth-client", "password"],
-        placeholder: "Derived from the instance URL",
+        placeholder: "Filled in automatically from the instance URL",
         hint: "Optional override for on-premises deployments. Default: {Instance URL}/auth/oauth2/token.",
       },
       { key: "customer_id", label: "Customer ID", placeholder: "100" },
       { key: "library_id", label: "Library ID", placeholder: "ACTIVE" },
-      { key: "workspace_id", label: "Workspace ID", hint: "Optional; workspace to index." },
+      { key: "workspace_id", label: "Workspace ID", hint: "Optional; limit syncing to a single iManage workspace." },
       {
         key: "service_username",
         label: "Service account username",
@@ -202,7 +202,7 @@ export const CONNECTOR_FORM_PROFILES: Record<string, ConnectorFormProfile> = {
     secretLabel: { password: "API secret (client secret)", "oauth-client": "OAuth client secret" },
     passwordModes: ["password"],
     setupNote:
-      "Register the app in iManage Control Center, allow refresh tokens, and register {API base}/api/connector-oauth/callback as its redirect URI. Chat users sign in individually and iManage enforces their own library, group, workspace, and document permissions. The service-account option is only for background knowledge sync; chat still requires each user's OAuth sign-in.",
+      "Register the app in iManage Control Center, allow refresh tokens, and add {API base}/api/connector-oauth/callback as its redirect URI. People sign in individually for chat, and iManage enforces their own library, group, workspace, and document permissions. The service account is only used for background knowledge sync; chat always requires individual sign-in.",
   },
 };
 
@@ -216,7 +216,7 @@ export { connectorSwitchedOn };
 
 function errorMessage(error: unknown) {
   if (error instanceof Error && error.message) return error.message;
-  return "Unknown error.";
+  return "Something went wrong. Please try again.";
 }
 
 export function ConnectorsPanel({
@@ -250,7 +250,7 @@ export function ConnectorsPanel({
   async function toggleConnector(connector: Connector, next: boolean) {
     if (pendingAction) return;
     if (!api?.setConnectorEnabled) {
-      report({ tone: "warning", message: `${connector.name} was not changed; the connector API is not connected.` });
+      report({ tone: "warning", message: `Couldn't update ${connector.name} — connector settings aren't available in this session.` });
       return;
     }
     const previous: Partial<Connector> = {
@@ -269,7 +269,7 @@ export function ConnectorsPanel({
     });
     try {
       const remote = await api.setConnectorEnabled(connector, next);
-      if (!remote) throw new Error("The connector API did not confirm the saved state.");
+      if (!remote) throw new Error("The server didn't confirm the change. Please try again.");
       applyConnectorPatch(connector.id, remote);
       report({
         tone: "success",
@@ -281,7 +281,7 @@ export function ConnectorsPanel({
         report({ tone: "warning", message: error.message });
       } else {
         applyConnectorPatch(connector.id, previous);
-        report({ tone: "warning", message: `${connector.name} was not changed. ${errorMessage(error)}` });
+        report({ tone: "warning", message: `Couldn't update ${connector.name}: ${errorMessage(error)}` });
       }
     } finally {
       setPendingAction(null);
@@ -291,13 +291,13 @@ export function ConnectorsPanel({
   async function toggleConnectorHidden(connector: Connector, hidden: boolean) {
     if (pendingAction) return;
     if (!api?.setConnectorHidden) {
-      report({ tone: "warning", message: `${connector.name} was not changed; the connector API is not connected.` });
+      report({ tone: "warning", message: `Couldn't update ${connector.name} — connector settings aren't available in this session.` });
       return;
     }
     setPendingAction(`connector-hidden-${connector.id}`);
     try {
       const remote = await api.setConnectorHidden(connector, hidden);
-      if (!remote) throw new Error("The connector API did not confirm the saved state.");
+      if (!remote) throw new Error("The server didn't confirm the change. Please try again.");
       applyConnectorPatch(connector.id, remote);
       report({
         tone: "success",
@@ -306,7 +306,7 @@ export function ConnectorsPanel({
           : `${connector.name} is back in the attach menu for people in this workspace.`,
       });
     } catch (error) {
-      report({ tone: "warning", message: `${connector.name} was not changed. ${errorMessage(error)}` });
+      report({ tone: "warning", message: `Couldn't update ${connector.name}: ${errorMessage(error)}` });
     } finally {
       setPendingAction(null);
     }
@@ -315,7 +315,7 @@ export function ConnectorsPanel({
   async function setConnectorCeiling(connector: Connector, allowed: boolean) {
     if (pendingAction) return;
     if (!api?.setConnectorCeiling) {
-      report({ tone: "warning", message: `${connector.name} was not changed; the connector API is not connected.` });
+      report({ tone: "warning", message: `Couldn't update ${connector.name} — connector settings aren't available in this session.` });
       return;
     }
     if (
@@ -329,7 +329,7 @@ export function ConnectorsPanel({
     setPendingAction(`connector-ceiling-${connector.id}`);
     try {
       const remote = await api.setConnectorCeiling(connector, allowed);
-      if (!remote) throw new Error("The connector API did not confirm the saved state.");
+      if (!remote) throw new Error("The server didn't confirm the change. Please try again.");
       applyConnectorPatch(connector.id, remote);
       report({
         tone: "success",
@@ -338,7 +338,7 @@ export function ConnectorsPanel({
           : `${connector.name} is off for every workspace.`,
       });
     } catch (error) {
-      report({ tone: "warning", message: `${connector.name} was not changed. ${errorMessage(error)}` });
+      report({ tone: "warning", message: `Couldn't update ${connector.name}: ${errorMessage(error)}` });
     } finally {
       setPendingAction(null);
     }
@@ -349,7 +349,7 @@ export function ConnectorsPanel({
     if (!api?.saveConnectorConfig) {
       report({
         tone: "warning",
-        message: `${connector.name} settings were not saved; the connector config API is not connected.`,
+        message: `Couldn't save ${connector.name} settings — connector configuration isn't available in this session.`,
       });
       return false;
     }
@@ -357,7 +357,7 @@ export function ConnectorsPanel({
     report({ tone: "info", message: `Saving ${connector.name} configuration...` });
     try {
       const result = await api.saveConnectorConfig(connector, payload);
-      if (!result) throw new Error("The connector API did not confirm the saved configuration.");
+      if (!result) throw new Error("The server didn't confirm the saved settings. Please try again.");
       applyConnectorPatch(connector.id, result.connector);
       onDataChange((current) => {
         const exists = current.connectorConfigs.some((record) => record.id === result.record.id);
@@ -371,7 +371,7 @@ export function ConnectorsPanel({
       report({ tone: "success", message: `${connector.name} configuration saved.` });
       return true;
     } catch (error) {
-      report({ tone: "warning", message: `${connector.name} configuration was not saved: ${errorMessage(error)}` });
+      report({ tone: "warning", message: `Couldn't save ${connector.name} settings: ${errorMessage(error)}` });
       return false;
     } finally {
       setPendingAction(null);
@@ -385,7 +385,7 @@ export function ConnectorsPanel({
       report({
         tone: "warning",
         message: configId
-          ? "The connector test API is not connected in this session."
+          ? "Connection testing isn't available in this session."
           : `Save the ${connector.name} configuration first, then test the connection.`,
       });
       return;
@@ -405,7 +405,7 @@ export function ConnectorsPanel({
           message: result.message,
         });
       } else {
-        report({ tone: "warning", message: `${connector.name} connection test returned no result. Try again.` });
+        report({ tone: "warning", message: `The ${connector.name} connection test didn't return a result. Please try again.` });
       }
     } catch (error) {
       report({ tone: "warning", message: `${connector.name} connection test failed: ${errorMessage(error)}` });
@@ -421,7 +421,7 @@ export function ConnectorsPanel({
       report({
         tone: "warning",
         message: configId
-          ? "The connector OAuth API is not connected in this session."
+          ? "Provider sign-in isn't available in this session."
           : `Save the ${connector.name} configuration (client ID and secret) before connecting.`,
       });
       return;
@@ -433,9 +433,9 @@ export function ConnectorsPanel({
         window.location.assign(url);
         return;
       }
-      report({ tone: "warning", message: "The OAuth consent URL could not be created." });
+      report({ tone: "warning", message: "Couldn't open the provider sign-in page. Please try again." });
     } catch (error) {
-      report({ tone: "warning", message: `Could not start the OAuth flow: ${errorMessage(error)}` });
+      report({ tone: "warning", message: `Couldn't start provider sign-in: ${errorMessage(error)}` });
     } finally {
       setPendingAction(null);
     }
@@ -447,7 +447,7 @@ export function ConnectorsPanel({
   return (
     <Panel
       title="Connectors"
-      subtitle="Sources and tools for this workspace. Off removes a connector everywhere: chat, pickers, the tool library, and the API. Hide only takes a cloud source out of the attach menu, so people don't see it as an option."
+      subtitle="Manage connected sources and tools for this workspace. Turning a connector off disables it everywhere, including chat, menus, and the Library. Hiding a cloud source only removes it from the chat attach menu while keeping its settings intact."
       defaultCollapsed={defaultCollapsed}
     >
       {/* One list child keeps the panel's body padding from repeating on every row. */}
@@ -472,7 +472,7 @@ export function ConnectorsPanel({
                       {connector.auth_status === "configured"
                         ? "Credentials saved"
                         : record?.secret_set
-                          ? "Saved · disabled"
+                          ? "Saved · off"
                           : "Needs credentials"}
                     </Pill>
                   )}
@@ -552,7 +552,7 @@ export function ConnectorsPanel({
                         : switchedOn
                           ? `Turn off ${connector.name} for everyone in this workspace`
                           : ceilingClosed
-                            ? `Turn on ${connector.name} for this workspace and allow it across the deployment`
+                            ? `Turn on ${connector.name} for this workspace and allow it across all workspaces`
                             : `Turn on ${connector.name} as a source for everyone in this workspace`
                     }
                     onChange={(next) => void toggleConnector(connector, next)}
@@ -683,7 +683,7 @@ function ConnectorConfigForm({
       .map((field) => field.label);
     if (!secretSaved && !secretValue.trim()) missing.push(secretLabel);
     if (missing.length > 0) {
-      setValidationError(`Fill in: ${missing.join(", ")}.`);
+      setValidationError(`Please fill in: ${missing.join(", ")}.`);
       return;
     }
     setValidationError(null);
@@ -752,7 +752,7 @@ function ConnectorConfigForm({
             type="password"
             disabled={busy}
             value={secretValue}
-            placeholder={secretSaved ? "Saved — enter a new value to replace" : "Stored server-side only"}
+            placeholder={secretSaved ? "Saved — enter a new value to replace it" : "Stored encrypted; never shown again"}
             onChange={(event) => setSecretValue(event.target.value)}
           />
         </label>
@@ -763,7 +763,7 @@ function ConnectorConfigForm({
               type="password"
               disabled={busy}
               value={servicePassword}
-              placeholder="Stored server-side only"
+              placeholder="Stored encrypted; never shown again"
               onChange={(event) => setServicePassword(event.target.value)}
             />
           </label>
@@ -779,7 +779,7 @@ function ConnectorConfigForm({
         <button
           className="secondary-button compact"
           type="button"
-          data-tooltip={`Save ${connector.name} settings and store the secret securely server-side`}
+          data-tooltip={`Save ${connector.name} settings and store credentials securely`}
           disabled={busy}
           onClick={submit}
         >
@@ -795,7 +795,7 @@ function ConnectorConfigForm({
           disabled={busy || !connector.tenant_config_id}
           data-tooltip={
             connector.tenant_config_id
-              ? `Verify the saved ${connector.name} credentials with a live provider API call`
+              ? `Test the saved ${connector.name} credentials against the provider`
               : "Save the configuration first, then test the connection"
           }
           onClick={onTest}
@@ -809,7 +809,7 @@ function ConnectorConfigForm({
             disabled={busy || !connector.tenant_config_id || !secretSaved}
             data-tooltip={
               connector.tenant_config_id && secretSaved
-                ? `Open the ${connector.name} consent screen to grant access and store a refresh token`
+                ? `Open ${connector.name} sign-in to authorize workspace access`
                 : "Save the client ID and secret first, then connect"
             }
             onClick={onOAuthConnect}
@@ -821,12 +821,12 @@ function ConnectorConfigForm({
           className="secondary-button compact"
           type="button"
           disabled={busy}
-          data-tooltip={`Clear saved ${connector.name} fields and stored connector secrets`}
+          data-tooltip={`Remove saved ${connector.name} settings and credentials`}
           onClick={clearConfiguration}
         >
           <Trash2 size={14} /> Clear configuration
         </button>
-        {oauthStatus === "connected" && <Pill tone="success">OAuth connected</Pill>}
+        {oauthStatus === "connected" && <Pill tone="success">Connected</Pill>}
       </div>
       {testResult && <ConnectorTestResultView result={testResult} />}
     </div>
@@ -859,7 +859,7 @@ function readFieldValues(profile: ConnectorFormProfile, settings: Record<string,
 }
 
 const WEB_SEARCH_ENGINES = [
-  { value: "duckduckgo", label: "DuckDuckGo (keyless, works out of the box)" },
+  { value: "duckduckgo", label: "DuckDuckGo (no API key needed)" },
   { value: "searxng", label: "SearXNG (self-hosted instance)" },
   { value: "openai", label: "OpenAI web search (uses your OpenAI provider key)" },
   { value: "anthropic", label: "Anthropic web search (uses your Anthropic provider key)" },
@@ -936,7 +936,7 @@ function WebSearchConfigForm({
   const submit = () => {
     if (busy) return;
     if (engine === "searxng" && !searxngBaseUrl.trim()) {
-      setValidationError("Set the SearXNG instance URL, or switch the engine to DuckDuckGo.");
+      setValidationError("Enter your SearXNG instance URL, or choose DuckDuckGo instead.");
       return;
     }
     const parsedMax = Number.parseInt(maxResults, 10);
@@ -966,9 +966,8 @@ function WebSearchConfigForm({
         </SelectControl>
         {KEYED_WEB_SEARCH_LABELS[engine] && (
           <small className="field-hint">
-            Runs a small {KEYED_WEB_SEARCH_LABELS[engine]}-hosted search per query using the{" "}
-            {KEYED_WEB_SEARCH_LABELS[engine]} provider key already saved for model routing — no extra credential
-            needed. Each search is billed to that account; use Test connection to verify the key works.
+            Uses your existing {KEYED_WEB_SEARCH_LABELS[engine]} API key — no separate key needed. Searches are billed
+            to that account; select Test connection to verify it works.
           </small>
         )}
       </label>
@@ -986,7 +985,7 @@ function WebSearchConfigForm({
               onChange={(event) => setSearxngBaseUrl(event.target.value)}
             />
             <small className="field-hint">
-              The instance must allow JSON output: search.formats must include json in the SearXNG settings.
+              Make sure JSON output is enabled in SearXNG (include &quot;json&quot; under search.formats).
             </small>
           </label>
         )}
@@ -1000,13 +999,13 @@ function WebSearchConfigForm({
             value={maxResults}
             onChange={(event) => setMaxResults(event.target.value)}
           />
-          <small className="field-hint">Top results injected into the model prompt as cited context.</small>
+          <small className="field-hint">Number of top web results shared with the assistant for citations.</small>
         </label>
       </div>
       <p className="muted-note">
-        Applies to models whose provider has no hosted web search of its own. OpenRouter-backed models always use
-        OpenRouter&apos;s built-in web search (native provider search where the model family supports it) regardless
-        of this engine choice. The enable toggle on this row turns web search on or off for this workspace.
+        Used for AI models whose provider doesn&apos;t include built-in web search. Models running through OpenRouter
+        always use OpenRouter&apos;s built-in web search regardless of this setting. Use the switch on this row to turn
+        web search on or off for the whole workspace.
       </p>
       {validationError && (
         <p className="connector-config-error" role="alert">
@@ -1033,7 +1032,7 @@ function WebSearchConfigForm({
           disabled={busy || !connector.tenant_config_id}
           data-tooltip={
             connector.tenant_config_id
-              ? "Run a real search query to verify the configured engine works"
+              ? "Run a quick test search to confirm this search engine works"
               : "Save the configuration first, then test the connection"
           }
           onClick={onTest}

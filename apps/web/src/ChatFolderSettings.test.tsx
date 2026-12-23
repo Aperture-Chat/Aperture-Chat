@@ -33,7 +33,7 @@ const inMenu = async (name: string, label: string) => {
   fireEvent.click(await sidebar().findByRole("button", { name: `More actions for the folder ${name}` }));
   pick(label);
 };
-const settings = (name: string) => screen.findByRole("dialog", { name: `Settings of ${name}` }, { timeout: 5000 });
+const settings = (name: string) => screen.findByRole("dialog", { name: `${name} settings` }, { timeout: 5000 });
 const openFolder = (name: RegExp) => fireEvent.click(sidebar().getByRole("button", { name }));
 
 test("a chat started in a folder says what it goes by, and goes there with its first message", async () => {
@@ -132,7 +132,7 @@ test("opening the settings of a folder inside another names the outer one", asyn
   openFolder(/^Harborview/);
   await inMenu("Discovery", "Folder settings");
   const dialog = within(await settings("Discovery"));
-  expect(dialog.getByText("Chats here also use what is set for Harborview, which this folder is inside.")).toBeInTheDocument();
+  expect(dialog.getByText("Chats here also use the settings from parent folder Harborview.")).toBeInTheDocument();
 });
 
 test("deleting a folder says its notes go too, and a chat not yet sent leaves it", async () => {

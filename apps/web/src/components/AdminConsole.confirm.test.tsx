@@ -190,7 +190,7 @@ test("models and knowledge bases nobody else has are named as being without peop
   });
   selectTab("Groups");
   press("Remove Corporate");
-  const left = screen.getByText(/cannot use .* until you choose another group/);
+  const left = screen.getByText(/won't be able to use .* until you assign another group/);
   expect(left).toHaveTextContent("Only Corporate Model");
   expect(left).toHaveTextContent("Deal room");
   expect(left).not.toHaveTextContent("Shared Model");

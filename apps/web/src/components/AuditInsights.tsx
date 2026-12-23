@@ -26,18 +26,18 @@ const BUSINESS_HOURS_END = 19;
 const AREA_LABELS: Record<string, string> = {
   admin: "Administration",
   agent: "Agents",
-  aperture: "Workspace runtime",
+  aperture: "Workspace activity",
   auth: "Sign-in & identity",
   automation: "Automations",
   chat: "Chat",
-  gateway: "API gateway",
+  gateway: "Personal API",
   hermes: "Assistant memory",
   knowledge: "Knowledge",
   matter: "Matters",
   memory: "Memory",
   platform: "Platform",
   retention: "Retention",
-  scim: "SCIM provisioning",
+  scim: "Directory sync (SCIM)",
   security: "Security",
 };
 
@@ -81,7 +81,7 @@ export function AuditInsights({
   const eventSections = (rows: AuditEvent[]): AuditInvestigationSection[] =>
     SEVERITY_ORDER.map((severity) => ({
       label: `${SEVERITY_LABELS[severity]} events`,
-      emptyText: `No ${severity}-severity events in this slice.`,
+      emptyText: `No ${severity} events in this selection.`,
       items: rows
         .filter((event) => eventSeverity(event) === severity)
         .map((event) => ({ label: event.action_type || event.action, detail: describeEvent(event) })),
@@ -89,12 +89,12 @@ export function AuditInsights({
   const alertSections = (rows: SecurityAlert[]): AuditInvestigationSection[] => [
     {
       label: "Open alerts",
-      emptyText: "No open alerts in this slice.",
+      emptyText: "No open alerts in this selection.",
       items: rows.filter((alert) => !alert.acknowledged).map((alert) => ({ label: alert.rule_label, detail: describeAlert(alert) })),
     },
     {
       label: "Acknowledged alerts",
-      emptyText: "No acknowledged alerts in this slice.",
+      emptyText: "No acknowledged alerts in this selection.",
       items: rows.filter((alert) => alert.acknowledged).map((alert) => ({ label: alert.rule_label, detail: describeAlert(alert) })),
     },
   ];
@@ -125,10 +125,10 @@ export function AuditInsights({
   const rangeLabel = `the last ${rangeDays} days`;
   const coverageNotes = [
     eventLimit && events.length >= eventLimit && insight.oldestEventMs > insight.rangeStartMs
-      ? `the newest ${eventLimit.toLocaleString()} audit events reach back only to ${formatDay(new Date(insight.oldestEventMs))}`
+      ? `only the latest ${eventLimit.toLocaleString()} audit events are loaded (back to ${formatDay(new Date(insight.oldestEventMs))})`
       : "",
     alertLimit && alerts.length >= alertLimit && insight.oldestAlertMs > insight.rangeStartMs
-      ? `the newest ${alertLimit.toLocaleString()} security alerts reach back only to ${formatDay(new Date(insight.oldestAlertMs))}`
+      ? `only the latest ${alertLimit.toLocaleString()} security alerts are loaded (back to ${formatDay(new Date(insight.oldestAlertMs))})`
       : "",
   ].filter(Boolean);
   const alertBars = alertDimension === "rule" ? insight.alertsByRule : insight.alertsByPerson;
@@ -142,8 +142,8 @@ export function AuditInsights({
             {insight.alerts.length.toLocaleString()} security alert{insight.alerts.length === 1 ? "" : "s"}
           </strong>
           <small>
-            {formatDay(new Date(insight.rangeStartMs))} – {formatDay(new Date())} · select any bar or point to inspect its
-            records
+            {formatDay(new Date(insight.rangeStartMs))} – {formatDay(new Date())} · select any bar or point to view the
+            underlying records
           </small>
         </p>
         <div className="status-filter" role="radiogroup" aria-label="Audit insights range">
@@ -154,7 +154,7 @@ export function AuditInsights({
               role="radio"
               aria-checked={rangeDays === option.days}
               className={`status-filter-option${rangeDays === option.days ? " is-selected" : ""}`}
-              data-tooltip={`Chart audit activity from the last ${option.days} days`}
+              data-tooltip={`Show activity from the last ${option.days} days`}
               onClick={() => setRangeDays(option.days)}
             >
               {option.label}
@@ -198,7 +198,7 @@ export function AuditInsights({
                   inspectEvents(
                     `Audit events · ${day.label}`,
                     `events on ${day.longLabel}`,
-                    `Every loaded audit event recorded on ${day.longLabel}, grouped by derived severity.`,
+                    `Audit events recorded on ${day.longLabel}, grouped by severity.`,
                     day.events,
                   ),
               }))}
@@ -211,12 +211,12 @@ export function AuditInsights({
           title="Security alerts by day"
           meta={`${insight.openAlertCount} open`}
           legend={[
-            <LegendKey key="dlp" line className="is-series-1" label={`DLP ${insight.alertCategoryTotals.dlp}`} />,
-            <LegendKey key="behavior" line className="is-series-2" label={`Behavior ${insight.alertCategoryTotals.behavior}`} />,
+            <LegendKey key="dlp" line className="is-series-1" label={`Sensitive data (DLP) ${insight.alertCategoryTotals.dlp}`} />,
+            <LegendKey key="behavior" line className="is-series-2" label={`Safety & misuse ${insight.alertCategoryTotals.behavior}`} />,
           ]}
         >
           {insight.alerts.length === 0 ? (
-            <ChartEmpty text={`No DLP or misuse alerts were raised in ${rangeLabel}.`} />
+            <ChartEmpty text={`No security alerts were triggered in ${rangeLabel}.`} />
           ) : (
             <TrendChart
               ariaLabel="Security alerts by day, DLP and behavior"
@@ -226,14 +226,14 @@ export function AuditInsights({
                 key: day.key,
                 axisLabel: day.label,
                 values: [day.alertCategories.dlp, day.alertCategories.behavior],
-                tooltip: `${day.alerts.length} alert${day.alerts.length === 1 ? "" : "s"} · ${day.longLabel} — DLP ${day.alertCategories.dlp}, behavior ${day.alertCategories.behavior}`,
+                tooltip: `${day.alerts.length} alert${day.alerts.length === 1 ? "" : "s"} · ${day.longLabel} — Sensitive data (DLP) ${day.alertCategories.dlp}, safety ${day.alertCategories.behavior}`,
                 onSelect:
                   day.alerts.length > 0
                     ? () =>
                         inspectAlerts(
                           `Security alerts · ${day.label}`,
                           `alerts raised on ${day.longLabel}`,
-                          `DLP and behavior alerts raised on ${day.longLabel}, split by review status.`,
+                          `Sensitive-data and safety alerts triggered on ${day.longLabel}, grouped by review status.`,
                           day.alerts,
                         )
                     : undefined,
@@ -255,7 +255,7 @@ export function AuditInsights({
                   role="radio"
                   aria-checked={alertDimension === dimension}
                   className={alertDimension === dimension ? "is-selected" : undefined}
-                  data-tooltip={dimension === "rule" ? "Rank alerts by the rule that raised them" : "Rank alerts by the person who triggered them"}
+                  data-tooltip={dimension === "rule" ? "Group alerts by the rule that triggered them" : "Group alerts by person"}
                   onClick={() => setAlertDimension(dimension)}
                 >
                   {dimension === "rule" ? "By rule" : "By person"}
@@ -265,7 +265,7 @@ export function AuditInsights({
           }
         >
           {alertBars.length === 0 ? (
-            <ChartEmpty text={`No alerts to rank in ${rangeLabel}.`} />
+            <ChartEmpty text={`No security alerts in ${rangeLabel}.`} />
           ) : (
             <BarList
               ariaLabel={alertDimension === "rule" ? "Security alerts by rule" : "Security alerts by person"}
@@ -279,7 +279,7 @@ export function AuditInsights({
                     row.label,
                     `alerts in ${rangeLabel}`,
                     alertDimension === "rule"
-                      ? `Alerts raised by ${row.otherCount ? "the remaining rules" : "this rule"} in ${rangeLabel}.`
+                      ? `Alerts triggered by ${row.otherCount ? "the remaining rules" : "this rule"} in ${rangeLabel}.`
                       : `Alerts triggered by ${row.otherCount ? "the remaining people" : "this person"} in ${rangeLabel}.`,
                     row.items,
                   ),
@@ -290,7 +290,7 @@ export function AuditInsights({
 
         <ChartCard icon={<Users size={16} />} title="Most active people" meta={`${insight.actorCount} active`}>
           {insight.actors.length === 0 ? (
-            <ChartEmpty text={`No actors recorded in ${rangeLabel}.`} />
+            <ChartEmpty text={`No user activity recorded in ${rangeLabel}.`} />
           ) : (
             <BarList
               ariaLabel="Audit events by person"
@@ -311,7 +311,7 @@ export function AuditInsights({
                     `events in ${rangeLabel}`,
                     row.otherCount
                       ? `Audit events from the ${row.otherCount} less active people in ${rangeLabel}.`
-                      : `Every loaded audit event this person generated in ${rangeLabel}.`,
+                      : `Audit events recorded for this person in ${rangeLabel}.`,
                     row.items,
                   ),
               }))}
@@ -319,7 +319,7 @@ export function AuditInsights({
           )}
         </ChartCard>
 
-        <ChartCard icon={<Layers size={16} />} title="Activity by area" meta={`${insight.changeCount} governance changes`}>
+        <ChartCard icon={<Layers size={16} />} title="Activity by area" meta={`${insight.changeCount} admin & security changes`}>
           {insight.areas.length === 0 ? (
             <ChartEmpty text={`No audit activity in ${rangeLabel}.`} />
           ) : (

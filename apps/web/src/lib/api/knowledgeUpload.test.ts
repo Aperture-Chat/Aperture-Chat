@@ -94,7 +94,7 @@ test("refusals carry the server's words and unreadable replies say so", async ()
 
   const garbled = uploadKnowledgeFolderFile("user-a", "kb", new File(["x"], "x.txt"), "M/x.txt");
   FakeRequest.last.respond(200, "<html>proxy</html>");
-  await expect(garbled).rejects.toThrow("The server finished the upload but sent an unreadable reply.");
+  await expect(garbled).rejects.toThrow("The upload finished, but Aperture received an unexpected response. Refresh to check whether your file was added.");
 
   const redirected = uploadKnowledgeFolderFile("user-a", "kb", new File(["x"], "x.txt"), "M/x.txt");
   FakeRequest.last.respond(300, JSON.stringify({ detail: "Multiple choices" }));
@@ -102,7 +102,7 @@ test("refusals carry the server's words and unreadable replies say so", async ()
 
   const tooBig = uploadKnowledgeFolderFile("user-a", "kb", new File(["x"], "x.txt"), "M/x.txt");
   FakeRequest.last.respond(413, "Request Entity Too Large");
-  await expect(tooBig).rejects.toThrow("The file is larger than the server accepts.");
+  await expect(tooBig).rejects.toThrow("This file is too large to upload.");
 
   const offline = uploadKnowledgeFolderFile("user-a", "kb", new File(["x"], "x.txt"), "M/x.txt");
   FakeRequest.last.onerror?.();

@@ -35,7 +35,7 @@ afterEach(() => vi.restoreAllMocks());
 describe("the settings of a folder", () => {
   test("open with what the folder holds", () => {
     show();
-    expect(dialog()).toHaveAccessibleName("Settings of Harborview");
+    expect(dialog()).toHaveAccessibleName("Harborview settings");
     expect(name()).toHaveValue("Harborview");
     expect(notes()).toHaveValue("We act for Harborview.");
     expect(pick(/Litigation Playbook/)).toBeChecked();
@@ -80,7 +80,7 @@ describe("the settings of a folder", () => {
   test("the folders around it that also count are named", () => {
     const outer = (id: string, called: string, over: Partial<ChatFolder>) => ({ ...folder, instructions: "", knowledge_config_ids: [], id, name: called, ...over });
     const { update } = show({ outer: [outer("a", "Clients", { instructions: "Be brief." }), outer("b", "Shipping", { knowledge_config_ids: ["k2"] }), outer("c", "Plain", {})] });
-    expect(screen.getByText("Chats here also use what is set for Clients and Shipping, which this folder is inside.")).toBeInTheDocument();
+    expect(screen.getByText("Chats here also use the settings from parent folders Clients and Shipping.")).toBeInTheDocument();
     update({ outer: [outer("c", "Plain", {})] });
     expect(screen.queryByText(/Chats here also use/)).not.toBeInTheDocument();
   });
@@ -92,8 +92,8 @@ describe("a knowledge base that cannot be used", () => {
       folder: { ...folder, knowledge_config_ids: ["k1", "gone"] },
       knowledgeBases: [base("k1", "Litigation Playbook", { enabled: false })],
     });
-    expect(pick(/Litigation Playbook/)).toHaveAccessibleName("Litigation Playbook Turned off. Chats go on without it until it is turned on again.");
-    fireEvent.click(pick(/A knowledge base you can no longer open Chats go on without it\. Untick it to take it out\./));
+    expect(pick(/Litigation Playbook/)).toHaveAccessibleName("Litigation Playbook Turned off. Chats won't use this until it's enabled again.");
+    fireEvent.click(pick(/Unavailable knowledge base.*You no longer have access/));
     await press("Save");
     expect(onSave.mock.calls[0][0].changes).toEqual({ knowledge_config_ids: ["k1"] });
   });
@@ -106,7 +106,7 @@ describe("a knowledge base that cannot be used", () => {
 
   test("one taken out by mistake can be put back before saving", () => {
     show({ folder: { ...folder, knowledge_config_ids: ["gone", "off"] }, knowledgeBases: [base("off", "Switched off", { enabled: false })] });
-    for (const label of [/no longer open/, /Switched off/]) {
+    for (const label of [/no longer have access/, /Switched off/]) {
       fireEvent.click(pick(label));
       expect(pick(label)).not.toBeChecked();
       fireEvent.click(pick(label));
@@ -206,7 +206,7 @@ describe("a save that does not go through", () => {
     show({ onSave: vi.fn(() => Promise.reject("x")) });
     write(notes(), "New words.");
     await press("Save");
-    expect(screen.getByRole("alert")).toHaveTextContent("The folder could not be saved. Please try again.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't save folder settings. Please try again.");
   });
 
   test("a folder needs a name, and notes have a limit that is said before it is reached", async () => {
@@ -257,7 +257,7 @@ test("when personal details were hidden, the person sees what is kept before it 
   write(notes(), "Call 415-555-0100.");
   await press("Save");
   expect(screen.getByRole("status")).toHaveTextContent(
-    "Saved. Personal details in the notes were hidden, because your organization protects them. This is what is kept.",
+    "Saved. Personal details in your notes were concealed under your organization's privacy policy. Review the saved version above.",
   );
   expect(notes()).toHaveValue("Call [PHONE_1].");
   await press("Close");
@@ -275,6 +275,6 @@ test("the keyboard stays in the form and goes back to where it was", async () =>
     );
   }
   render(<Host />);
-  await expectDialogKeyboard(screen.getByRole("button", { name: "Open" }), "Settings of Harborview");
+  await expectDialogKeyboard(screen.getByRole("button", { name: "Open" }), "Harborview settings");
   await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull());
 });

@@ -620,7 +620,7 @@ test("a chat is deleted from its own menu only after saying so, and focus moves 
   fireEvent.click(screen.getByRole("button", { name: "More actions for Vendor summary" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
   const question = screen.getByRole("menu", { name: "Delete Vendor summary?" });
-  expect(question).toHaveTextContent("It cannot be brought back.");
+  expect(question).toHaveTextContent("This can't be undone.");
   expect(within(question).getByRole("menuitem", { name: "Keep this chat" })).toHaveFocus();
   fireEvent.click(within(question).getByRole("menuitem", { name: "Keep this chat" }));
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -671,7 +671,7 @@ test("a chat is downloaded as Word or text, and says what was left out", async (
   fireEvent.click(screen.getByRole("menuitem", { name: "Text file (Markdown)" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("1 picture could not be read.");
   fireEvent.click(screen.getByRole("menuitem", { name: "Word document" }));
-  expect(await screen.findByText("The file could not be made. Please try again.")).toBeInTheDocument();
+  expect(await screen.findByText("Couldn't create the file. Please try again.")).toBeInTheDocument();
 });
 
 test("Move to folder lists folders in the same floating menu", () => {
@@ -762,7 +762,7 @@ test("the account card tells admins how many model access requests are waiting",
   const none = withWaiting("TENANT_ADMIN", 0);
   expect(accountButton()).not.toHaveAccessibleName(expect.stringMatching(/pending/));
   expect(accountButton().querySelector(".account-card-count")).toBeNull();
-  expect(accountButton()).toHaveAttribute("data-tooltip", "Open your account to edit your profile, password, and usage");
+  expect(accountButton()).toHaveAttribute("data-tooltip", "Open your account settings, security, and usage");
   none.unmount();
 
   const unknown = withWaiting("TENANT_ADMIN", null);
@@ -1000,13 +1000,13 @@ test("every folder's settings and a new chat in it can be reached from the list 
   renderShell(cloneData(), vi.fn(), onNewChat);
   const openList = () => fireEvent.click(screen.getByRole("button", { name: "View all folders" }));
   openList();
-  fireEvent.click(screen.getByRole("button", { name: "Folder settings of Matter 4" }));
+  fireEvent.click(screen.getByRole("button", { name: "Folder settings for Matter 4" }));
   expect(screen.queryByRole("dialog", { name: "All folders" })).not.toBeInTheDocument();
-  expect(await screen.findByRole("dialog", { name: "Settings of Matter 4" })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "Matter 4 settings" })).toBeInTheDocument();
   expect(document.getElementById("workspace-content")).toHaveAttribute("inert");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   openList();
-  fireEvent.click(screen.getByRole("button", { name: "New chat in the folder Matter 4" }));
+  fireEvent.click(screen.getByRole("button", { name: "New chat in Matter 4" }));
   expect(onNewChat).toHaveBeenCalledExactlyOnceWith("folder-4");
   expect(screen.queryByRole("dialog", { name: "All folders" })).not.toBeInTheDocument();
 });
@@ -1173,10 +1173,10 @@ test("chat previews show every prompt and output, reset to the top, and omit thi
   const preview = document.querySelector(".chat-hover-preview") as HTMLElement;
   const scroll = preview.querySelector(".chat-hover-preview-scroll") as HTMLDivElement;
   expect(preview).toBeInTheDocument();
-  expect(within(preview).getByText("Prompt 1")).toBeInTheDocument();
-  expect(within(preview).getByText("Output 1")).toBeInTheDocument();
-  expect(within(preview).getByText("Prompt 2")).toBeInTheDocument();
-  expect(within(preview).getByText("Output 2")).toBeInTheDocument();
+  expect(within(preview).getByText("Message 1")).toBeInTheDocument();
+  expect(within(preview).getByText("Reply 1")).toBeInTheDocument();
+  expect(within(preview).getByText("Message 2")).toBeInTheDocument();
+  expect(within(preview).getByText("Reply 2")).toBeInTheDocument();
   expect(within(preview).getByText("Launch plan")).toBeInTheDocument();
   expect(within(preview).getByText("What should happen after verification?")).toBeInTheDocument();
   expect(within(preview).getByText("Release the verified build, then monitor health.")).toBeInTheDocument();
@@ -1609,7 +1609,7 @@ test("sidebar Search entry opens retrieval instead of duplicating page navigatio
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   const dialog = screen.getByRole("dialog", { name: "Search past work" });
 
-  expect(within(dialog).getByPlaceholderText("Search chat titles and message text…")).toHaveFocus();
+  expect(within(dialog).getByPlaceholderText("Search chats, messages, documents, and more…")).toHaveFocus();
   expect(within(dialog).queryByRole("group", { name: "Go to" })).not.toBeInTheDocument();
 });
 

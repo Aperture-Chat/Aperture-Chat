@@ -29,7 +29,7 @@ export function LibraryConsole({
           <p>
             {isKnowledge
               ? "Organize the documents and sources your assistants can search. Access follows your workspace permissions."
-              : "Connect the tools your assistants can use, with access and approvals set by your workspace."}
+              : "Manage the connected tools, shared prompts, and skills your assistants can use, with workspace access and approval controls."}
           </p>
         </div>
         {sectionTabs}

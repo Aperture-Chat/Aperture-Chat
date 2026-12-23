@@ -20,12 +20,12 @@ type SavedList = Pick<SavedMatters, "matters" | "status">;
 export function matterFieldHint(value: string, saved: SavedList, emptyHint: string): string {
   const label = cleanMatterLabel(value);
   if (!label) {
-    if (saved.status === "failed") return `${emptyHint} Your saved numbers could not load; you can still type one.`;
+    if (saved.status === "failed") return `${emptyHint} Couldn't load your saved numbers, but you can still type one.`;
     return saved.matters.length ? `${emptyHint} Pick a saved number or type a new one.` : emptyHint;
   }
   if (label.length > MAX_MATTER_LABEL_CHARS) return `Use ${MAX_MATTER_LABEL_CHARS} characters or fewer.`;
-  if (findMatterByLabel(saved.matters, label)) return "One of your saved numbers.";
-  return "A new number. It is saved for next time.";
+  if (findMatterByLabel(saved.matters, label)) return "Matches a saved number.";
+  return "New number — it will be saved for next time.";
 }
 
 /** The saved numbers a field offers: all of them once one is chosen, so it can be swapped. */
@@ -245,7 +245,7 @@ function useMatterEntry(saved: SavedMatters, onChoose: (matterId: string) => voi
       setText("");
       onChoose(matter.id);
     } catch (error) {
-      setProblem(error instanceof Error && error.message ? error.message : "The number was not saved.");
+      setProblem(error instanceof Error && error.message ? error.message : "Couldn't save that number. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -349,13 +349,13 @@ export function MatterChooser({
       {note && <small role={saved.status === "loading" ? "status" : undefined}>{note}</small>}
       {saved.status === "failed" && (
         <button type="button" className="link-button" onClick={saved.retry}>
-          Your saved numbers did not load. Try again
+          Couldn't load your saved numbers. Try again
         </button>
       )}
       {entry.problem && <small role="alert" className="matter-chooser-problem">{entry.problem}</small>}
       {currentId && (
         <button type="button" className="link-button" onClick={() => onChoose(null)}>
-          Remove the tag from this chat
+          Remove matter from this chat
         </button>
       )}
     </div>

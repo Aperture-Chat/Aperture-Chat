@@ -50,7 +50,7 @@ export function DocumentStatusBar({
             ? `${selectionWords.toLocaleString()} of ${words.toLocaleString()} words`
             : `${words.toLocaleString()} ${words === 1 ? "word" : "words"}`}
         </span>
-        <span className="document-status-optional">{characters.toLocaleString()} characters</span>
+        <span className="document-status-optional">{characters.toLocaleString()} {characters === 1 ? "character" : "characters"}</span>
         {words > 0 && <span className="document-status-optional">{minutes} min read</span>}
       </div>
       <div className="document-status-tools">

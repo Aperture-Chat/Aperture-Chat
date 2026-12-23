@@ -41,12 +41,12 @@ const DOCUMENT_SHORTCUTS: ShortcutGroup[] = [
     ],
   },
   {
-    title: "Markdown as you type",
+    title: "Formatting as you type",
     items: [
       ["# ## ###", "Title, heading, subheading"],
       ["- or 1.", "Bulleted or numbered list"],
       ["> ", "Quote"],
-      ["**bold** *italic* `code`", "Inline emphasis"],
+      ["**bold** *italic* `code`", "Bold, italic, and code"],
       ["--- Enter", "Divider"],
     ],
   },
@@ -70,7 +70,7 @@ const DECK_SHORTCUTS: ShortcutGroup[] = [
     items: [
       ["Drag the frame", "Move a text box (snaps to guides)"],
       ["Arrow keys", "Nudge the selected box (Shift: 10×)"],
-      ["Delete", "Delete the selected box (on its move grip or a corner)"],
+      ["Delete", "Delete the selected box (from its drag handle or a corner)"],
       ["Esc", "Leave the text box"],
     ],
   },
@@ -108,7 +108,7 @@ const SPREADSHEET_SHORTCUTS: ShortcutGroup[] = [
     items: [
       ["F2", "Edit the cell"],
       ["Esc", "Cancel the edit"],
-      ["F4", "Cycle $ anchors on a reference (while editing)"],
+      ["F4", "Lock or unlock a cell reference with $ (while editing)"],
       ["Delete", "Clear the contents"],
       [`${MOD}Z / ${MOD}${SHIFT}Z`, "Undo / redo"],
       [`${MOD}C / X / V`, "Copy, cut, paste"],

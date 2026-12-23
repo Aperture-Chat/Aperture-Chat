@@ -9,5 +9,5 @@ test("a flagged message is named by the model it went to", () => {
 });
 
 test("words flagged in a chat folder's notes went to no model yet, and say where they are", () => {
-  expect(flaggedIn({ surface: "folder", model_id: "" })).toBe("notes of a chat folder");
+  expect(flaggedIn({ surface: "folder", model_id: "" })).toBe("chat folder notes");
 });

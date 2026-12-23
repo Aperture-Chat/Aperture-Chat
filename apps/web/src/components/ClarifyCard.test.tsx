@@ -42,7 +42,7 @@ describe("ClarifyCard", () => {
   test("says who is asking and why, then shows one question at a time with the option it would pick", () => {
     renderCard();
 
-    expect(screen.getByRole("heading", { name: "Aperture has 2 questions before going on" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Aperture has 2 questions before continuing" })).toBeTruthy();
     expect(screen.getByText("Two quick questions first.")).toBeTruthy();
     expect(screen.getByText("Question 1 of 2")).toBeTruthy();
     expect(screen.getByRole("group", { name: "Which state's law applies?" })).toBeTruthy();

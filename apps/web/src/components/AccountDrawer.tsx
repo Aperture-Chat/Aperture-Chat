@@ -122,7 +122,7 @@ function ConsoleRows({
             <AccountRowBody icon={icon} title={label} detail={description} />
             <span className="account-row-trailing">
               {waiting > 0 && (
-                <span className="pill pill-warning" aria-label={`${waiting} pending model access requests`}>
+                <span className="pill pill-warning" aria-label={`${waiting} pending model access ${waiting === 1 ? "request" : "requests"}`}>
                   {waiting}
                 </span>
               )}
@@ -263,7 +263,7 @@ function PasswordForm({
       await onPasswordUpdate({ current_password: draft.currentPassword, new_password: draft.newPassword });
       onSaved();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not update password.");
+      setError(failure instanceof Error ? failure.message : "Could not update your password. Please try again.");
       setSaving(false);
     }
   };

@@ -30,7 +30,7 @@ test("only what these groups alone could use is said to be turned off", () => {
 test("a model that is off, and a kind with nothing in it, are left out", () => {
   asked(["a"], { models: [model("In use", ["a"]), model("Switched off", ["a"], false)] });
   expect(words()).toMatch(/Models: In use/);
-  expect(words()).toMatch(/cannot use In use until/);
+  expect(words()).toMatch(/won't be able to use In use until/);
   expect(words()).not.toMatch(/Switched off|Prompts|Skills|Connections|Knowledge/);
 });
 
@@ -55,4 +55,13 @@ test.each([[1, /1 person is in this group/], [2, /2 people are in this group/]])
   }));
   asked(["a"], { visibleUsers: people });
   expect(words()).toMatch(said);
+});
+
+test("group-removal pronoun matches singular and plural group counts", () => {
+  const member = { ...sampleData.visibleUsers.find((user) => user.role === "USER")!, id: "user-1", group_ids: ["a", "b"] };
+  const one = asked(["a"], { visibleUsers: [member] });
+  expect(words()).toMatch(/\bwith it\b/);
+  one.unmount();
+  asked(["a", "b"], { visibleUsers: [member] });
+  expect(words()).toMatch(/\bwith them\b/);
 });

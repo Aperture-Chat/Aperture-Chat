@@ -21,7 +21,7 @@ import "../review.css";
 
 const LIST_POLL_MS = 4_000;
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Please try again.");
 
 function changedOn(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -52,7 +52,7 @@ function ReviewRow({ review, onOpen }: { review: ReviewListItem; onOpen: () => v
         <span className="ws-card-icon" aria-hidden="true"><Table2 size={18} /></span>
         <span className="review-row-text">
           <strong>{review.name}</strong>
-          <small>{reviewSize(review)} · Changed {changedOn(review.updated_at)}</small>
+          <small>{reviewSize(review)} · Updated {changedOn(review.updated_at)}</small>
         </span>
         <span className={`ws-badge is-${state.tone}`}>{state.label}</span>
         <ChevronRight size={16} aria-hidden="true" />
@@ -65,10 +65,10 @@ function FirstReview({ disabled, onCreate }: { disabled: boolean; onCreate: (set
   return (
     <div className="ws-empty">
       <span className="ws-empty-icon"><Table2 size={24} /></span>
-      <h2>Read many documents at once</h2>
+      <h2>Review multiple documents at once</h2>
       <p>
-        Choose documents, write your questions once, and get a table with an answer from each document. Every answer shows
-        the page it came from. Start from a ready-made set of questions or write your own.
+        Choose your documents, write your questions once, and get a table with answers from every file — each linked to its
+        source page. Start with a ready-made question set or write your own.
       </p>
       <div className="ws-empty-actions">
         <button className="primary-button compact-button" type="button" disabled={disabled} onClick={() => onCreate()}>
@@ -220,7 +220,7 @@ function AllReviews(props: AllReviewsProps) {
       <header className="console-header">
         <div>
           <h1>Review</h1>
-          <p>Ask the same questions of many documents at once. Every answer shows where in the document it came from.</p>
+          <p>Ask the same questions across multiple documents at once. Every answer shows where in the document it was found.</p>
         </div>
       </header>
       {noModels && <Notice>No model is available to you yet. Ask your administrator to share one with your group.</Notice>}
@@ -261,7 +261,7 @@ export function ReviewConsole({
   return (
     <div className="console-page feature-console-page review-page">
       {!canUseReviews(data) ? (
-        <Notice>Your group does not have access to knowledge, which reviews read. Ask your administrator to turn it on.</Notice>
+        <Notice>Your group doesn't have access to Knowledge yet, which is needed for reviews. Ask your administrator to enable it.</Notice>
       ) : reviewId ? (
         <ReviewTableView
           key={reviewId}

@@ -468,7 +468,7 @@ describe("what a file says about itself", () => {
 
     fireEvent.click(await detailsKey());
 
-    expect(screen.getByText("This file carried no properties beyond its name.")).toBeVisible();
+    expect(screen.getByText("This file has no additional properties.")).toBeVisible();
   });
 
   it("offers nothing when there is nothing to tell", async () => {
@@ -1312,7 +1312,7 @@ describe("downloading the original", () => {
     openViewer();
     await screen.findByText("Page 40 of 60");
     fireEvent.click(screen.getByRole("button", { name: "Download original" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Download failed");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't download the file. Please try again.");
   });
 });
 

@@ -289,7 +289,7 @@ describe("sendChatStream resume hardening", () => {
     );
 
     expect(error).toBeInstanceOf(ChatRequestError);
-    expect(error.message).toBe("The response was cancelled before it finished.");
+    expect(error.message).toBe("Stopped before the reply finished.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -549,7 +549,7 @@ describe("sendChatStream reading and retrying", () => {
       (caught) => caught,
     );
 
-    expect(error.message).toBe("The chat stream stalled before the completion marker arrived.");
+    expect(error.message).toBe("The connection stalled before the reply finished.");
     expect(error.resumable).toBe(true);
   });
 
@@ -657,7 +657,7 @@ describe("sendChatStream reading and retrying", () => {
 
     const error = await sendChatStream("user-1", request).catch((caught) => caught);
 
-    expect(error.message).toBe("The chat API returned an unsupported content type: unknown.");
+    expect(error.message).toBe("Received an unexpected response format (unknown). Please try again.");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

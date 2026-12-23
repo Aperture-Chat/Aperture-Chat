@@ -342,12 +342,12 @@ const OPENROUTER_CATALOG_SCOPE_OPTIONS = [
 ];
 
 const TAB_TOOLTIPS: Record<string, string> = {
-  models: "Review and control which models this workspace is allowed to use",
-  providers: "Register providers and manage their connections and API keys",
-  "org-settings": "Manage search, roles, SSO, branding, policies, budgets, and Elastic analytics",
-  analytics: "View runtime execution timestamps and chat feedback trends",
-  audit: "Inspect governance signals and the append-only audit trail",
-  alerts: "Define alert rules and review email delivery of suspicious-activity notifications",
+  models: "Choose which AI models are available to this workspace",
+  providers: "Connect AI providers and manage their settings and API keys",
+  "org-settings": "Manage search, user roles, single sign-on, branding, policies, budgets, and Elastic exports",
+  analytics: "View AI usage, model activity, response timing, and chat feedback",
+  audit: "Review security health checks, audit activity, retention, and prompt history",
+  alerts: "Set up alert rules, email delivery, and notification history",
   reports: "Work through reported problems and ideas, and share them with the Aperture Chat maintainers",
 };
 
@@ -355,8 +355,8 @@ type ModelStatusFilter = "all" | "enabled" | "disabled";
 
 const MODEL_STATUS_FILTER_OPTIONS: Array<{ value: ModelStatusFilter; label: string; tooltip: string }> = [
   { value: "all", label: "All", tooltip: "Show every model, enabled and disabled" },
-  { value: "enabled", label: "Enabled", tooltip: "Show only models tenants can currently use" },
-  { value: "disabled", label: "Disabled", tooltip: "Show only models that are turned off for the organization" },
+  { value: "enabled", label: "Enabled", tooltip: "Show only models currently turned on for your organization" },
+  { value: "disabled", label: "Disabled", tooltip: "Show only models currently turned off for your organization" },
 ];
 
 const MODEL_CATALOG_COLLATOR = new Intl.Collator(undefined, {
@@ -387,7 +387,7 @@ function validateEnrollmentQrValue(rawValue: string): EnrollmentQrValidation {
     return {
       valid: false,
       value,
-      message: "Add an enrollment URI to generate a scannable QR code.",
+      message: "Paste an enrollment link or URI to generate a scannable QR code.",
     };
   }
 
@@ -398,7 +398,7 @@ function validateEnrollmentQrValue(rawValue: string): EnrollmentQrValidation {
     return {
       valid: false,
       value,
-      message: "Enter a valid otpauth:// TOTP/HOTP URI or identity-provider enrollment URL.",
+      message: "Enter a valid authenticator link (starting with otpauth://) or an enrollment URL from your identity provider.",
     };
   }
 
@@ -415,7 +415,7 @@ function validateEnrollmentQrValue(rawValue: string): EnrollmentQrValidation {
     return {
       valid: false,
       value,
-      message: "Use a valid TOTP/HOTP URI with a base32 secret of at least 16 characters.",
+      message: "Enter a valid authenticator URI (otpauth://totp or otpauth://hotp) with a secret key of at least 16 characters.",
     };
   }
 
@@ -426,7 +426,7 @@ function validateEnrollmentQrValue(rawValue: string): EnrollmentQrValidation {
   return {
     valid: false,
     value,
-    message: "Use otpauth://, https://, or a Duo enrollment URI.",
+    message: "Link must start with otpauth://, https://, or a Duo enrollment address.",
   };
 }
 
@@ -1029,7 +1029,7 @@ export function PlatformConsole({
     if (!updateRetentionPolicy) {
       setActionStatus({
         tone: "warning",
-        message: "Retention policy was not saved; the retention API is not connected.",
+        message: "Couldn't save the retention policy because the server isn't connected.",
       });
       return;
     }
@@ -1045,7 +1045,7 @@ export function PlatformConsole({
       setRetentionPolicy(previous);
       setActionStatus({
         tone: "warning",
-        message: `Retention policy was not saved. ${formatActionError(error)}`,
+        message: `Couldn't save the retention policy. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction((current) => (current === "retention-policy" ? null : current));
@@ -1060,7 +1060,7 @@ export function PlatformConsole({
     if (!runRetentionBatch) {
       setActionStatus({
         tone: "warning",
-        message: "Nothing was changed; the retention API is not connected.",
+        message: "No chats were changed because the server isn't connected.",
       });
       return false;
     }
@@ -1081,7 +1081,7 @@ export function PlatformConsole({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `The batch ${action} failed. ${formatActionError(error)}`,
+        message: `Couldn't ${action} the selected chats. ${formatActionError(error)}`,
       });
       return false;
     } finally {
@@ -1319,14 +1319,14 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.updateModel ? "success" : "info",
         message: platformActions?.updateModel
-          ? `${model?.name ?? "Model"} availability saved through the platform API.`
-          : `${model?.name ?? "Model"} availability saved locally; updateModel helper is not connected yet.`,
+          ? `${model?.name ?? "Model"} is now ${platform_enabled ? "enabled" : "disabled"}.`
+          : `${model?.name ?? "Model"} updated for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       setActionStatus({
         tone: "warning",
-        message: `${model?.name ?? "Model"} availability was not changed. ${formatActionError(error)}`,
+        message: `Couldn't update ${model?.name ?? "this model"}. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1342,7 +1342,7 @@ export function PlatformConsole({
     if (!createProvider || (secret && !createProviderKey)) {
       setActionStatus({
         tone: "warning",
-        message: "Provider was not added because the provider or key API is not connected. Your form is still available to retry.",
+        message: "Couldn't add the provider because the server isn't connected. Your entries are still in the form so you can try again.",
       });
       return;
     }
@@ -1359,14 +1359,14 @@ export function PlatformConsole({
       base_url: providerDraft.base_url.trim() || undefined,
       auth_type: providerDraft.auth_type.trim() || defaultAuthTypeForKind(kind),
       auth_metadata: providerAuthMetadata(providerDraft),
-      status_message: "Add a key and validate the connection before routing live model calls.",
+      status_message: "Add an API key and test the connection before using this provider in chat.",
     };
     let createdProvider: Provider | undefined;
 
     setPendingAction("provider:create");
     try {
       const savedProvider = await createProvider(nextProvider);
-      if (!savedProvider) throw new Error("The provider API did not return the saved provider. Refresh before retrying.");
+      if (!savedProvider) throw new Error("The server didn't confirm the new provider. Refresh the page to check whether it was saved before trying again.");
       createdProvider = mergeProviderRuntimeStatus(savedProvider, nextProvider);
       const provider = createdProvider;
       let savedKey: ProviderKey | undefined;
@@ -1379,16 +1379,16 @@ export function PlatformConsole({
           secret_value: secret,
         };
         const result = await createProviderKey!(keyPayload);
-        if (!result) throw new Error("The key API did not return the saved key. Refresh before retrying.");
+        if (!result) throw new Error("The server didn't confirm the saved API key. Refresh the page before trying again.");
         savedKey = result;
       }
       const providerWithKeyState = {
         ...provider,
         connected: false,
-        last_sync: savedKey ? "Runtime validation pending" : "Not synced",
+        last_sync: savedKey ? "Waiting for connection check" : "Not synced",
         status_message: savedKey
-          ? "Key saved; runtime validation must pass before chat can use this provider."
-          : "Provider saved; add a key before routing live model calls.",
+          ? "API key saved. Run Sync Models to verify the connection before using this provider in chat."
+          : "Provider saved. Add an API key to load models and use it in chat.",
       };
       let syncResult: ProviderModelSyncResult | void = undefined;
       let syncError: unknown = undefined;
@@ -1401,7 +1401,7 @@ export function PlatformConsole({
       }
       const providerForState = syncResult?.provider ?? {
         ...providerWithKeyState,
-        last_sync: syncError ? "Runtime test failed" : providerWithKeyState.last_sync,
+        last_sync: syncError ? "Connection check failed" : providerWithKeyState.last_sync,
         status_message: syncError ? formatActionError(syncError) : providerWithKeyState.status_message,
       };
       onDataChange((current) => {
@@ -1415,12 +1415,12 @@ export function PlatformConsole({
       setActionStatus({
         tone: syncError ? "warning" : "success",
         message: syncError
-          ? `${provider.name} provider and key were saved, but model sync failed: ${formatActionError(syncError)}`
+          ? `Saved ${provider.name} and its API key, but couldn't sync models: ${formatActionError(syncError)}`
           : syncResult
             ? syncSummary(syncResult)
             : savedKey
-              ? `${provider.name} provider and masked key metadata saved through the platform API. Validate the connection before chatting.`
-              : `${provider.name} provider saved through the platform API; add a key before model calls can route live.`,
+              ? `Saved ${provider.name} and its API key. Run Sync Models to verify the connection before chatting.`
+              : `Saved ${provider.name}. Add an API key before using it in chat.`,
       });
     } catch (error) {
       if (createdProvider) {
@@ -1430,7 +1430,7 @@ export function PlatformConsole({
           ...createdProvider,
           connected: false,
           last_sync: "Key setup incomplete",
-          status_message: "Provider saved; key setup needs attention.",
+          status_message: "Provider saved, but its API key still needs to be added.",
         };
         onDataChange((current) => ({
           ...current,
@@ -1447,12 +1447,12 @@ export function PlatformConsole({
         setShowKeyForm(true);
         setActionStatus({
           tone: "warning",
-          message: `${provider.name} was created, but its key setup did not finish. Retry in API Keys below. ${formatActionError(error)}`,
+          message: `${provider.name} was added, but its API key couldn't be saved. Try adding the key again under API Keys below. ${formatActionError(error)}`,
         });
       } else {
         setActionStatus({
           tone: "warning",
-          message: `${name} was not added. Your form is still available to retry. ${formatActionError(error)}`,
+          message: `Couldn't add ${name}. Your entries are still in the form so you can try again. ${formatActionError(error)}`,
         });
       }
     } finally {
@@ -1492,9 +1492,9 @@ export function PlatformConsole({
 
     setPendingAction("key:create");
     try {
-      if (!platformActions?.createProviderKey) throw new Error("The provider key API is not connected.");
+      if (!platformActions?.createProviderKey) throw new Error("The server isn't connected right now.");
       const savedKey = await platformActions.createProviderKey(keyPayload);
-      if (!savedKey) throw new Error("The key API did not return the saved key. Refresh before retrying.");
+      if (!savedKey) throw new Error("The server didn't confirm the saved API key. Refresh the page before trying again.");
       let syncResult: ProviderModelSyncResult | void = undefined;
       let syncError: unknown = undefined;
       if (platformActions?.syncProviderModels) {
@@ -1514,10 +1514,10 @@ export function PlatformConsole({
               ? providerPatch ?? {
                   ...item,
                   connected: false,
-                  last_sync: syncError ? "Runtime test failed" : "Runtime validation pending",
+                  last_sync: syncError ? "Connection check failed" : "Waiting for connection check",
                   status_message: syncError
                     ? formatActionError(syncError)
-                    : "Key saved; runtime validation must pass before chat can use this provider.",
+                    : "API key saved. Run Sync Models to verify the connection before using this provider in chat.",
                 }
               : item,
           ),
@@ -1527,17 +1527,17 @@ export function PlatformConsole({
       setActionStatus({
         tone: syncError ? "warning" : "success",
         message: syncError
-          ? `${provider.name} key was saved, but model sync failed: ${formatActionError(syncError)}`
+          ? `Saved the ${provider.name} API key, but couldn't sync models: ${formatActionError(syncError)}`
           : syncResult
             ? syncSummary(syncResult)
-            : `${provider.name} key saved through the platform vault API.`,
+            : `${provider.name} API key saved securely.`,
       });
       setShowKeyForm(false);
       setKeyDraft({ provider_id: provider.id, name: "", environment: "Production", expires: "Not set", secret_value: "" });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${provider.name} key was not saved. Backend create failed: ${formatActionError(error)}`,
+        message: `Couldn't save the ${provider.name} API key. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1547,7 +1547,7 @@ export function PlatformConsole({
   async function syncProvider(provider: Provider) {
     const actionKey = `provider:${provider.id}:sync`;
     const localPatch: Partial<Provider> = {
-      status_message: "Refreshing provider model catalog...",
+      status_message: "Syncing models from this provider...",
     };
 
     setPendingAction(actionKey);
@@ -1555,11 +1555,11 @@ export function PlatformConsole({
 
     try {
       if (!platformActions?.syncProviderModels) {
-        throw new Error("Model discovery is unavailable. Reconnect to the platform and try again.");
+        throw new Error("Model sync isn't available right now. Refresh the page and try again.");
       }
       const syncResult = await platformActions.syncProviderModels(provider.id);
       if (!syncResult) {
-        throw new Error("The platform returned no model catalog. Try the sync again.");
+        throw new Error("No models were returned by the server. Please try syncing again.");
       }
       // Only a validated server result can change connection or catalog state.
       onDataChange((current) => applyProviderModelSync(current, syncResult));
@@ -1570,12 +1570,12 @@ export function PlatformConsole({
     } catch (error) {
       onDataChange((current) =>
         updateProvider(current, provider.id, {
-          status_message: `Model sync failed: ${formatActionError(error)}`,
+          status_message: `Couldn't sync models: ${formatActionError(error)}`,
         }),
       );
       setActionStatus({
         tone: "warning",
-        message: `${provider.name} model sync failed: ${formatActionError(error)}`,
+        message: `Couldn't sync models for ${provider.name}: ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1638,8 +1638,8 @@ export function PlatformConsole({
       auth_type: draft.auth_type.trim() || defaultAuthTypeForKind(kind),
       auth_metadata: providerConnectionAuthMetadata({ ...draft, kind }),
       status_message: isRuntimeSupportedProviderKind(kind)
-        ? "Connection settings saved; run Sync Models to refresh the model catalog."
-        : "Connection metadata saved; runtime gateway adapter still needs implementation.",
+        ? "Connection settings saved. Run Sync Models to refresh available models."
+        : "Connection details saved. This provider type isn't supported for live chat yet.",
     };
     const actionKey = `provider:${provider.id}:edit`;
 
@@ -1654,14 +1654,14 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.updateProvider ? "success" : "info",
         message: platformActions?.updateProvider
-          ? `${name} connection saved through the platform API.`
-          : `${name} connection saved locally; updateProvider helper is not connected yet.`,
+          ? `Saved connection settings for ${name}.`
+          : `Saved ${name} for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       setActionStatus({
         tone: "warning",
-        message: `${name} connection was not changed. ${formatActionError(error)}`,
+        message: `Couldn't update ${name}. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1706,7 +1706,7 @@ export function PlatformConsole({
     setCopyStatus("idle");
     setActionStatus({
       tone: "info",
-      message: `Create the replacement key in ${key.provider_name}, paste it here, and ${data.currentTenant.chat_brand_name?.trim() || DEFAULT_BRANDING.chat_brand_name} will sync and test it before enabling chat.`,
+      message: `Generate a new key in ${key.provider_name} and paste it below. ${data.currentTenant.chat_brand_name?.trim() || DEFAULT_BRANDING.chat_brand_name} will verify it and sync models before using it in chat.`,
     });
   }
 
@@ -1723,13 +1723,13 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.revealProviderKey ? "success" : "info",
         message: platformActions?.revealProviderKey
-          ? `${key.provider_name} key revealed through the platform vault API.`
-          : `${key.provider_name} key reveal is unavailable because revealProviderKey helper is not connected yet.`,
+          ? `${key.provider_name} API key revealed.`
+          : `Can't reveal the ${key.provider_name} key because the server isn't connected.`,
       });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${key.provider_name} key was not revealed. Backend reveal failed: ${formatActionError(error)}`,
+        message: `Couldn't reveal the ${key.provider_name} API key. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1763,13 +1763,13 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.deleteProviderKey ? "success" : "info",
         message: platformActions?.deleteProviderKey
-          ? `${key.provider_name} key deleted from the platform vault.`
-          : `${key.provider_name} key removed locally; deleteProviderKey helper is not connected yet.`,
+          ? `${key.provider_name} API key deleted.`
+          : `${key.provider_name} key removed for this session only (the server isn't connected).`,
       });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${key.provider_name} key was not deleted. ${formatActionError(error)}`,
+        message: `Couldn't delete the ${key.provider_name} API key. ${formatActionError(error)}`,
       });
       throw new Error(formatActionError(error));
     } finally {
@@ -1795,7 +1795,7 @@ export function PlatformConsole({
     if (!updatePlatformSettingsAction) {
       setActionStatus({
         tone: "warning",
-        message: "Policy changed for this session only; the platform settings API is not connected.",
+        message: "Policy updated for this session only (the server isn't connected).",
       });
       return;
     }
@@ -1820,43 +1820,43 @@ export function PlatformConsole({
         message:
           key === "downstreamApiEnabled"
             ? next
-              ? "Downstream API access is enabled for owners and admins. Standard users still require an administrator grant."
-              : "Downstream API access is disabled platform-wide. Existing keys are preserved but cannot authenticate."
+              ? "Downstream API access is enabled for owners and admins. Standard users still need permission from an admin."
+              : "Downstream API access is turned off for everyone. Existing keys are kept on file, but they won't work until this is turned back on."
             : key === "requireSsoForAdmins"
             ? next
-              ? "Admin accounts must now sign in through SSO; local admin sign-in is rejected."
-              : "Admin accounts may sign in locally again."
+              ? "Admins must now sign in with SSO. Password sign-in is turned off for admin accounts."
+              : "Admins can sign in with a password again."
             : key === "tenantAdminsCanManageSso"
               ? next
-                ? "Tenant admins can manage SSO configurations."
-                : "SSO configuration changes are now restricted to platform owners."
+                ? "Tenant admins can now update SSO settings."
+                : "Only platform owners can change SSO settings now."
               : key === "tenantAdminsCanCreateAdmins"
                 ? next
-                  ? "Tenant admins can create and manage other tenant admins under owner policy."
-                  : "Tenant admin creation is now restricted to platform owners."
+                  ? "Tenant admins can now add and manage other tenant admins."
+                  : "Only platform owners can add new tenant admins now."
                 : key === "defaultUserGroupEnabled"
                   ? next
-                    ? "Enabled models will include the protected default group by default."
-                    : "Enabled models will no longer auto-include the default group."
+                    ? "Newly enabled models will automatically be shared with the Default Users group."
+                    : "Newly enabled models won't automatically be shared with the Default Users group."
                   : key === "usersCanCreateModels"
                     ? next
-                      ? "Users can build their own agents once an admin grants Can build agents to their group."
-                      : "Agent creation is now restricted to tenant admins and platform owners."
+                      ? 'Users can build their own agents once an admin enables "Can build agents" for their group.'
+                      : "Only tenant admins and platform owners can create agents now."
                   : key === "memoryEnabled"
                     ? next
                       ? "Tenant admins can now enable personalization memory for their organization."
-                      : "Personalization memory is off platform-wide; tenant memory policies are inert."
+                      : "Personalization memory is turned off across the platform, so organization memory settings won't take effect."
                   : key === "usersCanBrowseModelCatalog"
                     ? next
-                      ? "Users can see every enabled model in their organization, why it is unavailable, and request access."
-                      : "Users see only the models they can already use; access requests are disabled."
+                      ? "Users can browse every model enabled for their organization, see why any model is locked, and request access."
+                      : "Users will only see models they already have access to, and model access requests are turned off."
                 : "Policy saved.",
       });
     } catch (error) {
       setTenantPolicies((current) => ({ ...current, [key]: previous }));
       setActionStatus({
         tone: "warning",
-        message: `Policy was not saved: ${formatActionError(error)}`,
+        message: `Couldn't save that policy: ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1902,14 +1902,14 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.createUser ? "success" : "info",
         message: platformActions?.createUser
-          ? `${displayName} account created through the admin API.`
-          : `${displayName} account added locally; createUser helper is not connected yet.`,
+          ? `Created an account for ${displayName}.`
+          : `Added ${displayName} for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       setActionStatus({
         tone: "warning",
-        message: `${displayName} account was not created. ${formatActionError(error)}`,
+        message: `Couldn't create an account for ${displayName}. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1929,14 +1929,14 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.updateUser ? "success" : "info",
         message: platformActions?.updateUser
-          ? `${user.display_name} role saved through the admin API.`
-          : `${user.display_name} role saved locally; updateUser helper is not connected yet.`,
+          ? `Updated ${user.display_name}'s role.`
+          : `Updated ${user.display_name}'s role for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       setActionStatus({
         tone: "warning",
-        message: `${user.display_name} role was not changed. ${formatActionError(error)}`,
+        message: `Couldn't update ${user.display_name}'s role. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -1950,7 +1950,7 @@ export function PlatformConsole({
     if (!platformActions?.deleteProvider) {
       setActionStatus({
         tone: "warning",
-        message: "Provider delete is not connected to the platform API in this build.",
+        message: "Deleting providers isn't available because the server isn't connected.",
       });
       return;
     }
@@ -1961,8 +1961,8 @@ export function PlatformConsole({
       title: `Delete ${provider.name}?`,
       children: (
         <p>
-          This also deletes {modelCount} model{modelCount === 1 ? "" : "s"} and {keyCount} vaulted key
-          {keyCount === 1 ? "" : "s"}. It cannot be undone.
+          This also permanently deletes {modelCount} model{modelCount === 1 ? "" : "s"} and {keyCount} saved API key
+          {keyCount === 1 ? "" : "s"}. This cannot be undone.
         </p>
       ),
       typedName: provider.name,
@@ -1988,7 +1988,7 @@ export function PlatformConsole({
       }));
       const counts =
         result && typeof result === "object"
-          ? ` (${result.models_deleted} model(s), ${result.keys_deleted} key(s))`
+          ? ` (${result.models_deleted} ${result.models_deleted === 1 ? "model" : "models"}, ${result.keys_deleted} ${result.keys_deleted === 1 ? "key" : "keys"})`
           : "";
       setActionStatus({
         tone: "success",
@@ -2000,7 +2000,7 @@ export function PlatformConsole({
       const detail = formatActionError(error);
       setActionStatus({
         tone: "warning",
-        message: `${provider.name} was not deleted. ${detail}`,
+        message: `Couldn't delete ${provider.name}. ${detail}`,
       });
       throw new Error(detail);
     } finally {
@@ -2032,13 +2032,13 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.deactivateUser ? "success" : "info",
         message: platformActions?.deactivateUser
-          ? `${user.display_name} deactivated through the admin API.`
-          : `${user.display_name} deactivated locally; deactivateUser helper is not connected yet.`,
+          ? `${user.display_name}'s account has been deactivated.`
+          : `Deactivated ${user.display_name} for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       const detail = formatActionError(error);
-      setActionStatus({ tone: "warning", message: `${user.display_name} was not deactivated. ${detail}` });
+      setActionStatus({ tone: "warning", message: `Couldn't deactivate ${user.display_name}. ${detail}` });
       throw new Error(detail);
     } finally {
       setPendingAction(null);
@@ -2053,12 +2053,12 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.deleteUser ? "success" : "info",
         message: platformActions?.deleteUser
-          ? `${user.display_name} was permanently deleted through the admin API.`
-          : `${user.display_name} was removed locally; deleteUser helper is not connected yet.`,
+          ? `${user.display_name}'s account has been permanently deleted.`
+          : `Removed ${user.display_name} for this session only (the server isn't connected).`,
       });
     } catch (error) {
       const detail = formatActionError(error);
-      setActionStatus({ tone: "warning", message: `${user.display_name} was not deleted. ${detail}` });
+      setActionStatus({ tone: "warning", message: `Couldn't delete ${user.display_name}. ${detail}` });
       throw new Error(detail);
     } finally {
       setPendingAction(null);
@@ -2098,7 +2098,7 @@ export function PlatformConsole({
     if ([logoUrl, iconUrl].some((url) => url && !BRANDING_IMAGE_URL_RE.test(url))) {
       setBrandingStatus({
         tone: "warning",
-        message: "Image addresses must start with https://. Upload the file instead if it is not hosted.",
+        message: "Image links must start with https://. If the image isn't hosted online, upload the file instead.",
       });
       return;
     }
@@ -2113,7 +2113,7 @@ export function PlatformConsole({
     if (invalidColor) {
       setBrandingStatus({
         tone: "warning",
-        message: `"${invalidColor}" is not a 6-digit hex color like #087d8b. Fix it before applying.`,
+        message: `"${invalidColor}" isn't a valid 6-digit hex color (example: #087d8b). Update it before saving.`,
       });
       return;
     }
@@ -2171,7 +2171,7 @@ export function PlatformConsole({
     if (!updateTenantBranding) {
       setBrandingStatus({
         tone: "info",
-        message: `${label} applied to the platform preview (session only; branding API not connected).`,
+        message: `${label} applied for this session only (the server isn't connected).`,
       });
       return;
     }
@@ -2183,12 +2183,12 @@ export function PlatformConsole({
       }
       setBrandingStatus({
         tone: "success",
-        message: `${label} saved through the platform API and will persist across reloads.`,
+        message: `${label} saved.`,
       });
     } catch (error) {
       setBrandingStatus({
         tone: "warning",
-        message: `${label} applied to this session only. Backend save failed: ${formatActionError(error)}`,
+        message: `${label} applied to this preview only—couldn't save to the server: ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -2253,7 +2253,7 @@ export function PlatformConsole({
     if (currentConfig ? !updateSsoConfig : !createSsoConfig) {
       setActionStatus({
         tone: "warning",
-        message: "SSO baseline changed for this session only; the SSO API is not connected.",
+        message: "SSO settings updated for this session only (the server isn't connected).",
       });
       return;
     }
@@ -2275,7 +2275,7 @@ export function PlatformConsole({
           mfa_provider: ownerSsoDraft.mfaProvider.trim(),
           mfa_methods: mfaMethods,
           mfa_notes: mfaMethods.length
-            ? "MFA is enforced by the SSO identity provider; users are redirected to the configured challenge."
+            ? "Multi-factor authentication is handled by your identity provider during sign-in."
             : "",
           redirect_url: ownerSsoDraft.redirectUrl.trim(),
           acs_url: ownerSsoDraft.redirectUrl.trim(),
@@ -2319,12 +2319,12 @@ export function PlatformConsole({
       }
       setActionStatus({
         tone: "success",
-        message: `${ownerSsoDraft.name.trim() || saved?.name || "SSO"} baseline saved through the admin SSO API.`,
+        message: `Saved ${ownerSsoDraft.name.trim() || saved?.name || "SSO"} settings.`,
       });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `SSO baseline was not saved: ${formatActionError(error)}`,
+        message: `Couldn't save SSO settings: ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -2338,8 +2338,8 @@ export function PlatformConsole({
       setActionStatus({
         tone: "warning",
         message: currentConfig
-          ? "The SSO test API is not connected in this session."
-          : "No backend SSO configuration exists yet. Save the SSO baseline first.",
+          ? "Connection testing isn't available because the server isn't connected."
+          : "Save your SSO settings first, then test the connection.",
       });
       return;
     }
@@ -2391,7 +2391,7 @@ export function PlatformConsole({
     const draft = modelEditDrafts[model.id] ?? modelEditDraftFromModel(model);
     const name = draft.name.trim();
     if (!name) {
-      setActionStatus({ tone: "warning", message: "Model display name is required before saving." });
+      setActionStatus({ tone: "warning", message: "Enter a display name for this model before saving." });
       return;
     }
 
@@ -2421,14 +2421,14 @@ export function PlatformConsole({
       setActionStatus({
         tone: platformActions?.updateModel ? "success" : "info",
         message: platformActions?.updateModel
-          ? `${nextModel.name} model details saved through the platform API.`
-          : `${nextModel.name} model details saved locally; updateModel helper is not connected yet.`,
+          ? `Saved details for ${nextModel.name}.`
+          : `Saved ${nextModel.name} for this session only (the server isn't connected).`,
       });
     } catch (error) {
       revertOptimistic();
       setActionStatus({
         tone: "warning",
-        message: `${name} model details were not saved. ${formatActionError(error)}`,
+        message: `Couldn't save details for ${name}. ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -2441,7 +2441,7 @@ export function PlatformConsole({
     if (!action) {
       setActionStatus({
         tone: "warning",
-        message: "Security alert review is not connected to the platform API in this session.",
+        message: "Can't update this alert because the server isn't connected.",
       });
       return;
     }
@@ -2456,12 +2456,12 @@ export function PlatformConsole({
         tone: "success",
         message: acknowledged
           ? `${alert.rule_label} alert acknowledged.`
-          : `${alert.rule_label} alert returned to active review.`,
+          : `Reopened the ${alert.rule_label} alert for review.`,
       });
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `Security alert was not updated: ${formatActionError(error)}`,
+        message: `Couldn't update that security alert: ${formatActionError(error)}`,
       });
     } finally {
       setPendingAction(null);
@@ -2473,7 +2473,7 @@ export function PlatformConsole({
       <header className="console-header">
         <div>
           <h1>Platform Owner Console</h1>
-          <p>Organization-level controls for providers, model availability, secrets, SSO, and audit.</p>
+          <p>Manage AI providers, available models, API keys, single sign-on, policies, and audit activity across your organization.</p>
         </div>
         <div className="console-actions">
           <button
@@ -2495,7 +2495,7 @@ export function PlatformConsole({
             className="notice-dismiss-button"
             type="button"
             aria-label="Dismiss notification"
-            data-tooltip="Clear this status message from the console"
+            data-tooltip="Dismiss this message"
             onClick={() => setActionStatus(null)}
           >
             <X size={15} />
@@ -2531,7 +2531,7 @@ export function PlatformConsole({
           <div className="console-main-col">
             <Panel
               title="Organization Model Availability"
-              subtitle="Sync provider catalogs and control which API models can flow down to tenant admins."
+              subtitle="Choose which synced models are turned on for your organization and available for tenant admins to assign to groups."
               actions={
                 <div className="model-list-controls">
                   <div className="status-filter" role="radiogroup" aria-label="Filter models by org status">
@@ -2617,7 +2617,7 @@ export function PlatformConsole({
                       Runtime Route
                       <ModelColumnFilter
                         column="Runtime route"
-                        tooltip="Filter runtime routes by text, like gpt-5 or preview"
+                        tooltip="Filter by model ID, like gpt-5 or preview"
                         open={openModelColumnFilter === "route"}
                         activeCount={modelRouteFilter.trim() ? 1 : 0}
                         onToggleOpen={() =>
@@ -2664,8 +2664,8 @@ export function PlatformConsole({
                                 label={`Org status for ${model.name}`}
                                 tooltip={
                                   model.platform_enabled
-                                    ? `Disable ${model.name} so tenants can no longer use it`
-                                    : `Enable ${model.name} so tenant admins can grant access to it`
+                                    ? `Turn off ${model.name} across this organization`
+                                    : `Turn on ${model.name} so tenant admins can assign it to groups`
                                 }
                                 onChange={(next) => toggleModel(model.id, next)}
                               />{" "}
@@ -2680,8 +2680,8 @@ export function PlatformConsole({
                               aria-controls={`model-details-${model.id}`}
                               data-tooltip={
                                 expanded
-                                  ? `Collapse the editable details for ${model.name}`
-                                  : `Open the name, routing, prompts, and notes for ${model.name}`
+                                  ? `Hide details for ${model.name}`
+                                  : `Edit display name, model ID, prompts, and notes for ${model.name}`
                               }
                               onClick={() => toggleModelDetails(model.id)}
                             >
@@ -2720,7 +2720,7 @@ export function PlatformConsole({
                                 <textarea
                                   value={editDraft.notes}
                                   onChange={(event) => updateModelEditDraft(model.id, { notes: event.target.value })}
-                                  placeholder="Provider catalog note, zero-retention eligibility, tenant guidance, or routing caveat."
+                                  placeholder="Add guidance for admins—for example, zero-data-retention status, recommended uses, or limitations."
                                 />
                               </label>
                               <label className="wide-field">
@@ -2740,7 +2740,7 @@ export function PlatformConsole({
                               <button
                                 className="primary-button form-submit-button"
                                 type="button"
-                                data-tooltip={`Save the updated name, routing, prompts, and notes for ${model.name}`}
+                                data-tooltip={`Save changes to ${model.name}`}
                                 onClick={() => saveModelDetails(model)}
                                 disabled={!editDraft.name.trim() || pendingAction === `model:${model.id}:details`}
                               >
@@ -2787,11 +2787,11 @@ export function PlatformConsole({
                   {visibleModels.length === 0 && (
                     <div className="model-list-empty" role="row">
                       {modelProviderFilter.length > 0 || modelLabFilter.length > 0 || modelRouteTerm
-                        ? "No models match the current column filters."
+                        ? "No models match the selected filters."
                         : modelStatusFilter === "all"
-                          ? "No models match the current search."
+                          ? "No models match your search."
                           : modelSearchTerm
-                            ? `No ${modelStatusFilter} models match the current search.`
+                            ? `No ${modelStatusFilter} models match your search.`
                             : `No models are currently ${modelStatusFilter}.`}
                     </div>
                   )}
@@ -2805,7 +2805,7 @@ export function PlatformConsole({
             key={`provider-connections-${openProvidersRequestKey ?? 0}`}
             className="provider-connections-panel"
             title="Provider Connections"
-            subtitle="OpenAI, Anthropic, Azure OpenAI, Azure Foundry, GCP (Gemini), Bedrock, Open WebUI, and OpenAI-compatible gateways can be registered here. Open API Keys on a provider to view, reveal, replace, or delete its vaulted credentials."
+            subtitle="Connect OpenAI, Anthropic, Azure OpenAI, Azure Foundry, Google Gemini, OpenRouter, Ollama, and other OpenAI-compatible AI providers. Select API Keys on any provider to add, view, replace, or delete its keys."
             actions={
               <button
                 className="primary-button"
@@ -2813,7 +2813,7 @@ export function PlatformConsole({
                 data-tooltip={
                   showProviderForm
                     ? "Close the new provider form without saving"
-                    : "Open a form to register a new AI provider connection"
+                    : "Add a new AI provider connection"
                 }
                 onClick={() => setShowProviderForm((value) => !value)}
                 aria-expanded={showProviderForm}
@@ -2830,8 +2830,8 @@ export function PlatformConsole({
                 <p>Add a provider and its credentials to make models available in this workspace.</p>
                 <ol>
                   <li>Add the connection details supplied by your provider.</li>
-                  <li>Validate the connection, then sync its model catalog.</li>
-                  <li>Enable models and give the right groups access.</li>
+                  <li>Sync its models to verify the connection and load available models.</li>
+                  <li>Turn on the models you want under Models, then grant group access.</li>
                 </ol>
               </div>
             )}
@@ -2884,16 +2884,15 @@ export function PlatformConsole({
                   />
                 </label>
                 <label>
-                  Auth type
+                  Authentication
                   <SelectControl
                     value={providerDraft.auth_type}
                     onChange={(event) => setProviderDraft((state) => ({ ...state, auth_type: event.target.value }))}
                   >
-                    {["bearer", "api-key", "oauth", "managed-identity"].map((authType) => (
-                      <option key={authType} value={authType}>
-                        {authType}
-                      </option>
-                    ))}
+                    <option value="bearer">Bearer token</option>
+                    <option value="api-key">API key</option>
+                    <option value="oauth">OAuth</option>
+                    <option value="managed-identity">Managed identity</option>
                   </SelectControl>
                 </label>
                 <label>
@@ -2909,7 +2908,7 @@ export function PlatformConsole({
                   <input
                     value={providerDraft.api_version}
                     onChange={(event) => setProviderDraft((state) => ({ ...state, api_version: event.target.value }))}
-                    placeholder="Azure API version"
+                    placeholder="e.g. 2024-10-21 (Azure only)"
                   />
                 </label>
                 <label>
@@ -2917,7 +2916,7 @@ export function PlatformConsole({
                   <input
                     value={providerDraft.deployment_id}
                     onChange={(event) => setProviderDraft((state) => ({ ...state, deployment_id: event.target.value }))}
-                    placeholder="Azure deployment"
+                    placeholder="Deployment ID (Azure only)"
                   />
                 </label>
                 {providerDraft.kind === "openrouter" && (
@@ -2964,13 +2963,13 @@ export function PlatformConsole({
                     type="password"
                     value={providerDraft.secret_value}
                     onChange={(event) => setProviderDraft((state) => ({ ...state, secret_value: event.target.value }))}
-                    placeholder="Saved to the provider vault"
+                    placeholder="Paste API key (stored encrypted)"
                   />
                 </label>
                 <button
                   className="primary-button form-submit-button"
                   type="button"
-                  data-tooltip="Register this provider and store its key in the platform vault"
+                  data-tooltip="Save this provider and encrypt its API key"
                   onClick={addProvider}
                   disabled={!providerDraft.name.trim() || pendingAction === "provider:create"}
                 >
@@ -3001,7 +3000,7 @@ export function PlatformConsole({
                         {provider.connected
                           ? isRuntimeSupportedProviderKind(provider.kind)
                             ? "Connected"
-                            : "Adapter needed"
+                            : "Not yet supported"
                           : providerHasActiveKey(data.providerKeys, provider.id) ? "Needs validation" : "Needs key"}
                       </Pill>
                       <dl>
@@ -3037,7 +3036,7 @@ export function PlatformConsole({
                         data-tooltip={
                           providerEditorOpen
                             ? `Close the connection editor for ${provider.name}`
-                            : `Edit the endpoint and auth settings for ${provider.name}`
+                            : `Edit connection settings for ${provider.name}`
                         }
                         onClick={() => toggleProviderEditor(provider)}
                       >
@@ -3050,8 +3049,8 @@ export function PlatformConsole({
                         disabled={pendingAction === `provider:${provider.id}:sync` || !providerHasActiveKey(data.providerKeys, provider.id)}
                         data-tooltip={
                           providerHasActiveKey(data.providerKeys, provider.id)
-                            ? `Refresh the model catalog from ${provider.name} into the platform`
-                            : `Add an active key for ${provider.name} before models can be synced`
+                            ? `Verify the connection and refresh available models from ${provider.name}`
+                            : `Add an active API key for ${provider.name} before syncing models`
                         }
                       >
                         <RotateCcw size={16} /> {pendingAction === `provider:${provider.id}:sync` ? "Syncing..." : "Sync Models"}
@@ -3064,8 +3063,8 @@ export function PlatformConsole({
                         aria-controls={`provider-keys-${provider.id}`}
                         data-tooltip={
                           providerKeysOpen
-                            ? `Hide the vaulted API keys for ${provider.name}`
-                            : `View, reveal, replace, or delete the vaulted API keys for ${provider.name}`
+                            ? `Hide API keys for ${provider.name}`
+                            : `Add, view, replace, or delete API keys for ${provider.name}`
                         }
                         onClick={() => toggleProviderKeys(provider.id)}
                       >
@@ -3076,7 +3075,7 @@ export function PlatformConsole({
                         type="button"
                         aria-label={`Delete provider ${provider.name}`}
                         disabled={pendingAction === `provider:${provider.id}:delete`}
-                        data-tooltip={`Permanently delete ${provider.name} with its models and vaulted keys`}
+                        data-tooltip={`Permanently delete ${provider.name}, its models, and its saved API keys`}
                         onClick={() => openProviderDeleteDialog(provider)}
                       >
                         <Trash2 size={16} />{" "}
@@ -3147,7 +3146,7 @@ export function PlatformConsole({
                           <input
                             value={editDraft.api_version}
                             onChange={(event) => updateProviderEditDraft(provider, { api_version: event.target.value })}
-                            placeholder="Azure API version"
+                            placeholder="e.g. 2024-10-21 (Azure only)"
                           />
                         </label>
                         <label>
@@ -3155,7 +3154,7 @@ export function PlatformConsole({
                           <input
                             value={editDraft.deployment_id}
                             onChange={(event) => updateProviderEditDraft(provider, { deployment_id: event.target.value })}
-                            placeholder="Azure deployment"
+                            placeholder="Deployment ID (Azure only)"
                           />
                         </label>
                         {editDraft.kind === "openrouter" && (
@@ -3177,7 +3176,7 @@ export function PlatformConsole({
                           <button
                             className="primary-button form-submit-button"
                             type="button"
-                            data-tooltip={`Apply the updated connection settings for ${provider.name}`}
+                            data-tooltip={`Save connection changes for ${provider.name}`}
                             onClick={() => saveProviderConnection(provider)}
                             disabled={!editDraft.name.trim() || pendingAction === `provider:${provider.id}:edit`}
                           >
@@ -3190,7 +3189,7 @@ export function PlatformConsole({
                           <button
                             className="secondary-button"
                             type="button"
-                            data-tooltip={`Close the editor without saving connection changes for ${provider.name}`}
+                            data-tooltip="Close without saving changes"
                             onClick={() => toggleProviderEditor(provider)}
                           >
                             <X size={16} /> Cancel
@@ -3214,7 +3213,7 @@ export function PlatformConsole({
                             data-tooltip={
                               showKeyForm && keyDraft.provider_id === provider.id
                                 ? `Close the new key form for ${provider.name} without saving`
-                                : `Add a ${provider.name} API key to the platform vault`
+                                : `Save a new ${provider.name} API key`
                             }
                             onClick={() => beginNewProviderKey(provider)}
                           >
@@ -3252,13 +3251,13 @@ export function PlatformConsole({
                                 type="password"
                                 value={keyDraft.secret_value}
                                 onChange={(event) => setKeyDraft((state) => ({ ...state, secret_value: event.target.value }))}
-                                placeholder="Saved to the provider vault"
+                                placeholder="Paste API key (stored encrypted)"
                               />
                             </label>
                             <button
                               className="primary-button form-submit-button"
                               type="button"
-                              data-tooltip={`Encrypt and store this ${provider.name} API key in the platform vault`}
+                              data-tooltip={`Encrypt and save this ${provider.name} API key`}
                               onClick={addProviderKey}
                               disabled={!keyDraft.secret_value.trim() || pendingAction === "key:create"}
                             >
@@ -3271,8 +3270,8 @@ export function PlatformConsole({
                         )}
                         {providerKeys.length === 0 ? (
                           <p className="muted-note">
-                            No API keys are stored for {provider.name}. Add a key so models can sync and chat can
-                            route through this provider.
+                            No API keys are saved for {provider.name} yet. Add a key to sync models and use this
+                            provider in chat.
                           </p>
                         ) : (
                           <div className="table-scroll">
@@ -3313,8 +3312,8 @@ export function PlatformConsole({
                                           disabled={isExpired || pendingAction === `key:${key.id}:reveal`}
                                           data-tooltip={
                                             isExpired
-                                              ? `Add a replacement for ${key.name}; expired keys cannot be revealed`
-                                              : `Show the full secret value of ${key.name} for copying`
+                                              ? `This key has expired and can't be revealed—add a replacement key instead`
+                                              : `Reveal the full API key so you can copy it`
                                           }
                                         >
                                           <Eye size={15} />{" "}
@@ -3326,7 +3325,7 @@ export function PlatformConsole({
                                           type="button"
                                           aria-label={`Add replacement key for ${key.name}`}
                                           onClick={() => beginReplacementProviderKey(key)}
-                                          data-tooltip={`Paste a provider-generated replacement key for ${key.name}`}
+                                          data-tooltip={`Add a new key from ${key.provider_name} to replace ${key.name}`}
                                         >
                                           <KeyRound size={15} /> <span className="action-label">Replace</span>
                                         </button>
@@ -3336,7 +3335,7 @@ export function PlatformConsole({
                                           aria-label={`Delete ${key.name}`}
                                           onClick={() => askDeleteProviderKey(key)}
                                           disabled={pendingAction === `key:${key.id}:delete`}
-                                          data-tooltip={`Permanently remove ${key.name} from the platform vault`}
+                                          data-tooltip={`Permanently delete ${key.name}`}
                                         >
                                           <Trash2 size={15} />{" "}
                                           <span className="action-label">
@@ -3423,10 +3422,10 @@ export function PlatformConsole({
               className="chat-feedback-panel"
               title={
                 <>
-                  <Clock3 size={18} /> Runtime Clock Metadata
-                </>
-              }
-              subtitle="The server's own record of every AI run: who ran it, which model answered, and exactly when. Use it to confirm activity at a given time. Open a chat run to read that conversation. Draft text stays with its author."
+              <Clock3 size={18} /> Runtime Clock Metadata
+            </>
+          }
+          subtitle="A server-timestamped log of every AI request—who sent it, which model answered, and when. Select any chat run to view the conversation. Draft contents remain private to their author."
               actions={
                 <DataExportControl
                   label="runtime analytics"
@@ -3451,19 +3450,19 @@ export function PlatformConsole({
               />
               <div className="feedback-summary-grid">
                 <div className="feedback-summary-card">
-                  <span>Runtime events</span>
+                  <span>AI runs</span>
                   <strong>{filteredRuntimeAuditRows.length}</strong>
-                  <small>Chat and Draft executions with clock metadata.</small>
+                  <small>Total chat and draft runs recorded.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Chat</span>
                   <strong>{chatRuntimeRows.length}</strong>
-                  <small>Main chat completions.</small>
+                  <small>Responses in Chat.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Drafts</span>
                   <strong>{draftRuntimeRows.length}</strong>
-                  <small>Draft generation and revision calls.</small>
+                  <small>Drafts created or revised.</small>
                 </div>
               </div>
 
@@ -3471,7 +3470,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Runtime analytics could not be loaded</strong>
+                    <strong>Couldn't load AI run history</strong>
                     <small>{auditTrailError}</small>
                   </span>
                 </div>
@@ -3486,8 +3485,8 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <Clock3 size={20} />
                   <span>
-                    <strong>No runtime clock events yet</strong>
-                    <small>Chat completions and Draft executions will appear here after the next run.</small>
+                    <strong>No AI runs recorded yet</strong>
+                    <small>Chat replies and draft runs will appear here once people start using AI.</small>
                   </span>
                 </div>
               )}
@@ -3503,7 +3502,7 @@ export function PlatformConsole({
               subtitle={
                 serverFeedback !== null
                   ? "Thumbs ratings, written notes, and platform issue reports from every user."
-                  : "Thumbs ratings recorded in this browser. Server-side feedback and issue reports load when the platform API is connected."
+                  : "Thumbs ratings saved in this browser. Full workspace feedback and issue reports appear when connected to the server."
               }
               actions={
                   <DataExportControl
@@ -3529,22 +3528,22 @@ export function PlatformConsole({
                 <div className="feedback-summary-card">
                   <span>Total feedback</span>
                   <strong>{filteredChatFeedback.length}</strong>
-                  <small>Captured from assistant response actions.</small>
+                  <small>Ratings given on AI replies.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Positive</span>
                   <strong>{positiveFeedback.length}</strong>
-                  <small>Thumbs up responses.</small>
+                  <small>Thumbs-up ratings.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Negative</span>
                   <strong>{negativeFeedback.length}</strong>
-                  <small>Thumbs down responses for review.</small>
+                  <small>Thumbs-down ratings to review.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Issue reports</span>
                   <strong>{filteredIssueReports.length}</strong>
-                  <small>Platform problems submitted through Help.</small>
+                  <small>Problems reported from Help.</small>
                 </div>
               </div>
 
@@ -3564,7 +3563,7 @@ export function PlatformConsole({
                           {isPositive ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
                         </span>
                         <span>
-                          <strong>{isPositive ? "Positive sentiment" : "Negative sentiment"}</strong>
+                          <strong>{isPositive ? "Rated helpful" : "Rated unhelpful"}</strong>
                           <small>{item.thread_title} · {item.model_id} · {item.user_name}</small>
                           <p>{renderConcealed(feedbackPreviewText(item), item.id)}</p>
                           {item.comment ? (
@@ -3663,12 +3662,12 @@ export function PlatformConsole({
                   <BarChart3 size={18} /> Model Activity
                 </>
               }
-              subtitle="Saved prompt volume by model, date, and user for the filter selected below."
+              subtitle="Saved prompts broken down by model, date, and person for the filter below."
               actions={
                 <button
                   className="secondary-button compact"
                   type="button"
-                  data-tooltip="Reload model activity from saved prompt records"
+                  data-tooltip="Refresh model activity"
                   onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                 >
                   <RotateCcw size={14} /> Refresh
@@ -3688,7 +3687,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Model activity could not be loaded</strong>
+                    <strong>Couldn't load model activity</strong>
                     <small>{promptActivityError}</small>
                   </span>
                 </div>
@@ -3696,16 +3695,16 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <BarChart3 size={20} />
                   <span>
-                    <strong>Model activity endpoint is not connected</strong>
-                    <small>Usage charts load from saved prompt records when the platform API is available.</small>
+                    <strong>Model activity isn't connected</strong>
+                    <small>Activity charts will appear once this workspace connects to the server.</small>
                   </span>
                 </div>
               ) : promptActivity === null ? (
                 <div className="audit-empty-state">
                   <LineChart size={20} />
                   <span>
-                    <strong>Model activity is loading</strong>
-                    <small>Reading saved prompts for the selected audit scope.</small>
+                    <strong>Loading model activity…</strong>
+                    <small>Gathering saved prompt counts for the selected filter.</small>
                   </span>
                 </div>
               ) : analyticsPromptActivityRows.length === 0 ? (
@@ -3713,7 +3712,7 @@ export function PlatformConsole({
                   <BarChart3 size={20} />
                   <span>
                     <strong>No model activity yet</strong>
-                    <small>Saved prompts will populate model and user usage charts.</small>
+                    <small>Charts will appear here once people start chatting.</small>
                   </span>
                 </div>
               ) : (
@@ -3817,7 +3816,7 @@ export function PlatformConsole({
                   <Users size={18} /> User Usage
                 </>
               }
-              subtitle="Durable per-user usage from real completions across chat, drafts, agents, automations, and the API gateway. Token counts are provider-reported only and stay blank when a provider reported none. Includes platform owners, admins, and users."
+              subtitle="Usage by person across chat, drafts, agents, automations, and personal API access. Token counts are shown only when reported by the AI provider and stay blank otherwise. Includes owners, admins, and users."
               actions={
                 <>
                   <DataExportControl
@@ -3831,7 +3830,7 @@ export function PlatformConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
-                    data-tooltip="Reload usage records from the platform usage API"
+                    data-tooltip="Refresh usage records"
                     onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                   >
                     <RotateCcw size={14} /> Refresh
@@ -3853,7 +3852,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Usage analytics could not be loaded</strong>
+                    <strong>Couldn't load usage data</strong>
                     <small>{usageError}</small>
                   </span>
                 </div>
@@ -3861,16 +3860,16 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <BarChart3 size={20} />
                   <span>
-                    <strong>Usage analytics endpoint is not connected</strong>
-                    <small>Per-user usage loads from the platform usage API when it is available.</small>
+                    <strong>Usage tracking isn't connected</strong>
+                    <small>Usage summaries will appear once this workspace connects to the server.</small>
                   </span>
                 </div>
               ) : usageSummary === null ? (
                 <div className="audit-empty-state">
                   <LineChart size={20} />
                   <span>
-                    <strong>Usage analytics are loading</strong>
-                    <small>Reading recorded completions across the platform.</small>
+                    <strong>Loading usage data…</strong>
+                    <small>Gathering recorded usage across the workspace.</small>
                   </span>
                 </div>
               ) : (
@@ -3881,8 +3880,8 @@ export function PlatformConsole({
                       <span>
                         <strong>No usage recorded yet</strong>
                         <small>
-                          Records appear as completions run. Prompts saved before usage tracking existed appear from
-                          backfill with message counts only.
+                          Usage appears here as people send messages. Older chats saved before token tracking was added
+                          show message counts only.
                         </small>
                       </span>
                     </div>
@@ -3892,30 +3891,30 @@ export function PlatformConsole({
                         <div className="feedback-summary-card">
                           <span>Messages</span>
                           <strong>{usageSummary.totals.messages.toLocaleString()}</strong>
-                          <small>completions in range</small>
+                          <small>AI replies in range</small>
                         </div>
                         <div className="feedback-summary-card">
                           <span>Prompt tokens</span>
                           <strong>{formatTokenCount(usageSummary.totals.prompt_tokens)}</strong>
-                          <small>{usageSummary.totals.prompt_tokens == null ? "not reported" : "provider-reported"}</small>
+                          <small>{usageSummary.totals.prompt_tokens == null ? "not reported by provider" : "reported by provider"}</small>
                         </div>
                         <div className="feedback-summary-card">
                           <span>Completion tokens</span>
                           <strong>{formatTokenCount(usageSummary.totals.completion_tokens)}</strong>
-                          <small>{usageSummary.totals.completion_tokens == null ? "not reported" : "provider-reported"}</small>
+                          <small>{usageSummary.totals.completion_tokens == null ? "not reported by provider" : "reported by provider"}</small>
                         </div>
                         <div className="feedback-summary-card">
                           <span>Total tokens</span>
                           <strong>{formatTokenCount(usageSummary.totals.total_tokens)}</strong>
                           <small>
                             {usageSummary.totals.tokens_reported_messages.toLocaleString()} of{" "}
-                            {usageSummary.totals.messages.toLocaleString()} messages reported tokens
+                            {usageSummary.totals.messages.toLocaleString()} replies included token counts
                           </small>
                         </div>
                         <div className="feedback-summary-card">
                           <span>Models used</span>
                           <strong>{usageSummary.totals.models_used.toLocaleString()}</strong>
-                          <small>distinct models in range</small>
+                          <small>different models used</small>
                         </div>
                       </div>
 
@@ -4001,7 +4000,7 @@ export function PlatformConsole({
                             users={usageUserOptions}
                             selectedIds={usageScope.userIds}
                             onChange={(userIds) => setUsageScope((scope) => ({ ...scope, userIds }))}
-                            allLabel="All users ranked"
+                            allLabel="Everyone"
                             tooltip="Show usage for the owners, admins, and users you pick"
                           />
                         </div>
@@ -4024,15 +4023,15 @@ export function PlatformConsole({
                         </div>
                         <small className="usage-token-muted">
                           {usageSummary.by_user.length.toLocaleString()} user
-                          {usageSummary.by_user.length === 1 ? "" : "s"} in range · tick people in the filter, or click a
-                          row to add or remove them.
+                          {usageSummary.by_user.length === 1 ? "" : "s"} in range · select people in the filter, or click
+                          a row to add or remove them.
                         </small>
                       </section>
                       {usageSummary.backfilled_record_count > 0 ? (
                         <p className="usage-token-muted">
                           {usageSummary.backfilled_record_count.toLocaleString()} older record
-                          {usageSummary.backfilled_record_count === 1 ? "" : "s"} in range came from backfilled chat
-                          history and may carry message counts only.
+                          {usageSummary.backfilled_record_count === 1 ? "" : "s"} in range come from earlier chat
+                          history and may include message counts only.
                         </p>
                       ) : null}
                     </>
@@ -4045,7 +4044,7 @@ export function PlatformConsole({
 
         <Tabs.Content value="audit" className="tab-content">
           <div className="audit-console-grid">
-            <Panel title="Owner Audit" subtitle="Security and governance signals for provider, model, key, prompt, connector, and agent activity.">
+            <Panel title="Owner Audit" subtitle="Health checks across security, user access, AI providers, API keys, connectors, and automations.">
               <AuditSummaryBoard items={auditSummary} groups={PLATFORM_AUDIT_GROUPS} />
             </Panel>
 
@@ -4055,7 +4054,7 @@ export function PlatformConsole({
                   <BarChart3 size={18} /> Audit Insights
                 </>
               }
-              subtitle="Trends behind the signals above: severity by day, security alerts, who is acting, which areas are changing, and when."
+              subtitle="Visual trends behind the checks above—activity by day, security alerts, most active people, busiest areas, and after-hours changes."
             >
               <AuditInsights
                 events={auditTrail ?? []}
@@ -4070,7 +4069,7 @@ export function PlatformConsole({
 
             <Panel
               title="Recent Governance Activity"
-              subtitle="Latest owner-relevant events derived from the current platform snapshot."
+              subtitle="A quick overview of current model, provider, API key, connector, and agent status."
               defaultCollapsed
             >
               {recentAuditRows.map((row) => (
@@ -4115,7 +4114,7 @@ export function PlatformConsole({
 
             <Panel
               title="User Prompt Activity"
-              subtitle="Drill into saved user prompts by person, thread, model, and timestamp."
+              subtitle="Review saved prompts by person, conversation, model, and date."
               defaultCollapsed
               actions={
                 <>
@@ -4130,7 +4129,7 @@ export function PlatformConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
-                    data-tooltip="Reload prompt activity for the selected scope"
+                    data-tooltip="Refresh saved prompts"
                     onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                   >
                     <RotateCcw size={14} /> Refresh monitor
@@ -4150,7 +4149,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Prompt activity could not be loaded</strong>
+                    <strong>Couldn't load prompt activity</strong>
                     <small>{promptActivityError}</small>
                   </span>
                 </div>
@@ -4158,16 +4157,16 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <MessageSquareText size={20} />
                   <span>
-                    <strong>Prompt activity endpoint is not connected</strong>
-                    <small>Saved prompt records load from the platform API when it is available.</small>
+                    <strong>Prompt activity isn't connected</strong>
+                    <small>Saved prompts will appear once this workspace connects to the server.</small>
                   </span>
                 </div>
               ) : promptActivity === null ? (
                 <div className="audit-empty-state">
                   <MessageSquareText size={20} />
                   <span>
-                    <strong>Prompt activity is loading</strong>
-                    <small>Reading saved chat prompts for the selected scope.</small>
+                    <strong>Loading prompt activity…</strong>
+                    <small>Loading saved chat prompts…</small>
                   </span>
                 </div>
               ) : promptActivity.length === 0 ? (
@@ -4175,7 +4174,7 @@ export function PlatformConsole({
                   <MessageSquareText size={20} />
                   <span>
                     <strong>No saved prompts found</strong>
-                    <small>Prompts appear here after a user sends and saves chat activity.</small>
+                    <small>Prompts will appear here once people start chatting.</small>
                   </span>
                 </div>
               ) : auditPromptActivityRows.length === 0 ? (
@@ -4183,7 +4182,7 @@ export function PlatformConsole({
                   <MessageSquareText size={20} />
                   <span>
                     <strong>No prompts match this filter</strong>
-                    <small>Adjust this section's user or date filter to review older or newer prompt activity.</small>
+                    <small>Try clearing or adjusting the person or date filter above.</small>
                   </span>
                 </div>
               ) : (
@@ -4200,7 +4199,7 @@ export function PlatformConsole({
 
             <Panel
               title="Security Alerts"
-              subtitle="DLP and malicious-behavior flags raised from actual prompts, with redacted snippets for review."
+              subtitle="Flagged prompts that may contain sensitive data (DLP) or unsafe instructions, shown with redacted excerpts for review."
               defaultCollapsed
             >
               <SectionScopeFilter
@@ -4222,7 +4221,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Security alerts could not be loaded</strong>
+                    <strong>Couldn't load security alerts</strong>
                     <small>{securityAlertsError}</small>
                   </span>
                 </div>
@@ -4230,24 +4229,24 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Security alert endpoint is not connected</strong>
-                    <small>DLP and behavior alerts load from the platform API when it is available.</small>
+                    <strong>Security alerts aren't connected</strong>
+                    <small>Flagged prompt alerts will appear once this workspace connects to the server.</small>
                   </span>
                 </div>
               ) : securityAlerts === null ? (
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Security alerts are loading</strong>
-                    <small>Reading DLP and misuse flags for the selected scope.</small>
+                    <strong>Loading security alerts…</strong>
+                    <small>Checking for flagged prompts and sensitive-data alerts…</small>
                   </span>
                 </div>
               ) : securityAlerts.length === 0 ? (
                 <div className="audit-empty-state">
                   <ShieldCheck size={20} />
                   <span>
-                    <strong>No security alerts for this scope</strong>
-                    <small>Prompts matching DLP or malicious-behavior rules will appear here with redacted context.</small>
+                    <strong>No security alerts</strong>
+                    <small>If a prompt triggers a sensitive-data or safety check, a redacted excerpt will appear here for review.</small>
                   </span>
                 </div>
               ) : auditSecurityAlerts.length === 0 ? (
@@ -4255,7 +4254,7 @@ export function PlatformConsole({
                   <ShieldCheck size={20} />
                   <span>
                     <strong>No security alerts match this filter</strong>
-                    <small>Adjust this section's user or date filter to review older or newer alert activity.</small>
+                    <small>Try clearing or adjusting the person or date filter above.</small>
                   </span>
                 </div>
               ) : (
@@ -4270,7 +4269,7 @@ export function PlatformConsole({
                           <small>
                             {alert.user_name || alert.user_id} · {flaggedIn(alert)} · {formatSecurityAlertTimestamp(alert.created_at)}
                           </small>
-                          <p>{alert.snippet || "No snippet available."}</p>
+                          <p>{alert.snippet || "No excerpt available."}</p>
                         </span>
                         <div className="security-alert-actions">
                           <Pill tone={alert.acknowledged ? "neutral" : securityAlertPillTone(alert)}>
@@ -4294,7 +4293,7 @@ export function PlatformConsole({
 
             <Panel
               title="Audit Trail"
-              subtitle="Append-only transaction log of platform and tenant mutations, newest first."
+              subtitle="A permanent, uneditable record of sign-ins, settings changes, and workspace activity, newest first."
               defaultCollapsed
               actions={
                 <>
@@ -4309,7 +4308,7 @@ export function PlatformConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
-                    data-tooltip="Reload the latest audit events from the platform API"
+                    data-tooltip="Refresh audit events"
                     onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                   >
                     <RotateCcw size={14} /> Refresh
@@ -4329,7 +4328,7 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Audit trail could not be loaded</strong>
+                    <strong>Couldn't load the audit trail</strong>
                     <small>{auditTrailError}</small>
                   </span>
                 </div>
@@ -4337,8 +4336,8 @@ export function PlatformConsole({
                 <div className="audit-empty-state">
                   <ListChecks size={20} />
                   <span>
-                    <strong>Audit trail not connected</strong>
-                    <small>Transaction events load from the platform audit API when it is available.</small>
+                    <strong>Audit trail isn't connected</strong>
+                    <small>Activity records will appear once this workspace connects to the server.</small>
                   </span>
                 </div>
               ) : auditTrail.length === 0 ? (
@@ -4346,7 +4345,7 @@ export function PlatformConsole({
                   <ListChecks size={20} />
                   <span>
                     <strong>No audit events recorded yet</strong>
-                    <small>Provider, model, key, user, and grant mutations will appear here as they happen.</small>
+                    <small>Changes to providers, models, API keys, accounts, and permissions will appear here as they happen.</small>
                   </span>
                 </div>
               ) : auditTrailRows.length === 0 ? (
@@ -4354,7 +4353,7 @@ export function PlatformConsole({
                   <ListChecks size={20} />
                   <span>
                     <strong>No audit events match this filter</strong>
-                    <small>Adjust this section's user or date filter to review older or newer platform events.</small>
+                    <small>Try clearing or adjusting the person or date filter above.</small>
                   </span>
                 </div>
               ) : (
@@ -4421,7 +4420,7 @@ export function PlatformConsole({
                             </span>
                             <span
                               className="audit-severity-pill"
-                              data-tooltip={event.severity_reason || "No elevated rule matched; routine activity."}
+                              data-tooltip={event.severity_reason || "Routine workspace activity"}
                             >
                               <Pill tone={auditSeverityPillTone(severity)}>{severity}</Pill>
                             </span>
@@ -4467,7 +4466,7 @@ export function PlatformConsole({
           >
             <div className="key-reveal-header">
               <div>
-                <span className="modal-kicker">Vault reveal</span>
+                <span className="modal-kicker">API key</span>
                 <h2>{revealedKeyDialog.key.name}</h2>
                 <p>
                   {revealedKeyDialog.key.provider_name} - {revealedKeyDialog.key.environment}
@@ -4477,7 +4476,7 @@ export function PlatformConsole({
                 className="icon-button"
                 type="button"
                 aria-label="Close revealed key"
-                data-tooltip="Close this dialog and hide the revealed secret"
+                data-tooltip="Close and hide this key"
                 onClick={() => setRevealedKeyDialog(null)}
               >
                 <X size={17} />
@@ -4493,7 +4492,7 @@ export function PlatformConsole({
                 className="primary-button"
                 type="button"
                 aria-label={`Copy ${revealedKeyDialog.key.name} key`}
-                data-tooltip={`Copy the revealed ${revealedKeyDialog.key.name} secret to your clipboard`}
+                data-tooltip={`Copy ${revealedKeyDialog.key.name} to your clipboard`}
                 onClick={copyRevealedKey}
               >
                 <Copy size={15} /> {copyStatus === "copied" ? "Copied" : "Copy key"}
@@ -4501,7 +4500,7 @@ export function PlatformConsole({
               <button
                 className="secondary-button"
                 type="button"
-                data-tooltip="Hide the revealed secret and return to the vault"
+                data-tooltip="Hide this key and close"
                 onClick={() => setRevealedKeyDialog(null)}
               >
                 Done
@@ -4531,12 +4530,12 @@ export function PlatformConsole({
           onSubmit={async (password, temporary) => {
             const resetUserPassword = platformActions?.resetUserPassword;
             if (!resetUserPassword) {
-              throw new Error("The platform password API is not connected.");
+              throw new Error("Password resets aren't available because the server isn't connected.");
             }
             await resetUserPassword(passwordTarget.id, { password, temporary });
             setActionStatus({
               tone: "success",
-              message: `${passwordTarget.display_name}'s ${temporary ? "temporary " : ""}password was set through the admin API.`,
+              message: `Set a ${temporary ? "temporary " : "new "}password for ${passwordTarget.display_name}.`,
             });
           }}
         />
@@ -4605,7 +4604,7 @@ function RoleBoundaryPanel({
     <Panel
       className="owner-control-panel"
       title={<><Shield size={18} /> Role Boundary</>}
-      subtitle="Create owner, admin, and user accounts. Owners create owners, admins, and users; tenant-admin delegation stays policy-controlled."
+      subtitle="Add accounts and assign owner, admin, or user roles. Whether tenant admins can add other admins is controlled under Policy Controls."
       defaultCollapsed
     >
       <div className="owner-section owner-section-connected">
@@ -4643,7 +4642,7 @@ function RoleBoundaryPanel({
             <button
               className="primary-button form-submit-button"
               type="button"
-              data-tooltip="Create a new account with the selected role and platform access"
+              data-tooltip="Create this account with the selected role"
               onClick={onCreateUser}
               disabled={!userDraft.display_name.trim() || !userDraft.email.trim() || pendingAction === "owner-user:create"}
             >
@@ -4669,16 +4668,16 @@ function RoleBoundaryPanel({
                 (user.role === "PLATFORM_OWNER" && (!user.active || activeOwnerCount <= 1)) ||
                 lastAdministrator;
               const removeTitle = isCurrentUser
-                ? "Accounts cannot remove themselves. Ask another owner."
+                ? "You can't remove your own account. Ask another platform owner instead."
                 : user.role === "PLATFORM_OWNER"
                   ? !user.active
-                    ? "Owner accounts cannot be deleted, and this owner is already deactivated"
+                    ? "Platform owner accounts can't be deleted, and this one is already deactivated"
                     : activeOwnerCount <= 1
-                      ? "At least one active platform owner must remain, so this account cannot be removed"
-                      : `Deactivate ${user.display_name}'s owner account after confirmation`
+                      ? "At least one active platform owner is required, so this account can't be deactivated"
+                      : `Deactivate ${user.display_name}'s account`
                   : lastAdministrator
-                    ? "At least one active administrator must remain, so this account cannot be removed"
-                    : `Permanently delete ${user.display_name}'s account after confirmation`;
+                    ? "At least one active administrator is required, so this account can't be removed"
+                    : `Delete ${user.display_name}'s account`;
               const ownerHasLocalPassword = user.role === "PLATFORM_OWNER" && user.auth_method === "local";
               const passwordDisabled = !user.active || isCurrentUser || ownerHasLocalPassword;
               const passwordTooltip = !user.active
@@ -4686,7 +4685,7 @@ function RoleBoundaryPanel({
                 : isCurrentUser
                   ? "Change your own password from the account panel"
                   : ownerHasLocalPassword
-                    ? "This owner already has a local password and changes it from the account panel"
+                    ? "This owner already has a password and can change it from their account settings"
                     : user.role === "PLATFORM_OWNER"
                       ? `Set the first temporary password for ${user.display_name}`
                       : `Set a new or temporary password for ${user.display_name}`;
@@ -4746,7 +4745,7 @@ function RoleBoundaryPanel({
       <div className="policy-callout">
         <Lock size={15} />
         <span>
-          <strong>Clear separation of duties.</strong> Platform owners manage provider secrets, owner accounts, admin delegation, SSO baselines, and platform branding.
+          <strong>Separation of duties.</strong> Only platform owners can manage provider API keys, owner accounts, admin permissions, platform branding, and organization-wide policies.
         </span>
       </div>
     </Panel>
@@ -4757,17 +4756,17 @@ const SSO_ISSUER_PRESETS: Array<{ label: string; issuer: string; hint: string }>
   {
     label: "Microsoft Entra ID",
     issuer: "https://login.microsoftonline.com/{tenant-id}/v2.0",
-    hint: "Prefill the Entra issuer URL, then replace {tenant-id} with your directory ID",
+    hint: "Fill in the Microsoft Entra ID issuer URL, then replace {tenant-id} with your directory (tenant) ID",
   },
   {
     label: "Google Workspace",
     issuer: "https://accounts.google.com",
-    hint: "Prefill the Google issuer; register the redirect URI in Google Cloud Console",
+    hint: "Fill in the Google Workspace issuer URL, then add the redirect URI below in Google Cloud Console",
   },
   {
     label: "Okta",
     issuer: "https://{your-org}.okta.com",
-    hint: "Prefill the Okta issuer template, then swap in your own org URL",
+    hint: "Fill in the Okta issuer URL, then replace {your-org} with your Okta subdomain",
   },
 ];
 
@@ -4777,28 +4776,28 @@ const OWNER_SSO_COPY = {
     testable: true,
     redirectLabel: "Redirect URI to register with your identity provider",
     groupClaimHint:
-      "Token claim listing the user's IdP groups. Map claim values to workspace groups in the Admin console's SSO tab; membership follows the claim on every sign-in.",
-    testTooltip: "Fetch the issuer's discovery document and signing keys to verify setup",
+      'The field name in your identity provider\'s sign-in token that lists a person\'s groups (usually "groups"). Map those values to workspace groups in the Admin console\'s SSO tab.',
+    testTooltip: "Connect to your identity provider to verify your Issuer URL and signing keys",
     securityNote: (brandName: string) =>
-      `Secrets are vaulted server-side and never returned to the browser. Sign-in redirects users to the identity provider; ${brandName} validates the returned ID token (signature, issuer, audience, nonce, expiry) before creating a session.`,
+      `Your client secret is stored encrypted on the server and never sent back to the browser. When people sign in, they authenticate with your identity provider, and ${brandName} verifies their signed token before starting a session.`,
   },
   WORKOS: {
     testable: true,
     redirectLabel: "Redirect URI to add under Redirects in the WorkOS dashboard",
     groupClaimHint:
-      "Use roles to map WorkOS role slugs to workspace groups in the Admin console's SSO tab; membership follows the user's WorkOS roles on every sign-in.",
-    testTooltip: "Check the saved API key, client ID, and organization with WorkOS",
+      'Use "roles" to sync WorkOS roles with workspace groups in the Admin console\'s SSO tab. Group membership updates automatically on each sign-in.',
+    testTooltip: "Verify your saved WorkOS API key, Client ID, and organization",
     securityNote: (brandName: string) =>
-      `Secrets are vaulted server-side and never returned to the browser. Sign-in redirects users to WorkOS; ${brandName} redeems the returned code with your API key and verifies the WorkOS access token before creating a session.`,
+      `Your WorkOS API key is stored encrypted on the server and never sent back to the browser. When people sign in through WorkOS, ${brandName} verifies their sign-in with WorkOS before starting a session.`,
   },
   OTHER: {
     testable: false,
     redirectLabel: "",
     groupClaimHint:
-      "Token claim listing the user's IdP groups. Map claim values to workspace groups in the Admin console's SSO tab; membership follows the claim on every sign-in.",
-    testTooltip: "Switch the protocol to OIDC or WorkOS to run a live connection test",
+      'The field name in your identity provider\'s sign-in token that lists a person\'s groups (usually "groups"). Map those values to workspace groups in the Admin console\'s SSO tab.',
+    testTooltip: "Choose OIDC or WorkOS AuthKit to test the live connection",
     securityNote: (brandName: string) =>
-      `Secrets are vaulted server-side and never returned to the browser. Sign-in redirects users to the identity provider; ${brandName} validates the returned ID token (signature, issuer, audience, nonce, expiry) before creating a session.`,
+      `Your client secret is stored encrypted on the server and never sent back to the browser. When people sign in, they authenticate with your identity provider, and ${brandName} verifies their signed token before starting a session.`,
   },
 } as const;
 
@@ -4869,7 +4868,7 @@ function OwnerOidcCredentialFields({ ssoDraft, setSsoDraft }: OwnerSsoFieldsProp
           placeholder="https://login.microsoftonline.com/{tenant-id}/v2.0"
         />
         <small className="field-hint">
-          The discovery document is fetched from {"{issuer}"}/.well-known/openid-configuration.
+          We automatically read OpenID configuration from {"{issuer}"}/.well-known/openid-configuration.
         </small>
       </label>
       <label>
@@ -4885,7 +4884,7 @@ function OwnerOidcCredentialFields({ ssoDraft, setSsoDraft }: OwnerSsoFieldsProp
           type="password"
           value={ssoDraft.clientSecret}
           onChange={(event) => setSsoDraft((state) => ({ ...state, clientSecret: event.target.value }))}
-          placeholder="Saved server-side only"
+          placeholder="Stored encrypted on the server"
         />
       </label>
     </>
@@ -4897,9 +4896,8 @@ function OwnerWorkosCredentialFields({ ssoDraft, setSsoDraft }: OwnerSsoFieldsPr
   return (
     <>
       <p className="muted-note wide-field">
-        WorkOS runs the sign-in page with your own WorkOS account: your organization&apos;s SSO connection, plus
-        any other sign-in methods you turn on in the WorkOS dashboard. Copy the client ID and API key from API
-        Keys in that dashboard.
+        Connect your own WorkOS account to handle sign-in using your organization&apos;s SSO and any other login
+        methods enabled in WorkOS. Copy the Client ID and API key from API Keys in your WorkOS dashboard.
       </p>
       <label>
         WorkOS client ID
@@ -4915,7 +4913,7 @@ function OwnerWorkosCredentialFields({ ssoDraft, setSsoDraft }: OwnerSsoFieldsPr
           type="password"
           value={ssoDraft.clientSecret}
           onChange={(event) => setSsoDraft((state) => ({ ...state, clientSecret: event.target.value }))}
-          placeholder="sk_... — saved server-side only"
+          placeholder="sk_... (stored encrypted)"
         />
       </label>
       <label className="wide-field">
@@ -4969,7 +4967,7 @@ function OwnerSsoRedirectUris({
       </div>
       {initiateLoginUri && (
         <div className="sso-redirect-uri wide-field">
-          <span className="sso-redirect-label">Initiate login URI for the same Redirects page</span>
+          <span className="sso-redirect-label">Initiate login URI (add under Redirects in WorkOS)</span>
           <span className="sso-redirect-value">
             <code>{initiateLoginUri}</code>
             <button
@@ -5019,7 +5017,7 @@ function SsoRequirementsPanel({
     <Panel
       className="sso-requirements-panel"
       title={<><Mail size={18} /> Single Sign-On</>}
-      subtitle="Live OIDC or WorkOS sign-in: users are redirected to your identity provider, and every identity is verified before a session is issued."
+      subtitle="Let people sign in with your company identity provider using OIDC or WorkOS AuthKit."
       defaultCollapsed
     >
       <div className="owner-section owner-section-connected">
@@ -5034,19 +5032,19 @@ function SsoRequirementsPanel({
               value={ssoDraft.protocol}
               onChange={(event) => changeProtocol(event.target.value as SsoConfig["protocol"])}
             >
-              <option value="OIDC">OIDC (supported)</option>
+              <option value="OIDC">OIDC (OpenID Connect)</option>
               <option value="WORKOS">WorkOS AuthKit (your WorkOS account)</option>
               {/* SAML stays visible so a stored SAML config remains honest and
                   readable, but it cannot be chosen: the runtime does not
                   implement SAML login (auth options report it as deferred). */}
               <option value="SAML" disabled>
-                SAML — Deferred, not a working sign-in path
+                SAML (coming soon — not yet available for sign-in)
               </option>
-              <option value="SCIM">SCIM</option>
+              <option value="SCIM">SCIM (Directory sync)</option>
             </SelectControl>
             {ssoDraft.protocol === "SAML" && (
               <Pill tone="warning" icon={<ShieldAlert size={12} />}>
-                Deferred — not a working sign-in path
+                Not yet available for live sign-in
               </Pill>
             )}
           </label>
@@ -5126,8 +5124,8 @@ function SsoRequirementsPanel({
                 />
               </label>
               <p className="muted-note wide-field">
-                <ShieldAlert size={14} /> SAML settings are stored for future support, but live sign-in currently
-                requires an OIDC provider. Entra ID, Okta, and Google Workspace all support OIDC apps.
+                <ShieldAlert size={14} /> SAML settings can be saved here for future support, but live sign-in currently
+                requires OIDC or WorkOS. Microsoft Entra ID, Okta, and Google Workspace all support OIDC.
               </p>
               <label>
                 SCIM base URL
@@ -5156,7 +5154,7 @@ function SsoRequirementsPanel({
               placeholder="example.com, example.co.uk"
             />
             <small className="field-hint">
-              Only accounts on these domains can sign in through this provider. Comma-separated.
+              Only people with email addresses on these domains can sign in with SSO. Separate multiple domains with commas.
             </small>
           </label>
           <label>
@@ -5196,7 +5194,7 @@ function SsoRequirementsPanel({
               <QrCode size={17} />
               <span>
                 <strong>Authenticator enrollment QR</strong>
-                <small>Duo and Microsoft Authenticator accept standards-based TOTP URIs or enrollment URLs issued by the identity provider.</small>
+                <small>Paste a TOTP link or enrollment URL from your identity provider so users can scan it with Duo or Microsoft Authenticator.</small>
               </span>
             </span>
             {qrValidation.valid ? (
@@ -5207,8 +5205,8 @@ function SsoRequirementsPanel({
           </div>
           <div className="permission-row owner-toggle-row">
             <span>
-              Provision new users on first sign-in (JIT)
-              <small>New accounts on the allowed domains are created automatically with the USER role.</small>
+              Create accounts automatically on first sign-in (JIT)
+              <small>People signing in from an allowed email domain automatically get a standard User account.</small>
             </span>
             <Toggle
               checked={ssoDraft.jitProvisioning}
@@ -5225,8 +5223,8 @@ function SsoRequirementsPanel({
             <span>
               Require the platform authenticator after SSO
               <small>
-                Off: your identity provider's own MFA (e.g. Conditional Access) is trusted as the
-                second factor. On: users also enroll the platform authenticator app.
+                When off, your identity provider&apos;s own MFA (such as Conditional Access) is enough.
+                Turn on to require a second code from Aperture Chat&apos;s built-in authenticator.
               </small>
             </span>
             <Toggle
@@ -5234,8 +5232,8 @@ function SsoRequirementsPanel({
               label="Require the platform authenticator after SSO"
               tooltip={
                 ssoDraft.requirePlatformMfa
-                  ? "Trust the identity provider's MFA and stop double-challenging SSO users"
-                  : "Add the platform authenticator app on top of the identity provider's MFA"
+                  ? "Rely on your identity provider's MFA instead of asking for a second code"
+                  : "Require Aperture Chat's built-in authenticator in addition to your identity provider's MFA"
               }
               onChange={(next) => setSsoDraft((state) => ({ ...state, requirePlatformMfa: next }))}
             />
@@ -5243,15 +5241,15 @@ function SsoRequirementsPanel({
           <div className="permission-row owner-toggle-row">
             <span>
               Enforce SSO for these domains
-              <small>Blocks local password sign-in for the allowed domains once the provider is ready.</small>
+              <small>Require SSO and turn off password sign-in for people on the allowed domains. Test SSO first.</small>
             </span>
             <Toggle
               checked={ssoDraft.enforced}
               label="Enforce SSO for these domains"
               tooltip={
                 ssoDraft.enforced
-                  ? "Allow local password sign-in again for the allowed domains"
-                  : "Block local password sign-in so allowed domains must use SSO"
+                  ? "Allow password sign-in again for the allowed domains"
+                  : "Turn off password sign-in so people on allowed domains must use SSO"
               }
               onChange={(next) => setSsoDraft((state) => ({ ...state, enforced: next }))}
             />
@@ -5261,7 +5259,7 @@ function SsoRequirementsPanel({
             <button
               className="secondary-button form-submit-button"
               type="button"
-              data-tooltip="Save this SSO baseline so users can sign in through your provider"
+              data-tooltip="Save these SSO settings"
               onClick={onSaveSso}
             >
               <Save size={15} /> Save SSO
@@ -5599,8 +5597,8 @@ function PlatformBrandingPanel({
               onChange={(event) => setBrandingDraft((state) => ({ ...state, custom_domain: event.target.value }))}
             />
             <small className="muted-note">
-              Recorded for admins and the API. Point DNS and TLS at this deployment separately; saving here does not
-              change routing.
+              Displayed as your workspace&apos;s custom web address. Saving this field does not change DNS or SSL
+              routing—configure those with your domain host.
             </small>
           </label>
           <div className="branding-image-grid wide-field">
@@ -5632,9 +5630,9 @@ function PlatformBrandingPanel({
           <div className="branding-theme-fields wide-field">
             <strong className="branding-theme-heading">Theme colors</strong>
             <small className="muted-note">
-              Accent restyles buttons, toggles, links, and highlights in both light and dark mode. The gradient
-              recolors the sidebar rail — pick darker stops so the light sidebar text stays readable. Text color
-              applies to the light theme.
+              Accent color updates buttons, toggles, links, and highlights in both light and dark modes. Sidebar
+              gradient colors customize the dark sidebar—choose dark shades so white text stays easy to read. Text color
+              applies in light mode.
             </small>
             <div className="branding-theme-grid">
               <BrandingColorField
@@ -5663,7 +5661,7 @@ function PlatformBrandingPanel({
               />
             </div>
             <small className="muted-note">
-              Leave a color field empty to keep the platform default for that surface.
+              Leave any color field blank to use the default color.
             </small>
           </div>
           {status && (
@@ -5721,14 +5719,14 @@ function TenantPolicyPanel({
     <Panel
       className="tenant-policy-panel"
       title={<><Lock size={18} /> Policy Controls</>}
-      subtitle="Organization-level enforcement for admins, users, SSO, and agent creation."
+      subtitle="Set organization-wide rules for API access, admin permissions, sign-in, agents, and memory."
       defaultCollapsed
     >
       <div className="policy-toggle-stack">
         <div className="permission-row policy-toggle-row">
           <span>
             <strong>Only owners can create platform owners</strong>
-            <small>Always enforced by the platform: platform-owner accounts can only be created or promoted by another owner.</small>
+            <small>Always enforced: only an existing platform owner can create or promote another platform owner.</small>
           </span>
           <Pill tone="success">Always on</Pill>
         </div>
@@ -5736,8 +5734,8 @@ function TenantPolicyPanel({
           title="Downstream API access"
           detail={
             policies.downstreamApiEnabled
-              ? "Owners and tenant admins can create personal pass-through keys now. Standard users still require an administrator-managed Can use API grant."
-              : "Personal pass-through keys are disabled platform-wide. Existing keys remain stored but cannot authenticate, and admins cannot grant new user access."
+              ? 'Owners and tenant admins can create personal API keys to connect external tools. Standard users still need an admin to grant them "Can use API" permission.'
+              : "Personal API keys are turned off for everyone. Existing keys are kept on file, but they won't work and admins can't grant new API access until this is turned back on."
           }
           checked={policies.downstreamApiEnabled}
           disabled={pendingAction === "policy:downstreamApiEnabled"}
@@ -5748,8 +5746,8 @@ function TenantPolicyPanel({
           title="Tenant admins can create admins"
           detail={
             policies.tenantAdminsCanCreateAdmins
-              ? "Tenant admins may create and manage other tenant admins inside this tenant; platform-owner creation remains owner-only."
-              : "Tenant admins can create standard users only. Owner approval is required for admin or platform-owner creation."
+              ? "Tenant admins can add and manage other tenant admins in this organization. Creating platform owners remains owner-only."
+              : "Tenant admins can only add standard users. Adding new admins or platform owners requires a platform owner."
           }
           checked={policies.tenantAdminsCanCreateAdmins}
           disabled={pendingAction === "policy:tenantAdminsCanCreateAdmins"}
@@ -5760,8 +5758,8 @@ function TenantPolicyPanel({
           title="Require SSO for admins"
           detail={
             policies.requireSsoForAdmins
-              ? "Password fallback is rejected for admin-role accounts; SSO is required."
-              : "Admin accounts can use platform credentials only when explicitly provisioned. Turn on to require the configured identity provider."
+              ? "Admins must sign in through SSO—password sign-in is blocked for admin accounts."
+              : "Admins can still sign in with a password if one has been set for them. Turn this on to require SSO for all admin accounts."
           }
           checked={policies.requireSsoForAdmins}
           disabled={pendingAction === "policy:requireSsoForAdmins"}
@@ -5772,8 +5770,8 @@ function TenantPolicyPanel({
           title="Tenant admins can manage SSO mappings"
           detail={
             policies.tenantAdminsCanManageSso
-              ? "Tenant admins can create and update SSO configurations (secrets stay vaulted)."
-              : "SSO configuration changes are rejected for tenant admins; only platform owners may change them."
+              ? "Tenant admins can set up and update SSO settings and group mappings (client secrets remain encrypted)."
+              : "Only platform owners can change SSO settings; tenant admins have view-only access."
           }
           checked={policies.tenantAdminsCanManageSso}
           disabled={pendingAction === "policy:tenantAdminsCanManageSso"}
@@ -5784,8 +5782,8 @@ function TenantPolicyPanel({
           title="Default group for enabled models"
           detail={
             policies.defaultUserGroupEnabled
-              ? "Newly enabled models automatically include the protected Default Users group. Admins can still remove that group from individual models."
-              : "Newly enabled models do not automatically include Default Users. Admins must grant groups per model."
+              ? "Newly enabled models are automatically shared with the Default Users group. Admins can still adjust group access for any model."
+              : "Newly enabled models aren't shared with Default Users automatically. Admins must assign groups to each model."
           }
           checked={policies.defaultUserGroupEnabled}
           disabled={pendingAction === "policy:defaultUserGroupEnabled"}
@@ -5796,8 +5794,8 @@ function TenantPolicyPanel({
           title="Users can build their own agents"
           detail={
             policies.usersCanCreateModels
-              ? "Users with the Can build agents group permission create and edit private agent profiles from owner-approved models. Publishing to the organization, group sharing, and platform enablement stay admin-only."
-              : "Only tenant admins and platform owners can create or edit agent profiles. Turn on to let admins grant Can build agents to specific groups."
+              ? 'Users in a group with "Can build agents" permission can create private agents using enabled models. Sharing agents across the organization stays admin-only.'
+              : 'Only tenant admins and platform owners can create or edit agents. Turn this on to let admins grant "Can build agents" to specific groups.'
           }
           checked={policies.usersCanCreateModels}
           disabled={pendingAction === "policy:usersCanCreateModels"}
@@ -5808,8 +5806,8 @@ function TenantPolicyPanel({
           title="Personalization memory"
           detail={
             policies.memoryEnabled
-              ? "Tenant admins may switch memory on for their organization. Each user's memories stay private to them; admins and owners see counts and can purge, never content."
-              : "Memory is off everywhere and no personal context is stored or injected. Tenant admins cannot enable it while this is off."
+              ? "Tenant admins can turn on personalization memory for their organization. Each person's memories stay private—admins and owners can see counts and clear them, but never read their contents."
+              : "Personalization memory is turned off across the platform—no personal details are saved or used in chat, and tenant admins can't enable it."
           }
           checked={policies.memoryEnabled}
           disabled={pendingAction === "policy:memoryEnabled"}
@@ -5820,8 +5818,8 @@ function TenantPolicyPanel({
           title="Users can browse the model catalog"
           detail={
             policies.usersCanBrowseModelCatalog
-              ? "Users see every model enabled for their organization with the reason it is or is not available, and can send an access request to their administrators. Prompts and notes stay hidden."
-              : "Users see only the models they can already use. \"Why isn't a model listed?\" shows nothing extra and access requests are refused."
+              ? "Users can browse every model enabled for their organization, see why a model isn't available to them, and request access from an admin. System prompts and internal notes stay hidden."
+              : "Users only see models they already have access to, and can't browse unavailable models or request access."
           }
           checked={policies.usersCanBrowseModelCatalog}
           disabled={pendingAction === "policy:usersCanBrowseModelCatalog"}
@@ -5831,7 +5829,7 @@ function TenantPolicyPanel({
       </div>
       <div className="policy-callout">
         <Lock size={15} />
-        <span>Active policies define the organization ceiling. Tenant admins can only operate inside these boundaries.</span>
+        <span>These policies set the upper limits for your organization. Tenant admins can configure settings only within the rules enabled above.</span>
       </div>
     </Panel>
   );
@@ -5856,7 +5854,7 @@ const ELASTIC_STREAM_OPTIONS: { id: ElasticStreamId; title: string; detail: stri
   {
     id: "usage",
     title: "Model usage",
-    detail: "One record per model response: user, model, provider, surface, and provider-reported tokens.",
+    detail: "One record per AI response: person, model, provider, area (chat, drafts, API), and reported token counts.",
   },
   {
     id: "chats",
@@ -6081,7 +6079,7 @@ function ElasticPanel({
     if (
       full &&
       !window.confirm(
-        "Re-send everything? All chats, documents, usage, users, and stored audit history are sent to Elastic again. Existing documents are overwritten, not duplicated.",
+        "Re-send everything? All chats, documents, usage, users, and audit history will be sent to Elastic again. Existing documents are updated in place, not duplicated.",
       )
     ) {
       return;
@@ -6139,14 +6137,14 @@ function ElasticPanel({
         <div>
           <strong>{headline.label}</strong>
           <span>
-            {elasticStatus?.message ?? "Elastic export status could not be loaded from the platform API."}
+            {elasticStatus?.message ?? "Couldn't load Elastic export status from the server."}
           </span>
         </div>
         <Pill tone={headline.tone}>{elasticStatus?.configured ? (elasticStatus.enabled === false ? "Paused" : "Export on") : "Export off"}</Pill>
       </div>
 
       {!draft ? (
-        <p className="muted-note">Loading the Elastic connection…</p>
+        <p className="muted-note">Loading Elastic settings…</p>
       ) : (
         <div className="elastic-setup">
           <section className="elastic-section" aria-labelledby="elastic-connection-heading">
@@ -6162,7 +6160,7 @@ function ElasticPanel({
                   disabled={!canEdit}
                   placeholder={
                     environment?.endpoint
-                      ? "Using the server's APERTURE_ELASTIC_URL"
+                      ? "Set on server via APERTURE_ELASTIC_URL"
                       : "https://my-deployment.es.us-east-1.aws.elastic.cloud"
                   }
                   onChange={(event) => setDraft((current) => (current ? { ...current, endpoint: event.target.value } : current))}
@@ -6179,9 +6177,9 @@ function ElasticPanel({
                   disabled={!canEdit}
                   placeholder={
                     settings?.api_key_set
-                      ? `Stored key ${settings.masked_api_key || "(vaulted)"}`
+                      ? `Saved key ${settings.masked_api_key || "(encrypted)"} — enter a new key to replace`
                       : environment?.apiKey
-                        ? "Using the server's APERTURE_ELASTIC_API_KEY"
+                        ? "Set on server via APERTURE_ELASTIC_API_KEY"
                         : "Paste the encoded API key"
                   }
                   onChange={(event) => setDraft((current) => (current ? { ...current, apiKey: event.target.value } : current))}
@@ -6280,7 +6278,7 @@ function ElasticPanel({
                   <small>
                     {draft.enabled
                       ? "Data is sent in the background about every 30 seconds."
-                      : "Paused. Audit events keep queueing and are sent when you turn export back on."}
+                      : "Paused. New activity waits in the queue and will send once you turn export back on."}
                   </small>
                 </span>
                 <Toggle
@@ -6392,9 +6390,10 @@ function ElasticPanel({
                 ))}
               </div>
               <p className="muted-note">
-                Sent counts reset when the API restarts. Waiting counts conversations for chats and documents. Tag, hold,
-                archive, and matter changes follow within about a minute. Deleted chats, users, and documents stay in
-                Elastic marked <code>deleted</code> (messages: <code>thread_deleted</code>), so the record survives.
+                Sent counts reset whenever the server restarts. Waiting counts conversations for chats and files for
+                documents. Updates to tags, legal holds, archives, and matters sync within about a minute. Deleted
+                chats, users, and documents stay in Elastic marked <code>deleted</code> (and messages as{" "}
+                <code>thread_deleted</code>) so your audit history remains intact.
               </p>
               <div className="elastic-kibana-row">
                 <p className="muted-note">
@@ -6525,13 +6524,13 @@ function platformAuditSummary(
       group: "security",
       label: "Critical events",
       value: String(criticalEventRecords.length),
-      detail: "high-severity audit events",
+      detail: "critical events in loaded history",
       issue: criticalEventRecords.length > 0,
-      description: "Critical-severity audit events in the currently loaded owner audit range.",
+      description: "High-priority security and administrative events in the loaded audit history.",
       sections: [
         {
           label: "Critical audit events",
-          emptyText: "No critical-severity audit events are present in this snapshot.",
+          emptyText: "No critical events found.",
           items: criticalEventRecords.map((event) => ({
             label: event.action_type || event.action,
             detail: `${event.actor_name || event.actor_id} · ${event.target_name || event.target || "No target"} · ${formatAuditTimestamp(event.created_at)}${event.detail ? ` · ${event.detail}` : ""}`,
@@ -6541,15 +6540,15 @@ function platformAuditSummary(
     },
     {
       group: "providers",
-      label: "Provider posture",
+      label: "AI providers",
       value: `${connectedProviders}/${data.providers.length}`,
-      detail: "provider connections active",
+      detail: "providers connected",
       issue: data.providers.length > 0 && connectedProviders < data.providers.length,
-      description: "Provider posture compares every registered provider with the connections currently available to the platform.",
+      description: "Shows how many configured AI providers are connected and ready for chat.",
       sections: [
         {
           label: "Disconnected providers",
-          emptyText: "Every registered provider is connected.",
+          emptyText: "All configured providers are connected.",
           items: disconnectedProviderRecords.map((provider) => ({
             label: provider.name,
             detail: `${provider.kind} · ${provider.region} · ${provider.status_message || "Connection inactive"}`,
@@ -6567,15 +6566,15 @@ function platformAuditSummary(
     },
     {
       group: "operations",
-      label: "Model ceiling",
+      label: "Enabled models",
       value: `${enabledModels}/${data.models.length}`,
-      detail: "models enabled for tenant access",
+      detail: "models enabled for organization",
       issue: data.models.length > 0 && enabledModels === 0,
-      description: "Model ceiling shows which synchronized models the platform currently permits tenants to use.",
+      description: "Shows which synced models are turned on for your organization and available for admins to assign.",
       sections: [
         {
           label: "Enabled models",
-          emptyText: "No models are enabled for tenant access.",
+          emptyText: "No models are enabled yet.",
           items: enabledModelRecords.map((model) => ({
             label: model.name,
             detail: `${model.provider_name || model.provider_id} · ${model.group_ids.length} group limit${model.group_ids.length === 1 ? "" : "s"}`,
@@ -6583,25 +6582,25 @@ function platformAuditSummary(
         },
         {
           label: "Disabled models",
-          emptyText: "No synchronized models are disabled.",
+          emptyText: "All synced models are enabled.",
           items: disabledModelRecords.map((model) => ({
             label: model.name,
-            detail: `${model.provider_name || model.provider_id} · unavailable to tenants`,
+            detail: `${model.provider_name || model.provider_id} · turned off for organization`,
           })),
         },
       ],
     },
     {
       group: "providers",
-      label: "Vault metadata",
+      label: "Provider API keys",
       value: String(data.providerKeys.length),
-      detail: "masked provider keys tracked",
+      detail: "saved provider API keys",
       issue: data.providers.some((provider) => provider.connected) && data.providerKeys.length === 0,
-      description: "Vault metadata audits masked key records only; secret values are never included in this investigation.",
+      description: "Lists your saved provider API keys and flags any connected provider missing an active key. Secret values are never shown here.",
       sections: [
         {
-          label: "Tracked key metadata",
-          emptyText: "No masked provider-key records are tracked.",
+          label: "Saved API keys",
+          emptyText: "No provider API keys have been added yet.",
           items: data.providerKeys.map((key) => ({
             label: key.name,
             detail: `${key.provider_name} · ${key.environment} · ${key.status} · ${key.masked_value} · expires ${key.expires}`,
@@ -6609,10 +6608,10 @@ function platformAuditSummary(
         },
         {
           label: "Connected providers missing an active key",
-          emptyText: "Every connected provider has an active tracked key.",
+          emptyText: "Every connected provider has an active API key.",
           items: providersMissingActiveKeys.map((provider) => ({
             label: provider.name,
-            detail: "Connected provider with no active key metadata.",
+            detail: "Connected provider has no active API key on file.",
           })),
         },
       ],
@@ -6623,11 +6622,11 @@ function platformAuditSummary(
       value: String(pendingApprovals),
       detail: "agent actions awaiting review",
       issue: pendingApprovals > 0,
-      description: "Pending approval gates raised by agent runs before a protected action can continue.",
+      description: "Agent actions waiting for someone to approve them before continuing.",
       sections: [
         {
           label: "Pending approvals",
-          emptyText: "No agent actions are currently waiting for owner approval.",
+          emptyText: "No agent actions are waiting for approval.",
           items: pendingApprovalRecords.map(({ run, approval }) => ({
             label: approval.title,
             detail: `${run.name} · requested by ${approval.requested_by} · ${formatAuditTimestamp(approval.requested_at)}`,
@@ -6639,24 +6638,24 @@ function platformAuditSummary(
       group: "operations",
       label: "Connectors",
       value: `${enabledConnectors}/${data.connectors.length}`,
-      detail: "platform-enabled connectors",
+      detail: "connectors enabled",
       issue: false,
-      description: "Connector posture shows which catalog connectors are available for tenant configuration at the platform layer.",
+      description: "Shows which external connectors are turned on at the platform level so admins can set them up.",
       sections: [
         {
-          label: "Platform-enabled connectors",
-          emptyText: "No connectors are enabled at the platform layer.",
+          label: "Enabled connectors",
+          emptyText: "No connectors are enabled yet.",
           items: enabledConnectorRecords.map((connector) => ({
             label: connector.name,
             detail: `${connector.category} · tenant ${connector.tenant_enabled ? "enabled" : "disabled"} · ${connector.auth_status || "status unavailable"}`,
           })),
         },
         {
-          label: "Not platform-enabled",
-          emptyText: "Every catalog connector is platform-enabled.",
+          label: "Turned off",
+          emptyText: "All connectors are enabled.",
           items: disabledConnectorRecords.map((connector) => ({
             label: connector.name,
-            detail: `${connector.category} · unavailable for tenant configuration`,
+            detail: `${connector.category} · turned off at the platform level`,
           })),
         },
       ],
@@ -6665,13 +6664,13 @@ function platformAuditSummary(
       group: "providers",
       label: "Expired keys",
       value: String(expiredKeys),
-      detail: "provider secrets needing replacement",
+      detail: "expired API keys to replace",
       issue: expiredKeys > 0,
-      description: "Provider key metadata whose effective status indicates that the secret must be replaced. Secret values are never included.",
+      description: "Provider API keys past their expiration date that should be replaced. Secret values are never shown here.",
       sections: [
         {
-          label: "Expired key metadata",
-          emptyText: "No tracked provider keys are expired.",
+          label: "Expired API keys",
+          emptyText: "No provider API keys are expired.",
           items: expiredKeyRecords.map((key) => ({
             label: key.name,
             detail: `${key.provider_name} · ${key.environment} · expired ${key.expires} · ${key.masked_value}`,
@@ -6683,13 +6682,13 @@ function platformAuditSummary(
       group: "operations",
       label: "Connector issues",
       value: String(connectorIssues),
-      detail: "connectors reporting auth errors",
+      detail: "connectors with sign-in errors",
       issue: connectorIssues > 0,
-      description: "Platform connectors whose current authentication state is reporting an error.",
+      description: "Connectors that are having trouble signing in or authenticating.",
       sections: [
         {
           label: "Authentication errors",
-          emptyText: "No platform connectors are currently reporting authentication errors.",
+          emptyText: "No connectors are reporting authentication errors.",
           items: connectorIssueRecords.map((connector) => ({
             label: connector.name,
             detail: `${connector.category} · ${connector.description || "Authentication error"} · last sync ${connector.last_sync || "not recorded"}`,
@@ -6699,15 +6698,15 @@ function platformAuditSummary(
     },
     {
       group: "operations",
-      label: "Unscoped models",
+      label: "Unrestricted models",
       value: String(unscopedModels),
       detail: "enabled models without group limits",
       issue: unscopedModels > 0,
-      description: "Enabled models with no group boundary attached; these models can be available more broadly than intended.",
+      description: "Enabled models with no group restrictions attached, which means they may be accessible more broadly than intended.",
       sections: [
         {
           label: "Models without group limits",
-          emptyText: "Every enabled model has a group limit, or no enabled models are present.",
+          emptyText: "All enabled models have group restrictions, or no models are enabled yet.",
           items: unscopedModelRecords.map((model) => ({
             label: model.name,
             detail: `${model.provider_name || model.provider_id} · enabled · 0 group limits`,
@@ -6717,15 +6716,15 @@ function platformAuditSummary(
     },
     {
       group: "identity",
-      label: "Privileged owners",
+      label: "Platform owners",
       value: String(privilegedOwners),
-      detail: "active platform-owner accounts",
+      detail: "active platform owners",
       issue: privilegedOwners === 0 || privilegedOwners > 2,
-      description: "Active accounts holding the platform-owner role and its organization-wide privileges.",
+      description: "Active accounts with full Platform Owner access. Keeping one or two active owners is recommended; having zero or more than two is flagged for review.",
       sections: [
         {
           label: "Active platform owners",
-          emptyText: "No active platform-owner accounts were found; at least one owner should remain active.",
+          emptyText: "No active platform owners found. Keep at least one active owner account.",
           items: privilegedOwnerRecords.map((user) => ({
             label: user.display_name || user.email,
             detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active: ${describeLastActive(user.last_active)}`,
@@ -6735,15 +6734,15 @@ function platformAuditSummary(
     },
     {
       group: "providers",
-      label: "Stale syncs",
+      label: "Unsynced providers",
       value: String(staleProviders),
       detail: "connected providers not synced yet",
       issue: staleProviders > 0,
-      description: "Connected providers that have not yet recorded a successful model or metadata synchronization.",
+      description: "Connected providers that haven't synced their model list yet.",
       sections: [
         {
           label: "Providers awaiting first sync",
-          emptyText: "All connected providers have recorded sync metadata.",
+          emptyText: "All connected providers have synced their models.",
           items: staleProviderRecords.map((provider) => ({
             label: provider.name,
             detail: `${provider.kind} · ${provider.region} · ${provider.status_message || "No sync recorded"}`,
@@ -6755,13 +6754,13 @@ function platformAuditSummary(
       group: "security",
       label: "Prompt watchlist",
       value: String(promptWatchlist),
-      detail: "active DLP or misuse alerts",
+      detail: "unreviewed sensitive-data or safety alerts",
       issue: promptWatchlist > 0,
-      description: "Unacknowledged DLP and behavior alerts raised from saved chat or drafting activity.",
+      description: "Unreviewed alerts triggered when a chat or draft matched a sensitive-data (DLP) or safety check.",
       sections: [
         {
-          label: "Active prompt alerts",
-          emptyText: "No unacknowledged DLP or misuse alerts are active.",
+          label: "Unreviewed alerts",
+          emptyText: "All security alerts have been reviewed.",
           items: promptWatchlistRecords.map((alert) => ({
             label: alert.rule_label,
             detail: `${alert.user_name || alert.user_id} · ${flaggedIn(alert, (id) => modelNamesById.get(id))} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
@@ -6800,40 +6799,41 @@ function platformAuditRows(data: BootstrapData) {
   const rows = [
     {
       id: "models",
-      title: "Model availability reviewed",
-      detail: `${data.models.filter((model) => model.platform_enabled).length} enabled models; ${
+      title: "Model availability",
+      detail: `${data.models.filter((model) => model.platform_enabled).length} enabled, ${
         data.models.filter((model) => !model.platform_enabled).length
-      } disabled models.`,
+      } disabled.`,
       time: "Current snapshot",
     },
     {
       id: "providers",
-      title: "Provider catalog status",
-      detail: `${data.providers.length} providers registered; ${data.providers.filter((provider) => provider.connected).length} connected.`,
+      title: "AI providers",
+      detail: `${data.providers.filter((provider) => provider.connected).length} of ${data.providers.length} providers connected.`,
       time: mostRecentProviderSync(data.providers),
     },
     {
       id: "keys",
-      title: "Provider key vault metadata",
-      detail: `${data.providerKeys.length} masked keys available to platform owners; reveal actions remain explicit.`,
+      title: "Provider API keys",
+      detail: `${data.providerKeys.length} saved ${data.providerKeys.length === 1 ? "key" : "keys"} (values stay hidden unless revealed).`,
       time: "Current snapshot",
     },
     {
       id: "connectors",
-      title: "Connector availability",
-      detail: `${data.connectors.filter((connector) => connector.platform_enabled).length} platform-enabled connectors and ${
+      title: "Connectors",
+      detail: `${data.connectors.filter((connector) => connector.platform_enabled).length} enabled, ${
         data.connectors.filter((connector) => connector.auth_status === "error").length
-      } connector errors.`,
+      } with errors.`,
       time: "Current snapshot",
     },
   ];
 
   const agentRun = data.agentRuns[0];
   if (agentRun) {
+    const pendingCount = agentRun.approvals.filter((approval) => approval.status === "Pending").length;
     rows.push({
       id: `agent-${agentRun.id}`,
-      title: "Agent approval activity",
-      detail: `${agentRun.name}: ${agentRun.status}. ${agentRun.approvals.filter((approval) => approval.status === "Pending").length} pending approval.`,
+      title: "Latest agent run",
+      detail: `${agentRun.name}: ${agentRun.status} (${pendingCount} pending ${pendingCount === 1 ? "approval" : "approvals"}).`,
       time: agentRun.started_at,
     });
   }
@@ -6958,7 +6958,7 @@ function providerAuthMetadata(draft: ProviderDraftState): Record<string, unknown
   if (catalogScope) metadata.catalog_scope = catalogScope;
   if (draft.kind === "amazon-bedrock") {
     metadata.adapter_status = "pending";
-    metadata.runtime_note = "Bedrock provider metadata is stored; gateway invocation requires AWS SigV4 adapter work.";
+    metadata.runtime_note = "Amazon Bedrock settings are saved, but live chat through Bedrock isn't supported yet.";
   }
   return metadata;
 }
@@ -6975,7 +6975,7 @@ function providerConnectionAuthMetadata(draft: ProviderConnectionDraftState): Re
   if (catalogScope) metadata.catalog_scope = catalogScope;
   if (draft.kind === "amazon-bedrock") {
     metadata.adapter_status = "pending";
-    metadata.runtime_note = "Bedrock provider metadata is stored; gateway invocation requires AWS SigV4 adapter work.";
+    metadata.runtime_note = "Amazon Bedrock settings are saved, but live chat through Bedrock isn't supported yet.";
   }
   return metadata;
 }
@@ -7455,10 +7455,10 @@ function formatUsageBudgetError(error: unknown): string {
   if (error instanceof UsageBudgetRequestError) {
     const base =
       error.status === 429
-        ? `The backend rejected the request with HTTP 429: ${error.message}`
+        ? `Usage limit reached: ${error.message}`
         : error.message;
     if (error.retryAfterSeconds !== null) {
-      return `${base} The backend accepts new work after ${formatRetryAfterSeconds(error.retryAfterSeconds)} (the active UTC reset boundary); nothing is retried automatically.`;
+      return `${base} New requests will be allowed again in ${formatRetryAfterSeconds(error.retryAfterSeconds)} when the UTC budget period resets.`;
     }
     return base;
   }
@@ -7491,7 +7491,7 @@ const BUDGET_PERIOD_LABELS: Record<BudgetPeriod, string> = {
 
 const DEPLOYMENT_BUDGET_TITLE = "Workspace Usage Budget";
 const DEPLOYMENT_BUDGET_SUBTITLE =
-  "Set the workspace ceiling by tokens or provider-reported spend, then choose when it resets. Admins can add per-user and per-group token allocations below this policy.";
+  "Set an overall workspace usage limit by tokens or reported cost, and choose how often it resets. Tenant admins can set smaller limits for individual people or groups.";
 
 /** Single-tenant posture: the deployment IS the tenant, so the owner's
  * workspace ceiling pins to it without a tenant picker. With several
@@ -7542,15 +7542,15 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
   async function saveLimit() {
     const parsed = Number(limitDraft.trim());
     if (!Number.isFinite(parsed) || parsed < 0) {
-      setBudgetError("Enter a nonnegative budget amount (0 means unlimited).");
+      setBudgetError("Enter 0 or a positive number (enter 0 for unlimited).");
       return;
     }
     if (unitDraft === "tokens" && !Number.isInteger(parsed)) {
-      setBudgetError("Token allowances must be entered as a whole number.");
+      setBudgetError("Enter a whole number for a token limit.");
       return;
     }
     if (unitDraft === "usd" && !/^\d+(?:\.\d{1,2})?$/.test(limitDraft.trim())) {
-      setBudgetError("Dollar budgets may include up to two decimal places.");
+      setBudgetError("Dollar limits can have up to two decimal places (for example, 50 or 25.50).");
       return;
     }
     setSaving(true);
@@ -7569,10 +7569,10 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
       const periodLabel = BUDGET_PERIOD_LABELS[snapshot.budget_period].toLowerCase();
       setNotice(
         parsed === 0
-          ? "Workspace ceiling saved as unlimited. Admin user and group allocations still apply."
+          ? "Workspace budget set to unlimited. Any user or group limits set by admins still apply."
           : snapshot.budget_unit === "usd"
-            ? `Workspace ceiling saved at ${new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(parsed)} ${periodLabel}.`
-            : `Workspace ceiling saved at ${parsed.toLocaleString()} tokens ${periodLabel}.`,
+            ? `Workspace budget saved: ${new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" }).format(parsed)} ${periodLabel}.`
+            : `Workspace budget saved: ${parsed.toLocaleString()} tokens ${periodLabel}.`,
       );
     } catch (error) {
       setBudgetError(formatUsageBudgetError(error));
@@ -7603,8 +7603,8 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
               </SelectControl>
               <small>
                 {unitDraft === "tokens"
-                  ? "Uses exact provider-reported token totals."
-                  : "Uses exact provider-reported cost; unreported cost is shown separately."}
+                  ? "Counts token totals reported by your AI providers."
+                  : "Counts cost reported by your AI providers; replies without reported cost are tracked separately."}
               </small>
             </label>
             <label className="budget-field">
@@ -7618,7 +7618,7 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
                 <option value="week">Every week</option>
                 <option value="month">Every month</option>
               </SelectControl>
-              <small>UTC calendar period; weeks begin Monday.</small>
+              <small>Resets on UTC calendar dates (weeks start on Monday).</small>
             </label>
             <label className="budget-field budget-amount-field">
               <span>{unitDraft === "usd" ? "Dollar limit" : "Token limit"}</span>
@@ -7633,7 +7633,7 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
                 />
                 <span>{unitDraft === "usd" ? "USD" : "tokens"}</span>
               </div>
-              <small>Enter 0 for an unlimited workspace ceiling.</small>
+              <small>Enter 0 for no workspace limit.</small>
             </label>
           </div>
           <div className="budget-usage-card" aria-live="polite">
@@ -7646,14 +7646,14 @@ function TenantBudgetEditor({ userId, tenantSlug }: { userId: string; tenantSlug
             <small>
               UTC {budget.period_start} – {budget.period_end} ·{" "}
               {budget.budget_unit === "usd"
-                ? `${budget.cost_metered_completions.toLocaleString()} cost-reported · ${budget.cost_unmetered_completions.toLocaleString()} cost-unreported`
-                : `${budget.metered_completions.toLocaleString()} token-reported · ${budget.unmetered_completions.toLocaleString()} token-unreported`}
+                ? `${budget.cost_metered_completions.toLocaleString()} replies with cost reported · ${budget.cost_unmetered_completions.toLocaleString()} without`
+                : `${budget.metered_completions.toLocaleString()} replies with tokens reported · ${budget.unmetered_completions.toLocaleString()} without`}
             </small>
           </div>
           <button
             className="primary-button budget-save-button"
             type="button"
-            data-tooltip="Save the workspace usage ceiling and reset period"
+            data-tooltip="Save this usage limit and reset schedule"
             disabled={saving}
             onClick={() => void saveLimit()}
           >

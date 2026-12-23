@@ -12,19 +12,19 @@ test("one connection is asked about by name, without promising that it will run"
   const { text } = ask(["Case Files"]);
   expect(text).toContain("Allow Case Files for this message?");
   expect(text).toContain(
-    "Aperture may use it while it answers, to look things up or to make a change you asked for. It is allowed for this message only.",
+    "Aperture may use it while answering to look up information or take an action you asked for. Approval applies to this message only.",
   );
 });
 
 test("several connections read as several", () => {
   const { text } = ask(["Case Files", "Calendar"]);
   expect(text).toContain("Allow Case Files, Calendar for this message?");
-  expect(text).toContain("Aperture may use them while it answers");
-  expect(text).toContain("They are allowed for this message only.");
+  expect(text).toContain("Aperture may use them while answering");
+  expect(text).toContain("Approval applies to this message only.");
 });
 
 test("the agent that brings the connection is named", () => {
-  expect(ask(["Case Files"], "Lease Reader").text).toContain("Aperture may use it through Lease Reader while it answers");
+  expect(ask(["Case Files"], "Lease Reader").text).toContain("Aperture may use it through Lease Reader while answering");
 });
 
 test("Approve and Deny do what they say", () => {

@@ -213,7 +213,7 @@ type ModelStatusFilter = "all" | "enabled" | "disabled";
 
 const MODEL_STATUS_FILTER_OPTIONS: Array<{ value: ModelStatusFilter; label: string; tooltip: string }> = [
   { value: "all", label: "All", tooltip: "Show every model, enabled and disabled" },
-  { value: "enabled", label: "Enabled", tooltip: "Show only models tenants can currently use" },
+  { value: "enabled", label: "Enabled", tooltip: "Show only models currently turned on for the organization" },
   { value: "disabled", label: "Disabled", tooltip: "Show only models that are turned off for the organization" },
 ];
 
@@ -226,7 +226,7 @@ type GroupPermission = {
 
 const GROUP_PERMISSION_SECTIONS: Array<{ title: string; permissions: GroupPermission[] }> = [
   {
-    title: "Enforced Runtime Access",
+    title: "Workspace permissions",
     permissions: [
       {
         key: "chat_access",
@@ -238,39 +238,39 @@ const GROUP_PERMISSION_SECTIONS: Array<{ title: string; permissions: GroupPermis
         key: "knowledge_access",
         icon: BookOpen,
         label: "Can use knowledge",
-        description: "Query approved knowledge bases.",
+        description: "Search approved knowledge bases.",
       },
       {
         key: "agents_access",
         icon: Bot,
         label: "Can use agents",
-        description: "Run approved agent workspaces.",
+        description: "Use approved agents.",
       },
       {
         key: "tools_access",
         icon: Wrench,
         label: "Can use tools",
-        description: "Invoke enabled tools and MCP actions.",
+        description: "Use approved tools and connected apps.",
       },
       {
         key: "api_access",
         icon: KeyRound,
         label: "Can use API",
-        description: "Create a personal key for approved models and agent harnesses.",
+        description: "Create a personal API key to use approved models from external tools and apps.",
       },
       {
         key: "hermes_companion",
         icon: ServerCog,
         label: "Can use Hermes companion",
         description:
-          "Use Hermes agents and Hermes connections, and build agent profiles with the Hermes learning companion (saves memories and skills, proposes automations). Off until approved.",
+          "Use Hermes agents and connections, and build agent profiles with the Hermes companion (which saves memories and skills and suggests automations). Off until you turn it on.",
       },
       {
         key: "agent_authoring",
         icon: Bot,
         label: "Can build agents",
         description:
-          "Create and edit their own private agent profiles from available models. Publishing to the organization stays admin-only. Requires service policy to allow user-built agents.",
+          "Create and edit their own private agents from available models. Sharing with the organization stays admin-only. Requires user-built agents to be allowed by your service policy.",
       },
       {
         key: "knowledge_authoring",
@@ -284,14 +284,14 @@ const GROUP_PERMISSION_SECTIONS: Array<{ title: string; permissions: GroupPermis
         icon: KeyRound,
         label: "Can add API sources",
         description:
-          "Connect API endpoints, with keys or provider sign-in, to their own knowledge bases. Aperture calls them on every sync. Off until approved; needs \"Can build knowledge bases\".",
+          "Connect external API sources (using a key or provider sign-in) to their own knowledge bases. Aperture checks them on every sync. Off until you turn it on; requires \"Can build knowledge bases\".",
       },
       {
         key: "tool_authoring",
         icon: Wrench,
         label: "Can build tools",
         description:
-          "Add their own private MCP connections. Off until approved. Connections you share stay usable through \"Can use tools\"; group sharing and stdio commands stay admin-only.",
+          "Add their own private external tools (MCP). Off until you turn it on. Connections you share stay usable through \"Can use tools\"; sharing with groups and running local command-line tools stay admin-only.",
       },
       {
         key: "memory_access",
@@ -362,9 +362,9 @@ type AdminMutationOptions<T> = {
 };
 
 const ACTION_TONE_LABELS: Record<ActionTone, string> = {
-  info: "Syncing",
-  success: "Synced",
-  warning: "Local",
+  info: "Working",
+  success: "Done",
+  warning: "Notice",
   danger: "Error",
 };
 
@@ -1522,15 +1522,15 @@ export function AdminConsole({
     const createUser = adminApi?.createUser;
 
     if (!createUser) {
-      setActionStatus({ tone: "danger", message: "User was not created because the admin user API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to create accounts right now because the service is unavailable." });
       return;
     }
 
     setPendingAction("add-user");
-    setActionStatus({ tone: "info", message: "Creating user through the admin API..." });
+    setActionStatus({ tone: "info", message: "Creating account..." });
     try {
       const createdUser = await createUser(data.me.id, payload, mutationContext);
-      if (!createdUser) throw new Error("The admin API did not return the created user.");
+      if (!createdUser) throw new Error("The server did not return the new account. Please refresh and try again.");
       onDataChange((current) => ({
         ...current,
         users: upsertUsers(current.users, createdUser),
@@ -1555,7 +1555,7 @@ export function AdminConsole({
   async function approveAccessRequest(target: User) {
     const approve = adminApi?.approveAccessRequest;
     if (!approve) {
-      setActionStatus({ tone: "danger", message: "Access requests cannot be approved because the admin API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to approve access requests right now because the service is unavailable." });
       return;
     }
     const role = accessReviewRoles[target.id] ?? "USER";
@@ -1563,7 +1563,7 @@ export function AdminConsole({
     setActionStatus({ tone: "info", message: `Approving ${target.display_name}'s access request...` });
     try {
       const approved = await approve(data.me.id, target.id, role, mutationContext);
-      if (!approved) throw new Error("The admin API did not return the approved account.");
+      if (!approved) throw new Error("The server did not return the approved account. Please refresh and try again.");
       onDataChange((current) => ({
         ...current,
         users: upsertUsers(current.users, approved),
@@ -1593,7 +1593,7 @@ export function AdminConsole({
   async function declineAccessRequest(target: User) {
     const decline = adminApi?.declineAccessRequest;
     if (!decline) {
-      setActionStatus({ tone: "danger", message: "Access requests cannot be declined because the admin API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to decline access requests right now because the service is unavailable." });
       return;
     }
     setPendingAction(`decline-access-${target.id}`);
@@ -1623,7 +1623,7 @@ export function AdminConsole({
   async function resetPassword(target: User, password: string, temporary: boolean) {
     const resetUserPassword = adminApi?.resetUserPassword;
     if (!resetUserPassword) {
-      throw new Error("The admin password API is not connected.");
+      throw new Error("Password changes are not available right now.");
     }
     await resetUserPassword(data.me.id, target.id, { password, temporary }, mutationContext);
     // The API flips the account to local sign-in so the password is usable.
@@ -1687,12 +1687,12 @@ export function AdminConsole({
     const deactivateUser = adminApi?.deactivateUser;
 
     if (!deactivateUser) {
-      setActionStatus({ tone: "danger", message: "Selected users were not deactivated because the admin user API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to deactivate accounts right now because the service is unavailable." });
       return;
     }
 
     setPendingAction("deactivate-users");
-    setActionStatus({ tone: "info", message: "Deactivating selected users through the admin API..." });
+    setActionStatus({ tone: "info", message: "Deactivating selected accounts..." });
     try {
       // Each request commits independently; a rejected request cannot undo the
       // other users' changes. Keep those successes visible and retry only failures.
@@ -1720,8 +1720,8 @@ export function AdminConsole({
       setActionStatus({
         tone: failures.length ? (updates.size ? "warning" : "danger") : "success",
         message: failures.length
-          ? `Deactivated ${updates.size} of ${targetUsers.length} selected users. Could not deactivate ${failures.join("; ")} Failed users remain selected so you can retry.`
-          : `Deactivated ${updates.size} user${updates.size === 1 ? "" : "s"} through the admin API.`,
+          ? `Deactivated ${updates.size} of ${targetUsers.length} selected accounts. Could not deactivate: ${failures.join("; ")}. They remain selected so you can try again.`
+          : `Deactivated ${updates.size} ${updates.size === 1 ? "account" : "accounts"}.`,
       });
     } catch (error) {
       setActionStatus({
@@ -1737,12 +1737,12 @@ export function AdminConsole({
   async function updateUser(user: User, patch: AdminUserUpdateInput): Promise<string | undefined> {
     const updateUserRecord = adminApi?.updateUser;
     if (!updateUserRecord) {
-      const reason = "User was not updated because the admin user API is not connected.";
+      const reason = "Unable to update accounts right now because the service is unavailable.";
       setActionStatus({ tone: "danger", message: reason });
       return reason;
     }
     setPendingAction(`user-${user.id}`);
-    setActionStatus({ tone: "info", message: "Syncing user update through the admin API..." });
+    setActionStatus({ tone: "info", message: "Saving account changes..." });
     try {
       const remoteUser = await updateUserRecord(data.me.id, user.id, patch, mutationContext);
       applyUserPatch(user.id, remoteUser ?? patch);
@@ -1770,7 +1770,7 @@ export function AdminConsole({
 
   async function deleteUserAccount(user: User) {
     const deleteUser = adminApi?.deleteUser;
-    if (!deleteUser) throw new Error("User was not deleted because the admin user API is not connected.");
+    if (!deleteUser) throw new Error("Unable to delete accounts right now because the service is unavailable.");
     setPendingAction(`user-${user.id}`);
     setActionStatus({ tone: "info", message: `Deleting ${user.display_name} through the admin API...` });
     try {
@@ -1796,16 +1796,16 @@ export function AdminConsole({
   async function addGroup() {
     const name = groupDraft.name.trim();
     if (!name) {
-      setActionStatus({ tone: "warning", message: "Group name is required before creating a group." });
+      setActionStatus({ tone: "warning", message: "Enter a group name first." });
       return;
     }
     const createGroup = adminApi?.createGroup;
     if (!createGroup) {
-      setActionStatus({ tone: "danger", message: "Group was not created because the admin group API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to create groups right now because the service is unavailable." });
       return;
     }
     setPendingAction("create-group");
-    setActionStatus({ tone: "info", message: "Creating platform group through the admin API..." });
+    setActionStatus({ tone: "info", message: "Creating group..." });
     const addMe = data.me.role === "TENANT_ADMIN" && Boolean(groupDraft.add_me);
     try {
       const createdGroup = await createGroup(
@@ -1813,7 +1813,7 @@ export function AdminConsole({
         { ...groupDraft, name, tenant_id: scopedTenantId(data), add_me: addMe },
         mutationContext,
       );
-      if (!createdGroup) throw new Error("The admin API did not return the created group.");
+      if (!createdGroup) throw new Error("The server did not return the new group. Please refresh and try again.");
       onDataChange((current) => {
         const next = { ...current, groups: upsertGroups(current.groups, createdGroup) };
         return addMe
@@ -1847,7 +1847,7 @@ export function AdminConsole({
     }
     const deleteGroup = adminApi?.deleteGroup;
     if (!group || !deleteGroup) {
-      setActionStatus({ tone: "danger", message: "Group was not removed because the admin group API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to remove groups right now because the service is unavailable." });
       return;
     }
     ask(removeGroupsQuestion(data, [group], () => removeGroup(group, deleteGroup)));
@@ -1873,7 +1873,7 @@ export function AdminConsole({
     if (!groups.length) return;
     const deleteGroups = adminApi?.deleteGroups;
     if (!deleteGroups) {
-      setActionStatus({ tone: "danger", message: "Selected groups were not removed because the admin group API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to remove groups right now because the service is unavailable." });
       return;
     }
     ask(removeGroupsQuestion(data, groups, () => removeSelectedGroups(groups.map((group) => group.id), deleteGroups)));
@@ -1928,10 +1928,10 @@ export function AdminConsole({
       optimistic: () => applyGroupPatch(selectedGroup.id, { permissions }),
       helper: updateGroup ? () => updateGroup(data.me.id, selectedGroup.id, { permissions }, mutationContext) : undefined,
       reconcile: (remoteGroup) => applyGroupPatch(selectedGroup.id, remoteGroup),
-      localMessage: `${selectedGroup.name} permissions were not changed: the admin group API is unavailable in this build.`,
-      syncMessage: `Syncing ${selectedGroup.name} group permissions through the admin API...`,
-      successMessage: `${selectedGroup.name} group permissions synced with the admin API.`,
-      failureMessage: `${selectedGroup.name} group permissions could not sync.`,
+      localMessage: `Unable to update permissions for ${selectedGroup.name} right now because the service is unavailable.`,
+      syncMessage: `Saving permissions for ${selectedGroup.name}...`,
+      successMessage: `Saved permissions for ${selectedGroup.name}.`,
+      failureMessage: `Could not save permissions for ${selectedGroup.name}.`,
     });
   }
 
@@ -1952,8 +1952,8 @@ export function AdminConsole({
         ? () => updateGroup(data.me.id, defaultGroup.id, { permissions }, mutationContext)
         : undefined,
       reconcile: (remoteGroup) => applyGroupPatch(defaultGroup.id, remoteGroup),
-      localMessage: `Default user ${key.replaceAll("_", " ")} access was not changed: the admin group API is unavailable in this build.`,
-      syncMessage: "Saving the default user policy through the admin API...",
+      localMessage: "Unable to update default user permissions right now because the service is unavailable.",
+      syncMessage: "Saving default user policy...",
       successMessage: "Default user policy saved.",
       failureMessage: "Default user policy could not be saved.",
     });
@@ -1976,7 +1976,7 @@ export function AdminConsole({
     const nextGroupIds = membershipGroupIds(user, group.id, next);
     const request = groupMembershipRequest(user, group, nextGroupIds, next);
     if (!request) {
-      setActionStatus({ tone: "danger", message: "Group membership was not updated because the admin user API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to update group membership right now because the service is unavailable." });
       return;
     }
     const self = user.id === data.me.id;
@@ -2002,7 +2002,7 @@ export function AdminConsole({
     const submittedText = bulkUserText;
     const emails = parseBulkUserEmails(submittedText);
     if (!emails.length) {
-      setActionStatus({ tone: "warning", message: "Paste at least one user email before importing users into the group." });
+      setActionStatus({ tone: "warning", message: "Paste at least one email address to add people to this group." });
       return;
     }
 
@@ -2018,15 +2018,15 @@ export function AdminConsole({
       setActionStatus({
         tone: missingEmails.length ? "warning" : "info",
         message: missingEmails.length
-          ? `No users were added to ${group.name}. No eligible platform users were found for ${missingEmails.join(", ")}.${matchingUsers.length ? " The other pasted users are already members." : ""}`
-          : `All pasted users are already in ${group.name}.`,
+          ? `No one was added to ${group.name}. No eligible workspace accounts were found for ${missingEmails.join(", ")}.${matchingUsers.length ? " Everyone else you pasted is already a member." : ""}`
+          : `Everyone you pasted is already in ${group.name}.`,
       });
       return;
     }
 
     const updateUserRecord = adminApi?.updateUser;
     if (!updateUserRecord) {
-      setActionStatus({ tone: "danger", message: "Users were not imported because the admin user API is not connected." });
+      setActionStatus({ tone: "danger", message: "Unable to add people right now because the service is unavailable." });
       return;
     }
 
@@ -2087,8 +2087,8 @@ export function AdminConsole({
         const retryEmails = remaining.filter((email) => !currentEmails.has(email));
         return retryEmails.length ? [current.trimEnd(), ...retryEmails].filter(Boolean).join("\n") : current;
       });
-      const skipped = missingEmails.length ? ` No eligible platform users found for ${missingEmails.join(", ")}.` : "";
-      const failed = failures.length ? ` Could not add ${failures.join("; ")} Failed emails remain in the form so you can retry.` : "";
+      const skipped = missingEmails.length ? ` No eligible workspace accounts found for ${missingEmails.join(", ")}.` : "";
+      const failed = failures.length ? ` Could not add: ${failures.join("; ")}. Those emails stayed in the box so you can try again.` : "";
       setActionStatus({
         tone: failures.length ? (updatedUsers.length ? "warning" : "danger") : missingEmails.length ? "warning" : "success",
         message: `Added ${updatedUsers.length} user${updatedUsers.length === 1 ? "" : "s"} to ${group.name}.${failed}${skipped}`,
@@ -2169,23 +2169,23 @@ export function AdminConsole({
     if (next) grants.add(groupId);
     else grants.delete(groupId);
     updateModelGroups(model, Array.from(grants), {
-      sync: `Syncing ${model.name} group access...`,
-      success: `${model.name} group access synced with the admin API.`,
-      failure: `${model.name} group access could not sync.`,
+      sync: `Saving group access for ${model.name}...`,
+      success: `Saved group access for ${model.name}.`,
+      failure: `Could not save group access for ${model.name}.`,
     });
   }
 
   async function syncModelAccess() {
     const syncCatalog = adminApi?.syncModelAccess;
     if (!syncCatalog) {
-      setActionStatus({ tone: "danger", message: "Model catalog sync is not connected to the admin API." });
+      setActionStatus({ tone: "danger", message: "Unable to refresh the model list right now because the service is unavailable." });
       return;
     }
     setPendingAction("sync-model-access");
-    setActionStatus({ tone: "info", message: "Syncing model catalog through the admin API..." });
+    setActionStatus({ tone: "info", message: "Refreshing available models..." });
     try {
       const syncedModels = await syncCatalog(data.me.id, mutationContext);
-      if (!syncedModels) throw new Error("The admin API did not return a model catalog.");
+      if (!syncedModels) throw new Error("The server did not return the model list. Please try again.");
       onDataChange((current) => ({
         ...current,
         models: mergeSyncedModelCatalog(current.models, syncedModels),
@@ -2242,7 +2242,7 @@ export function AdminConsole({
 
   async function deleteCustomTool(tool: ToolConfig) {
     const deleteTool = adminApi?.deleteToolConfig;
-    if (!deleteTool) throw new Error("Tool deletion is not connected to the admin API.");
+    if (!deleteTool) throw new Error("Unable to delete response actions right now because the service is unavailable.");
     setPendingAction(`tool-delete-${tool.id}`);
     try {
       await deleteTool(data.me.id, tool.id, mutationContext);
@@ -2263,10 +2263,10 @@ export function AdminConsole({
       optimistic: () => applyToolPatch(tool.id, { enabled: next, status: next ? "ready" : "draft" }),
       helper: setToolEnabled ? () => setToolEnabled(data.me.id, tool.id, next, { ...mutationContext, tool }) : undefined,
       reconcile: (remoteTool) => applyToolPatch(tool.id, remoteTool),
-      localMessage: `${tool.name} was not changed: the tool config API is unavailable in this build.`,
-      syncMessage: `Syncing ${tool.name} tool state through the admin API...`,
-      successMessage: `${tool.name} tool state synced with the admin API.`,
-      failureMessage: `${tool.name} tool state could not sync.`,
+      localMessage: `Unable to update ${tool.name} right now because the service is unavailable.`,
+      syncMessage: `Updating ${tool.name}...`,
+      successMessage: `Updated ${tool.name}.`,
+      failureMessage: `Could not update ${tool.name}.`,
     });
   }
 
@@ -2288,10 +2288,10 @@ export function AdminConsole({
       optimistic: () => applySsoPatch(config.id, { enforced: next, status: next ? "enforced" : "ready" }),
       helper: setSsoEnforced ? () => setSsoEnforced(data.me.id, config.id, next, { ...mutationContext, config }) : undefined,
       reconcile: (remoteConfig) => applySsoPatch(config.id, remoteConfig),
-      localMessage: `${config.name} SSO enforcement was not changed: the SSO API is unavailable in this build.`,
-      syncMessage: `Syncing ${config.name} SSO enforcement through the admin API...`,
-      successMessage: `${config.name} SSO enforcement synced with the admin API.`,
-      failureMessage: `${config.name} SSO enforcement could not sync.`,
+      localMessage: `Unable to update SSO sign-in settings for ${config.name} right now because the service is unavailable.`,
+      syncMessage: `Saving SSO sign-in settings for ${config.name}...`,
+      successMessage: `Saved SSO sign-in settings for ${config.name}.`,
+      failureMessage: `Could not save SSO sign-in settings for ${config.name}.`,
     });
   }
 
@@ -2317,7 +2317,7 @@ export function AdminConsole({
       issuer: protocolFields.issuer,
       client_id: draft.clientId,
       client_secret_set: Boolean(draft.clientSecret),
-      domains: domains.length ? domains : ["tenant domain"],
+      domains: domains.length ? domains : ["workspace domain"],
       jit_provisioning: draft.jit,
       mapped_groups: {},
       workos_organization_id: protocolFields.organizationId,
@@ -2364,10 +2364,10 @@ export function AdminConsole({
           ssoConfigs: current.ssoConfigs.map((item) => (item.id === localId ? config : item)),
         }));
       },
-      localMessage: `${draft.name} was not saved: the SSO API is unavailable in this build.`,
-      syncMessage: `Creating ${draft.name} through the admin API...`,
-      successMessage: `${draft.name} SSO configuration created. Test the connection before enforcing it.`,
-      failureMessage: `${draft.name} could not be created.`,
+      localMessage: `Unable to save ${draft.name} right now because the service is unavailable.`,
+      syncMessage: `Creating ${draft.name} SSO connection...`,
+      successMessage: `Created ${draft.name}. Run a connection test before requiring everyone to use it.`,
+      failureMessage: `Could not create ${draft.name}.`,
     });
   }
 
@@ -2416,10 +2416,10 @@ export function AdminConsole({
           ssoConfigs: current.ssoConfigs.filter((item) => item.id !== config.id),
         })),
       helper: deleteSsoConfig ? () => deleteSsoConfig(data.me.id, config.id, mutationContext) : undefined,
-      localMessage: `${config.name} was not removed: the SSO API is unavailable in this build.`,
-      syncMessage: `Removing ${config.name} through the admin API...`,
-      successMessage: `${config.name} SSO configuration removed.`,
-      failureMessage: `${config.name} could not be removed.`,
+      localMessage: `Unable to remove ${config.name} right now because the service is unavailable.`,
+      syncMessage: `Removing ${config.name}...`,
+      successMessage: `Removed ${config.name}.`,
+      failureMessage: `Could not remove ${config.name}.`,
     });
   }
 
@@ -2428,7 +2428,7 @@ export function AdminConsole({
     if (!testSsoConfig) {
       setActionStatus({
         tone: "warning",
-        message: `Connect AdminConsoleApi.testSsoConfig to run live SSO connection tests.`,
+        message: "Live SSO connection testing is not available right now.",
       });
       return;
     }
@@ -2460,7 +2460,7 @@ export function AdminConsole({
     if (!action) {
       setActionStatus({
         tone: "warning",
-        message: "Security alert review is not connected to the admin API in this session.",
+        message: "Unable to update security alerts right now because the service is unavailable.",
       });
       return;
     }
@@ -2490,7 +2490,7 @@ export function AdminConsole({
   async function saveMemoryPolicy(patch: TenantMemoryPolicyUpdateRequest) {
     const updateMemoryPolicy = adminApi?.updateMemoryPolicy;
     if (!updateMemoryPolicy) {
-      setActionStatus({ tone: "warning", message: "Memory policy was not saved; the admin memory API is not connected." });
+      setActionStatus({ tone: "warning", message: "Unable to save memory settings right now because the service is unavailable." });
       return;
     }
     const previous = memoryPolicy;
@@ -2514,7 +2514,7 @@ export function AdminConsole({
     if (!updateRetentionPolicy) {
       setActionStatus({
         tone: "warning",
-        message: "Retention policy was not saved; the admin retention API is not connected.",
+        message: "Unable to save retention settings right now because the service is unavailable.",
       });
       return;
     }
@@ -2545,7 +2545,7 @@ export function AdminConsole({
     if (!runRetentionBatch) {
       setActionStatus({
         tone: "warning",
-        message: "Nothing was changed; the admin retention API is not connected.",
+        message: "Unable to update these chats right now because the service is unavailable.",
       });
       return false;
     }
@@ -2581,7 +2581,7 @@ export function AdminConsole({
   async function purgeMemoriesForUser(stat: MemoryUserStat) {
     const purgeUserMemories = adminApi?.purgeUserMemories;
     if (!purgeUserMemories) {
-      setActionStatus({ tone: "warning", message: "Memory was not purged; the admin memory API is not connected." });
+      setActionStatus({ tone: "warning", message: "Unable to delete memories right now because the service is unavailable." });
       return;
     }
     setPendingAction(`memory-purge-${stat.user_id}`);
@@ -2611,7 +2611,7 @@ export function AdminConsole({
       <header className="console-header">
         <div>
           <h1>Admin Console</h1>
-          <p>Manage accounts, groups, policy controls, model access, SSO, connections, and tenant audit state.</p>
+          <p>Manage people, groups, policies, model access, SSO, connections, and workspace audit records.</p>
         </div>
         <button
           className="text-icon-button owner-doc-button"
@@ -2666,7 +2666,7 @@ export function AdminConsole({
             className="icon-button action-status-close"
             type="button"
             aria-label="Dismiss notification"
-            data-tooltip="Dismiss this status message from the admin console"
+            data-tooltip="Dismiss this message"
             onClick={() => setActionStatus(null)}
           >
             <X size={14} />
@@ -2703,8 +2703,8 @@ export function AdminConsole({
               pendingAccessRequests.length > 0
                 ? `${pendingAccessRequests.length} access request${pendingAccessRequests.length === 1 ? "" : "s"} waiting for review.`
                 : pendingUserCount > 0
-                ? `${pendingUserCount} user${pendingUserCount === 1 ? "" : "s"} need a platform group before assigned resources unlock.`
-                : "Default Users is the protected baseline for new accounts."
+                ? `${pendingUserCount} ${pendingUserCount === 1 ? "person needs" : "people need"} to be added to a group before they can use models and tools.`
+                : "New accounts start in Default Users, which provides your workspace's baseline access."
             }
             actions={
               <>
@@ -2809,7 +2809,7 @@ export function AdminConsole({
                           </SelectControl>
                           <small>
                             {reviewRole === "TEMP_USER"
-                              ? "Luna only; requests stop after 30,000 reported tokens."
+                              ? "Luna access only; stops after 30,000 tokens."
                               : reviewRole === "TENANT_ADMIN"
                                 ? "Can manage workspace users, access, and settings."
                                 : "Receives the workspace's standard group-based access."}
@@ -2915,7 +2915,7 @@ export function AdminConsole({
                     <th>Name</th>
                     <th>Role</th>
                     <th>Groups</th>
-                    <th>Auth</th>
+                    <th>Sign-in</th>
                     <th>Status</th>
                     <th>Last Active</th>
                     <th>Actions</th>
@@ -2994,8 +2994,8 @@ export function AdminConsole({
                             )}
                           </span>
                         </td>
-                        <td data-label="Auth">
-                          {user.auth_method ?? "sso"}
+                        <td data-label="Sign-in">
+                          {user.auth_method === "local" ? "Password" : !user.auth_method || user.auth_method === "sso" ? "SSO" : user.auth_method}
                           <TwoStepStatus user={withSignInState(user)} />
                         </td>
                         <td data-label="Status">
@@ -3129,10 +3129,10 @@ export function AdminConsole({
           <Panel
             className="model-access-panel"
             title="Model Access"
-            subtitle="Synced model catalog for this tenant. Turn models on for users and choose groups per model."
+            subtitle="Available models for this workspace. Turn models on and choose which groups can use each one."
             actions={
               <div className="model-list-controls">
-                <div className="status-filter" role="radiogroup" aria-label="Filter models by org status">
+                <div className="status-filter" role="radiogroup" aria-label="Filter models by status">
                   {MODEL_STATUS_FILTER_OPTIONS.map((option) => {
                     const count =
                       option.value === "all"
@@ -3158,7 +3158,7 @@ export function AdminConsole({
                 <button
                   className="secondary-button"
                   type="button"
-                  data-tooltip="Pull the latest model catalog into this tenant's Model Access list"
+                  data-tooltip="Refresh the list of models available to this workspace"
                   onClick={() => void syncModelAccess()}
                   disabled={pendingAction === "sync-model-access"}
                 >
@@ -3198,8 +3198,8 @@ export function AdminConsole({
                 <span>
                   <strong>Create a group before enabling models.</strong>
                   <small>
-                    Model access is granted to groups. Users inherit a model only after they belong to an allowed
-                    group, so user accounts alone will not turn these switches on.
+                    People get access to models through their groups. Create at least one group first before turning
+                    models on.
                   </small>
                 </span>
               </div>
@@ -3261,7 +3261,7 @@ export function AdminConsole({
                         Runtime Route
                         <ModelColumnFilter
                           column="Runtime route"
-                          tooltip="Filter runtime routes by text, like gpt-5 or preview"
+                          tooltip="Filter by model ID, like gpt-5 or preview"
                           open={openModelColumnFilter === "route"}
                           activeCount={modelRouteFilter.trim() ? 1 : 0}
                           onToggleOpen={() =>
@@ -3291,7 +3291,7 @@ export function AdminConsole({
                         <tr>
                           <td data-label="Model">
                             <strong>{model.name}</strong>
-                            <small className="table-subtext">{model.upstream_model_id ?? model.visibility ?? "tenant"}</small>
+                            <small className="table-subtext">{model.upstream_model_id ?? model.visibility ?? "workspace"}</small>
                           </td>
                           <td data-label="Provider">{model.provider_name}</td>
                           <td data-label="Runtime Route">{model.upstream_model_id ?? model.name}</td>
@@ -3303,9 +3303,9 @@ export function AdminConsole({
                                 label={`Enable ${model.name} for users`}
                                 tooltip={
                                   requiresGroupBeforeGrant
-                                    ? `Create at least one tenant group before enabling ${model.name} for users`
+                                    ? `Create at least one group before turning on ${model.name}`
                                     : enabledForUsers
-                                      ? `Hide ${model.name} from all users in this tenant`
+                                      ? `Hide ${model.name} from everyone in this workspace`
                                       : `Turn ${model.name} on for the groups that had it before, or for the default group`
                                 }
                                 onChange={(next) => toggleModelUserAccess(model, next)}
@@ -3358,8 +3358,8 @@ export function AdminConsole({
                               aria-label={`Configure content filters for ${model.name}`}
                               data-tooltip={
                                 filterDialogApi
-                                  ? `Choose which security and DLP filters run on every ${model.name} conversation`
-                                  : "Content filters are not connected to the admin API"
+                                  ? `Choose which security and data-protection filters run on every ${model.name} conversation`
+                                  : "Content filters are not available right now"
                               }
                               disabled={!filterDialogApi}
                               onClick={() => setFilterModelId(model.id)}
@@ -3391,7 +3391,7 @@ export function AdminConsole({
                                       <span>
                                         <strong>{group.name}</strong>
                                         <small>
-                                          {groupMemberCount(data, group.id)} platform member
+                                          {groupMemberCount(data, group.id)} member
                                           {groupMemberCount(data, group.id) === 1 ? "" : "s"}
                                         </small>
                                       </span>
@@ -3435,7 +3435,7 @@ export function AdminConsole({
             />
             <Panel
               title="Chat output actions"
-              subtitle="Add admin-approved buttons to assistant responses, like export, format, or handoff actions. This does not add MCP servers or model-callable tools."
+              subtitle="Add approved buttons to assistant replies, such as export, formatting, or handoff actions. These are buttons for people to click—they do not add connected apps (MCP) or tools the AI runs on its own."
               actions={
                 <button
                   className="secondary-button compact"
@@ -3443,7 +3443,7 @@ export function AdminConsole({
                   data-tooltip={
                     toolBuilderApi
                       ? "Create a response action that appears on assistant messages"
-                      : "Response actions are not connected to the admin API"
+                      : "Response actions are not available right now"
                   }
                   disabled={!toolBuilderApi}
                   onClick={() => setToolBuilder({ open: true, tool: null })}
@@ -3493,7 +3493,7 @@ export function AdminConsole({
                           data-tooltip={
                             getToolSignInUrl
                               ? `Open the ${tool.name} sign-in screen in a new window to grant access`
-                              : "Provider sign-in is not connected to the admin API"
+                              : "Provider sign-in is not available right now"
                           }
                           disabled={!getToolSignInUrl || pendingAction === `tool-authorize-${tool.id}`}
                           onClick={() => void authorizeTool(tool)}
@@ -3508,8 +3508,8 @@ export function AdminConsole({
                         label={`Enable ${tool.name}`}
                         tooltip={
                           tool.enabled
-                            ? `Disable ${tool.name} so models and agents can no longer use it`
-                            : `Enable ${tool.name} for models and agents in this workspace`
+                            ? `Turn off ${tool.name} so people and agents can no longer use it`
+                            : `Turn on ${tool.name} for this workspace`
                         }
                         onChange={(next) => toggleTool(tool, next)}
                       />
@@ -3524,13 +3524,13 @@ export function AdminConsole({
         <Tabs.Content value="sso" className="tab-content">
           <Panel
             title="SSO and Provisioning"
-            subtitle="Tenant identity providers with live connection tests, JIT provisioning, and IdP group mapping. Secrets stay vaulted server-side."
+            subtitle="Connect your organization's Single Sign-On (SSO) provider, test the connection, create accounts automatically on first sign-in, and map provider groups. Secrets are encrypted and stored safely on the server."
             actions={
               canManageSso ? (
                 <button
                   className="secondary-button compact"
                   type="button"
-                  data-tooltip="Add an OIDC identity provider for this tenant"
+                  data-tooltip="Connect an SSO identity provider for this workspace"
                   onClick={() => setShowSsoCreate((open) => !open)}
                 >
                   <Plus size={14} />{" "}
@@ -3561,11 +3561,11 @@ export function AdminConsole({
               <div className="audit-empty-state">
                 <ShieldCheck size={20} />
                 <span>
-                  <strong>No SSO configurations for this tenant yet</strong>
+                  <strong>No SSO providers connected yet</strong>
                   <small>
                     {canManageSso
-                      ? "Add an identity provider so this tenant can sign in through SSO with JIT provisioning and group mapping."
-                      : "Identity-provider configuration is managed as part of the service policy."}
+                      ? "Connect an identity provider so people in this workspace can sign in with SSO, get accounts created automatically, and join the right groups."
+                      : "SSO connections are managed by your service team under your current policy."}
                   </small>
                 </span>
               </div>
@@ -3602,7 +3602,7 @@ export function AdminConsole({
               subtitle="The server's own record of every AI run in this organization: who ran it, which model answered, and exactly when. Use it to confirm activity at a given time. Open a chat run to read that conversation. Draft text stays with its author."
               actions={
                 <DataExportControl
-                  label="admin runtime analytics"
+                  label="AI activity log"
                   filenameBase={["aperture-admin-runtime-analytics", scopeFilenamePart(runtimeScope, adminAuditUserOptions)]
                     .filter(Boolean)
                     .join("-")}
@@ -3615,7 +3615,7 @@ export function AdminConsole({
               defaultCollapsed
             >
               <SectionScopeFilter
-                label="Runtime events filter"
+                label="Activity log filter"
                 scope={runtimeScope}
                 onChange={setRuntimeScope}
                 users={adminAuditUserOptions}
@@ -3625,19 +3625,19 @@ export function AdminConsole({
               />
               <div className="feedback-summary-grid">
                 <div className="feedback-summary-card">
-                  <span>Runtime events</span>
-                  <strong>{filteredRuntimeAuditRows.length}</strong>
-                  <small>Admin and user Chat or Draft executions.</small>
-                </div>
-                <div className="feedback-summary-card">
-                  <span>Chat</span>
-                  <strong>{chatRuntimeRows.length}</strong>
-                  <small>Main chat completions.</small>
-                </div>
-                <div className="feedback-summary-card">
-                  <span>Drafts</span>
-                  <strong>{draftRuntimeRows.length}</strong>
-                  <small>Draft generation and revision calls.</small>
+                    <span>Total runs</span>
+                    <strong>{filteredRuntimeAuditRows.length}</strong>
+                    <small>Chat and Draft runs by admins and users.</small>
+                  </div>
+                  <div className="feedback-summary-card">
+                    <span>Chat</span>
+                    <strong>{chatRuntimeRows.length}</strong>
+                    <small>Responses in Chat.</small>
+                  </div>
+                  <div className="feedback-summary-card">
+                    <span>Drafts</span>
+                    <strong>{draftRuntimeRows.length}</strong>
+                    <small>Draft creation and revision runs.</small>
                 </div>
               </div>
 
@@ -3645,14 +3645,14 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Runtime analytics could not be loaded</strong>
+                    <strong>Activity log could not be loaded</strong>
                     <small>{auditTrailError}</small>
                   </span>
                 </div>
               ) : filteredRuntimeAuditRows.length > 0 ? (
                 <RuntimeRecordList
                   records={filteredRuntimeAuditRows}
-                  ariaLabel="Admin runtime clock events"
+                  ariaLabel="Workspace AI activity log"
                   formatTime={formatAdminAuditTimestamp}
                   loadThreadRecords={
                     listThreadPromptActivity
@@ -3664,8 +3664,8 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <Clock3 size={20} />
                   <span>
-                    <strong>No runtime clock events yet</strong>
-                    <small>Admin-visible Chat and Draft executions will appear here after the next run.</small>
+                    <strong>No AI runs recorded yet</strong>
+                    <small>Chat and Draft activity will appear here once people start using AI.</small>
                   </span>
                 </div>
               )}
@@ -3680,12 +3680,12 @@ export function AdminConsole({
               }
               subtitle={
                 serverFeedback !== null
-                  ? "Thumbs ratings, written notes, and platform issue reports from tenant users."
-                  : "Thumbs ratings recorded in this browser. Server-side feedback and issue reports load when the admin API is connected."
+                  ? "Thumbs ratings, written notes, and issue reports from people in this workspace."
+                  : "Thumbs ratings recorded in this browser. Workspace-wide feedback and issue reports appear when the service is connected."
               }
               actions={
                 <DataExportControl
-                  label="admin chat feedback analytics"
+                  label="chat feedback"
                   filenameBase="aperture-admin-chat-feedback"
                   items={filteredChatFeedback}
                   loadRows={exports.feedback}
@@ -3708,7 +3708,7 @@ export function AdminConsole({
                 <div className="feedback-summary-card">
                   <span>Total feedback</span>
                   <strong>{filteredChatFeedback.length}</strong>
-                  <small>Captured from assistant response actions.</small>
+                  <small>Ratings on assistant replies.</small>
                 </div>
                 <div className="feedback-summary-card">
                   <span>Positive</span>
@@ -3723,7 +3723,7 @@ export function AdminConsole({
                 <div className="feedback-summary-card">
                   <span>Issue reports</span>
                   <strong>{filteredIssueReports.length}</strong>
-                  <small>Platform problems submitted through Help.</small>
+                  <small>Problems reported through Help.</small>
                 </div>
               </div>
 
@@ -3743,7 +3743,7 @@ export function AdminConsole({
                           {isPositive ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
                         </span>
                         <span>
-                          <strong>{isPositive ? "Positive sentiment" : "Negative sentiment"}</strong>
+                          <strong>{isPositive ? "Rated helpful" : "Rated unhelpful"}</strong>
                           <small>
                             {item.thread_title} · {item.model_id} · {item.user_name}
                           </small>
@@ -3814,7 +3814,7 @@ export function AdminConsole({
                   <MessageSquareText size={20} />
                   <span>
                     <strong>No feedback or issue reports submitted yet</strong>
-                    <small>Response ratings and platform reports will appear here.</small>
+                    <small>Response ratings and issue reports will appear here.</small>
                   </span>
                 </div>
               )}
@@ -3854,12 +3854,12 @@ export function AdminConsole({
                   <BarChart3 size={18} /> Model Activity
                 </>
               }
-              subtitle="Saved admin and user prompt volume by model, date, and person for the selected range."
+              subtitle="Saved prompt counts by model, date, and person for the selected range."
               actions={
                 <button
                   className="secondary-button compact"
                   type="button"
-                  data-tooltip="Reload admin-visible model activity from saved prompt records"
+                  data-tooltip="Reload model activity from saved prompts"
                   onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                 >
                   <RefreshCw size={14} /> Refresh
@@ -3888,8 +3888,8 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <BarChart3 size={20} />
                   <span>
-                    <strong>Model activity endpoint is not connected</strong>
-                    <small>Usage charts load from saved prompt records when the admin API is available.</small>
+                    <strong>Model activity is unavailable</strong>
+                    <small>Usage charts appear here when the activity service is connected.</small>
                   </span>
                 </div>
               ) : promptActivity === null ? (
@@ -3905,7 +3905,7 @@ export function AdminConsole({
                   <BarChart3 size={20} />
                   <span>
                     <strong>No model activity yet</strong>
-                    <small>Saved tenant prompts will populate model and user usage charts.</small>
+                    <small>Model and user charts will fill in as people send prompts in this workspace.</small>
                   </span>
                 </div>
               ) : analyticsPromptActivityRows.length === 0 ? (
@@ -4022,7 +4022,7 @@ export function AdminConsole({
                   <Users size={18} /> User Usage
                 </>
               }
-              subtitle="Durable usage for this organization's admins and users across chat, drafts, agents, automations, and the API gateway. Token counts are provider-reported only and stay blank when a provider reported none."
+              subtitle="Recorded usage across chat, drafts, agents, automations, and the API. Token counts come directly from each model provider and stay blank when a provider doesn't report them."
               actions={
                 <>
                   <DataExportControl
@@ -4036,10 +4036,10 @@ export function AdminConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
-                    data-tooltip="Reload usage records from the admin usage API"
+                    data-tooltip="Reload usage records"
                     onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                   >
-                    <RefreshCw size={14} /> Refresh
+                    <RefreshCw size={14} /> Refresh monitor
                   </button>
                 </>
               }
@@ -4066,8 +4066,8 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <BarChart3 size={20} />
                   <span>
-                    <strong>Usage analytics endpoint is not connected</strong>
-                    <small>Per-user usage loads from the admin usage API when it is available.</small>
+                    <strong>Usage analytics are unavailable</strong>
+                    <small>Per-user usage appears here when the usage service is connected.</small>
                   </span>
                 </div>
               ) : usageSummary === null ? (
@@ -4075,7 +4075,7 @@ export function AdminConsole({
                   <LineChart size={20} />
                   <span>
                     <strong>Usage analytics are loading</strong>
-                    <small>Reading recorded completions for admins and users.</small>
+                    <small>Reading recorded AI usage for this workspace.</small>
                   </span>
                 </div>
               ) : (
@@ -4086,8 +4086,8 @@ export function AdminConsole({
                       <span>
                         <strong>No usage recorded yet</strong>
                         <small>
-                          Records appear as completions run. Prompts saved before usage tracking existed appear from
-                          backfill with message counts only.
+                          Usage appears here as people send messages. Older chats saved before usage tracking was
+                          turned on show message counts only.
                         </small>
                       </span>
                     </div>
@@ -4097,17 +4097,17 @@ export function AdminConsole({
                         <div className="feedback-summary-card">
                           <span>Messages</span>
                           <strong>{usageSummary.totals.messages.toLocaleString()}</strong>
-                          <small>completions in range</small>
-                        </div>
-                        <div className="feedback-summary-card">
-                          <span>Prompt tokens</span>
-                          <strong>{formatTokenCount(usageSummary.totals.prompt_tokens)}</strong>
-                          <small>{usageSummary.totals.prompt_tokens == null ? "not reported" : "provider-reported"}</small>
-                        </div>
-                        <div className="feedback-summary-card">
-                          <span>Completion tokens</span>
-                          <strong>{formatTokenCount(usageSummary.totals.completion_tokens)}</strong>
-                          <small>{usageSummary.totals.completion_tokens == null ? "not reported" : "provider-reported"}</small>
+                            <small>AI replies in range</small>
+                          </div>
+                          <div className="feedback-summary-card">
+                            <span>Prompt tokens</span>
+                            <strong>{formatTokenCount(usageSummary.totals.prompt_tokens)}</strong>
+                            <small>{usageSummary.totals.prompt_tokens == null ? "not reported" : "reported by provider"}</small>
+                          </div>
+                          <div className="feedback-summary-card">
+                            <span>Completion tokens</span>
+                            <strong>{formatTokenCount(usageSummary.totals.completion_tokens)}</strong>
+                            <small>{usageSummary.totals.completion_tokens == null ? "not reported" : "reported by provider"}</small>
                         </div>
                         <div className="feedback-summary-card">
                           <span>Total tokens</span>
@@ -4227,8 +4227,8 @@ export function AdminConsole({
                       {usageSummary.backfilled_record_count > 0 ? (
                         <p className="usage-token-muted">
                           {usageSummary.backfilled_record_count.toLocaleString()} older record
-                          {usageSummary.backfilled_record_count === 1 ? "" : "s"} in range came from backfilled chat
-                          history and may carry message counts only.
+                          {usageSummary.backfilled_record_count === 1 ? "" : "s"} in range came from chat history saved
+                          before usage tracking began and may show message counts only.
                         </p>
                       ) : null}
                     </>
@@ -4272,12 +4272,12 @@ export function AdminConsole({
             ) : (
               <Panel
                 title={<><Brain size={18} /> Memory governance</>}
-                subtitle="Retention, automatic learning, and compliance purge controls become available when service policy permits memory."
+                subtitle="Memory duration, automatic learning, and compliance deletion controls become available when personalization memory is turned on for your service."
                 defaultCollapsed
               >
                 <div className="policy-callout">
                   <Lock size={15} />
-                  <span>Personalization memory is unavailable under the current service policy. Saved organization settings remain intact.</span>
+                  <span>Personalization memory is turned off under your current service policy. Any settings you previously saved are preserved.</span>
                 </div>
               </Panel>
             )}
@@ -4295,7 +4295,7 @@ export function AdminConsole({
           <div className="audit-console-grid">
             <Panel
               title="Admin Audit"
-              subtitle="Tenant security and governance signals for admin-visible users, prompts, connectors, SSO, models, and audit events."
+              subtitle="Security and governance highlights for your workspace's users, prompts, connections, SSO, models, and audit events."
             >
               <AuditSummaryBoard items={adminAuditSummary} groups={ADMIN_AUDIT_GROUPS} />
             </Panel>
@@ -4321,14 +4321,14 @@ export function AdminConsole({
 
             <Panel
               title="Recent Governance Activity"
-              subtitle="Current tenant snapshot for identity, user, model, and connector posture."
+              subtitle="A quick snapshot of your workspace's sign-in, user, model, and connector status."
               defaultCollapsed
             >
               <div className="audit-row">
                 <ListChecks size={17} />
                 <span>
                   <strong>Identity</strong>
-                  <small>{data.ssoConfigs.filter((config) => config.enforced).length} enforced SSO configuration</small>
+                  <small>{data.ssoConfigs.filter((config) => config.enforced).length} required SSO provider{data.ssoConfigs.filter((config) => config.enforced).length === 1 ? "" : "s"}</small>
                 </span>
                 <time>Now</time>
               </div>
@@ -4344,7 +4344,7 @@ export function AdminConsole({
                 <Bot size={17} />
                 <span>
                   <strong>Models</strong>
-                  <small>{activeModelCount} tenant-available models with group access</small>
+                  <small>{activeModelCount} model{activeModelCount === 1 ? "" : "s"} shared with groups</small>
                 </span>
                 <time>Now</time>
               </div>
@@ -4352,7 +4352,7 @@ export function AdminConsole({
                 <Wrench size={17} />
                 <span>
                   <strong>Connectors</strong>
-                  <small>{data.connectors.filter((connector) => connector.tenant_enabled).length} tenant-enabled connectors</small>
+                  <small>{data.connectors.filter((connector) => connector.tenant_enabled).length} enabled connector{data.connectors.filter((connector) => connector.tenant_enabled).length === 1 ? "" : "s"}</small>
                 </span>
                 <time>Now</time>
               </div>
@@ -4395,7 +4395,7 @@ export function AdminConsole({
 
             <Panel
               title="User Prompt Activity"
-              subtitle="Drill into saved prompts from this organization's admins and users by person, thread, model, and timestamp."
+              subtitle="Review saved prompts from people in this workspace by person, conversation, model, and time."
               actions={
                 <>
                   <DataExportControl
@@ -4439,8 +4439,8 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <MessageSquareText size={20} />
                   <span>
-                    <strong>Prompt activity endpoint is not connected</strong>
-                    <small>Saved prompt records load from the admin API when it is available.</small>
+                    <strong>Prompt activity is unavailable</strong>
+                    <small>Saved prompts appear here when the activity service is connected.</small>
                   </span>
                 </div>
               ) : promptActivity === null ? (
@@ -4448,7 +4448,7 @@ export function AdminConsole({
                   <MessageSquareText size={20} />
                   <span>
                     <strong>Prompt activity is loading</strong>
-                    <small>Reading saved chat prompts for the selected admin-visible scope.</small>
+                    <small>Loading saved chat prompts for this workspace.</small>
                   </span>
                 </div>
               ) : promptActivityRows.length === 0 ? (
@@ -4485,7 +4485,7 @@ export function AdminConsole({
 
             <Panel
               title="Security Alerts"
-              subtitle="DLP and malicious-behavior flags raised from admin and user prompts, with redacted snippets for review."
+              subtitle="Data-protection and suspicious-activity alerts triggered by prompts, with sensitive details hidden in the preview snippets."
               defaultCollapsed
             >
               <SectionScopeFilter
@@ -4518,8 +4518,8 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <ShieldAlert size={20} />
                   <span>
-                    <strong>Security alert endpoint is not connected</strong>
-                    <small>DLP and behavior alerts load from the admin API when it is available.</small>
+                    <strong>Security alerts are unavailable</strong>
+                    <small>Data-protection and activity alerts appear here when the alert service is connected.</small>
                   </span>
                 </div>
               ) : securityAlerts === null ? (
@@ -4527,15 +4527,15 @@ export function AdminConsole({
                   <ShieldAlert size={20} />
                   <span>
                     <strong>Security alerts are loading</strong>
-                    <small>Reading DLP and misuse flags for the selected admin-visible scope.</small>
+                    <small>Loading data-protection and suspicious-activity alerts.</small>
                   </span>
                 </div>
               ) : securityAlertRows.length === 0 ? (
                 <div className="audit-empty-state">
                   <ShieldCheck size={20} />
                   <span>
-                    <strong>No security alerts for this scope</strong>
-                    <small>Prompts matching DLP or malicious-behavior rules will appear here with redacted context.</small>
+                    <strong>No security alerts yet</strong>
+                    <small>Prompts that trigger data-protection or safety rules will appear here with sensitive details hidden.</small>
                   </span>
                 </div>
               ) : auditSecurityAlerts.length === 0 ? (
@@ -4583,7 +4583,7 @@ export function AdminConsole({
 
             <Panel
               title="Audit Trail"
-              subtitle="Append-only transaction log of this organization's admin, user, chat, and knowledge activity, newest first."
+              subtitle="A permanent, chronological log of admin, user, chat, and knowledge-base activity in this workspace, newest first."
               defaultCollapsed
               actions={
                 <>
@@ -4598,10 +4598,10 @@ export function AdminConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
-                    data-tooltip="Reload the audit trail to show the newest tenant events"
+                    data-tooltip="Reload the audit trail to show the latest workspace events"
                     onClick={() => setAuditTrailRefreshToken((token) => token + 1)}
                   >
-                    <RefreshCw size={14} /> Refresh
+                    <RefreshCw size={14} /> Refresh monitor
                   </button>
                 </>
               }
@@ -4627,16 +4627,16 @@ export function AdminConsole({
                 <div className="audit-empty-state">
                   <ListChecks size={20} />
                   <span>
-                    <strong>Audit trail not connected</strong>
-                    <small>Tenant events load from the admin audit API when it is available.</small>
+                    <strong>Audit trail is unavailable</strong>
+                    <small>Workspace events appear here when the audit service is connected.</small>
                   </span>
                 </div>
               ) : auditTrail.length === 0 ? (
                 <div className="audit-empty-state">
                   <ListChecks size={20} />
                   <span>
-                    <strong>No tenant audit events recorded yet</strong>
-                    <small>User, group, grant, knowledge, and chat governance events will appear here as they happen.</small>
+                    <strong>No audit events recorded yet</strong>
+                    <small>Account, group, access, knowledge-base, and chat activity will appear here as it happens.</small>
                   </span>
                 </div>
               ) : auditTrailRows.length === 0 ? (
@@ -4644,7 +4644,7 @@ export function AdminConsole({
                   <ListChecks size={20} />
                   <span>
                     <strong>No audit events match this filter</strong>
-                    <small>Adjust this section's user or date filter to review older or newer tenant events.</small>
+                    <small>Adjust the person or date filter above to see other workspace events.</small>
                   </span>
                 </div>
               ) : (
@@ -4695,7 +4695,7 @@ export function AdminConsole({
                       </span>
                     </div>
                   ) : (
-                    <div className="audit-trail-list scrollable-log-list" role="list" aria-label="Admin tenant audit events">
+                    <div className="audit-trail-list scrollable-log-list" role="list" aria-label="Workspace audit events">
                       {visibleAuditTrailRows.map((event) => {
                         const severity = auditEventSeverity(event);
                         return (
@@ -4711,7 +4711,7 @@ export function AdminConsole({
                             </span>
                             <span
                               className="audit-severity-pill"
-                              data-tooltip={event.severity_reason || "No elevated rule matched; routine activity."}
+                              data-tooltip={event.severity_reason || "Routine workspace activity"}
                             >
                               <Pill tone={auditSeverityPillTone(severity)}>{severity}</Pill>
                             </span>
@@ -4802,12 +4802,12 @@ function GroupManagementPanel({
     <Panel
       className="group-list group-management-panel"
       title="Groups"
-      subtitle="Create platform groups, assign users, and tune group permissions. Default Users stays protected for baseline access."
+      subtitle="Create groups, manage members, and choose what each group can access. Default Users stays protected as your baseline group."
       actions={
         <button
           className="secondary-button compact"
           type="button"
-          data-tooltip={showCreate ? "Close the group creation form without saving" : "Open a form to create a new platform group"}
+          data-tooltip={showCreate ? "Close the new group form without saving" : "Create a new group"}
           onClick={onToggleCreate}
         >
           {showCreate ? <X size={15} /> : <FolderPlus size={15} />}
@@ -4851,7 +4851,7 @@ function GroupManagementPanel({
         <div className="group-section-panel group-catalog-panel">
           <div className="group-toolbar">
             <span>
-              {data.groups.length} platform group{data.groups.length === 1 ? "" : "s"} · {pendingUsers} unassigned user{pendingUsers === 1 ? "" : "s"}
+              {data.groups.length} group{data.groups.length === 1 ? "" : "s"} · {pendingUsers} unassigned user{pendingUsers === 1 ? "" : "s"}
             </span>
             <button
               className="secondary-button compact danger-lite-button"
@@ -4887,10 +4887,10 @@ function GroupManagementPanel({
                     <Users size={22} />
                     <span>
                       <strong>{group.name}</strong>
-                      <small>{memberCount} platform member{memberCount === 1 ? "" : "s"}</small>
+                      <small>{memberCount} member{memberCount === 1 ? "" : "s"}</small>
                     </span>
                     <Pill tone={protectedDefault ? "success" : "info"}>
-                      {protectedDefault ? "Default group" : "Platform group"}
+                      {protectedDefault ? "Default group" : "Custom group"}
                     </Pill>
                   </button>
                   <button
@@ -4931,8 +4931,8 @@ function GroupManagementPanel({
                 <strong>{selectedGroup.name}</strong>
                 <small>
                   {selectedGroup.default_group
-                    ? "Protected baseline group for fast user provisioning. Permissions and model grants remain adjustable."
-                    : "Managed in this admin console. Optional SSO mappings only admit users into pending access."}
+                    ? "Protected baseline group for new accounts. You can still adjust its permissions and model access."
+                    : "Managed in this console. Optional SSO mappings only place people into pending access."}
                 </small>
               </span>
               <dl>
@@ -5050,7 +5050,7 @@ function GroupImportSection({
       <div className="group-editor-section">
         <header>
           <strong>Import Users to {group.name}</strong>
-          <small>Paste existing platform user emails. Users keep current groups and are added to this group.</small>
+          <small>Paste email addresses for existing workspace accounts. People keep their current groups and are added to this one.</small>
         </header>
         <div className="bulk-group-import">
           <label>
@@ -5092,7 +5092,7 @@ function GroupUsersSection({
     return (
       <section className="group-section-panel group-editor-empty">
         <strong>No group selected</strong>
-        <span>Create or import a group to edit users.</span>
+        <span>Create a group to manage its members.</span>
       </section>
     );
   }
@@ -5106,7 +5106,7 @@ function GroupUsersSection({
     <section className="group-section-panel" aria-label={`${group.name} users`}>
       <div className="group-editor-section">
         <header>
-          <strong>Platform Users</strong>
+          <strong>Workspace members</strong>
           <small>{groupUsersHint(data.me, canJoin)}</small>
         </header>
         <div className="table-scroll group-user-table-scroll">
@@ -5203,7 +5203,7 @@ function GroupPermissionsSection({
     return (
       <section className="group-section-panel group-editor-empty">
         <strong>No group selected</strong>
-        <span>Create or import a group to edit permissions.</span>
+        <span>Create a group to edit permissions.</span>
       </section>
     );
   }
@@ -5215,7 +5215,7 @@ function GroupPermissionsSection({
       <div className="group-editor-section">
         <header>
           <strong>Group Permissions</strong>
-          <small>Core permissions begin on. API, MCP, API sources, Hermes, and building stay off until you turn them on.</small>
+          <small>Everyday permissions start on. API keys, connected apps (MCP), API sources, Hermes, and builder tools stay off until you turn them on.</small>
         </header>
         <div className="group-permission-grid">
           {GROUP_PERMISSION_SECTIONS.map((section) => (
@@ -5236,7 +5236,7 @@ function GroupPermissionsSection({
                         <strong>{permission.label}</strong>
                         <small>
                           {blockedByServicePolicy
-                            ? "Downstream API access is unavailable under the current service policy."
+                            ? "Personal API keys are turned off under your current service policy."
                             : permission.description}
                         </small>
                       </span>
@@ -5250,7 +5250,7 @@ function GroupPermissionsSection({
                       label={permission.label}
                       tooltip={
                         blockedByServicePolicy
-                          ? "Downstream API access is unavailable under the current service policy"
+                          ? "Personal API keys are turned off under your current service policy"
                           : checked
                           ? `Turn off "${permission.label}" to restrict ${group.name}`
                           : `Turn on "${permission.label}" for ${group.name}`
@@ -5269,9 +5269,9 @@ function GroupPermissionsSection({
 }
 
 function groupUsersHint(actor: User, canJoin: boolean) {
-  if (actor.role !== "TENANT_ADMIN") return "Toggle membership for users visible in this tenant.";
-  const self = canJoin ? "You created this group, so you can add yourself." : "You can add yourself only to groups you created.";
-  return `Toggle membership for users visible in this tenant. Only your service team can add administrators to a group. ${self}`;
+  if (actor.role !== "TENANT_ADMIN") return "Turn switches on or off to manage who belongs to this group.";
+  const self = canJoin ? "You created this group, so you can add yourself." : "You can only add yourself to groups you created.";
+  return `Turn switches on or off to manage who belongs to this group. Only your service team can add or remove other administrators. ${self}`;
 }
 
 /** Approval opens the door but hands over no key, and nobody is told by email. */
@@ -5325,13 +5325,13 @@ function adminAuditSummaryCards(
       group: "security",
       label: "Audit events",
       value: String(auditTrailRows.length),
-      detail: "tenant events in range",
+      detail: auditTrailRows.length === 1 ? "workspace event in range" : "workspace events in range",
       issue: false,
-      description: "Tenant-scoped audit events currently loaded for this organization's admin and user activity.",
+      description: "Audit events currently loaded for admin and user activity in this workspace.",
       sections: [
         {
           label: "Audit events",
-          emptyText: "No tenant audit events are present in the current range.",
+          emptyText: "No audit events were recorded in this date range.",
           items: auditTrailRows.map((event) => ({
             label: event.action_type || event.action,
             detail: `${event.actor_name || event.actor_id} · ${event.target_name || event.target || "No target"} · ${formatAdminAuditTimestamp(event.created_at)}${event.detail ? ` · ${event.detail}` : ""}`,
@@ -5345,11 +5345,11 @@ function adminAuditSummaryCards(
       value: String(criticalEvents.length),
       detail: "high-severity audit events",
       issue: criticalEvents.length > 0,
-      description: "Critical-severity tenant audit events in the currently loaded admin audit range.",
+      description: "High-severity audit events in this workspace for the loaded range.",
       sections: [
         {
           label: "Critical audit events",
-          emptyText: "No critical-severity audit events are present in this snapshot.",
+          emptyText: "No critical audit events in this period.",
           items: criticalEvents.map((event) => ({
             label: event.action_type || event.action,
             detail: `${event.actor_name || event.actor_id} · ${event.target_name || event.target || "No target"} · ${formatAdminAuditTimestamp(event.created_at)}${event.detail ? ` · ${event.detail}` : ""}`,
@@ -5361,13 +5361,13 @@ function adminAuditSummaryCards(
       group: "security",
       label: "Prompt watchlist",
       value: String(activePromptAlerts.length),
-      detail: "active DLP or misuse alerts",
+      detail: activePromptAlerts.length === 1 ? "active data-protection or safety alert" : "active data-protection or safety alerts",
       issue: activePromptAlerts.length > 0,
-      description: "Unacknowledged DLP and behavior alerts raised for users visible to this tenant administrator.",
+      description: "Unreviewed data-protection and suspicious-activity alerts for people in this workspace.",
       sections: [
         {
           label: "Active prompt alerts",
-          emptyText: "No unacknowledged DLP or misuse alerts are active for admin-visible users.",
+          emptyText: "No active data-protection or safety alerts right now.",
           items: activePromptAlerts.map((alert) => ({
             label: alert.rule_label,
             detail: `${alert.user_name || alert.user_id} · ${flaggedIn(alert)} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
@@ -5381,11 +5381,11 @@ function adminAuditSummaryCards(
       value: String(promptRows.length),
       detail: "saved prompts in scope",
       issue: false,
-      description: "Saved prompt records in the current admin-visible scope, including the user, thread, model, and alert count.",
+      description: "Saved prompts in this workspace, showing who sent them, the conversation, model, and any alerts.",
       sections: [
         {
           label: "Saved prompt records",
-          emptyText: "No saved prompts are present in the current scope.",
+          emptyText: "No saved prompts found yet.",
           items: promptRows.map((record) => ({
             label: record.thread_title,
             detail: `${record.user_name || record.user_id} · ${record.model_id} · ${formatPromptRecordTimestamp(record)} · ${record.alert_count} alert${record.alert_count === 1 ? "" : "s"}`,
@@ -5397,16 +5397,16 @@ function adminAuditSummaryCards(
       group: "identity",
       label: "Active admins",
       value: String(adminUsers.length),
-      detail: "tenant admin accounts",
+      detail: "workspace admin accounts",
       issue: adminUsers.length === 0,
-      description: "Active tenant-administrator accounts visible inside this organization.",
+      description: "Active administrator accounts in this workspace.",
       sections: [
         {
-          label: "Active tenant administrators",
-          emptyText: "No active tenant admin accounts were found.",
+          label: "Active workspace administrators",
+          emptyText: "No active administrator accounts were found.",
           items: adminUsers.map((user) => ({
             label: user.display_name || user.email,
-            detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active: ${describeLastActive(user.last_active)}`,
+            detail: `${user.email} · ${user.auth_method || "sign-in method not recorded"} · last active: ${describeLastActive(user.last_active)}`,
           })),
         },
       ],
@@ -5415,13 +5415,13 @@ function adminAuditSummaryCards(
       group: "identity",
       label: "Active users",
       value: String(regularUsers.length),
-      detail: "non-owner user accounts",
+      detail: "active member accounts",
       issue: false,
-      description: "Active non-owner user accounts visible to this tenant administrator.",
+      description: "Active member accounts in this workspace.",
       sections: [
         {
-          label: "Active non-owner users",
-          emptyText: "No active non-owner users are visible to this administrator.",
+          label: "Active members",
+          emptyText: "No active member accounts were found.",
           items: regularUsers.map((user) => ({
             label: user.display_name || user.email,
             detail: `${user.email} · ${formatAdminAuditRole(user.role)} · ${user.group_ids.length} group${user.group_ids.length === 1 ? "" : "s"} · last active: ${describeLastActive(user.last_active)}`,
@@ -5433,13 +5433,13 @@ function adminAuditSummaryCards(
       group: "operations",
       label: "Connector issues",
       value: String(connectorIssueRecords.length),
-      detail: "tenant connectors in error",
+      detail: "connectors with sign-in errors",
       issue: connectorIssueRecords.length > 0,
-      description: "Tenant-enabled connectors whose current authentication state is reporting an error.",
+      description: "Enabled workspace connectors currently reporting a sign-in or authentication error.",
       sections: [
         {
-          label: "Tenant connector authentication errors",
-          emptyText: "No tenant-enabled connectors are currently reporting authentication errors.",
+          label: "Connector sign-in errors",
+          emptyText: "All enabled connectors are healthy.",
           items: connectorIssueRecords.map((connector) => ({
             label: connector.name,
             detail: `${connector.category} · ${connector.description || "Authentication error"} · last sync ${connector.last_sync || "not recorded"}`,
@@ -5453,14 +5453,14 @@ function adminAuditSummaryCards(
       value: String(ungroupedModelRecords.length),
       detail: "enabled models without groups",
       issue: ungroupedModelRecords.length > 0,
-      description: "Enabled models without tenant group grants, which can make model access broader than intended.",
+      description: "Available models that have not been assigned to any group yet.",
       sections: [
         {
-          label: "Models without tenant group grants",
-          emptyText: "Every enabled model has at least one tenant group grant, or no enabled models are present.",
+          label: "Models without group assignments",
+          emptyText: "Every available model is assigned to at least one group.",
           items: ungroupedModelRecords.map((model) => ({
             label: model.name,
-            detail: `${model.provider_name || model.provider_id} · enabled · 0 group grants`,
+            detail: `${model.provider_name || model.provider_id} · no groups assigned`,
           })),
         },
       ],
@@ -5479,7 +5479,7 @@ function adminAuditSummaryCards(
       detail: "active users without a group",
       issue: false,
       description:
-        "Active users who belong to no group, so they cannot reach group-granted models until an administrator assigns one.",
+        "Active users who aren't in a group yet, so they can't use models until an administrator assigns them to one.",
       sections: [
         {
           label: "Active users without a group",
@@ -5986,14 +5986,14 @@ const TENANT_BUDGET_TITLE = (
   </>
 );
 const TENANT_BUDGET_SUBTITLE =
-  "Read-only view of the service-managed workspace ceiling and its current UTC accounting period.";
+  "View-only summary of your workspace's overall usage limit and current UTC period.";
 const ALLOCATIONS_TITLE = (
   <>
     <DatabaseZap size={18} /> Token Allocations
   </>
 );
 const ALLOCATIONS_SUBTITLE =
-  "Set per-user and per-group token caps with daily, weekly, or monthly UTC resets. The most restrictive applicable cap wins.";
+  "Set daily, weekly, or monthly token caps for specific people or groups (reset on UTC time). If more than one cap applies, the lowest cap is used.";
 
 /** Analytics' budget and allocations for the tenant in scope. Budgets belong
  * to one organization: an owner on a service with several has none in scope,
@@ -6072,7 +6072,7 @@ function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenant
         <button
           className="secondary-button compact"
           type="button"
-          data-tooltip="Reload the live budget state from the admin API"
+          data-tooltip="Reload current budget usage"
           onClick={() => setRefreshToken((token) => token + 1)}
         >
           <RefreshCw size={14} /> Refresh
@@ -6092,7 +6092,7 @@ function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenant
           <DatabaseZap size={20} />
           <span>
             <strong>Loading budget state</strong>
-            <small>Reading this tenant's live UTC token counters.</small>
+            <small>Loading current workspace usage.</small>
           </span>
         </div>
       ) : (
@@ -6119,25 +6119,25 @@ function TenantDailyBudgetPanel({ userId, tenantSlug }: { userId: string; tenant
               <small>UTC {budget.period_start} – {budget.period_end}.</small>
             </div>
             <div className="feedback-summary-card">
-              <span>Reported completions</span>
-              <strong>{(budget.budget_unit === "usd" ? budget.cost_metered_completions : budget.metered_completions).toLocaleString()}</strong>
-              <small>Counted from exact provider {budget.budget_unit === "usd" ? "cost" : "token"} reports.</small>
-            </div>
-            <div className="feedback-summary-card">
-              <span>Unreported completions</span>
-              <strong>{(budget.budget_unit === "usd" ? budget.cost_unmetered_completions : budget.unmetered_completions).toLocaleString()}</strong>
-              <small>Succeeded without a provider {budget.budget_unit === "usd" ? "cost" : "token"} report; never estimated.</small>
-            </div>
-          </div>
-          {(budget.budget_unit === "usd" ? budget.reported_cost_overflowed : budget.reported_tokens_overflowed) && (
-            <p className="inline-warning" role="alert">
-              <ShieldAlert size={14} /> The reported {budget.budget_unit === "usd" ? "cost" : "token"} counter overflowed its storage bound; treat this period's total as a floor.
-            </p>
+                  <span>Counted responses</span>
+                  <strong>{(budget.budget_unit === "usd" ? budget.cost_metered_completions : budget.metered_completions).toLocaleString()}</strong>
+                  <small>Responses where the provider reported exact {budget.budget_unit === "usd" ? "cost" : "token"} usage.</small>
+                </div>
+                <div className="feedback-summary-card">
+                  <span>Unreported responses</span>
+                  <strong>{(budget.budget_unit === "usd" ? budget.cost_unmetered_completions : budget.unmetered_completions).toLocaleString()}</strong>
+                  <small>Responses where the provider did not report {budget.budget_unit === "usd" ? "cost" : "token"} usage; never estimated.</small>
+                </div>
+              </div>
+              {(budget.budget_unit === "usd" ? budget.reported_cost_overflowed : budget.reported_tokens_overflowed) && (
+                <p className="inline-warning" role="alert">
+                  <ShieldAlert size={14} /> This period's {budget.budget_unit === "usd" ? "spend" : "token"} total exceeded the counter's maximum displayable value; actual usage is at least the amount shown.
+                </p>
           )}
           <p className="usage-token-muted">
             Limit last changed {formatAdminAuditTimestamp(budget.updated_at)}
-            {budget.updated_by ? ` by ${budget.updated_by}` : ""}. This organization's top-level usage policy is
-            managed at the service level.
+            {budget.updated_by ? ` by ${budget.updated_by}` : ""}. Your organization's overall usage limit is
+            managed by your service team.
           </p>
         </>
       )}
@@ -6168,7 +6168,7 @@ const SSO_PROVIDER_PRESETS: Array<{
     value: "entra-id",
     label: "Microsoft Entra ID",
     issuer: "https://login.microsoftonline.com/{tenant-id}/v2.0",
-    hint: "Replace {tenant-id} with your directory ID",
+    hint: "Replace {tenant-id} with your Microsoft Entra directory (tenant) ID.",
   },
   { value: "google-workspace", label: "Google Workspace", issuer: "https://accounts.google.com" },
   { value: "okta", label: "Okta", issuer: "https://{your-domain}.okta.com" },
@@ -6257,7 +6257,7 @@ function SsoCreateForm({
             placeholder="example.com, example.co.uk"
             onChange={(event) => setField("domains", event.target.value)}
           />
-          <small className="field-hint">Only accounts on these domains can sign in through this provider</small>
+          <small className="field-hint">Only people with email addresses on these domains can sign in through this provider.</small>
         </label>
       </div>
       <div className="permission-row">
@@ -6268,7 +6268,7 @@ function SsoCreateForm({
           tooltip={
             draft.jit
               ? "Stop creating accounts automatically on first SSO sign-in"
-              : "Create USER accounts automatically the first time someone on an allowed domain signs in"
+              : "Automatically create a standard User account the first time someone on an allowed domain signs in"
           }
           onChange={(next) => setDraft((current) => ({ ...current, jit: next }))}
         />
@@ -6282,7 +6282,7 @@ function SsoCreateForm({
           className="primary-button form-submit-button"
           type="button"
           disabled={!ssoDraftReady(draft) || pending}
-          data-tooltip="Create this SSO configuration for the tenant; enforcement stays off until you enable it"
+          data-tooltip="Save this SSO provider; requiring SSO stays off until you turn it on"
           onClick={() => onCreate(draft)}
         >
           {pending ? "Creating…" : "Create SSO configuration"}
@@ -6307,7 +6307,7 @@ type SsoCredentialFieldsProps = {
 };
 
 const SSO_REDIRECT_HINTS: Record<SsoCreateDraft["protocol"], string> = {
-  OIDC: "Register this redirect URI with your identity provider: ",
+  OIDC: "Copy this redirect URI into your identity provider's app settings: ",
   WORKOS: "In the WorkOS dashboard, open Redirects and add this redirect URI: ",
 };
 
@@ -6362,7 +6362,7 @@ function OidcCredentialFields({ draft, setField }: SsoCredentialFieldsProps) {
           onChange={(event) => setField("issuer", event.target.value)}
         />
         <small className="field-hint">
-          Discovery is fetched from {"{issuer}"}/.well-known/openid-configuration
+          Aperture automatically reads your OIDC settings from {"{issuer}"}/.well-known/openid-configuration.
         </small>
       </label>
       <label>
@@ -6382,7 +6382,7 @@ function OidcCredentialFields({ draft, setField }: SsoCredentialFieldsProps) {
           type="password"
           value={draft.clientSecret}
           aria-label="Client secret"
-          placeholder="Vaulted server-side, never shown again"
+          placeholder="Encrypted on the server and never shown again"
           onChange={(event) => setField("clientSecret", event.target.value)}
         />
       </label>
@@ -6415,10 +6415,10 @@ function WorkosCredentialFields({ draft, setField }: SsoCredentialFieldsProps) {
           type="password"
           value={draft.clientSecret}
           aria-label="WorkOS API key"
-          placeholder="sk_... — vaulted server-side"
-          onChange={(event) => setField("clientSecret", event.target.value)}
-        />
-        <small className="field-hint">Vaulted server-side and never shown again</small>
+            placeholder="sk_..."
+            onChange={(event) => setField("clientSecret", event.target.value)}
+          />
+          <small className="field-hint">Encrypted on the server and never shown again.</small>
       </label>
       <label>
         <span className="connector-field-label">WorkOS organization ID</span>
@@ -6442,18 +6442,18 @@ const SSO_CARD_COPY = {
   OIDC: {
     sourceLabel: "Issuer",
     source: (config: SsoConfig) => config.issuer,
-    mappingTitle: "IdP group mapping",
-    mappingHint:
-      "Map identity-provider group or role claim values to tenant groups so JIT-provisioned users land with the right access.",
-    claimPlaceholder: "IdP group value (e.g. legal-team)",
-    testTooltip: (name: string) => `Run a live discovery and key check against ${name}`,
-  },
-  WORKOS: {
-    sourceLabel: "WorkOS organization",
-    source: (config: SsoConfig) => config.workos_organization_id || "Found from each email",
-    mappingTitle: "WorkOS role mapping",
-    mappingHint: "Map WorkOS role slugs to tenant groups. WorkOS can assign roles from your identity provider's groups.",
-    claimPlaceholder: "WorkOS role slug (e.g. member)",
+      mappingTitle: "Provider group mapping",
+      mappingHint:
+        "Match group or role names from your identity provider to workspace groups so new people start with the right access.",
+      claimPlaceholder: "Provider group name or ID (e.g. legal-team)",
+      testTooltip: (name: string) => `Run a live connection and key check against ${name}`,
+    },
+    WORKOS: {
+      sourceLabel: "WorkOS organization",
+      source: (config: SsoConfig) => config.workos_organization_id || "Found from each email",
+      mappingTitle: "WorkOS role mapping",
+      mappingHint: "Match WorkOS role slugs to workspace groups. WorkOS can assign roles automatically from your identity provider's groups.",
+      claimPlaceholder: "WorkOS role slug (e.g. member)",
     testTooltip: () => "Check the API key, client ID, and organization with WorkOS",
   },
 } as const;
@@ -6537,8 +6537,8 @@ function SsoConfigCard({
           <dd>{config.domains.join(", ")}</dd>
         </div>
         <div>
-          <dt>JIT provisioning</dt>
-          <dd>{config.jit_provisioning ? "On — new users get the USER role" : "Off"}</dd>
+          <dt>Auto-create accounts (JIT)</dt>
+          <dd>{config.jit_provisioning ? "On — new accounts start with the User role" : "Off"}</dd>
         </div>
         <div>
           <dt>Last tested</dt>
@@ -6572,7 +6572,7 @@ function SsoConfigCard({
                 )
               }
             >
-              <option value="">Select tenant group</option>
+              <option value="">Choose a workspace group</option>
               {groups.map((group) => (
                 <option key={group.id} value={group.id}>
                   {group.name}
@@ -6597,7 +6597,7 @@ function SsoConfigCard({
             <button
               className="secondary-button compact"
               type="button"
-              data-tooltip="Add a row that maps an IdP group value to a tenant group"
+              data-tooltip="Add a row matching a provider group to a workspace group"
               onClick={() => setMappingRows((current) => [...current, { claim: "", groupId: "" }])}
             >
               <Plus size={14} /> Add mapping
@@ -6622,13 +6622,13 @@ function SsoConfigCard({
         <Toggle
           checked={config.enforced}
           disabled={!canManage || pendingAction === `sso-${config.id}`}
-          label={`Enforce ${config.name}`}
+          label={`Require ${config.name}`}
           tooltip={
             !canManage
               ? "Organization policy makes SSO configuration read-only in this console"
               : config.enforced
-                ? `Stop requiring ${config.name} for tenant sign-in`
-                : `Require everyone in this tenant to sign in through ${config.name} — test the connection first`
+                ? `Stop requiring ${config.name} to sign in to this workspace`
+                : `Require everyone in this workspace to sign in through ${config.name} (test the connection first)`
           }
           onChange={onToggleEnforce}
         />
@@ -6800,9 +6800,9 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
         <>
           {oversubscribed && (
             <p className="inline-warning" role="alert">
-              <ShieldAlert size={14} /> Allocations total {finiteSum.toLocaleString()} tokens,
-              more than the {snapshot.daily_token_limit.toLocaleString()}-token workspace
-              ceiling. The ceiling still wins; the meters below stay honest.
+              <ShieldAlert size={14} /> Individual caps add up to {finiteSum.toLocaleString()} tokens,
+              which is above your workspace's {snapshot.daily_token_limit.toLocaleString()}-token limit.
+              The workspace limit still applies overall, and the usage bars below show exact usage.
             </p>
           )}
           <div className="table-scroll">
@@ -6819,7 +6819,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
                 {snapshot.allocations.length === 0 && (
                   <tr>
                     <td colSpan={4} className="usage-token-muted">
-                      No allocations yet. Everyone shares the workspace ceiling.
+                      No individual caps yet. Everyone shares the overall workspace limit.
                     </td>
                   </tr>
                 )}
@@ -6856,7 +6856,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
                           className="secondary-button compact"
                           type="button"
                           aria-label={`Remove allocation for ${allocation.display_name}`}
-                          data-tooltip="Remove this cap; the principal returns to the shared ceiling"
+                          data-tooltip="Remove this cap so this person or group uses the shared workspace limit"
                           onClick={() =>
                             void removeAllocation(
                               allocation.principal_type,
@@ -6875,7 +6875,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
           </div>
           <div className="allocation-add-row">
             <SelectControl
-              aria-label="Allocation principal"
+              aria-label="Person or group"
               value={principalKey}
               onChange={(event) => setPrincipalKey(event.target.value)}
             >
@@ -6894,7 +6894,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
               onChange={(event) => setLimitDraft(event.target.value)}
             />
             <SelectControl
-              aria-label="Allocation reset period"
+              aria-label="Reset period"
               value={periodDraft}
               onChange={(event) => setPeriodDraft(event.target.value as "day" | "week" | "month")}
             >
@@ -6905,7 +6905,7 @@ function UsageAllocationsPanel({ data }: { data: BootstrapData }) {
             <button
               className="primary-button compact"
               type="button"
-              data-tooltip="Set this token cap and UTC reset period; it starts enforcing immediately"
+              data-tooltip="Save this token cap and UTC reset schedule; it takes effect right away"
               disabled={saving || !principalKey}
               onClick={() => void saveAllocation()}
             >
@@ -6957,7 +6957,7 @@ function AdminPolicyOverviewPanel({
     <Panel
       className="tenant-policy-panel"
       title={<><SlidersHorizontal size={18} /> Policy Controls</>}
-      subtitle="Simple organization controls that stay within service-wide availability."
+      subtitle="Organization-wide defaults for everyday features, within your service policy."
       defaultCollapsed
     >
       <div className="policy-callout">
@@ -6967,23 +6967,23 @@ function AdminPolicyOverviewPanel({
 
       <div className="policy-toggle-stack">
         <AdminDefaultPolicyToggleRow
-          title="Default users can use downstream API"
+          title="Default users can create personal API keys"
           detail={
             downstreamApiEnabled
               ? "Allow people in Default Users to create personal API keys for their approved models."
-              : "Unavailable under the current service policy. The saved group grant is preserved."
+              : "Turned off under your current service policy. Your saved group setting is preserved."
           }
           checked={Boolean(defaultPermissions.api_access)}
           disabled={!defaultGroup || !downstreamApiEnabled || pendingAction === "policy-default-group-api_access"}
-          label="Default users can use downstream API"
+          label="Default users can create personal API keys"
           onChange={(next) => onDefaultPermissionChange("api_access", next)}
         />
         <AdminDefaultPolicyToggleRow
           title="Default users can build agents"
           detail={
             agentAuthoringEnabled
-              ? "Allow people in Default Users to build private agents from available models. Organization publishing stays admin-only."
-              : "Unavailable under the current service policy. The saved group grant is preserved."
+              ? "Allow people in Default Users to build private agents from available models. Sharing with the organization stays admin-only."
+              : "Turned off under your current service policy. Your saved group setting is preserved."
           }
           checked={Boolean(defaultPermissions.agent_authoring)}
           disabled={!defaultGroup || !agentAuthoringEnabled || pendingAction === "policy-default-group-agent_authoring"}
@@ -7002,7 +7002,7 @@ function AdminPolicyOverviewPanel({
           title="Default users can add API sources"
           detail={
             defaultPermissions.knowledge_authoring
-              ? "Allow people in Default Users to connect API endpoints, with keys or provider sign-in, to their own knowledge bases. Aperture calls them on every sync."
+              ? "Allow people in Default Users to connect external API sources (using a key or provider sign-in) to their own knowledge bases. Aperture checks them on every sync."
               : "Turn on knowledge bases above first; API sources live inside a person's own knowledge base."
           }
           checked={Boolean(defaultPermissions.api_source_authoring)}
@@ -7016,7 +7016,7 @@ function AdminPolicyOverviewPanel({
         />
         <AdminDefaultPolicyToggleRow
           title="Default users can build tools"
-          detail="Allow people in Default Users to add their own private MCP connections. Connections you share with them work either way; group sharing and stdio commands stay admin-only."
+          detail="Allow people in Default Users to add their own private external tools (MCP). Connections you share still work either way; group sharing and local command-line tools stay admin-only."
           checked={Boolean(defaultPermissions.tool_authoring)}
           disabled={!defaultGroup || pendingAction === "policy-default-group-tool_authoring"}
           label="Default users can build tools"
@@ -7024,7 +7024,7 @@ function AdminPolicyOverviewPanel({
         />
         <AdminDefaultPolicyToggleRow
           title="Default users can use Hermes agents"
-          detail="Allow people in Default Users to open Hermes agents and Hermes connections. Off, they appear locked and never run."
+          detail="Allow people in Default Users to use Hermes agents and connections. When off, they appear locked and cannot run."
           checked={Boolean(defaultPermissions.hermes_companion)}
           disabled={!defaultGroup || pendingAction === "policy-default-group-hermes_companion"}
           label="Default users can use Hermes agents"
@@ -7034,9 +7034,9 @@ function AdminPolicyOverviewPanel({
           title="Default users can use memory"
           detail={
             !platformMemoryEnabled
-              ? "Unavailable under the current service policy. The saved group grant is preserved."
+              ? "Turned off under your current service policy. Your saved group setting is preserved."
               : !tenantMemoryEnabled
-                ? "Turn on Memory for this organization below before granting the default group access."
+                ? "Turn on Personalization Memory below before enabling it for Default Users."
                 : "Allow people in Default Users to save and recall private personalization memory."
           }
           checked={Boolean(defaultPermissions.memory_access)}
@@ -7134,7 +7134,7 @@ function MemoryAdminPanel({
     <div className="admin-memory-stack">
       <Panel
         title={<><Brain size={18} /> Personalization Memory</>}
-        subtitle="Let the assistant remember each person's stated preferences and reuse them on later turns."
+        subtitle="Let the assistant remember each person's preferences and apply them in future chats."
         defaultCollapsed
       >
         <div className="permission-row policy-toggle-row">
@@ -7142,8 +7142,8 @@ function MemoryAdminPanel({
             <strong>Memory for this organization</strong>
             <small>
               {enabled
-                ? "Users can build a private memory of their own preferences, and the assistant applies it on every turn."
-                : "Nothing is stored or injected. Existing memories stay saved but are not used until you turn this back on."}
+                ? "People can save their own private preferences, and the assistant uses them in future chats."
+                : "No new memories are saved or used. Existing memories stay stored, paused until you turn this back on."}
             </small>
           </span>
           <Toggle
@@ -7159,7 +7159,7 @@ function MemoryAdminPanel({
             <strong>Learn from conversations automatically</strong>
             <small>
               {policy?.auto_capture_enabled
-                ? "The assistant may infer durable preferences after a reply is delivered. Users can still opt out individually."
+                ? "The assistant can automatically pick up helpful preferences from conversations. People can still turn this off for themselves."
                 : "Only preferences a user states outright (\"remember that ...\") are saved."}
             </small>
           </span>
@@ -7167,19 +7167,19 @@ function MemoryAdminPanel({
             checked={Boolean(policy?.auto_capture_enabled)}
             disabled={savingPolicy || !enabled}
             label="Learn from conversations automatically"
-            tooltip="Allow the assistant to infer preferences instead of only capturing explicit ones"
+            tooltip="Allow the assistant to learn preferences automatically from chats, not only when asked directly"
             onChange={(next) => onPolicyChange({ auto_capture_enabled: next })}
           />
         </div>
         <div className="memory-policy-numbers">
           <label>
-            <span>Retention (days)</span>
+            <span>Keep memories for (days)</span>
             <input
               type="number"
               min={1}
               max={3650}
               value={retentionDraft ?? policy?.retention_days ?? 365}
-              data-tooltip="Memories older than this are retired automatically"
+              data-tooltip="Memories older than this are removed automatically"
               onChange={(event) => setRetentionDraft(event.target.value)}
               onBlur={commitRetention}
               onKeyDown={(event) => {
@@ -7194,7 +7194,7 @@ function MemoryAdminPanel({
               min={1}
               max={2000}
               value={maxMemoriesDraft ?? policy?.max_memories_per_user ?? 200}
-              data-tooltip="Once a user passes this count the least useful unpinned memories are retired"
+              data-tooltip="Once someone reaches this limit, their least useful unpinned memories are removed automatically"
               onChange={(event) => setMaxMemoriesDraft(event.target.value)}
               onBlur={commitMaxMemories}
               onKeyDown={(event) => {
@@ -7239,8 +7239,8 @@ function MemoryAdminPanel({
           <div className="audit-empty-state">
             <Brain size={20} />
             <span>
-              <strong>Memory reporting not connected</strong>
-              <small>Per-user counts load from the admin memory API when it is available.</small>
+              <strong>Memory counts are unavailable</strong>
+              <small>Per-user memory counts appear here when the memory service is connected.</small>
             </span>
           </div>
         ) : withMemories.length === 0 ? (
@@ -7264,7 +7264,7 @@ function MemoryAdminPanel({
                 </span>
                 {confirmingPurgeId === stat.user_id ? (
                   <span className="memory-purge-confirm">
-                    <span>Purge all {stat.count}? This cannot be undone.</span>
+                    <span>Permanently delete all {stat.count}? This cannot be undone.</span>
                     <button
                       className="secondary-button compact"
                       type="button"
@@ -7274,7 +7274,7 @@ function MemoryAdminPanel({
                         onPurgeUser(stat);
                       }}
                     >
-                      <Check size={14} /> Yes, purge
+                      <Check size={14} /> Yes, delete
                     </button>
                     <button className="secondary-button compact" type="button" onClick={() => setConfirmingPurgeId(null)}>
                       Cancel
@@ -7288,7 +7288,7 @@ function MemoryAdminPanel({
                     data-tooltip={`Delete every memory belonging to ${stat.display_name} without reading them`}
                     onClick={() => setConfirmingPurgeId(stat.user_id)}
                   >
-                    <Trash2 size={14} /> Purge
+                    <Trash2 size={14} /> Delete all
                   </button>
                 )}
               </div>

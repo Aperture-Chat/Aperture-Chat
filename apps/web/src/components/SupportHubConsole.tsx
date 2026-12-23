@@ -9,6 +9,7 @@ import {
   KIND_LABELS,
   PRIORITY_LABELS,
   relativeTime,
+  ROLE_LABELS,
 } from "../lib/supportLabels";
 import type { SupportHubQueue, SupportHubReport, SupportHubReportStatus } from "../lib/types";
 import { Pill } from "./Primitives";
@@ -54,16 +55,6 @@ const DIAGNOSTIC_LABELS: Record<string, string> = {
   failed_requests: "Failed requests",
 };
 
-const ROLE_LABELS: Record<string, string> = {
-  USER: "User",
-  POWER_USER: "Power user",
-  TEMP_USER: "Temporary user",
-  AUDITOR: "Auditor",
-  AGENT_APPROVER: "Agent approver",
-  TENANT_ADMIN: "Tenant admin",
-  PLATFORM_OWNER: "Platform owner",
-};
-
 function defaultLabels(report: SupportHubReport): string[] {
   if (report.triage?.labels?.length) return report.triage.labels;
   if (report.kind === "bug") return ["bug"];
@@ -104,7 +95,7 @@ export function SupportHubConsole({
       apply(await api.list());
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Community reports could not be loaded.");
+      setError(loadError instanceof Error ? loadError.message : "Couldn't load community reports. Please try again.");
     }
   }, [api, apply]);
 
@@ -138,7 +129,7 @@ export function SupportHubConsole({
     try {
       apply(await api.sync());
     } catch (syncError) {
-      setError(syncError instanceof Error ? syncError.message : "GitHub status could not be synced.");
+      setError(syncError instanceof Error ? syncError.message : "Couldn't sync GitHub status. Please try again.");
     } finally {
       setSyncing(false);
     }
@@ -186,7 +177,7 @@ export function SupportHubConsole({
           {queue === null ? (
             <div className="audit-empty-state"><span><strong>Loading…</strong></span></div>
           ) : visible.length === 0 ? (
-            <div className="audit-empty-state"><span><strong>Nothing here</strong><small>Try another filter.</small></span></div>
+            <div className="audit-empty-state"><span><strong>No matching reports</strong><small>Try a different filter.</small></span></div>
           ) : (
             <ul>
               {visible.map((item) => (
@@ -264,7 +255,7 @@ function HubReportDetail({
     try {
       onChanged(await action());
     } catch (actionError) {
-      setError(actionError instanceof Error ? actionError.message : "That didn't work.");
+      setError(actionError instanceof Error ? actionError.message : "Couldn't complete that action. Please try again.");
     } finally {
       setBusy(null);
     }
@@ -293,8 +284,8 @@ function HubReportDetail({
 
       {isPrivate && (
         <div className="ws-notice is-warning" role="note">
-          <ShieldAlert size={15} /> Security report: it's kept private and can never be published as an issue. Review it
-          here, fix it privately, and decline it once handled.
+          <ShieldAlert size={15} /> Security report — kept private and can never be published publicly. Review and
+          address it privately, then decline it once handled.
         </div>
       )}
 
@@ -420,7 +411,7 @@ function HubReportDetail({
                 void api
                   .preview(report.id)
                   .then((result) => setPreview(result.markdown))
-                  .catch((previewError) => setError(previewError instanceof Error ? previewError.message : "Preview failed."))
+                  .catch((previewError) => setError(previewError instanceof Error ? previewError.message : "Couldn't load the preview. Please try again."))
               }
             >
               Preview

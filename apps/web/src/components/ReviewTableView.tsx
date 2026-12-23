@@ -43,7 +43,7 @@ const WORKING_POLL_MS = 1_500;
 /** Slower cadence in a background tab so Answer alerts still fire when a run ends. */
 const HIDDEN_POLL_MS = 5_000;
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong.");
+const errorText = (error: unknown) => (error instanceof Error ? error.message : "Something went wrong. Please try again.");
 
 /** The table and its answers, read again while answers are still coming. */
 function useReviewDetail(userId: string, reviewId: string) {
@@ -201,7 +201,7 @@ function AnswersTable({
                 ))
               ) : (
                 <td role="cell" className="review-gone" colSpan={detail.matrix.columns.length}>
-                  It was deleted, or you can no longer open it. Edit the review to take it out.
+                  This document was deleted or is no longer accessible. Edit the review to remove it.
                 </td>
               )}
             </tr>
@@ -312,7 +312,7 @@ function ReviewUnavailable({ message, onBack, onRetry }: { message: string; onBa
       <BackToReviews onBack={onBack} />
       <div className="ws-empty">
         <span className="ws-empty-icon"><AlertTriangle size={24} /></span>
-        <h2>This review cannot be shown</h2>
+        <h2>Couldn't open this review</h2>
         <p>{message}</p>
         <div className="ws-empty-actions">
           <button className="secondary-button compact-button" type="button" onClick={onRetry}>Try again</button>
@@ -351,7 +351,7 @@ function useReviewActions(userId: string, reviewId: string, reload: () => Promis
     stop: () => act(() => stopReview(userId, reviewId)),
     askAgain: (cellId: string) => act(() => askReviewCellAgain(userId, reviewId, cellId)),
     askAll: async () => {
-      if (window.confirm("Ask every question again? The answers you have now are replaced.")) await run("all");
+      if (window.confirm("Ask every question again? This will replace your current answers.")) await run("all");
     },
     download: (name: string, format: ReviewExportFormat) =>
       act(async () => triggerBlobDownload(await loadReviewExport(userId, reviewId, format), reviewFileName(name, format))),
@@ -438,7 +438,7 @@ export function ReviewTableView(props: TableViewProps) {
     return loadError ? (
       <ReviewUnavailable message={loadError} onBack={() => props.onOpenReview(null)} onRetry={() => void reload()} />
     ) : (
-      <p className="review-pick-note" role="status"><LoaderCircle className="is-spinning" size={15} /> Opening the review…</p>
+      <p className="review-pick-note" role="status"><LoaderCircle className="is-spinning" size={15} /> Loading review…</p>
     );
   }
   const edit = (form: ReviewForm | null) => {
@@ -504,7 +504,7 @@ function ReviewHead({ data, models, onOpenReview, detail, actions, onEdit }: Tab
   const userId = data.me.id;
   const { matrix } = detail;
   const remove = async () => {
-    if (!window.confirm(`Delete “${matrix.name}”? Its answers are deleted too. Your documents stay in the Library.`)) return;
+    if (!window.confirm(`Delete “${matrix.name}”? All answers in this review will be deleted. Your original documents will stay in the Library.`)) return;
     if (await actions.act(() => deleteReview(userId, matrix.id), { stays: false })) onOpenReview(null);
   };
   const copy = () => actions.act(async () => onOpenReview(await copyOfReview(userId, detail)), { stays: false });

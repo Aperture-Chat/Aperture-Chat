@@ -156,13 +156,13 @@ export function ModelAccessExplainer({
         <div className="command-palette-heading">
           <span>
             <strong>Models in your organization</strong>
-            <small>Why each model is or is not available to your account, straight from the server.</small>
+            <small>See which models you can use, why others are restricted, and request access.</small>
           </span>
           <button
             className="icon-button"
             type="button"
             aria-label="Refresh model access"
-            data-tooltip="Re-check model access with the server"
+            data-tooltip="Refresh model availability"
             onClick={() => void refresh()}
           >
             <RefreshCw size={16} />
@@ -186,7 +186,7 @@ export function ModelAccessExplainer({
             </p>
           )}
           {usable.length > 0 && (
-            <section aria-label="Usable models">
+            <section aria-label="Available models">
               <p style={groupLabelStyle}>Usable now</p>
               <div style={{ display: "grid", gap: "6px" }}>
                 {usable.map((entry) => (
@@ -252,7 +252,7 @@ export function ModelAccessExplainer({
                             data-tooltip={
                               entry.decision.allowed
                                 ? `You already have access; the provider needs to be reconnected by ${providerReconnector(viewerRole)}.`
-                                : "This restriction cannot be lifted by a request."
+                                : "Access to this model isn't open to requests. Contact your administrator for details."
                             }
                           >
                             Request access

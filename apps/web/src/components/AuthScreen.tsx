@@ -103,7 +103,7 @@ function describeMfaFailure(error: unknown): MfaFailure {
   if (error instanceof ChatRequestError) {
     return { message: error.message, status: error.status };
   }
-  return { message: error instanceof Error ? error.message : "The verification request failed." };
+  return { message: error instanceof Error ? error.message : "We couldn't verify your code. Please try again." };
 }
 
 function formatChallengeTime(isoTimestamp: string): string {
@@ -214,7 +214,7 @@ export function AuthScreen({
       registerMfaChallengeUiHandler(null);
       // Never leave a caller's login promise hanging on unmount.
       mfaSessionRef.current?.reject(
-        new MfaRequestError("Multi-factor sign-in was interrupted before it finished."),
+        new MfaRequestError("Two-step verification was interrupted before it finished."),
       );
       mfaSessionRef.current = null;
     };
@@ -471,13 +471,13 @@ export function AuthScreen({
 
   const submitBootstrapOwner = () => {
     if (!onBootstrapOwner) {
-      setValidationError("First-owner setup is not connected.");
+      setValidationError("Owner account setup is currently unavailable.");
       return;
     }
     const nextEmail = email.trim();
     const nextDisplayName = displayName.trim();
     if (!nextEmail || !nextDisplayName) {
-      setValidationError("Enter your email and display name to create the first owner.");
+      setValidationError("Enter your email and display name to create the owner account.");
       return;
     }
     if (!isEmailLike(nextEmail)) {
@@ -504,7 +504,7 @@ export function AuthScreen({
     // Real OIDC: identity is asserted by the provider, so the browser is sent to
     // the IdP's hosted sign-in page instead of posting a typed email.
     if (!selectedProvider) {
-      setValidationError("No SSO provider is configured for this tenant.");
+      setValidationError("No organization sign-in is set up for this workspace.");
       return;
     }
     const nextEmail = email.trim();
@@ -518,7 +518,7 @@ export function AuthScreen({
       !selectedProvider.domains.includes(nextEmail.split("@")[1]?.toLowerCase() ?? "")
     ) {
       setValidationError(
-        `${selectedProvider.name} is configured for ${selectedProvider.domains.join(", ")} accounts. Pick the matching provider or leave the email blank.`,
+        `${selectedProvider.name} is set up for ${selectedProvider.domains.join(", ")} email addresses. Choose the matching sign-in option or leave the email field blank.`,
       );
       return;
     }
@@ -537,7 +537,7 @@ export function AuthScreen({
     }
 
     if (!onSubmit) {
-      setValidationError("Local sign-in is not connected.");
+      setValidationError("Email and password sign-in is currently unavailable.");
       return;
     }
 
@@ -583,7 +583,7 @@ export function AuthScreen({
       });
       setAccessComplete(true);
     } catch (requestError) {
-      setAccessError(requestError instanceof Error ? requestError.message : "The access request could not be submitted.");
+      setAccessError(requestError instanceof Error ? requestError.message : "We couldn't submit your access request. Please try again.");
     } finally {
       setAccessPending(false);
     }
@@ -597,7 +597,7 @@ export function AuthScreen({
         <LockKeyhole size={16} />
         <span>
           {state.error}
-          {retryLocked ? `${state.error ? " " : ""}Try again in ${state.retryAfterSeconds}s.` : ""}
+          {retryLocked ? `${state.error ? " " : ""}Try again in ${state.retryAfterSeconds} ${state.retryAfterSeconds === 1 ? "second" : "seconds"}.` : ""}
         </span>
       </div>
     );
@@ -634,7 +634,7 @@ export function AuthScreen({
                   await navigator.clipboard.writeText(state.recoveryCodes!.join("\n"));
                   setRecoveryCopyStatus("Recovery codes copied. Store them somewhere safe.");
                 } catch {
-                  setRecoveryCopyStatus("Copy was unavailable. Select the codes above and copy them manually.");
+                  setRecoveryCopyStatus("Could not copy automatically. Select the codes above to copy them manually.");
                 }
               }}
             >
@@ -662,7 +662,7 @@ export function AuthScreen({
                 type="button"
                 disabled={!state.recoveryAcknowledged}
                 onClick={finishMfaEnrollment}
-                data-tooltip="Finish sign-in with your newly verified authenticator"
+                data-tooltip="Finish signing in and open your workspace"
               >
                 <KeyRound size={17} />
                 <span>Continue to workspace</span>
@@ -680,8 +680,8 @@ export function AuthScreen({
           <div className="auth-heading">
             <h1 id="auth-title">Set up your authenticator app</h1>
             <p>
-              Scan the QR code or enter the secret in your authenticator app, then confirm with a
-              6-digit code. The secret is shown only now.
+              Scan the QR code or enter the setup key in your authenticator app, then confirm with a
+              6-digit code. This setup key is shown only once.
             </p>
           </div>
           <form
@@ -708,7 +708,7 @@ export function AuthScreen({
                 }
               />
               <span>
-                I added this account to my authenticator app and understand the secret will not be
+                I added this account to my authenticator app and understand this setup key will not be
                 shown again.
               </span>
             </label>
@@ -738,19 +738,19 @@ export function AuthScreen({
                 className="primary-button auth-submit-button"
                 type="submit"
                 disabled={state.pending || retryLocked || !state.enrollmentAcknowledged}
-                data-tooltip="Verify the code and enable multi-factor authentication"
+                data-tooltip="Confirm your code and turn on two-step verification"
               >
                 {state.pending ? <Loader2 className="auth-spinner" size={17} /> : <ShieldCheck size={17} />}
-                <span>Verify and enable MFA</span>
+                <span>Verify and turn on</span>
               </button>
               <button
                 className="secondary-button auth-local-button"
                 type="button"
                 disabled={state.pending}
                 onClick={() =>
-                  cancelMfa("Multi-factor setup was cancelled before it finished. Sign in again to retry.")
+                  cancelMfa("Two-step verification setup was canceled. Sign in again to start over.")
                 }
-                data-tooltip="Abandon this setup and return to the sign-in screen"
+                data-tooltip="Cancel setup and return to sign in"
               >
                 Back to sign in
               </button>
@@ -765,7 +765,7 @@ export function AuthScreen({
         <>
           <div className="auth-heading">
             <h1 id="auth-title">Verification unavailable</h1>
-            <p>This sign-in challenge can no longer be completed. Sign in again to start over.</p>
+            <p>This verification step can no longer be completed. Sign in again to start over.</p>
           </div>
           <div className="auth-form">
             {renderMfaStatusAlert(state)}
@@ -774,7 +774,7 @@ export function AuthScreen({
                 className="secondary-button auth-local-button"
                 type="button"
                 onClick={() =>
-                  cancelMfa(state.error ?? "The sign-in challenge is no longer valid. Sign in again.")
+                  cancelMfa(state.error ?? "This verification step is no longer valid. Please sign in again.")
                 }
                 data-tooltip="Return to the sign-in screen"
               >
@@ -792,13 +792,13 @@ export function AuthScreen({
           <div className="auth-heading">
             <h1 id="auth-title">Set up two-step verification</h1>
             <p>
-              Your organization requires an authenticator app before this sign-in can finish.
-              You will scan a QR code and confirm one code.
+              Your organization requires an authenticator app to finish signing in.
+              You'll scan a QR code and enter a 6-digit code.
             </p>
           </div>
           <div className="auth-form">
             <div className="auth-mfa-meta">
-              <span>Challenge expires at {formatChallengeTime(state.challenge.expires_at)}</span>
+              <span>Verification expires at {formatChallengeTime(state.challenge.expires_at)}</span>
             </div>
             {renderMfaStatusAlert(state)}
             <div className="auth-actions">
@@ -807,7 +807,7 @@ export function AuthScreen({
                 type="button"
                 disabled={state.pending || retryLocked}
                 onClick={() => void beginMfaEnrollment()}
-                data-tooltip="Generate the authenticator secret for this account"
+                data-tooltip="Show the QR code and setup key for your authenticator app"
               >
                 {state.pending ? <Loader2 className="auth-spinner" size={17} /> : <ShieldCheck size={17} />}
                 <span>Begin authenticator setup</span>
@@ -818,9 +818,9 @@ export function AuthScreen({
                 type="button"
                 disabled={state.pending}
                 onClick={() =>
-                  cancelMfa("Multi-factor setup was cancelled before it finished. Sign in again to retry.")
+                  cancelMfa("Two-step verification setup was canceled. Sign in again to start over.")
                 }
-                data-tooltip="Abandon this setup and return to the sign-in screen"
+                data-tooltip="Cancel setup and return to sign in"
               >
                 Back to sign in
               </button>
@@ -897,7 +897,7 @@ export function AuthScreen({
               className="primary-button auth-submit-button"
               type="submit"
               disabled={state.pending || retryLocked}
-              data-tooltip="Verify the code with the server and finish signing in"
+              data-tooltip="Verify your code and finish signing in"
             >
               {state.pending ? <Loader2 className="auth-spinner" size={17} /> : <ShieldCheck size={17} />}
               <span>Verify and continue</span>
@@ -908,9 +908,9 @@ export function AuthScreen({
               type="button"
               disabled={state.pending}
               onClick={() =>
-                cancelMfa("Multi-factor sign-in was cancelled before verification. Sign in again to retry.")
+                cancelMfa("Two-step verification was canceled before it finished. Sign in again to continue.")
               }
-              data-tooltip="Abandon this challenge and return to the sign-in screen"
+              data-tooltip="Cancel verification and return to sign in"
             >
               Back to sign in
             </button>
@@ -958,10 +958,10 @@ export function AuthScreen({
                   <span className="auth-access-success-mark"><CheckCircle2 size={22} /></span>
                   <div>
                     <strong>Request submitted for {accessDraft.email.trim()}</strong>
-                    <span>Your administrator will arrange your sign-in method after approval. Contact them for an update; this form does not send an email or set a password.</span>
+                    <span>Once approved, your administrator will let you know how to sign in. Check with them for updates — this form does not send an email or set a password.</span>
                   </div>
                   <ol className="auth-next-steps">
-                    <li><span>1</span> Administrator reviews your access.</li>
+                    <li><span>1</span> An administrator reviews your request.</li>
                     <li><span>2</span> Get your organization sign-in or temporary password.</li>
                     <li><span>3</span> Return here and open your workspace.</li>
                   </ol>
@@ -1062,9 +1062,9 @@ export function AuthScreen({
             <h1 id="auth-title">{bootstrapRequired ? "Create the first platform owner" : "Sign in to continue"}</h1>
             <p>
               {bootstrapRequired
-                ? "Create your account to configure this installation. Next, connect a model provider and invite your team."
+                ? "Create your owner account to set up this workspace. Next, connect a model provider and invite your team."
                 : primaryAuthMethod === "sso"
-                  ? "Continue with your organization's sign-in. Your identity provider will verify your account."
+                  ? "Continue with your organization's sign-in page to verify your account."
                   : "Use your email and password to pick up where you left off."}
             </p>
           </div>
@@ -1220,10 +1220,10 @@ export function AuthScreen({
                   bootstrapRequired
                     ? "Create the first owner account with full platform control"
                     : primaryAuthMethod === "sso"
-                      ? "Go to your identity provider's sign-in page to authenticate"
+                      ? "Continue to your organization's sign-in page"
                       : primaryAuthMethod === "local"
                         ? "Sign in with your email and password"
-                        : "Sign-in stays unavailable until an owner configures authentication"
+                        : "Sign-in is unavailable until an owner sets up a sign-in method"
                 }
               >
                 {busy ? <Loader2 className="auth-spinner" size={17} /> : <KeyRound size={17} />}
@@ -1238,7 +1238,7 @@ export function AuthScreen({
                   Trouble signing in?
                 </button>
                 {signInHelp && <p className="auth-field-help" role="status">
-                  For organization SSO, use your organization's password recovery. For an email-and-password account, ask your workspace administrator for a temporary password. After approval, your administrator must arrange your sign-in before you can enter.
+                  Using organization SSO? Reset your password through your organization. Using email and password? Ask your workspace administrator for a temporary password. If you requested access, your administrator will need to approve it and let you know how to sign in.
                 </p>}
               </div>
             )}
@@ -1275,7 +1275,7 @@ export function AuthScreen({
             <AccessGuideVideo onClose={() => setAccessVideoOpen(false)} />
           </Suspense>
         )}
-        <aside className="auth-context" aria-label="Authentication requirements">
+        <aside className="auth-context" aria-label="Sign-in information">
           <div className="auth-context-intro">
             <span className="auth-eyebrow">Made for focused work</span>
             <h2>A clearer space<br />for your <span className="auth-context-accent">best work.</span></h2>
@@ -1315,13 +1315,13 @@ export function AuthScreen({
             <>
               <div className="auth-context-item">
                 <ShieldCheck size={18} />
-                <span>{bootstrapRequired ? "Your owner account manages this installation and its workspaces." : "Use the work email associated with your workspace."}</span>
+                <span>{bootstrapRequired ? "Your owner account manages this platform and its workspaces." : "Use the work email associated with your workspace."}</span>
               </div>
               <div className="auth-context-item">
                 <Building2 size={18} />
                 <span>
                   {bootstrapRequired
-                    ? "Keep your owner credentials somewhere secure."
+                    ? "Keep your owner sign-in details somewhere safe."
                     : hasConfiguredSso
                     ? "Your organization manages sign-in and workspace access."
                     : "Received a temporary password? Sign in, then choose a password of your own."}
@@ -1354,8 +1354,8 @@ function ssoLoginHint(provider: AuthProviderOption, email: string): string | und
 
 function ssoEmailHelp(provider: AuthProviderOption | null): string {
   return provider?.protocol === "WORKOS"
-    ? "Optional. WorkOS uses it to find your organization's sign-in."
-    : "Optional. Helps select your organization's sign-in provider.";
+    ? "Optional. Helps find your organization's sign-in page."
+    : "Optional. Helps choose the right organization sign-in.";
 }
 
 function providerStatusText(provider: AuthProviderOption): string {
@@ -1398,7 +1398,7 @@ export function ForcedPasswordScreen({
     try {
       await onSubmit(newPassword);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "The password was not changed.");
+      setError(submitError instanceof Error ? submitError.message : "Could not update your password. Please try again.");
       setPending(false);
     }
   }
@@ -1474,9 +1474,9 @@ export function ForcedPasswordScreen({
                 type="button"
                 disabled={pending}
                 onClick={onCancel}
-                data-tooltip="Return to the sign-in screen without changing the password"
+                data-tooltip="Return to sign in without changing your password"
               >
-                Back to sign-in
+                Back to sign in
               </button>
             </div>
           </form>

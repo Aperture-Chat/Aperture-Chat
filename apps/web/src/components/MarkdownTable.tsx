@@ -28,7 +28,7 @@ import {
 } from "../lib/tableEditing";
 
 const MAX_UNDO = 20;
-const SAVE_FAILED = "That edit could not be saved. The reply changed underneath it; try again.";
+const SAVE_FAILED = "Couldn't save your edit because this reply was updated. Please try again.";
 
 type RenderCell = (text: string) => ReactNode;
 /** Saves `next` over `previous` in the reply; false when it could not. */
@@ -201,7 +201,7 @@ const TABLE_TOOLS: TableTool[] = [
   {
     label: "Add row",
     name: "Add row below",
-    tooltip: "Add an empty row under this cell's row",
+    tooltip: "Add a row below",
     icon: Rows3,
     apply: (table, cell) => insertTableRow(table, cell.row),
     select: (_, cell) => ({ row: cell.row + 1, col: cell.col }),
@@ -210,7 +210,7 @@ const TABLE_TOOLS: TableTool[] = [
   {
     label: "Add column",
     name: "Add column to the right",
-    tooltip: "Add an empty column right of this cell's column",
+    tooltip: "Add a column to the right",
     icon: Columns3,
     apply: (table, cell) => insertTableColumn(table, cell.col),
     select: (_, cell) => ({ row: cell.row, col: cell.col + 1 }),
@@ -219,7 +219,7 @@ const TABLE_TOOLS: TableTool[] = [
   {
     label: "Delete row",
     name: "Delete row",
-    tooltip: "Remove this cell's row (a table keeps at least one)",
+    tooltip: "Delete this row (at least one row is required)",
     icon: Trash2,
     apply: (table, cell) => deleteTableRow(table, cell.row),
     select: (next, cell) => ({ row: Math.min(cell.row, next.rows.length - 1), col: cell.col }),
@@ -228,7 +228,7 @@ const TABLE_TOOLS: TableTool[] = [
   {
     label: "Delete column",
     name: "Delete column",
-    tooltip: "Remove this cell's column (a table keeps at least two)",
+    tooltip: "Delete this column (at least two columns are required)",
     icon: Trash2,
     apply: (table, cell) => deleteTableColumn(table, cell.col),
     select: (next, cell) => ({ row: cell.row, col: Math.min(cell.col, next.headers.length - 1) }),
@@ -391,7 +391,7 @@ function TableTools({ kit }: { kit: EditorKit }) {
       ) : (
         <ToolButton
           name="Edit table"
-          tooltip="Click any cell to type in it, or start from the first header"
+          tooltip="Click any cell to edit this table"
           icon={Pencil}
           label="Edit table"
           className="md-table-tool is-quiet"

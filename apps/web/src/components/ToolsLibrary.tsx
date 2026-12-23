@@ -171,7 +171,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
   // once an administrator grants Can build tools.
   const addBlocked = canAuthor
     ? null
-    : "Adding your own MCP connections needs approval. Ask your administrator to turn on Can build tools for one of your groups.";
+    : "Adding your own tool connections needs approval. Ask your administrator to turn on \"Can build tools\" for one of your groups.";
   const addButton = (
     <button
       className="primary-button compact-button"
@@ -297,7 +297,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
       }));
       setStatus({
         tone: "danger",
-        message: `${tool.name} was not turned ${enabled ? "on" : "off"}: ${errorMessage(error)}`,
+        message: `Couldn't turn ${tool.name} ${enabled ? "on" : "off"}: ${errorMessage(error)}`,
       });
     } finally {
       setPending(null);
@@ -324,7 +324,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
       resetDraft(tool.id);
       setStatus({ tone: "success", message: `${saved.name} saved.` });
     } catch (error) {
-      setStatus({ tone: "danger", message: `${tool.name} was not saved: ${errorMessage(error)}` });
+      setStatus({ tone: "danger", message: `Couldn't save ${tool.name}: ${errorMessage(error)}` });
     } finally {
       setPending(null);
     }
@@ -332,7 +332,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
 
   async function deleteTool(tool: ToolConfig) {
     setOpenMenu(null);
-    if (!window.confirm(`Delete ${tool.name}? Agents that use it lose access to it. This can't be undone.`)) return;
+    if (!window.confirm(`Delete ${tool.name}? Agents using this connection will lose access to it. This can't be undone.`)) return;
     setPending(`delete:${tool.id}`);
     try {
       await deleteAdminToolConfig(me.id, tool.id);
@@ -349,7 +349,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
       setEditor((current) => (current?.kind === "edit" && current.toolId === tool.id ? null : current));
       setStatus({ tone: "success", message: `${tool.name} was deleted.` });
     } catch (error) {
-      setStatus({ tone: "danger", message: `${tool.name} was not deleted: ${errorMessage(error)}` });
+      setStatus({ tone: "danger", message: `Couldn't delete ${tool.name}: ${errorMessage(error)}` });
     } finally {
       setPending(null);
     }
@@ -382,7 +382,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
         message: addConnectionWords(isAdmin).added(saved.name),
       });
     } catch (error) {
-      setStatus({ tone: "danger", message: `The connection was not added: ${errorMessage(error)}` });
+      setStatus({ tone: "danger", message: `Couldn't add the connection: ${errorMessage(error)}` });
     } finally {
       setPending(null);
     }
@@ -498,13 +498,13 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
   }
 
   async function disconnectProvider(tool: ToolConfig) {
-    if (!window.confirm(`Disconnect ${tool.name} from its provider? Aperture deletes the saved sign-in token.`)) return;
+    if (!window.confirm(`Disconnect ${tool.name} from its provider? Aperture will remove the saved sign-in credentials.`)) return;
     setPending(`oauth-clear:${tool.id}`);
     try {
       replaceTool(mapToolConfigRecordToDisplay(await clearToolOAuthToken(me.id, tool.id)));
       setStatus({ tone: "success", message: `${tool.name} was disconnected from its provider.` });
     } catch (error) {
-      setStatus({ tone: "danger", message: `${tool.name} was not disconnected: ${errorMessage(error)}` });
+      setStatus({ tone: "danger", message: `Couldn't disconnect ${tool.name}: ${errorMessage(error)}` });
     } finally {
       setPending(null);
     }
@@ -517,7 +517,7 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
       replaceTool(mapToolConfigRecordToDisplay(await clearToolSecret(me.id, tool.id)));
       setStatus({ tone: "success", message: `The saved ${label} for ${tool.name} was removed.` });
     } catch (error) {
-      setStatus({ tone: "danger", message: `The ${label} was not removed: ${errorMessage(error)}` });
+      setStatus({ tone: "danger", message: `Couldn't remove the ${label}: ${errorMessage(error)}` });
     } finally {
       setPending(null);
     }
@@ -591,8 +591,8 @@ function ConnectionsView({ data, onDataChange }: { data: BootstrapData; onDataCh
           <AlertTriangle size={16} />
           <span>
             {isAdmin
-              ? "MCP servers are turned off for this workspace, so nobody can use these connections until the MCP Servers connector is turned back on (Admin console → Connections → Connectors)."
-              : "MCP servers are turned off for this workspace."}
+              ? "Connected tool servers (MCP) are turned off for this workspace, so nobody can use these connections until you turn on the MCP Servers connector under Admin console → Connections → Connectors."
+              : "Connected tool servers (MCP) are turned off for this workspace."}
           </span>
         </div>
       )}
@@ -787,7 +787,7 @@ function ConnectionCard({
               label={`Turn ${tool.name} on or off`}
               tooltip={
                 reenableLocked
-                  ? "Only administrators can turn custom script tools back on"
+                  ? "Only administrators can turn response actions back on"
                   : tool.enabled
                     ? `Turn off ${tool.name}`
                     : `Turn on ${tool.name}`
@@ -851,23 +851,23 @@ const ADMIN_ONLY_NOTE = "Only an administrator can test or share a connection.";
  * chooses who can use it; a person adding their own can do neither, so is
  * told what they can do and whose job the rest is. */
 function addConnectionWords(isAdmin: boolean) {
-  const whatItIs = "A connection lets agents call an external tool server through the Model Context Protocol (MCP).";
+  const whatItIs = "A connection links your assistants to external apps and tools using MCP (Model Context Protocol).";
   if (isAdmin) {
     return {
       empty: `${whatItIs} Add the server's address, test it, then choose who can use it. Nothing is saved until you add it.`,
-      header: "Connect an MCP server. It starts turned off, so you can test it before anyone uses it.",
+      header: "Connect an external tool server (MCP). New connections start turned off so you can test them before anyone uses them.",
       intro: "Name it for the people who will use it, then tell Aperture where the server is.",
       footer: "Sign-in, access, and approvals are set on the next screen.",
-      added: (name: string) => `${name} was added and is off. Test it below, choose who can use it, then turn it on.`,
+      added: (name: string) => `${name} was added and starts off. Test it below, choose who can use it, then turn it on.`,
     };
   }
   return {
     empty: `${whatItIs} Add the server's address, then turn it on when you are ready. Nothing is saved until you add it. ${ADMIN_ONLY_NOTE}`,
-    header: "Connect an MCP server. It starts turned off, and nobody else can use it.",
+    header: "Connect an external tool server (MCP). New connections start turned off and remain private to you.",
     intro: "Give it a clear name, then tell Aperture where the server is.",
     footer: `Sign-in and approvals are set on the next screen. ${ADMIN_ONLY_NOTE}`,
     added: (name: string) =>
-      `${name} was added and is off. Only you can use it. Turn it on when you want it in Agent mode. ${ADMIN_ONLY_NOTE}`,
+      `${name} was added and starts off. Only you can use it — turn it on whenever you're ready to use it in Agent mode. ${ADMIN_ONLY_NOTE}`,
   };
 }
 
@@ -1164,7 +1164,7 @@ function ConnectionEditor({
           </Tabs.List>
 
           <Tabs.Content className="tab-content tools-tab" value="connection">
-            <p className="agent-tab-intro">What this connection is and where Aperture reaches it.</p>
+            <p className="agent-tab-intro">Name this connection and tell Aperture how to reach it.</p>
             <label className="lib-field">
               Name
               <input value={draft.name} readOnly={readOnly} onChange={(event) => onDraft({ name: event.target.value })} />
@@ -1266,7 +1266,7 @@ function ConnectionEditor({
 
           {isMcp && (
             <Tabs.Content className="tab-content tools-tab" value="signin">
-              <p className="agent-tab-intro">How Aperture proves who it is to this server. Saved secrets are never shown again.</p>
+              <p className="agent-tab-intro">How Aperture signs in to this server. Saved secrets are encrypted and never shown again.</p>
               <div className="lib-field">
                 <span id={`auth-mode-${tool.id}`}>Sign-in method</span>
                 <div className="ws-segmented" role="group" aria-labelledby={`auth-mode-${tool.id}`}>
@@ -1299,7 +1299,7 @@ function ConnectionEditor({
                     </button>
                   ))}
                 </div>
-                {authChoice === "none" && <small className="lib-field-hint">The server is called without credentials.</small>}
+                {authChoice === "none" && <small className="lib-field-hint">Aperture connects to this server without sign-in credentials.</small>}
               </div>
               {authChoice === "oauth" && (
                 <>
@@ -1336,7 +1336,7 @@ function ConnectionEditor({
                       onChange={(event) => onDraft({ oauthTokenUrl: event.target.value })}
                     />
                   </label>
-                  <Field label="Scopes to request" hint="Sent to the provider as the OAuth scope when signing in. Separate with spaces.">
+                  <Field label="Scopes to request" hint="Permissions requested from the provider when signing in, separated by spaces.">
                     {(control) => (
                       <input
                         {...control}
@@ -1369,7 +1369,7 @@ function ConnectionEditor({
                   <div className="lib-signin-status">
                     {tool.oauth_token_stored ? (
                       <>
-                        <span className="ws-badge is-ok">Signed in — token saved</span>
+                        <span className="ws-badge is-ok">Connected — signed in</span>
                         <span className="ws-spacer" />
                         {isAdmin && (
                           <button type="button" className="secondary-button compact-button" disabled={busy} onClick={onDisconnect}>
@@ -1428,7 +1428,7 @@ function ConnectionEditor({
                   value={draft.secret}
                   readOnly={readOnly}
                   busy={pending === `secret-clear:${tool.id}`}
-                  hint="Sent as an Authorization: Bearer header (local commands receive it as MCP_BEARER_TOKEN)."
+                  hint="Sent as a Bearer token in the Authorization header. For local commands, it is passed in the MCP_BEARER_TOKEN environment variable."
                   onChange={(secret) => onDraft({ secret })}
                   onRemove={() => onRemoveSecret(secretLabel)}
                 />
@@ -1437,7 +1437,7 @@ function ConnectionEditor({
           )}
 
           <Tabs.Content className="tab-content tools-tab" value="access">
-            <p className="agent-tab-intro">Who can use this connection, and whether each use needs a yes first.</p>
+            <p className="agent-tab-intro">Choose who can use this connection and whether people must approve it before it runs.</p>
             <AudienceField tool={tool} data={data} draft={draft} perms={perms} readOnly={readOnly} onDraft={onDraft} />
             <div className="lib-switch-row">
               <Toggle
@@ -1450,7 +1450,7 @@ function ConnectionEditor({
                 <strong>Ask before each use</strong>
                 <small>
                   {isMcp
-                    ? "Before Aperture calls this connection, the person sending the message is asked to approve it in chat."
+                    ? "Before Aperture uses this connection, the person chatting will be asked to approve it."
                     : "Only available in Agent mode, where each use can be approved."}
                 </small>
               </span>
@@ -1469,12 +1469,12 @@ function ConnectionEditor({
                   <small>
                     {hermesLockedForEditor && !draft.hermesCompanion
                       ? HERMES_LOCKED_MESSAGE
-                      : "Agents that use the Hermes companion get this connection automatically, for people allowed to use it."}
+                      : "Agents using the Hermes companion can access this connection automatically for anyone who has permission to use it."}
                   </small>
                   {draft.hermesCompanion && draft.approvalRequired && (
                     <small className="lib-field-hint is-warning">
-                      Because it asks before each use, Hermes uses it only in agents that list it as a tool, after the person
-                      sending the message approves it. Otherwise it is skipped for that message.
+                      Because this connection asks before each use, Hermes will only run it for agents where it is explicitly attached
+                      and after the person chatting approves it. Otherwise, it will be skipped for that message.
                     </small>
                   )}
                 </span>
@@ -1484,7 +1484,7 @@ function ConnectionEditor({
 
           {isMcp && (
             <Tabs.Content className="tab-content tools-tab" value="test">
-              <p className="agent-tab-intro">Runs from Aperture's server against the saved settings. Results are shown here only.</p>
+              <p className="agent-tab-intro">Tests run from Aperture's server using your saved settings. Results are shown here only and are not saved.</p>
               <div className="lib-test-actions">
                 <button
                   type="button"
@@ -1552,8 +1552,8 @@ function ConnectionEditor({
           {isMcp && (
             <Tabs.Content className="tab-content tools-tab" value="advanced">
               <p className="agent-tab-intro">
-                Tool calls Aperture makes automatically on each Agent-mode message: a JSON list of the server's tools and their
-                arguments. Use {"{{query}}"} for the person's message.
+                Optional actions Aperture runs automatically on each Agent-mode message. Enter a JSON list of the server's tools
+                and inputs, using {"{{query}}"} to insert the person's message.
               </p>
               <Field label="Tool calls (JSON)" error={built.invocationError}>
                 {(control) => (
@@ -1638,7 +1638,7 @@ function AudienceField({
           onGroups={(allowedGroupIds) => onDraft({ allowedGroupIds })}
         />
       ) : data.groups.length === 0 ? (
-        <small className="lib-field-hint">No groups are synced yet, so this is available to its creator.</small>
+        <small className="lib-field-hint">No groups exist yet, so this connection is available only to its creator.</small>
       ) : (
         <>
           <GroupChecks
@@ -1938,9 +1938,9 @@ function normalizedTransport(value: string): string {
 }
 
 function transportHint(transport: string): string {
-  if (transport === "stdio") return "Aperture starts a program on its own server and talks to it directly.";
-  if (transport === "sse") return "For older MCP servers that stream over Server-Sent Events.";
-  return "Streamable HTTP, the standard for hosted MCP servers.";
+  if (transport === "stdio") return "Runs a local program directly on Aperture's server (standard I/O).";
+  if (transport === "sse") return "For older tool servers that use Server-Sent Events (SSE) streaming.";
+  return "Recommended for most hosted tool servers (Streamable HTTP).";
 }
 
 export function connectionTypeLabel(tool: ToolConfig): string {
@@ -2065,19 +2065,19 @@ function parseRuntimeInvocationsJson(value: string): McpRuntimeInvocation[] {
   try {
     parsed = JSON.parse(trimmed);
   } catch {
-    throw new Error("this isn't valid JSON.");
+    throw new Error("This isn't valid JSON.");
   }
-  if (!Array.isArray(parsed)) throw new Error("use a JSON list, like [ {...} ].");
+  if (!Array.isArray(parsed)) throw new Error("Use a JSON list, like [ {...} ].");
   return parsed.map((item, index) => {
     if (typeof item !== "object" || item === null || Array.isArray(item)) {
-      throw new Error(`item ${index + 1} must be an object.`);
+      throw new Error(`Item ${index + 1} must be a JSON object.`);
     }
     const record = item as Record<string, unknown>;
     const toolName = typeof record.tool_name === "string" ? record.tool_name.trim() : "";
-    if (!toolName) throw new Error(`item ${index + 1} needs a "tool_name".`);
+    if (!toolName) throw new Error(`Item ${index + 1} needs a "tool_name" field.`);
     const rawArguments = record.arguments;
     if (rawArguments !== undefined && (typeof rawArguments !== "object" || rawArguments === null || Array.isArray(rawArguments))) {
-      throw new Error(`item ${index + 1} "arguments" must be an object.`);
+      throw new Error(`Item ${index + 1} "arguments" must be a JSON object.`);
     }
     return {
       tool_name: toolName,
@@ -2103,5 +2103,5 @@ function substituteArguments(value: Record<string, unknown>, substitutions: Reco
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
-  return "Unknown error.";
+  return "Something went wrong. Please try again.";
 }

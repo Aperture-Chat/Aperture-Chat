@@ -71,10 +71,10 @@ const COPY = {
     emptyUser: "When an administrator adds a shared prompt, it appears here and in the / menu in chat.",
     readOnlyNotice: "Shared prompts are managed by administrators. You can read them here and insert them from the / menu in chat.",
     namePlaceholder: "e.g. Client status update",
-    categoryPlaceholder: "e.g. client-communications",
+    categoryPlaceholder: "e.g. Client communications",
     descriptionPlaceholder: "When to use this prompt",
     contentLabel: "Prompt",
-    contentHelp: "The text people insert from the / menu. Use {{variable_name}} for values they fill in.",
+    contentHelp: "The text people insert from the / menu. Wrap fill-in-the-blank fields in double curly braces, like {{client_name}}.",
     contentPlaceholder:
       "e.g. Draft a status update for {{client_name}} covering {{topic}}. Keep it under 200 words and flag open decisions.",
     defaultCategory: "general",
@@ -92,9 +92,9 @@ const COPY = {
     readOnlyNotice: "Skills are managed by administrators. You can read them here.",
     namePlaceholder: "e.g. Citation discipline",
     categoryPlaceholder: "e.g. workflow",
-    descriptionPlaceholder: "What this skill makes an agent do",
+    descriptionPlaceholder: "What this skill helps an agent do",
     contentLabel: "Instructions",
-    contentHelp: "Plain language or Markdown. Describe the steps, the rules to follow, and what the output should look like.",
+    contentHelp: "Write in plain language (or Markdown). Describe the steps, rules to follow, and how the output should look.",
     contentPlaceholder: "# Skill name\n\n1. First step the agent should take\n2. Rules it must follow\n\nOutput format: …",
     defaultCategory: "workflow",
   },
@@ -169,7 +169,7 @@ export function ToolLibraryManager({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${savedNoun(mode)} was not saved: ${error instanceof Error ? error.message : "unknown error"}. Your changes are still here; try again.`,
+        message: `Couldn't save ${savedNoun(mode).toLowerCase()}: ${error instanceof Error ? error.message : "something went wrong"}. Your changes are still here — please try again.`,
       });
     } finally {
       setPendingAction(null);
@@ -225,7 +225,7 @@ export function ToolLibraryManager({
 
   async function deleteItem(item: LibraryItem) {
     setOpenMenu(null);
-    if (!window.confirm(`Delete ${item.name}? Agents that use it lose it. This can't be undone.`)) return;
+    if (!window.confirm(`Delete ${item.name}? Agents using it will no longer have it. This can't be undone.`)) return;
     setPendingAction(`${mode}:delete:${item.id}`);
     try {
       if (mode === "template") {
@@ -262,7 +262,7 @@ export function ToolLibraryManager({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${item.name} was not deleted: ${error instanceof Error ? error.message : "unknown error"}`,
+        message: `Couldn't delete ${item.name}: ${error instanceof Error ? error.message : "something went wrong."}`,
       });
     } finally {
       setPendingAction(null);
@@ -519,7 +519,7 @@ function LibraryItemEditor({
         runtime: { surface: "chat", webEnabled: false, citationsEnabled: false, maxCompletionTokens: 2000 },
       });
       const improved = cleanImprovedPrompt(reply.content ?? "");
-      if (!improved) throw new ChatRequestError("The model did not return a usable rewrite.");
+      if (!improved) throw new ChatRequestError("The AI didn't return a usable rewrite. Please try again.");
       setBeforeImprove((current) => current ?? draft.content);
       onDraftChange({ content: improved });
     } catch (nextError) {
@@ -679,7 +679,7 @@ function LibraryItemEditor({
               <div className="lib-field-foot">
                 <small className={`lib-field-hint ${agentLength > AGENT_ATTACHMENT_CHAR_LIMIT ? "is-warning" : ""}`}>
                   {agentLength > AGENT_ATTACHMENT_CHAR_LIMIT
-                    ? `Agents this is attached to only see the first ${AGENT_ATTACHMENT_CHAR_LIMIT.toLocaleString()} characters.`
+                    ? `Attached agents will only see the first ${AGENT_ATTACHMENT_CHAR_LIMIT.toLocaleString()} characters.`
                     : `When attached to an agent, up to ${AGENT_ATTACHMENT_CHAR_LIMIT.toLocaleString()} characters are included in its instructions.`}
                   {mode === "template" ? " The / menu in chat inserts the full prompt." : ""}
                 </small>
@@ -852,13 +852,13 @@ function audienceSummary(item: LibraryItem, data: BootstrapData): string {
 const UNSAVED_AUDIENCE: Record<Audience, string> = {
   only: "Only you will see it once saved.",
   everyone: "Shared with everyone in the workspace once saved.",
-  groups: "Shared with the groups you tick once saved.",
+  groups: "Shared with your selected groups once saved.",
 };
 
 const SAVE_DESTINATION: Record<Audience, string> = {
   only: "Saved to the library for you alone.",
   everyone: "Saved to the shared library for your workspace.",
-  groups: "Saved to the library for the groups you tick.",
+  groups: "Saved to the library for your selected groups.",
 };
 
 /** Who still sees an Only me item besides its creator, named the way the
@@ -872,7 +872,7 @@ function adminNote(audience: Audience, me: BootstrapData["me"]): string | null {
   if (audience === "everyone") return null;
   if (audience === "groups") return "Administrators can also open and edit it.";
   const overseers = privateItemOverseers(me);
-  return `Other administrators can't see it. ${overseers[0].toUpperCase()}${overseers.slice(1)} can.`;
+  return `Other administrators won't see it, though ${overseers} still can.`;
 }
 
 /** Length as the chat runtime counts it (whitespace runs collapse to one space). */

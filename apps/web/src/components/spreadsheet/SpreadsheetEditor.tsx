@@ -486,7 +486,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
   const copySelection = useCallback(async (cut: boolean) => {
     const range = workRange;
     if (cut && hidesRows(range, skipRows)) {
-      flash("Rows hidden by the filter sit between these rows, so they can't be cut together. Copy them, or clear the filter first.");
+      flash("Hidden rows sit within your selection, so these rows can't be cut together. Copy them instead, or clear the filter first.");
       return;
     }
     const block = copyBlock(sheet, range, cut, valueAt, skipRows);
@@ -692,7 +692,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
         isCancelled: () => controller.signal.aborted,
       });
       if (controller.signal.aborted || (!flow.ok && flow.reason === "cancelled")) return;
-      if (!flow.ok) throw new Error("The model's reply could not be read as spreadsheet changes. Try rephrasing.");
+      if (!flow.ok) throw new Error("Couldn't apply the AI's reply to this spreadsheet. Try rephrasing your request.");
       const { result, message, problems } = flow;
       const changed = diffWorkbooks(workbook, result.workbook);
       const anyChange = serializeWorkbook(result.workbook) !== serializeWorkbook(workbook);
@@ -705,7 +705,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
       if (anyChange && result.activeSheetId !== sheet.id) setSheetId(result.activeSheetId);
     } catch (error) {
       if (controller.signal.aborted) return;
-      setAiState((state) => ({ ...state, phase: "error", preview: undefined, error: error instanceof Error ? error.message : "The AI request failed." }));
+      setAiState((state) => ({ ...state, phase: "error", preview: undefined, error: error instanceof Error ? error.message : "Couldn't complete the AI request. Please try again." }));
     }
   }, [ai, workRange, workbook, sheet.id, aiState.label]);
 

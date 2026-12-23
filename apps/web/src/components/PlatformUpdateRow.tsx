@@ -64,10 +64,10 @@ const ACTIVE_PHASES = new Set<PlatformUpdaterPhase>([
 const TERMINAL_PHASES = new Set<PlatformUpdaterPhase>(["succeeded", "failed", "rolled_back"]);
 
 const PHASE_STEPS: { phases: PlatformUpdaterPhase[]; label: string }[] = [
-  { phases: ["requested", "accepted"], label: "Handing the request to the updater" },
-  { phases: ["pulling"], label: "Downloading the new release images" },
-  { phases: ["applying"], label: "Restarting the API, then the web app" },
-  { phases: ["verifying"], label: "Verifying the API health check" },
+  { phases: ["requested", "accepted"], label: "Starting the update" },
+  { phases: ["pulling"], label: "Downloading the new version" },
+  { phases: ["applying"], label: "Restarting Aperture Chat" },
+  { phases: ["verifying"], label: "Checking that everything started cleanly" },
 ];
 
 const PHASE_SHORT_LABEL: Record<PlatformUpdaterPhase, string> = {
@@ -408,8 +408,8 @@ function HoverCardContent({
           </strong>
           <span className="platform-update-meta">
             {unreachable && tone === "active"
-              ? "The API is restarting; the connection will come back on its own."
-              : run.message || "No further detail was reported."}
+              ? "Aperture Chat is restarting—this page will reconnect automatically."
+              : run.message || "No additional details available."}
           </span>
         </div>
         <div className="platform-update-card-footer">
@@ -449,7 +449,7 @@ function HoverCardContent({
       </div>
       <div className="platform-update-card-footer">
         <span>Click to review and install</span>
-        <span>{status.updater.connected ? "One-click install ready" : "Manual steps shown in dialog"}</span>
+        <span>{status.updater.connected ? "Ready to install" : "Manual update steps inside"}</span>
       </div>
     </>
   );
@@ -512,7 +512,7 @@ function PlatformUpdateDialog({
       const next = await applyPlatformUpdate(userId, targetVersion);
       onStatus(next);
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "The update could not be started.");
+      setActionError(error instanceof Error ? error.message : "Couldn't start the update.");
     } finally {
       requestPendingRef.current = false;
       setBusy(null);
@@ -530,15 +530,15 @@ function PlatformUpdateDialog({
       onStatus(next);
       setNotice(
         next.update_available
-          ? `Release list refreshed. Newest release: ${next.latest_version ?? "unknown"}.`
-          : `Release list refreshed. ${next.current_version} is the newest release.`,
+          ? `Checked for updates. Latest version: ${next.latest_version ?? "unknown"}.`
+          : `You're up to date (${next.current_version} is the latest version).`,
       );
     } catch (error) {
       if (error instanceof ChatRequestError && error.status === 429) {
         setNotice(error.message);
         await onRefresh();
       } else {
-        setActionError(error instanceof Error ? error.message : "The release check failed.");
+        setActionError(error instanceof Error ? error.message : "Couldn't check for updates right now.");
       }
     } finally {
       requestPendingRef.current = false;
@@ -583,10 +583,10 @@ function PlatformUpdateDialog({
             <h2 id={titleId}>{heading}</h2>
             <p>
               {active
-                ? "The updater is applying the release. Keep this window open or come back later; the result is recorded either way."
+                ? "Installing the update now. You can keep this window open or come back later—either way, you'll see the result here."
                 : finished
                   ? run.message
-                  : `You are on ${status.current_version}. Installing a release keeps every account, chat, knowledge base, and setting; only the application containers change.`}
+                  : `You're currently on ${status.current_version}. Updating keeps all of your accounts, chats, files, and settings intact—only the application itself is updated.`}
             </p>
           </div>
           <button
@@ -659,19 +659,19 @@ function PlatformUpdateDialog({
             <section className="platform-update-section">
               <h3>How the update runs</h3>
               <ol className="platform-update-steps">
-                <li>The new images are downloaded first. If that fails, nothing changes.</li>
+                <li>The new version downloads first. If the download fails, nothing changes.</li>
                 <li>
-                  The API and web app restart on the new release. Chats are temporarily unavailable;
-                  interrupted replies may need to be sent again.
+                  Aperture Chat restarts on the new version. Chat is briefly unavailable during the restart, and any
+                  reply in progress may need to be sent again.
                 </li>
                 <li>
-                  Both services are checked. If the update fails, the updater attempts to restore the
-                  previous images and reports whether recovery succeeded.
+                  After restarting, the updater checks that everything is healthy. If something goes wrong, it attempts
+                  to roll back to the previous version and reports the outcome.
                 </li>
               </ol>
               <p className="muted-note">
-                Existing data volumes are retained. Back up application data before updating;
-                restoring previous images does not undo database migrations.
+                Your existing data stays intact, though we recommend backing up your data before updating—rolling back
+                the app version does not undo database schema updates.
               </p>
             </section>
           )}
@@ -680,9 +680,9 @@ function PlatformUpdateDialog({
             <section className="platform-update-section platform-update-manual">
               <h3>Manual install on this deployment</h3>
               <p className="muted-note">
-                This deployment was not started with the updater service (it is part of the release
-                image stack, <code>docker-compose.release.yml</code>). Apply the release from the
-                Docker host instead:
+                One-click updates aren&apos;t enabled on this server because the updater service isn&apos;t running (it&apos;s
+                included in <code>docker-compose.release.yml</code>). Run these commands on your server host to update
+                manually:
               </p>
               <pre className="platform-update-code">{manualInstallCommands(targetVersion)}</pre>
             </section>
@@ -690,9 +690,9 @@ function PlatformUpdateDialog({
 
           {status.update_available && !active && updater.configured && !updater.connected && (
             <p className="connector-config-error" role="alert">
-              {updater.problem ?? "The updater sidecar is offline."} One-click install is unavailable until
-              the <code>updater</code> service is running; the manual steps in{" "}
-              <code>docs/DOCKER_RELEASE.md</code> still apply.
+              {updater.problem ?? "The updater service is offline."} One-click install isn&apos;t available until
+              the <code>updater</code> service is back online. You can still update manually using the steps in{" "}
+              <code>docs/DOCKER_RELEASE.md</code>.
             </p>
           )}
 
@@ -710,7 +710,7 @@ function PlatformUpdateDialog({
 
         <div className="modal-actions platform-update-actions">
           <span className="platform-update-checked">
-            {status.checked_at ? `Release list checked ${formatTimestamp(status.checked_at)}` : "Release list not checked yet"}
+            {status.checked_at ? `Last checked ${formatTimestamp(status.checked_at)}` : "Not checked yet"}
             {status.check_error ? ` · ${status.check_error}` : ""}
           </span>
           {!active && (
@@ -718,7 +718,7 @@ function PlatformUpdateDialog({
               className="secondary-button"
               type="button"
               disabled={busy !== null}
-              data-tooltip="Ask GitHub for the newest release list now"
+              data-tooltip="Check GitHub for newer releases now"
               onClick={() => void checkAgain()}
             >
               <RefreshCw size={14} className={busy === "check" ? "is-spinning" : undefined} /> Check again
@@ -732,7 +732,7 @@ function PlatformUpdateDialog({
               <button
                 className="primary-button"
                 type="button"
-                data-tooltip="Reload the browser to load the new web build"
+                data-tooltip="Refresh this page to load the updated app"
                 onClick={() => window.location.reload()}
               >
                 Reload now
@@ -754,8 +754,8 @@ function PlatformUpdateDialog({
                   disabled={!canInstall}
                   data-tooltip={
                     canInstall
-                      ? `Download ${targetVersion} and restart the platform on it`
-                      : "One-click install needs the updater service to be connected"
+                      ? `Download and install ${targetVersion}`
+                      : "Connect the updater service to use one-click install"
                   }
                   onClick={() => void install()}
                 >
@@ -796,7 +796,7 @@ function UpgradeProgress({ run, unreachable }: { run: PlatformUpdaterRun; unreac
               {state === "current" && (
                 <small>
                   {unreachable && run.phase === "applying"
-                    ? "The API is restarting; waiting for it to come back."
+                    ? "Aperture Chat is restarting—waiting for it to come back online."
                     : run.message}
                 </small>
               )}

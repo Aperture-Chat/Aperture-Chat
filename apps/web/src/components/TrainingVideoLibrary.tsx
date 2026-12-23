@@ -66,7 +66,7 @@ export function TrainingAccessVideo({ video, deck, onClose }: {
         video={video} deck={deck} openKey={0} titleId="access-video-title"
         heading={video.title}
         subtitleRest="walkthrough with narration, captions, and sign-in guidance."
-        captionNoteWithAudio="Voiceover, captions, and highlights share the same timeline."
+        captionNoteWithAudio="Voiceover, captions, and on-screen highlights stay in sync."
         captionNoteWithoutAudio="The transcript below has the full narration."
         setupSummary="Step by step"
         setupSummaryTooltip="Show the access and sign-in instructions"
@@ -254,7 +254,7 @@ export function TrainingLessonGuide({
       ? [{ id: "before" as const, label: "Before you begin", tooltip: "What you need in place before the first step" }]
       : []),
     ...(video.verify?.length
-      ? [{ id: "verify" as const, label: "Check it worked", tooltip: "How to confirm the result end to end" }]
+      ? [{ id: "verify" as const, label: "Check it worked", tooltip: "How to confirm everything worked" }]
       : []),
     ...(video.troubleshooting?.length
       ? [{ id: "troubleshoot" as const, label: "Troubleshooting", tooltip: "Messages you may see and how to resolve them" }]
@@ -440,7 +440,7 @@ function TrainingVideoGridLibrary({
                     key={video.id}
                     data-lesson={video.id}
                     aria-label={`Watch ${video.title}`}
-                    data-tooltip={`Play the ${video.title} walkthrough with narration, captions, and callouts`}
+                    data-tooltip={`Play the ${video.title} walkthrough with narration, captions, and highlights`}
                     onClick={() => onOpenVideo(video)}
                   >
                     <Icon size={20} />
@@ -461,7 +461,7 @@ function TrainingVideoGridLibrary({
       </CarvedTray>
       <div className="modal-foot">
         <ListChecks size={15} />
-        <span>Walkthroughs use current platform screens, voiceover, synchronized captions, and UI callouts.</span>
+        <span>Walkthroughs show current screens with voiceover, synced captions, and on-screen highlights.</span>
       </div>
     </>
   );
@@ -525,10 +525,10 @@ export function TrainingDocumentationModal({
             deck={deck}
             openKey={openKey}
             titleId={videoTitleId}
-            heading={`${selectedVideo.title} video`}
-            subtitleRest="walkthrough on current platform screens with narration and callouts."
-            captionNoteWithAudio="Voiceover, captions, and highlights use the same timeline."
-            captionNoteWithoutAudio="Captions and highlights use the same timeline."
+            heading={selectedVideo.title}
+            subtitleRest="walkthrough with narration, captions, and highlights."
+            captionNoteWithAudio="Voiceover, captions, and on-screen highlights stay in sync."
+            captionNoteWithoutAudio="Captions and on-screen highlights stay in sync."
             setupSummary="Step by step"
             setupSummaryTooltip="Show the step-by-step setup instructions for this topic"
             headStart={
@@ -657,9 +657,9 @@ export function TrainingGuidePlaylist({
                 openKey={openKey}
                 titleId="user-guide-video-title"
                 heading={selectedVideo.title}
-                subtitleRest="walkthrough on real platform screens with callouts and captions."
-                captionNoteWithAudio="Voiceover, captions, and highlights share the same timeline."
-                captionNoteWithoutAudio="Captions and highlights share the same timeline; the transcript below has the full narration."
+                subtitleRest="walkthrough with captions and highlights."
+                captionNoteWithAudio="Voiceover, captions, and on-screen highlights stay in sync."
+                captionNoteWithoutAudio="Captions and on-screen highlights stay in sync. The transcript below has the full narration."
                 setupSummary={
                   <>
                     <ListChecks size={14} /> Step by step

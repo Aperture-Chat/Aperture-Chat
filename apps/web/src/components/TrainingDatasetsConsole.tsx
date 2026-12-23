@@ -68,11 +68,11 @@ const FORMAT_DETAILS: Record<TrainingFormat, { label: string; detail: string }> 
   },
   preference: {
     label: "Preference pairs (DPO)",
-    detail: "The original answer as rejected and the revised answer as preferred, from corrections and regenerations.",
+    detail: "Pairs each original answer (less preferred) with the revised or regenerated answer (preferred).",
   },
   kto: {
     label: "Binary feedback (KTO)",
-    detail: "Every judged answer labeled good or bad. Works with thumbs ratings alone.",
+    detail: "Every rated answer marked good or bad. Works with thumbs-up and thumbs-down ratings alone.",
   },
 };
 
@@ -255,7 +255,7 @@ export function TrainingDatasetsConsole({
     try {
       setPolicy(await updateTrainingPolicy(actorUserId, patch));
     } catch (saveError) {
-      setError(errorMessage(saveError, "The setting was not saved."));
+      setError(errorMessage(saveError, "Could not save that setting. Please try again."));
     } finally {
       setSavingPolicy(false);
     }
@@ -301,7 +301,7 @@ export function TrainingDatasetsConsole({
       );
       refresh();
     } catch (reviewError) {
-      setError(errorMessage(reviewError, "The review was not saved."));
+      setError(errorMessage(reviewError, "Could not save your review. Please try again."));
     } finally {
       setReviewing(false);
     }
@@ -321,7 +321,7 @@ export function TrainingDatasetsConsole({
         items: [...examples.items, ...next.items],
       });
     } catch (loadError) {
-      setError(errorMessage(loadError, "More examples could not be loaded."));
+      setError(errorMessage(loadError, "Could not load more examples. Please try again."));
     } finally {
       setExamplesLoading(false);
     }
@@ -350,14 +350,14 @@ export function TrainingDatasetsConsole({
       });
       refresh();
     } catch (archiveError) {
-      setError(errorMessage(archiveError, "The dataset was not updated."));
+      setError(errorMessage(archiveError, "Could not update the dataset. Please try again."));
     }
   }
 
   async function removeDataset(dataset: TrainingDataset) {
     if (
       !window.confirm(
-        `Delete the ${dataset.name} dataset? Its examples stay captured and keep routing to other datasets.`,
+        `Delete the "${dataset.name}" dataset? Its captured examples won't be deleted and will still appear in any other matching datasets.`,
       )
     ) {
       return;
@@ -369,7 +369,7 @@ export function TrainingDatasetsConsole({
       if (datasetFilter === dataset.id) setDatasetFilter("all");
       refresh();
     } catch (deleteError) {
-      setError(errorMessage(deleteError, "The dataset was not deleted."));
+      setError(errorMessage(deleteError, "Could not delete the dataset. Please try again."));
     }
   }
 
@@ -416,7 +416,7 @@ export function TrainingDatasetsConsole({
             <Database size={18} /> Training Data Capture
           </>
         }
-        subtitle="Keep a private, de-identified record of how your people rate and correct answers, so you can fine-tune an open-weight model on your own work later."
+        subtitle="Keep a private record of how your team rates and corrects answers—with identifying details removed—so you can fine-tune your own model later."
         actions={
           policy ? <Pill tone={enabled ? "success" : "neutral"}>{enabled ? "Capturing" : "Off"}</Pill> : undefined
         }
@@ -427,7 +427,7 @@ export function TrainingDatasetsConsole({
               <strong>Capture training signals</strong>
               <small>
                 {enabled
-                  ? "Rated answers and the corrections people make are copied, de-identified, into this organization's training store as chats are saved."
+                  ? "As chats are saved, rated answers and corrections are copied into your organization's private training library with identifying details removed."
                   : "Nothing is captured. Chats, ratings, and corrections are used only for their normal purpose."}
               </small>
             </span>
@@ -493,7 +493,7 @@ export function TrainingDatasetsConsole({
             <span>
               <strong>Skip sensitive or regulated chats</strong>
               <small>
-                Chats carrying a sensitive or regulated retention tag, confirmed or suggested, are never captured.
+                Chats with a sensitive or regulated retention tag (whether confirmed or suggested) are never captured.
               </small>
             </span>
             <Toggle
@@ -508,8 +508,8 @@ export function TrainingDatasetsConsole({
             <span>
               <strong>Conceal people and client names</strong>
               <small>
-                Full names of people in this workspace and your configured client and matter names become placeholders.
-                Identifiers such as SSNs and account numbers are always concealed.
+                Full names of people in this workspace, plus your configured client and matter names, are replaced with placeholders.
+                Personal identifiers such as Social Security numbers and account numbers are always concealed.
               </small>
             </span>
             <Toggle
@@ -567,9 +567,9 @@ export function TrainingDatasetsConsole({
           <div className="policy-callout datasets-zdr-callout">
             <Lock size={15} />
             <span>
-              Your model providers keep running under zero data retention: captured examples never go to a provider.
-              They stay in this deployment until an administrator downloads a dataset, and every download is audited.
-              Examples follow their chat, so deleting a chat or a retention purge removes its examples too.
+              Your model providers remain under zero data retention—captured examples are never sent to a provider.
+              They stay inside your own deployment until an administrator downloads a dataset, and every download is logged in the audit trail.
+              Examples stay tied to their original chat, so deleting a chat or removing it on a retention schedule deletes its examples too.
             </span>
           </div>
         </div>
@@ -611,9 +611,9 @@ export function TrainingDatasetsConsole({
             <small>{plural(overview?.excluded ?? 0, "example")} excluded</small>
           </div>
           <div className="feedback-summary-card">
-            <span>Values de-identified</span>
+            <span>Details concealed</span>
             <strong>{(overview?.redactions ?? 0).toLocaleString()}</strong>
-            <small>Concealed before storage</small>
+            <small>Replaced before saving</small>
           </div>
         </div>
         {overview && overview.total > 0 ? (
@@ -685,7 +685,7 @@ export function TrainingDatasetsConsole({
             <Layers size={18} /> Datasets
           </>
         }
-        subtitle="Each dataset routes matching examples automatically. One example can feed several datasets."
+        subtitle="Each dataset automatically collects examples that match its rules. One example can appear in multiple datasets."
         actions={
           <button
             className="primary-button compact"
@@ -775,7 +775,7 @@ export function TrainingDatasetsConsole({
                       className="icon-button"
                       type="button"
                       aria-label={`Edit ${dataset.name}`}
-                      data-tooltip="Edit name, format, and routing rules"
+                      data-tooltip="Edit name, format, and matching rules"
                       onClick={() =>
                         setEditor({
                           dataset,
@@ -798,8 +798,8 @@ export function TrainingDatasetsConsole({
                       aria-label={dataset.archived ? `Restore ${dataset.name}` : `Archive ${dataset.name}`}
                       data-tooltip={
                         dataset.archived
-                          ? "Restore this dataset so it routes examples again"
-                          : "Archive: stop routing examples here"
+                          ? "Restore this dataset so matching examples are added again"
+                          : "Archive this dataset and stop adding new examples"
                       }
                       onClick={() => void archiveDataset(dataset, !dataset.archived)}
                     >
@@ -809,7 +809,7 @@ export function TrainingDatasetsConsole({
                       className="icon-button danger-icon-button"
                       type="button"
                       aria-label={`Delete ${dataset.name}`}
-                      data-tooltip="Delete this dataset definition; examples stay captured"
+                      data-tooltip="Delete this dataset (captured examples are kept)"
                       onClick={() => void removeDataset(dataset)}
                     >
                       <Trash2 size={15} />
@@ -830,7 +830,7 @@ export function TrainingDatasetsConsole({
               <ListChecks size={18} /> Review Examples
             </>
           }
-          subtitle="Every example is shown exactly as it would be exported, already de-identified."
+          subtitle="Every example is shown exactly as it will be exported, with personal details already removed."
         >
           <div className="datasets-review-toolbar">
             <div className="datasets-segmented" role="group" aria-label="Review state">
@@ -1062,7 +1062,7 @@ function RuleSummary({
   ];
   const active = rows.filter(([, values]) => values.length > 0);
   if (active.length === 0) {
-    return <p className="datasets-rule-summary is-open">Routes every captured example its format can use.</p>;
+    return <p className="datasets-rule-summary is-open">Includes every captured example that fits this format.</p>;
   }
   return (
     <dl className="datasets-rule-summary">
@@ -1120,7 +1120,7 @@ function ExampleCard({
           ))}
           {example.redaction_count > 0 && (
             <Pill tone="info" icon={<Lock size={11} />}>
-              {plural(example.redaction_count, "value")} concealed
+              {plural(example.redaction_count, "detail")} concealed
             </Pill>
           )}
         </div>
@@ -1129,7 +1129,7 @@ function ExampleCard({
           {example.dataset_ids.length > 0
             ? ` · In ${example.dataset_ids.map((id) => datasetNames.get(id) ?? id).join(", ")}`
             : " · Not in any dataset"}
-          {example.practice_source === "keywords" ? " · Practice area from keywords" : ""}
+          {example.practice_source === "keywords" ? " · Matched by keywords" : ""}
         </small>
       </header>
 
@@ -1293,7 +1293,7 @@ function DatasetEditorDialog({
     try {
       await onSave({ dataset: state.dataset, draft });
     } catch (saveError) {
-      setError(errorMessage(saveError, "The dataset was not saved."));
+      setError(errorMessage(saveError, "Could not save the dataset. Please try again."));
       setSaving(false);
     }
   }
@@ -1317,7 +1317,7 @@ function DatasetEditorDialog({
           </span>
           <div>
             <h2 id={titleId}>{state.dataset ? `Edit ${state.dataset.name}` : "New dataset"}</h2>
-            <p>Choose a training format and which examples belong here. Leave a rule empty to accept everything.</p>
+            <p>Choose a training format and which examples to include. Leave any filter blank to include everything.</p>
           </div>
           <button
             className="icon-button"
@@ -1569,7 +1569,7 @@ function DownloadDialog({
       triggerBlobDownload(blob, filename);
       onDownloaded(`Downloaded ${dataset.name} (${plural(count, "example")}).`);
     } catch (downloadError) {
-      setError(errorMessage(downloadError, "The download did not start."));
+      setError(errorMessage(downloadError, "Could not start the download. Please try again."));
       setDownloading(false);
     }
   }
@@ -1592,8 +1592,8 @@ function DownloadDialog({
           <div>
             <h2 id={titleId}>Download {dataset.name}</h2>
             <p>
-              A ZIP with <code>train.jsonl</code> in {FORMAT_DETAILS[dataset.format].label} format, line-aligned labels
-              in <code>metadata.jsonl</code>, and a dataset card. No user names or chat ids are included.
+              A ZIP file containing <code>train.jsonl</code> ({FORMAT_DETAILS[dataset.format].label}), matching labels
+              in <code>metadata.jsonl</code>, and a dataset summary card. No names or chat IDs are included.
             </p>
           </div>
           <button

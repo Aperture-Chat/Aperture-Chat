@@ -248,7 +248,7 @@ test("provider key reveal opens replacement-key flow and delete reconciles again
 
   expect(await screen.findByLabelText("Key name")).toHaveValue("OpenRouter Replacement");
   expect(screen.getByLabelText("API key or secret")).toHaveValue("");
-  expect(screen.getByText(/Create the replacement key in OpenRouter/i)).toBeInTheDocument();
+  expect(screen.getByText(/Generate a new key in OpenRouter/i)).toBeInTheDocument();
 
   fireEvent.click(within(row).getByRole("button", { name: "Delete OpenRouter Primary" }));
   const question = screen.getByRole("dialog", { name: "Delete the key OpenRouter Primary?" });
@@ -313,7 +313,7 @@ test("the Org Settings tooltip and the console header say what the console holds
   renderPlatform(platformOwnerData(), {});
   expect(screen.getByRole("tab", { name: "Org Settings" })).toHaveAttribute(
     "data-tooltip",
-    "Manage search, roles, SSO, branding, policies, budgets, and Elastic analytics",
+    "Manage search, user roles, single sign-on, branding, policies, budgets, and Elastic exports",
   );
   const header = screen.getByRole("heading", { name: "Platform Owner Console" }).closest("header")!;
   expect(header).not.toHaveTextContent(/connector/i);
@@ -368,7 +368,7 @@ test("platform owner can create a provider with a vaulted key", async () => {
   fireEvent.change(screen.getByLabelText("API key or secret"), { target: { value: "anthropic-secret-1234" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Provider" }));
 
-  expect(await screen.findByText(/Anthropic Legal provider and masked key metadata saved/i)).toBeInTheDocument();
+  expect(await screen.findByText(/Saved Anthropic Legal and its API key/i)).toBeInTheDocument();
   expect(createProvider).toHaveBeenCalledWith(
     expect.objectContaining({
       name: "Anthropic Legal",
@@ -406,7 +406,7 @@ test("failed provider registration keeps the form and creates no ghost provider 
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Retry Provider" } });
   fireEvent.change(screen.getByLabelText("API key or secret"), { target: { value: "synthetic-key-test" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Provider" }));
-  expect(await screen.findByText(/Retry Provider was not added/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't add Retry Provider/)).toBeInTheDocument();
   expect(screen.getByLabelText("Name")).toHaveValue("Retry Provider");
   expect(screen.getByLabelText("API key or secret")).toHaveValue("synthetic-key-test");
   expect(screen.queryByRole("heading", { name: "Retry Provider" })).not.toBeInTheDocument();
@@ -430,7 +430,7 @@ test("failed key setup retains the registered provider and retries its key witho
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Partial Provider" } });
   fireEvent.change(screen.getByLabelText("API key or secret"), { target: { value: "synthetic-key-test" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Provider" }));
-  expect(await screen.findByText(/Partial Provider was created, but its key setup did not finish/)).toBeInTheDocument();
+  expect(await screen.findByText(/Partial Provider was added, but its API key couldn't be saved/)).toBeInTheDocument();
   const card = screen.getByRole("heading", { name: "Partial Provider" }).closest(".provider-card") as HTMLElement;
   expect(within(card).getByText("Needs key")).toBeInTheDocument();
   expect(within(card).getByLabelText("API key or secret")).toHaveValue("synthetic-key-test");
@@ -448,7 +448,7 @@ test("provider creation without a connected API does not invent a local provider
   fireEvent.click(screen.getByRole("button", { name: "Add Provider" }));
   fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Unconnected Provider" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Provider" }));
-  expect(await screen.findByText(/provider or key API is not connected/)).toBeInTheDocument();
+  expect(await screen.findByText(/the server isn't connected/)).toBeInTheDocument();
   expect(screen.getByLabelText("Name")).toHaveValue("Unconnected Provider");
   expect(screen.queryByRole("heading", { name: "Unconnected Provider" })).not.toBeInTheDocument();
 });
@@ -488,7 +488,7 @@ test("platform owner can edit provider connection metadata", async () => {
   expect(within(providerCard).getByLabelText("Catalog scope")).toHaveValue("zdr");
   fireEvent.click(within(providerCard).getByRole("button", { name: "Save Connection" }));
 
-  expect(await screen.findByText("OpenRouter ZDR connection saved through the platform API.")).toBeInTheDocument();
+  expect(await screen.findByText("Saved connection settings for OpenRouter ZDR.")).toBeInTheDocument();
   expect(updateProvider).toHaveBeenCalledWith(
     provider.id,
     expect.objectContaining({
@@ -566,7 +566,7 @@ test("failed catalog sync never marks an unvalidated provider connected", async 
   fireEvent.click(within(card).getByRole("button", { name: "Sync Models" }));
   expect(within(card).getByText("Needs validation")).toBeInTheDocument();
   rejectSync(new Error("Provider is unavailable"));
-  expect(await screen.findByText("OpenRouter model sync failed: Provider is unavailable")).toBeInTheDocument();
+  expect(await screen.findByText("Couldn't sync models for OpenRouter: Provider is unavailable")).toBeInTheDocument();
   expect(within(card).getByText("Needs validation")).toBeInTheDocument();
 });
 
@@ -578,7 +578,7 @@ test("catalog sync without a discovery API cannot manufacture connection metadat
   selectTab("Providers");
   const card = screen.getByRole("heading", { name: "OpenRouter" }).closest(".provider-card") as HTMLElement;
   fireEvent.click(within(card).getByRole("button", { name: "Sync Models" }));
-  expect(await screen.findByText(/OpenRouter model sync failed: Model discovery is unavailable/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't sync models for OpenRouter: Model sync isn't available/)).toBeInTheDocument();
   expect(updateProvider).not.toHaveBeenCalled();
   expect(within(card).getByText("Needs validation")).toBeInTheDocument();
 });
@@ -595,7 +595,7 @@ test("provider setup protects the pending draft and permits retry after failure"
   expect(screen.getByLabelText("API key or secret")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Close form" })).toBeDisabled();
   rejectCreation(new Error("Connection unavailable"));
-  expect(await screen.findByText(/Example provider was not added/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't add Example provider/)).toBeInTheDocument();
   expect(screen.getByLabelText("Name")).toBeEnabled();
   expect(screen.getByLabelText("Name")).toHaveValue("Example provider");
 });
@@ -609,7 +609,7 @@ test("models tab only exposes synced provider catalog controls", async () => {
   expect(screen.getByRole("tabpanel", { name: "Models" })).toBeInTheDocument();
   expect(screen.getByText("Organization Model Availability")).toBeInTheDocument();
   expect(
-    screen.getByText("Sync provider catalogs and control which API models can flow down to tenant admins."),
+    screen.getByText("Choose which synced models are turned on for your organization and available for tenant admins to assign to groups."),
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Search models")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Create Model" })).not.toBeInTheDocument();
@@ -674,7 +674,7 @@ test("model list column filters narrow by provider, model lab, and runtime route
   fireEvent.change(screen.getByLabelText("Runtime route contains"), { target: { value: "gpt-oss" } });
   expect(listedModels()).toEqual(["GPT OSS 120B"]);
   fireEvent.change(screen.getByLabelText("Runtime route contains"), { target: { value: "no-such-route" } });
-  expect(screen.getByText("No models match the current column filters.")).toBeInTheDocument();
+  expect(screen.getByText("No models match the selected filters.")).toBeInTheDocument();
 });
 
 test("models tab displays provider catalog in ascending alphanumeric model order", async () => {
@@ -725,7 +725,7 @@ test("documentation opens owner guide and audit replaces the old activity log ac
     "Single sign-on with Google Workspace",
     "Single sign-on with WorkOS",
     "Go live: groups, MFA, and enforcement",
-    "Policies, budget, and the connector ceiling",
+    "Policies, budgets, and workspace connectors",
     "Platform branding",
     "Review workspace search readiness",
     "Analytics: runtime, activity, and usage",
@@ -747,13 +747,13 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByRole("link", { name: "Interactive platform guide" })).toHaveAttribute("href", "https://aperturechat.com/guide.html");
 
   fireEvent.click(screen.getByRole("button", { name: "Watch Providers and connections" }));
-  expect(screen.getByRole("dialog", { name: "Providers and connections video" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Providers and connections" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveTextContent("Providers and connections");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/provider-setup.mp3");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-autoplay", "false");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-initial-frame", "0");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-always-show-controls", "true");
-  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and on-screen highlights stay in sync.")).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Step by step" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
@@ -761,10 +761,10 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByRole("heading", { name: "Single sign-on" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Watch Single sign-on, start to finish" }));
-  expect(screen.getByRole("dialog", { name: "Single sign-on, start to finish video" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Single sign-on, start to finish" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveTextContent("Single sign-on, start to finish");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/sso-setup.mp3");
-  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and on-screen highlights stay in sync.")).toBeInTheDocument();
   // The written guide carries each provider's complete path and the real refusal messages.
   expect(screen.getByRole("tab", { name: "Step by step", selected: true })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Microsoft Entra ID" }));
@@ -774,14 +774,14 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Watch Platform branding" }));
-  expect(screen.getByRole("dialog", { name: "Platform branding video" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Platform branding" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveTextContent("Platform branding");
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/owner/branding.mp3");
-  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and on-screen highlights stay in sync.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "Watch Policies, budget, and the connector ceiling" }));
-  expect(screen.getByRole("dialog", { name: "Policies, budget, and the connector ceiling video" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Watch Policies, budgets, and workspace connectors" }));
+  expect(screen.getByRole("dialog", { name: "Policies, budgets, and workspace connectors" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveAttribute(
     "data-audio-src",
     "training/owner/policies-connectors.mp3",
@@ -790,7 +790,7 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Watch Share reports with the Aperture Chat maintainers" }));
-  expect(screen.getByRole("dialog", { name: "Share reports with the Aperture Chat maintainers video" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Share reports with the Aperture Chat maintainers" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveAttribute(
     "data-audio-src",
     "training/owner/owner-reports-sharing.mp3",
@@ -805,7 +805,7 @@ test("documentation opens owner guide and audit replaces the old activity log ac
   expect(screen.getByText("User Prompt Activity")).toBeInTheDocument();
   expect(screen.getByText("Security Alerts")).toBeInTheDocument();
   expandPanel("User Prompt Activity");
-  expect(screen.getByText("Prompt activity endpoint is not connected")).toBeInTheDocument();
+  expect(screen.getByText("Prompt activity isn't connected")).toBeInTheDocument();
   expect(screen.getByText("Recent Governance Activity")).toBeInTheDocument();
 });
 
@@ -1004,7 +1004,7 @@ test("audit tab drills into user prompts and acknowledges security alerts", asyn
   expect(within(promptList).getByText("Review DLP boundaries")).toBeInTheDocument();
   expect(within(promptList).getByText("1 active alert")).toBeInTheDocument();
   fireEvent.click(within(promptList).getByText("Review DLP boundaries"));
-  const previewDialog = screen.getByRole("dialog", { name: "Prompt and model output" });
+  const previewDialog = screen.getByRole("dialog", { name: "Conversation preview" });
   // The preview drills into the whole thread: the earlier exchange outside
   // the list window loads in, oldest first, with the clicked turn marked.
   await waitFor(() => expect(listThreadPromptActivity).toHaveBeenCalledWith("thread-jane-dlp"));
@@ -1031,8 +1031,8 @@ test("audit tab drills into user prompts and acknowledges security alerts", asyn
     "src",
     "/api/chat/generated-images/jane-audit-image.jpg?token=fresh-token",
   );
-  fireEvent.click(within(previewDialog).getByRole("button", { name: "Close prompt and model output preview" }));
-  expect(screen.queryByRole("dialog", { name: "Prompt and model output" })).not.toBeInTheDocument();
+  fireEvent.click(within(previewDialog).getByRole("button", { name: "Close conversation preview" }));
+  expect(screen.queryByRole("dialog", { name: "Conversation preview" })).not.toBeInTheDocument();
 
   const alertList = await screen.findByRole("list", { name: "Security alerts" });
   expect(within(alertList).getByText("Payment card number")).toBeInTheDocument();
@@ -1130,7 +1130,7 @@ test("audit issue cards, prompt CSV export, and model activity charts follow pro
     for (const group of ["Security signals", "Identity & access", "Providers & secrets", "Models, connectors & automations"]) {
       expect(screen.getByRole("region", { name: group })).toBeInTheDocument();
     }
-    expect(screen.getByText(/signals need attention/)).toBeInTheDocument();
+    expect(screen.getByText(/checks need attention/)).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Audit events by day" })).toBeInTheDocument();
     // Groups with issues open on load; expanding the rest shows every signal as a compact row.
     const expandAll = screen.queryByRole("button", { name: "Expand all" });
@@ -1140,7 +1140,7 @@ test("audit issue cards, prompt CSV export, and model activity charts follow pro
     ownerSignalRows.forEach((row) => {
       expect(row.tagName).toBe("BUTTON");
       expect(row).toHaveAttribute("aria-haspopup", "dialog");
-      expect(row).toHaveAttribute("data-tooltip", expect.stringContaining("review every record"));
+      expect(row).toHaveAttribute("data-tooltip", expect.stringContaining("Select to view details"));
     });
     fireEvent.click(screen.getByRole("radio", { name: "Cards" }));
     expect(document.querySelectorAll(".audit-signal-row")).toHaveLength(0);
@@ -1149,7 +1149,7 @@ test("audit issue cards, prompt CSV export, and model activity charts follow pro
 
     const expiredKeysCard = screen.getByText("Expired keys").closest(".audit-signal-row");
     const promptWatchlistCard = screen.getByText("Prompt watchlist").closest(".audit-signal-row");
-    const unscopedModelsCard = screen.getByText("Unscoped models").closest(".audit-signal-row");
+    const unscopedModelsCard = screen.getByText("Unrestricted models").closest(".audit-signal-row");
     expect(expiredKeysCard).toHaveClass("is-issue");
     expect(promptWatchlistCard).toHaveClass("is-issue");
     expect(unscopedModelsCard).toHaveClass("is-issue");
@@ -1157,14 +1157,14 @@ test("audit issue cards, prompt CSV export, and model activity charts follow pro
     fireEvent.click(expiredKeysCard!);
     const expiredKeysDialog = screen.getByRole("dialog", { name: "Expired keys" });
     expect(within(expiredKeysDialog).getByText(data.providerKeys[0].name)).toBeInTheDocument();
-    expect(within(expiredKeysDialog).getByText(/secret values are never included/i)).toBeInTheDocument();
-    fireEvent.click(within(expiredKeysDialog).getByRole("button", { name: "Close Expired keys investigation" }));
+    expect(within(expiredKeysDialog).getByText(/secret values are never shown here/i)).toBeInTheDocument();
+    fireEvent.click(within(expiredKeysDialog).getByRole("button", { name: "Close Expired keys details" }));
 
     fireEvent.click(promptWatchlistCard!);
     const watchlistDialog = screen.getByRole("dialog", { name: "Prompt watchlist" });
     expect(within(watchlistDialog).getByText("Social Security number")).toBeInTheDocument();
     expect(within(watchlistDialog).getByText(/Jane Smith.*gpt-4o.*high dlp/i)).toBeInTheDocument();
-    fireEvent.click(within(watchlistDialog).getByRole("button", { name: "Close Prompt watchlist investigation" }));
+    fireEvent.click(within(watchlistDialog).getByRole("button", { name: "Close Prompt watchlist details" }));
 
     pickFilterUsers("Prompt activity filter user", "Jane Smith");
     fireEvent.change(screen.getByLabelText("Prompt activity filter start date"), {
@@ -1357,7 +1357,7 @@ test("platform analytics shows submitted issue reports beside sentiment", async 
   expect(await screen.findByText("Export remains stuck")).toBeInTheDocument();
   expect(screen.getByText("Issue reports").closest(".feedback-summary-card")).toHaveTextContent("1");
   fireEvent.click(screen.getByRole("button", { name: "Preview issue report: Export remains stuck" }));
-  expect(screen.getByRole("dialog", { name: "Platform issue report" })).toHaveTextContent(
+  expect(screen.getByRole("dialog", { name: "Issue report" })).toHaveTextContent(
     "PDF export remains on Preparing after two minutes.",
   );
 });
@@ -1379,7 +1379,7 @@ test("model edit details persists owner naming, route, and notes", async () => {
   fireEvent.change(within(modelItem).getByLabelText("Notes"), { target: { value: "Use for ZDR tenant work." } });
   fireEvent.click(within(modelItem).getByRole("button", { name: "Save details" }));
 
-  expect(await screen.findByText("Azure Mini - ZDR model details saved through the platform API.")).toBeInTheDocument();
+  expect(await screen.findByText("Saved details for Azure Mini - ZDR.")).toBeInTheDocument();
   expect(updateModel).toHaveBeenCalledWith(
     "gpt-4o-mini",
     expect.objectContaining({
@@ -1474,7 +1474,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
   fireEvent.change(screen.getByLabelText("Role"), { target: { value: "PLATFORM_OWNER" } });
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
-  expect(await screen.findByText("Morgan Owner account created through the admin API.")).toBeInTheDocument();
+  expect(await screen.findByText("Created an account for Morgan Owner.")).toBeInTheDocument();
   expect(createUser).toHaveBeenCalledWith(
     expect.objectContaining({
       display_name: "Morgan Owner",
@@ -1490,7 +1490,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
   fireEvent.change(screen.getByLabelText("Role"), { target: { value: "TENANT_ADMIN" } });
   fireEvent.click(screen.getByRole("button", { name: "Create account" }));
 
-  expect(await screen.findByText("Casey Admin account created through the admin API.")).toBeInTheDocument();
+  expect(await screen.findByText("Created an account for Casey Admin.")).toBeInTheDocument();
   expect(createUser).toHaveBeenCalledWith(
     expect.objectContaining({
       display_name: "Casey Admin",
@@ -1511,7 +1511,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
     expect(updatePlatformSettings).toHaveBeenCalledWith({ downstream_api_enabled: false }),
   );
   expect(
-    await screen.findByText("Downstream API access is disabled platform-wide. Existing keys are preserved but cannot authenticate."),
+    await screen.findByText("Downstream API access is turned off for everyone. Existing keys are kept on file, but they won't work until this is turned back on."),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("switch", { name: "Tenant admins can create admins" }));
@@ -1519,7 +1519,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
     expect(updatePlatformSettings).toHaveBeenCalledWith({ tenant_admins_can_create_admins: true }),
   );
   expect(
-    await screen.findByText("Tenant admins can create and manage other tenant admins under owner policy."),
+    await screen.findByText("Tenant admins can now add and manage other tenant admins."),
   ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("switch", { name: "Require SSO for admins" }));
@@ -1527,7 +1527,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
     expect(updatePlatformSettings).toHaveBeenCalledWith({ require_sso_for_admins: true }),
   );
   expect(
-    await screen.findByText("Admin accounts must now sign in through SSO; local admin sign-in is rejected."),
+    await screen.findByText("Admins must now sign in with SSO. Password sign-in is turned off for admin accounts."),
   ).toBeInTheDocument();
 
   // Memory is the top of the four-tier cascade: nothing downstream can turn it
@@ -1543,7 +1543,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
     expect(updatePlatformSettings).toHaveBeenCalledWith({ default_user_group_enabled: false }),
   );
   expect(
-    await screen.findByText("Enabled models will no longer auto-include the default group."),
+    await screen.findByText("Newly enabled models won't automatically be shared with the Default Users group."),
   ).toBeInTheDocument();
 
   // User agent authoring is an enforced organization ceiling: the toggle saves
@@ -1553,9 +1553,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
   });
   expect(userAgentsToggle).toHaveAttribute("aria-checked", "false");
   expect(
-    screen.getByText(
-      "Only tenant admins and platform owners can create or edit agent profiles. Turn on to let admins grant Can build agents to specific groups.",
-    ),
+    screen.getByText(/Can build agents/),
   ).toBeInTheDocument();
   fireEvent.click(userAgentsToggle);
   await waitFor(() =>
@@ -1583,7 +1581,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
     target: { value: "otpauth://totp/Example:morgan.owner@example.com?secret=EXAMPLEONLY&issuer=Example" },
   });
   expect(document.querySelector(".sso-qr-code")).not.toBeInTheDocument();
-  expect(screen.getByText("Use a valid TOTP/HOTP URI with a base32 secret of at least 16 characters.")).toBeInTheDocument();
+  expect(screen.getByText("Enter a valid authenticator URI (otpauth://totp or otpauth://hotp) with a secret key of at least 16 characters.")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("QR enrollment URI"), {
     target: {
       value:
@@ -1643,7 +1641,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
   fireEvent.click(screen.getByRole("button", { name: "Apply branding" }));
   expect(
     await within(brandingSection).findByText(
-      "Example AI branding saved through the platform API and will persist across reloads.",
+      "Example AI branding saved.",
     ),
   ).toBeInTheDocument();
   expect(updateTenantBranding).toHaveBeenCalledWith(
@@ -1670,7 +1668,7 @@ test("platform owner side panels manage users, policies, branding, and elastic s
   fireEvent.click(screen.getByRole("button", { name: "Reset defaults" }));
   expect(
     await within(brandingSection).findByText(
-      "Default Aperture Chat branding saved through the platform API and will persist across reloads.",
+      "Default Aperture Chat branding saved.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByLabelText("Platform name")).toHaveValue("Aperture Chat");
@@ -1719,7 +1717,7 @@ test("logo and icon change independently, and an empty name saves image-only bra
 
   fireEvent.click(within(section).getByRole("button", { name: "Apply branding" }));
   expect(
-    await within(section).findByText("Image-only branding saved through the platform API and will persist across reloads."),
+    await within(section).findByText("Image-only branding saved."),
   ).toBeInTheDocument();
   expect(updateTenantBranding).toHaveBeenCalledWith(
     data.currentTenant.id,
@@ -1765,7 +1763,7 @@ test("an icon can be dropped on its card, and unusable files and addresses are r
   fireEvent.change(screen.getByLabelText("Platform logo URL"), { target: { value: "http://assets.example.com/logo.png" } });
   fireEvent.click(within(section).getByRole("button", { name: "Apply branding" }));
   expect(
-    await within(section).findByText("Image addresses must start with https://. Upload the file instead if it is not hosted."),
+    await within(section).findByText("Image links must start with https://. If the image isn't hosted online, upload the file instead."),
   ).toBeInTheDocument();
   expect(updateTenantBranding).not.toHaveBeenCalled();
 });
@@ -1867,7 +1865,7 @@ test("owner connects Elastic from the console, verifies it, and syncs", async ()
   expect(screen.getByText("Can write Aperture indices")).toBeInTheDocument();
   // The key is never kept in the form once the vault has it.
   expect(screen.getByLabelText("Elastic API key")).toHaveValue("");
-  expect(screen.getByLabelText("Elastic API key")).toHaveAttribute("placeholder", expect.stringContaining("Stored"));
+  expect(screen.getByLabelText("Elastic API key")).toHaveAttribute("placeholder", expect.stringContaining("Saved key"));
 
   fireEvent.click(screen.getByRole("button", { name: /Sync now/ }));
   await waitFor(() => expect(syncElastic).toHaveBeenCalledWith({ full: false }));
@@ -1905,7 +1903,7 @@ test("owner directory exposes profile context for owner-visible accounts", async
       "Aperture Platform Owner",
       "Email: owner@aperture.local",
       "Phone: +1 555 0198",
-      "Position: Aperture Chat",
+      "Firm / organization: Aperture Chat",
       "Bio: Platform governance owner.",
       "Website: https://aperture-chat.example",
       "Role: Platform Owner",
@@ -2074,21 +2072,21 @@ test("owner deletes users and admins after a question and deactivates owners", a
   // Confirming hard-deletes users and admins through the admin API.
   fireEvent.click(screen.getByRole("button", { name: "Remove Jane Smith" }));
   answer("Delete Jane Smith's account?", "Delete account");
-  await screen.findByText("Jane Smith was permanently deleted through the admin API.");
+  await screen.findByText("Jane Smith's account has been permanently deleted.");
   expect(deleteUser).toHaveBeenCalledWith("user-jane");
   expect(screen.queryByText("jane.smith@example.com")).not.toBeInTheDocument();
 
   // The gentler choice is offered there too.
   fireEvent.click(screen.getByRole("button", { name: "Remove Alex Morgan" }));
   answer("Delete Alex Morgan's account?", "Deactivate instead");
-  await screen.findByText("Alex Morgan deactivated through the admin API.");
+  await screen.findByText("Alex Morgan's account has been deactivated.");
   expect(deactivateUser).toHaveBeenCalledWith("user-admin");
   expect(deleteUser).toHaveBeenCalledOnce();
 
   // Owner accounts deactivate instead of delete, still behind the question.
   fireEvent.click(screen.getByRole("button", { name: "Remove Jordan Lee" }));
   answer("Deactivate Jordan Lee?", "Deactivate");
-  await screen.findByText("Jordan Lee deactivated through the admin API.");
+  await screen.findByText("Jordan Lee's account has been deactivated.");
   expect(deactivateUser).toHaveBeenLastCalledWith("user-jordan");
 
   // The signed-in owner can never remove their own account.
@@ -2172,7 +2170,7 @@ test("owner alerts tab saves SMTP settings without echoing the password and show
     }),
   );
   await waitFor(() => expect(passwordInput).toHaveValue(""));
-  expect(await screen.findByText("SMTP settings saved.")).toBeInTheDocument();
+  expect(await screen.findByText("Email settings saved.")).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Test email recipient"), {
     target: { value: "owner@example.com" },
@@ -2229,8 +2227,8 @@ test("owner alert rules list labels every rule with its scope", async () => {
 
   expect(await screen.findByText("Owner watch")).toBeInTheDocument();
   expect(screen.getByText("Tenant watch")).toBeInTheDocument();
-  expect(screen.getByText("platform")).toBeInTheDocument();
-  expect(screen.getByText("tenant")).toBeInTheDocument();
+  expect(screen.getByText("Platform")).toBeInTheDocument();
+  expect(screen.getByText("Organization")).toBeInTheDocument();
 });
 
 test("owner archives an alert delivery and can reveal and restore it", async () => {
@@ -2278,7 +2276,7 @@ test("owner archives an alert delivery and can reveal and restore it", async () 
   fireEvent.click(screen.getByRole("button", { name: "Archive Owner watch delivery" }));
   await waitFor(() => expect(setAlertNotificationArchived).toHaveBeenCalledWith("notification-1", true));
   // Archived rows leave the default view and the toggle appears.
-  expect(await screen.findByText("Every delivery is archived")).toBeInTheDocument();
+  expect(await screen.findByText("All deliveries are archived")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /Show archived \(1\)/ }));
   const archivedRow = screen.getByText("Owner watch").closest(".alert-delivery-row") as HTMLElement;
@@ -2442,7 +2440,7 @@ test("workspace budget pins to the deployment tenant and labels zero as unlimite
   const limitInput = screen.getByLabelText("Token budget limit");
   fireEvent.change(limitInput, { target: { value: "50000" } });
   fireEvent.click(screen.getByRole("button", { name: /Save budget policy/ }));
-  expect(await screen.findByText(/Workspace ceiling saved at 50,000 tokens daily\./)).toBeInTheDocument();
+  expect(await screen.findByText(/Workspace budget saved: 50,000 tokens daily\./)).toBeInTheDocument();
   const patch = budgetRequests.find((request) => request.method === "PATCH");
   expect(patch).toMatchObject({
     tenantHeader: data.currentTenant.slug,
@@ -2453,7 +2451,7 @@ test("workspace budget pins to the deployment tenant and labels zero as unlimite
   fireEvent.change(screen.getByLabelText("Budget reset period"), { target: { value: "month" } });
   fireEvent.change(screen.getByLabelText("Dollar budget limit"), { target: { value: "125.50" } });
   fireEvent.click(screen.getByRole("button", { name: /Save budget policy/ }));
-  expect(await screen.findByText(/Workspace ceiling saved at \$125\.50 monthly\./)).toBeInTheDocument();
+  expect(await screen.findByText(/Workspace budget saved: \$125\.50 monthly\./)).toBeInTheDocument();
   expect(budgetRequests.at(-1)).toMatchObject({
     tenantHeader: data.currentTenant.slug,
     body: { budget_unit: "usd", budget_period: "month", limit_value: 125.5 },
@@ -2461,7 +2459,7 @@ test("workspace budget pins to the deployment tenant and labels zero as unlimite
 
   fireEvent.change(screen.getByLabelText("Dollar budget limit"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: /Save budget policy/ }));
-  expect(await screen.findByText(/Workspace ceiling saved as unlimited/)).toBeInTheDocument();
+  expect(await screen.findByText(/Workspace budget set to unlimited/)).toBeInTheDocument();
 });
 
 test("workspace budget reads nothing when the service has several organizations and none is in scope", async () => {
@@ -2480,7 +2478,7 @@ test("workspace budget reads nothing when the service has several organizations 
   selectTab("Org Settings");
   expandPanel("Workspace Usage Budget");
 
-  expect(await screen.findByText("No single organization to show")).toBeInTheDocument();
+  expect(await screen.findByText("Multiple organizations configured")).toBeInTheDocument();
   expect(screen.queryByText("Loading the workspace budget…")).not.toBeInTheDocument();
   expect(screen.queryByText("Unknown tenant slug.")).not.toBeInTheDocument();
   expect(budgetRequests).toEqual([]);
@@ -2516,10 +2514,10 @@ test("sso protocol picker labels SAML as deferred and not selectable", async () 
   expandPanel("Single Sign-On");
 
   const samlOption = screen.getByRole("option", {
-    name: "SAML — Deferred, not a working sign-in path",
+    name: "SAML (coming soon — not yet available for sign-in)",
   }) as HTMLOptionElement;
   expect(samlOption.disabled).toBe(true);
-  expect(screen.getByRole("option", { name: "OIDC (supported)" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "OIDC (OpenID Connect)" })).toBeInTheDocument();
 });
 
 
@@ -2565,7 +2563,7 @@ test("owner SSO panel saves a WorkOS baseline with its own fields", async () => 
       }),
     ),
   );
-  expect(await screen.findByText("Initiate login URI for the same Redirects page")).toBeInTheDocument();
+  expect(await screen.findByText("Initiate login URI (add under Redirects in WorkOS)")).toBeInTheDocument();
 });
 
 test("every analytics and audit section carries its own user and date filter", async () => {
@@ -2634,7 +2632,7 @@ test("owner audit includes retention controls and org settings does not duplicat
 
   expect(await screen.findByRole("heading", { name: "Data Retention" })).toBeInTheDocument();
   expandPanel("Data Retention");
-  const toggle = await screen.findByRole("switch", { name: "Tag chats that use MCP connections" });
+  const toggle = await screen.findByRole("switch", { name: "Tag chats that use connected apps (MCP)" });
   await waitFor(() => expect(toggle).not.toBeDisabled());
   fireEvent.click(toggle);
   await waitFor(() =>

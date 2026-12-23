@@ -18,7 +18,7 @@ export function WallBadge({ document, groups }: { document: KnowledgeDocument; g
   if (!wall) return null;
   if (!wall.group_ids.length) {
     return (
-      <span className="ws-badge is-danger knowledge-wall-badge" data-tooltip="Its wall names no group in this workspace, so nobody can find it">
+      <span className="ws-badge is-danger knowledge-wall-badge" data-tooltip="Its ethical wall doesn't match any group in this workspace, so nobody can find it">
         <ShieldAlert size={12} aria-hidden="true" /> Hidden
       </span>
     );
@@ -66,7 +66,7 @@ export function KnowledgeDocumentDetails({
             ))}
           </dl>
         ) : (
-          <p className="knowledge-details-note">This file carried no properties beyond its name.</p>
+          <p className="knowledge-details-note">This file has no additional properties.</p>
         )}
       </section>
       <section aria-label={`Who can find ${document.name}`}>
@@ -127,7 +127,7 @@ function AccessEditor({
       {mode === "restricted" && <GroupChecklist groups={groups} selected={groupIds} onChange={setGroupIds} />}
       <div className="knowledge-form-actions">
         <button className="primary-button compact-button" type="submit" disabled={!canSave}>
-          <StableLabel label={saving ? "Saving..." : "Save access"} reserve={["Saving...", "Save access"]} />
+          <StableLabel label={saving ? "Saving…" : "Save access"} reserve={["Saving…", "Save access"]} />
         </button>
       </div>
     </form>
@@ -144,7 +144,7 @@ function GroupChecklist({
   onChange: (groupIds: string[]) => void;
 }) {
   if (!groups.length) {
-    return <p className="knowledge-details-note">Create a group first; walls admit members of groups.</p>;
+    return <p className="knowledge-details-note">Create a group first so you can restrict access to specific groups.</p>;
   }
   return (
     <div className="knowledge-group-grid">
@@ -173,11 +173,11 @@ function initialGroupIds(
 
 function accessOptions(canOpenWalls: boolean): RailSwitchOption<KnowledgeDocumentAccessMode>[] {
   const options: RailSwitchOption<KnowledgeDocumentAccessMode>[] = [
-    { value: "metadata", label: "Follow file", tooltip: "Use the wall named in the file's own metadata, if any" },
+    { value: "metadata", label: "Follow file", tooltip: "Use the ethical wall set in the file's properties, if any" },
     { value: "restricted", label: "Limit", tooltip: "Only the groups you choose can find it" },
   ];
   if (canOpenWalls) {
-    options.push({ value: "open", label: "Open", tooltip: "Lift any wall: everyone who can use this base can find it" });
+    options.push({ value: "open", label: "Open", tooltip: "Lift any wall so everyone with access to this knowledge base can find it" });
   }
   return options;
 }
@@ -218,10 +218,10 @@ function manualWallSummary(wall: KnowledgeDocumentWall, groups: GroupRef[]): str
 }
 
 function metadataWallSummary(wall: KnowledgeDocumentWall, groups: GroupRef[]): string {
-  const field = wall.field ? `the file's "${wall.field}" property` : "the file's metadata";
+  const field = wall.field ? `the file's "${wall.field}" property` : "the file's properties";
   const unresolved = unresolvedNote(wall.unresolved ?? []);
   if (!wall.group_ids.length) {
-    return `Ethical wall from ${field}. It names no group in this workspace, so nobody can find it until the group exists.${unresolved}`;
+    return `Ethical wall from ${field}. It doesn't match any group in this workspace, so nobody can find it until a matching group is created.${unresolved}`;
   }
   return `Ethical wall from ${field}: only ${groupNames(wall.group_ids, groups)} can find it, administrators included.${unresolved}`;
 }
@@ -230,7 +230,7 @@ function unresolvedNote(values: string[]): string {
   if (!values.length) return "";
   const one = values.length === 1;
   const names = listWords(values.map((value) => `"${value}"`));
-  return ` ${names} ${one ? "matches" : "match"} no group, so ${one ? "it admits" : "they admit"} nobody.`;
+  return ` ${names} ${one ? "doesn't match" : "don't match"} any group, so nobody has access through ${one ? "it" : "them"}.`;
 }
 
 function groupNames(groupIds: string[], groups: GroupRef[]): string {

@@ -475,8 +475,8 @@ function buildContextWindowStatus(messages: ChatMessage[], model: ModelConfig | 
       progressPercent: 0,
       displayPercent: "—",
       label: "Context window unavailable",
-      detail: "This model has no configured context window.",
-      tooltip: "This model does not report a context window size.",
+      detail: "This model doesn't report how much conversation it can hold at once.",
+      tooltip: "This model doesn't report its context window size.",
       tone: "unknown",
       isMeasured: false,
       isEstimated: false,
@@ -492,9 +492,9 @@ function buildContextWindowStatus(messages: ChatMessage[], model: ModelConfig | 
         contextWindow,
         progressPercent: 0,
         displayPercent: "—",
-        label: "Context window not reported",
-        detail: "Usage appears after the provider reports token counts.",
-        tooltip: "Context window usage appears after the provider reports token counts.",
+        label: "No usage yet",
+        detail: "Usage appears once you start chatting.",
+        tooltip: "Context window usage appears once you start chatting.",
         tone: "unknown",
         isMeasured: false,
         isEstimated: false,
@@ -512,17 +512,17 @@ function buildContextWindowStatus(messages: ChatMessage[], model: ModelConfig | 
       ? "Context window full (estimated)"
       : rawPercent >= 80
         ? "Context window getting full (estimated)"
-        : "Context window healthy (estimated)";
-    return {
-      usageTotals,
-      contextTokens: estimatedTokens,
-      contextWindow,
-      progressPercent,
-      displayPercent,
-      label,
-      detail:
-        "Estimated from this chat's message length — exact provider counts arrive with the next reply.",
-      tooltip: `Context window about ${basePercent} used (estimated from message length). Turns red at 80%.`,
+            : "Context window has room (estimated)";
+        return {
+          usageTotals,
+          contextTokens: estimatedTokens,
+          contextWindow,
+          progressPercent,
+          displayPercent,
+          label,
+          detail:
+            "Estimated from the length of this chat. Exact usage updates on the next reply.",
+          tooltip: `About ${basePercent} of this model's context window used (estimated). Turns red at 80%.`,
       tone,
       isMeasured: true,
       isEstimated: true,
@@ -538,12 +538,12 @@ function buildContextWindowStatus(messages: ChatMessage[], model: ModelConfig | 
     ? "Context window full"
     : rawPercent >= 80
       ? "Context window getting full"
-      : "Context window healthy";
-  const detail = isFull
-    ? "This session may stop using earlier details reliably."
-    : rawPercent >= 80
-      ? "Older details may start to matter less as the session fills up."
-      : "There is still room for this session to keep more chat context in view.";
+          : "Context window has room";
+      const detail = isFull
+        ? "The assistant may lose track of earlier details. Consider starting a new chat."
+        : rawPercent >= 80
+          ? "This chat is getting long, so earlier details may start to carry less weight."
+          : "Plenty of room to keep earlier details in mind.";
   const displayPercent = formatContextPercent(progressPercent, contextTokens);
   return {
     usageTotals,
@@ -553,7 +553,7 @@ function buildContextWindowStatus(messages: ChatMessage[], model: ModelConfig | 
     displayPercent,
     label,
     detail,
-    tooltip: `Context window ${displayPercent} used. Turns red at 80%.`,
+    tooltip: `${displayPercent} of this model's context window used. Turns red at 80%.`,
     tone,
     isMeasured: true,
     isEstimated: false,
@@ -763,9 +763,9 @@ const COMMAND_MENU_TITLES: Record<ComposerCommandSymbol, string> = {
 };
 /** The symbol reference shared by the Resources guide and Session details. */
 const COMPOSER_SHORTCUTS: ReadonlyArray<{ symbol: ComposerCommandSymbol; label: string; detail: string }> = [
-  { symbol: "/", label: "Prompts & MCP connections", detail: "Insert a saved prompt or connected tool" },
-  { symbol: "@", label: "Agents", detail: "Route the reply through an agent profile" },
-  { symbol: "#", label: "Knowledge bases & files", detail: "Ground the answer in your knowledge" },
+  { symbol: "/", label: "Prompts & connections", detail: "Insert a saved prompt or use a connected app" },
+  { symbol: "@", label: "Agents", detail: "Have a specialized agent answer your message" },
+  { symbol: "#", label: "Knowledge bases & files", detail: "Answer using your saved knowledge and files" },
   { symbol: "$", label: "Skill files", detail: "Add a saved skill file to the message" },
   { symbol: ">", label: "Automations", detail: "Run an automation when you send" },
 ];
@@ -786,7 +786,7 @@ function automationScheduleLabel(automation: Automation): string {
     return `weekly${automation.weekly_day ? ` on ${automation.weekly_day}` : ""}`;
   }
   if (automation.trigger_type === "cron") {
-    return automation.cron_expression ? `cron ${automation.cron_expression}` : "cron schedule";
+    return automation.cron_expression ? `custom schedule (${automation.cron_expression})` : "custom schedule";
   }
   return "scheduled once";
 }
@@ -804,18 +804,18 @@ function commandItemIcon(item: ComposerCommandItem) {
 
 /** Why a symbol other than # has nothing to offer. */
 function emptyCommandText(token: ComposerCommandToken, connectors: BootstrapData["connectors"]) {
-  if (token.query.trim()) return "No matching commands. Try another name.";
+  if (token.query.trim()) return "No matches found. Try another name.";
   if (token.symbol === "/") {
     const prompts = connectorEnabled(connectors, "prompt-library");
     const mcp = connectorEnabled(connectors, "mcp");
-    if (!prompts && !mcp) return "The Prompt Library and MCP servers are turned off for this workspace";
-    if (!prompts) return "The Prompt Library is turned off for this workspace — no MCP connections are enabled yet";
-    if (!mcp) return "MCP servers are turned off for this workspace — no saved prompts yet";
-    return "No saved prompts or enabled MCP connections yet — add them under Tools";
+    if (!prompts && !mcp) return "The Prompt Library and connected tools are turned off for this workspace.";
+    if (!prompts) return "The Prompt Library is turned off for this workspace, and no connections are enabled yet.";
+    if (!mcp) return "Connected tools are turned off for this workspace, and there are no saved prompts yet.";
+    return "No saved prompts or connections yet — add them under Tools.";
   }
-  if (token.symbol === "$") return "No skill files saved yet — create one under Tools";
-  if (token.symbol === ">") return "No automations yet — create one under Automations";
-  return "No agent profiles available yet — create one under Agents";
+  if (token.symbol === "$") return "No skill files saved yet — create one under Tools.";
+  if (token.symbol === ">") return "No automations yet — create one under Automations.";
+  return "No agents available yet — create one under Agents.";
 }
 
 function skillAttachmentFile(skill: SkillFile): File {
@@ -1029,7 +1029,7 @@ function ChatTitleDisplay({
               className="chat-title-rename-button"
               type="button"
               aria-label="Rename chat with AI"
-              data-tooltip="Let AI rename this chat from the latest conversation"
+              data-tooltip="Generate a title based on this conversation"
               disabled={aiRenameDisabled}
               onClick={onAiRename}
             >
@@ -1256,7 +1256,7 @@ export function ChatWorkspace({
         tool,
         status: "error",
         result: null,
-        error: error instanceof Error ? error.message : "The tool did not run.",
+        error: error instanceof Error ? error.message : "Couldn't run this tool. Please try again.",
       });
     }
   }
@@ -1300,7 +1300,7 @@ export function ChatWorkspace({
   const codeEditAssist = useMemo<CodeEditAssist>(
     () => ({
       agentName: selectedModel?.name ?? "AI",
-      unavailableReason: chat.model ? null : "Choose a model in the composer to edit code with AI.",
+      unavailableReason: chat.model ? null : "Choose a model above to edit code with AI.",
       request: async (wireMessages, { signal, onDelta }) => {
         const reply = await sendChatStream(data.me.id, {
           model: chat.model,
@@ -1460,7 +1460,7 @@ export function ChatWorkspace({
           id: `tool-${tool.id}`,
           section: "MCP connections",
           name: tool.name,
-          detail: tool.description || "MCP server",
+          detail: tool.description || "Connected tool",
           tool,
         })),
       ];
@@ -1493,7 +1493,7 @@ export function ChatWorkspace({
       id: `agent-${agent.id}`,
       section: "Agents",
       name: agent.name,
-      detail: agent.notes?.trim() || agent.provider_name || "Agent profile",
+      detail: agent.notes?.trim() || agent.provider_name || "Agent",
       agent,
     }));
     }
@@ -2017,7 +2017,7 @@ export function ChatWorkspace({
       });
       const improved = cleanImprovedPrompt(reply.content ?? "");
       if (!improved) {
-        throw new ChatRequestError("The model did not return a usable rewrite.");
+        throw new ChatRequestError("Couldn't generate an improved version. Please try again.");
       }
       setOriginalDraft((current) => current ?? draft);
       setDraft(improved);
@@ -2051,7 +2051,7 @@ export function ChatWorkspace({
 
   function denyPendingToolRun() {
     setPendingToolApproval(null);
-    setToolApprovalNotice("Not allowed. Your message was not sent.");
+    setToolApprovalNotice("Tool access declined. Your message wasn't sent.");
   }
 
   function attachFiles(files: File[]) {
@@ -2467,13 +2467,13 @@ export function ChatWorkspace({
         <header className="composer-expanded-head">
           <span>
             <strong>Expanded prompt</strong>
-            <small>Collapse this editor before sending your message.</small>
+            <small>Return to the message box when you're ready to send.</small>
           </span>
           <button
             type="button"
             className="composer-collapse-button"
             aria-label="Collapse prompt editor"
-            data-tooltip="Return to the standard composer so this message can be sent"
+            data-tooltip="Return to the message box to send this message"
             disabled={isImproving}
             onClick={() => setIsComposerExpanded(false)}
           >
@@ -2515,7 +2515,7 @@ export function ChatWorkspace({
               detail={stagedAttachmentDetail(file)}
               status={file.uploadStatus}
               canOpen={file.uploadStatus !== "uploading"}
-              openHint={`See ${file.name} as it opens from a citation`}
+              openHint={`Preview ${file.name}`}
               removeHint={`Remove ${file.name} from this message before sending`}
               onOpen={() => void viewStagedAttachment(file.localId)}
               onRemove={() => removeAttachment(file.localId)}
@@ -2530,7 +2530,7 @@ export function ChatWorkspace({
             <span
               className="composer-mcp-chip"
               key={url}
-              data-tooltip={`${url} is fetched as a cited web source when you send`}
+              data-tooltip={`${url} will be read and cited as a source when you send`}
             >
               <Link2 size={13} />
               <span
@@ -2541,7 +2541,7 @@ export function ChatWorkspace({
               <button
                 type="button"
                 aria-label={`Remove link ${url}`}
-                data-tooltip="Remove this link from the next message"
+                data-tooltip="Remove this link from your message"
                 onClick={() => removeFetchUrl(url)}
               >
                 <X size={12} />
@@ -2710,13 +2710,13 @@ export function ChatWorkspace({
                   type="button"
                   role="menuitem"
                   className="attach-option"
-                  data-tooltip={`Fetch up to ${MAX_FETCH_URLS} public web pages as cited sources for this message`}
+                  data-tooltip={`Include up to ${MAX_FETCH_URLS} public web pages as cited sources`}
                   onClick={openLinkComposer}
                 >
                   <Link2 size={16} />
                   <span>
                     <strong>Web page by link</strong>
-                    <small>Fetch up to {MAX_FETCH_URLS} pages as sources</small>
+                    <small>Include up to {MAX_FETCH_URLS} pages as sources</small>
                   </span>
                 </button>
                 {attachSources.length > 0 && (
@@ -2816,7 +2816,7 @@ export function ChatWorkspace({
                 type="button"
                 className="prompt-restore-button"
                 aria-label="Restore original prompt"
-                data-tooltip="Restore the draft from before the last AI improvement"
+                data-tooltip="Revert to your original wording"
                 disabled={isImproving}
                 onClick={restoreOriginalDraft}
               >
@@ -2831,8 +2831,8 @@ export function ChatWorkspace({
               tabIndex={hasDraftText ? 0 : -1}
               data-tooltip={
                 isImproving
-                  ? "Improving your prompt..."
-                  : "Rewrite your prompt with AI — clearer wording and more detail, grounded in any attached knowledge, tools, and files"
+                  ? "Improving your message…"
+                  : "Rewrite your message for clarity and detail using your attached knowledge, tools, and files"
               }
               disabled={!hasDraftText || isImproving || chat.enabledModels.length === 0}
               onClick={() => void improveDraftPrompt()}
@@ -2855,7 +2855,7 @@ export function ChatWorkspace({
                   ? "Choose Drafts or chat for the request above first"
                   : isSending
                     ? "Send this when the reply above finishes"
-                    : "Send your message to the selected model"
+                    : "Send your message"
             }
             disabled={!canSend}
           >
@@ -2921,7 +2921,7 @@ export function ChatWorkspace({
                         Agent profile
                         <SelectControl
                           value={selectedAgentId ?? ""}
-                          data-tooltip="Choose which agent profile handles your next reply"
+                          data-tooltip="Choose which agent answers your next message"
                           onChange={(event) => composer.chooseAgent(event.target.value || null)}
                         >
                           {agentProfiles.map((agent) => (
@@ -2931,14 +2931,14 @@ export function ChatWorkspace({
                           ))}
                           {lockedHermesAgents.map((agent) => (
                             <option key={agent.id} value={agent.id} disabled>
-                              {agent.name} (needs Hermes approval)
+                              {agent.name} (needs admin approval for Hermes)
                             </option>
                           ))}
                         </SelectControl>
                       </label>
                       {selectedAgent && (
                         <small>
-                          {modelKnowledgeIds(selectedAgent).length} knowledge ·{" "}
+                          {modelKnowledgeIds(selectedAgent).length} {modelKnowledgeIds(selectedAgent).length === 1 ? "knowledge base" : "knowledge bases"} ·{" "}
                           {agentKnowledgeDocumentCount(data, selectedAgent)} files · {modelToolIds(selectedAgent).length}{" "}
                           {modelToolIds(selectedAgent).length === 1 ? "tool" : "tools"}
                           {selectedAgent.agentic_companion === "hermes" ? " · Hermes" : ""}
@@ -3015,7 +3015,7 @@ export function ChatWorkspace({
                     </section>)}
                     {knowledgeCommandOpen && knowledgeFiles.status === "loading" && <p role="status">Loading knowledge files…</p>}
                     {knowledgeCommandOpen && knowledgeFiles.failed && <button type="button" className="link-button" onClick={knowledgeFiles.retry}>Retry loading knowledge files</button>}
-                    {commandItems.length === 0 && <p role="status">No matching resources available.</p>}
+                    {commandItems.length === 0 && <p role="status">No matching resources found.</p>}
                   </div>
                 </>}
                 <ShortcutGuide shortcuts={COMPOSER_SHORTCUTS} />
@@ -3122,7 +3122,7 @@ export function ChatWorkspace({
       setThreadTitleError(
         error instanceof ChatRequestError && error.message
           ? error.message
-          : "The AI could not rename this chat. Try again.",
+          : "Couldn't generate a chat title. Please try again.",
       );
     } finally {
       setThreadTitleGenerating(false);
@@ -3268,7 +3268,7 @@ export function ChatWorkspace({
               data-tooltip={
                 isInspectorOpen
                   ? "Hide the session details panel"
-                  : "See session details like model, tokens, and sources used"
+                  : "View chat details including model, usage, and sources"
               }
               onClick={toggleInspector}
             >
@@ -3376,11 +3376,11 @@ export function ChatWorkspace({
               )}
               {contextWindowStatus.isFull ? (
                 <div className="context-window-chat-notice" role="status">
-                  Context window full. This session may stop using earlier details reliably.
+                  This chat has reached the model's context limit. Earlier details may be missed — start a new chat for best results.
                 </div>
               ) : contextWindowStatus.tone === "danger" ? (
                 <div className="context-window-chat-notice" role="status">
-                  {`Context window ${contextWindowStatus.displayPercent} used. You can keep chatting — start a new chat when you want a fresh window with full attention on the details.`}
+                  {`This chat is ${contextWindowStatus.displayPercent} full. You can keep going, or start a new chat when you want a fresh start with full attention on your details.`}
                 </div>
               ) : null}
               <div ref={bottomRef} className="conversation-anchor" aria-hidden="true" />
@@ -3686,7 +3686,7 @@ function DraftHandoffCard({
               type="button"
               className="draft-handoff-edit"
               disabled={busy}
-              data-tooltip="Put this request back in the composer to change it"
+              data-tooltip="Move this request back to the message box to edit it"
               onClick={onEdit}
             >
               <Pencil size={14} aria-hidden="true" />
@@ -3763,14 +3763,14 @@ function CustomToolRunModal({ run, onClose }: { run: CustomToolRunState; onClose
             <h2>{run.tool.name}</h2>
             <p>
               {run.status === "running"
-                ? "Running against this response…"
+                ? "Running on this reply…"
                 : run.status === "error"
-                  ? "The tool did not run."
+                  ? "Couldn't run this tool."
                   : result?.status === "ok"
-                    ? `Finished in ${result.duration_ms} ms${result.truncated ? " (output truncated)" : ""}.`
+                    ? `Finished in ${result.duration_ms} ms${result.truncated ? " (output shortened)" : ""}.`
                     : result?.status === "timeout"
-                      ? "The tool timed out before finishing."
-                      : `The tool exited with an error (code ${result?.exit_code ?? "?"}).`}
+                      ? "This tool took too long and timed out."
+                      : `This tool stopped with an error (code ${result?.exit_code ?? "?"}).`}
             </p>
           </div>
           <button
@@ -3950,8 +3950,8 @@ function CloudAttachmentPicker({
             </div>
           ) : picker.items.length === 0 ? (
             <p className="muted-note">
-              No attachable files came back from {picker.source.label}. Only files at the top level of the
-              drive or configured folder appear here.
+              No files were found in {picker.source.label}. Only files in the main folder or your
+              configured folder appear here.
             </p>
           ) : (
             <>
@@ -4043,7 +4043,7 @@ function CloudAttachmentPicker({
         </div>
 
         <div className="modal-foot">
-          <ShieldCheck size={14} /> Attached files stay scoped to this chat turn and your workspace connector policy.
+          <ShieldCheck size={14} /> Attached files apply only to this message and follow your workspace's connection policies.
         </div>
       </div>
     </div>
@@ -4202,7 +4202,7 @@ function AttachmentChip({
           className={chipClass}
           aria-label={`Open ${attachment.name}`}
           aria-describedby={previewIntent && previewUrl ? previewId : undefined}
-          data-tooltip={`See ${attachment.name} as it opens from a citation`}
+          data-tooltip={`Open ${attachment.name}`}
           onClick={(event) => {
             // Safari leaves focus behind on click, and closing returns it here.
             event.currentTarget.focus();
@@ -4561,8 +4561,8 @@ function MessageBubbleView({
               }}
             />
             <p className="muted-note" style={{ margin: 0 }}>
-              Sending replaces this message, removes everything after it in this chat, and asks again with the
-              edited text{hasPromptAttachments ? " and the original attachments" : ""}.
+              Sending updates this message, clears all replies after it, and starts fresh from here
+              {hasPromptAttachments ? " with your original attachments" : ""}.
             </p>
             {editError && (
               <p className="composer-error" style={{ margin: 0 }} role="alert">
@@ -4582,7 +4582,7 @@ function MessageBubbleView({
                 type="submit"
                 className="primary-button"
                 disabled={(!editDraft.trim() && !hasPromptAttachments) || promptEditDisabled}
-                data-tooltip="Remove the later replies and resend this message with the edited text"
+                data-tooltip="Clear later replies and send your updated message"
               >
                 Send edited message
               </button>
@@ -4676,7 +4676,7 @@ function MessageBubbleView({
                   data-tooltip={
                     promptEditDisabled
                       ? "Wait for the current response to finish before editing"
-                      : "Edit this message — sending the edit removes the later replies and asks again"
+                      : "Edit this message and restart the conversation from here"
                   }
                   disabled={promptEditDisabled}
                   onClick={() => onStartEditPrompt?.(message)}
@@ -4689,7 +4689,7 @@ function MessageBubbleView({
                   className="message-icon-action"
                   type="button"
                   aria-label="Load prompt in new chat"
-                  data-tooltip="Load this prompt and its attachments into a new chat composer"
+                  data-tooltip="Copy this message and its attachments into a new chat"
                   onClick={sendPromptToNewSession}
                 >
                   <Send size={16} />
@@ -4733,7 +4733,7 @@ function MessageBubbleView({
                 className="message-icon-action"
                 type="button"
                 aria-label="Copy response text"
-                data-tooltip="Copy this response with formatting when supported"
+                data-tooltip="Copy this reply"
                 onClick={() => void copyResponseText()}
               >
                 <Copy size={16} />
@@ -4755,7 +4755,7 @@ function MessageBubbleView({
                   className="message-icon-action regenerate-response-action"
                   type="button"
                   aria-label="Regenerate response"
-                  data-tooltip={isFailedReply ? "Ask the same question again" : "Generate another version from the same prompt"}
+                  data-tooltip={isFailedReply ? "Ask the same question again" : "Try again for a different reply"}
                   onClick={regenerateResponse}
                 >
                   <RefreshCw size={16} />
@@ -4784,7 +4784,7 @@ function MessageBubbleView({
                     type="button"
                     aria-label="Send positive feedback"
                     aria-pressed={feedbackRating === "positive"}
-                    data-tooltip="Mark this response as helpful to improve future answers"
+                    data-tooltip="Mark as helpful"
                     onClick={() => submitFeedback("positive")}
                   >
                     <ThumbsUp size={16} />
@@ -4794,7 +4794,7 @@ function MessageBubbleView({
                     type="button"
                     aria-label="Send negative feedback"
                     aria-pressed={feedbackRating === "negative"}
-                    data-tooltip="Flag this response as unhelpful to improve future answers"
+                    data-tooltip="Mark as unhelpful"
                     onClick={() => submitFeedback("negative")}
                   >
                     <ThumbsDown size={16} />
@@ -4966,7 +4966,7 @@ function composerToolSummaries(
     summaries.push({
       key: "Web",
       label: "Web search",
-      title: "Provider-hosted public web search enabled",
+      title: "Public web search is on",
       icon: Globe2,
     });
   }
@@ -5030,7 +5030,7 @@ function ContextWindowIndicator({ status, onOpenDetails }: { status: ContextWind
       type="button"
       className={`context-window-indicator is-${status.tone} ${hasProgress ? "has-context-progress" : "is-empty"}`}
       aria-label={`${status.label}: ${status.isMeasured ? `${status.displayPercent} used` : status.detail}`}
-      data-tooltip={`${status.tooltip}\nOpen Session details for more context.`}
+      data-tooltip={`${status.tooltip}\nClick to view full usage in Session details.`}
       style={style}
       onClick={onOpenDetails}
     >
@@ -5048,8 +5048,8 @@ function ContextWindowDetails({ status }: { status: ContextWindowStatus }) {
   const usedLabel = status.isMeasured
     ? `${status.isEstimated ? "≈" : ""}${formatTokenCount(status.contextTokens)} of ${formatTokenCount(status.contextWindow ?? 0)} tokens used${status.isEstimated ? " (estimated)" : ""}`
     : status.contextWindow
-      ? `Window size: ${formatTokenCount(status.contextWindow)} tokens`
-      : "Window size not configured";
+      ? `Limit: ${formatTokenCount(status.contextWindow)} tokens`
+      : "Limit not reported by this model";
   return (
     <div className={`context-window-detail is-${status.tone}`} style={style}>
       <div className="context-window-detail-head">
@@ -5071,8 +5071,8 @@ function ContextWindowDetails({ status }: { status: ContextWindowStatus }) {
       </div>
       <p>{usedLabel}</p>
       <p>
-        A context window is how much of this chat, attachments, and source text the model can keep in view when it
-        answers. As it fills up, older details may matter less; at 100%, starting a new chat is usually more reliable.
+        A context window is how much of this conversation — including attachments and sources — the model can keep in
+        mind at once. As it fills up, older details may be overlooked; near 100%, starting a new chat works best.
       </p>
       <small>{status.detail}</small>
     </div>
@@ -5118,14 +5118,14 @@ function SessionSummary({
     ? [
         [
           "Current chat",
-          `${userMessages} user message${userMessages === 1 ? "" : "s"}`,
+          `${userMessages} message${userMessages === 1 ? "" : "s"} sent`,
           `${assistantMessages} response${assistantMessages === 1 ? "" : "s"}`,
         ],
         [
           "Tokens used",
           usageTotals.reportedReplies > 0
             ? `${formatTokenCount(usageTotals.prompt)} in · ${formatTokenCount(usageTotals.completion)} out`
-            : "Not reported by the provider",
+            : "Not reported by this model",
           usageTotals.reportedReplies > 0 ? `${formatTokenCount(usageTotals.total)} total` : "—",
         ],
         ["Model", modelName, "Active"],

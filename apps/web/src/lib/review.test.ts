@@ -92,14 +92,14 @@ describe("writing a review", () => {
   test.each<[string, Partial<ReviewForm>, string | null]>([
     ["complete", {}, null],
     ["no documents", { documents: [] }, "Choose at least one document."],
-    ["too many documents", { documents: documents(43) }, "A review holds up to 40 documents. Take out 3."],
+    ["too many documents", { documents: documents(43) }, "A review can include up to 40 documents. Remove 3 to continue."],
     ["no questions", { questions: [blankQuestion()] }, "Write at least one question."],
-    ["too many questions", { questions: questions(21) }, "A review holds up to 20 questions. Take out 1."],
-    ["a heading alone", { questions: [{ ...blankQuestion(), label: "Rent" }] }, "One heading has no question. Write its question or take it out."],
+    ["too many questions", { questions: questions(21) }, "A review can include up to 20 questions. Remove 1 to continue."],
+    ["a heading alone", { questions: [{ ...blankQuestion(), label: "Rent" }] }, "One column heading is missing a question. Enter a question or remove the row."],
     [
       "too many answers",
       { documents: documents(21), questions: questions(10) },
-      "A review holds up to 200 answers. Yours would need 210: use fewer documents or fewer questions.",
+      "A review can generate up to 200 answers, and this setup needs 210. Select fewer documents or questions.",
     ],
     ["the most answers", { documents: documents(20), questions: questions(10) }, null],
     ["the most documents", { documents: documents(40), questions: questions(5) }, null],
@@ -194,11 +194,11 @@ describe("who can use what", () => {
 
 describe("reading a review", () => {
   test.each([
-    ["running", progress({ answered: 2, not_found: 1, waiting: 3 }), "Working: 3 of 6 answered", "ok"],
+    ["running", progress({ answered: 2, not_found: 1, waiting: 3 }), "In progress: 3 of 6 answered", "ok"],
     ["complete", progress({ answered: 6 }), "Finished", "ok"],
-    ["complete", progress({ answered: 5, failed: 1 }), "1 answer could not be given", "danger"],
+    ["complete", progress({ answered: 5, failed: 1 }), "1 question couldn't be answered", "danger"],
     ["draft", progress({ waiting: 6 }), "Not started", "muted"],
-    ["interrupted", progress({ waiting: 6 }), "Stopped before the first answer", "muted"],
+    ["interrupted", progress({ waiting: 6 }), "Stopped before completing any answers", "muted"],
     ["interrupted", progress({ answered: 2, waiting: 4 }), "2 of 6 answered", "warn"],
   ] as const)("a %s table says where it stands", (status, counts, label, tone) => {
     expect(reviewState({ status, progress: counts })).toEqual({ label, tone });
@@ -207,18 +207,18 @@ describe("reading a review", () => {
   test("the progress line names only what there is", () => {
     expect(progressSentence(progress({ answered: 6 }))).toBe("6 answered");
     expect(progressSentence(progress({ answered: 2, not_found: 1, failed: 1, waiting: 2 }))).toBe(
-      "2 answered · 1 not in the document · 1 failed · 2 still to answer",
+      "2 answered · 1 not found · 1 failed · 2 remaining",
     );
     expect(reviewSize({ document_ids: ["a"], columns: form().questions.concat(form().questions) })).toBe("1 document · 2 questions");
   });
 
   test.each([
     [progress({ waiting: 6 }), "Start review"],
-    [progress({ answered: 2, waiting: 3, failed: 1 }), "Answer the other 4"],
-    [progress({ waiting: 5, failed: 1 }), "Answer the other 6"],
-    [progress({ waiting: 3, failed: 3 }), "Answer the other 6"],
-    [progress({ answered: 4, not_found: 1, failed: 1 }), "Try 1 again"],
-    [progress({ failed: 6 }), "Try 6 again"],
+    [progress({ answered: 2, waiting: 3, failed: 1 }), "Answer remaining 4"],
+    [progress({ waiting: 5, failed: 1 }), "Answer remaining 6"],
+    [progress({ waiting: 3, failed: 3 }), "Answer remaining 6"],
+    [progress({ answered: 4, not_found: 1, failed: 1 }), "Retry 1 failed"],
+    [progress({ failed: 6 }), "Retry 6 failed"],
     [progress({ answered: 6 }), null],
   ])("the main button says what it will do", (counts, label) => {
     expect(startLabel(counts)).toBe(label);
@@ -229,7 +229,7 @@ describe("reading a review", () => {
     expect(failureReasons([cell({ answer: "Fine" }), failed("B"), failed("A"), failed("A"), failed(null)])).toEqual([
       { reason: "A", count: 2 },
       { reason: "B", count: 1 },
-      { reason: "No reason was given.", count: 1 },
+      { reason: "No details were provided.", count: 1 },
     ]);
     expect(failureReasons([cell({ answer: "Fine" })])).toEqual([]);
   });

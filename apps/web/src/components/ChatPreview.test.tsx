@@ -45,5 +45,5 @@ test("a closed preview does no work while its chat streams, and an opened one sh
   const card = screen.getByRole("tooltip");
   expect(card).toHaveTextContent("Review the lease");
   expect(card).toHaveTextContent("The lease runs five years.");
-  expect(card).toHaveTextContent("1 prompt · 1 output");
+  expect(card).toHaveTextContent("1 message · 1 reply");
 });

@@ -288,7 +288,7 @@ describe("WorkTrace for a reply the reader watched", () => {
 
     expect(kinds(screen.getByRole("list", { name: "Steps" }))).toHaveLength(9);
     // No exposed thinking, so no empty thinking section.
-    expect(screen.queryByText("Thinking the model exposed")).not.toBeInTheDocument();
+    expect(screen.queryByText("Model reasoning")).not.toBeInTheDocument();
   });
 
   test("a trace folded while it ran stays folded once the reply is done", () => {
@@ -361,7 +361,7 @@ describe("WorkTrace after the reply", () => {
           content: "Done",
           durationMs: 9_000,
           activityTrace: [
-            { id: "route:model", label: "Routed to GPT-6 Astra", detail: "Web was switched on for this reply, but its search did not succeed." },
+            { id: "route:model", label: "Routed to GPT-6 Astra", detail: "This reply was written without web results." },
             {
               id: "flag:web-search",
               label: "Could not search the web",
@@ -479,7 +479,7 @@ describe("WorkTrace after the reply", () => {
     const trace = screen.getByRole("region", { name: "Aperture Chat activity trace" });
     expect(within(trace).getByText("9 steps · 2 checks passed · 1 flag · thinking")).toBeInTheDocument();
     fireEvent.click(within(trace).getByRole("button", { name: "Expand work trace" }));
-    fireEvent.click(within(trace).getByText("Thinking the model exposed"));
+    fireEvent.click(within(trace).getByText("Model reasoning"));
     expect(within(trace).getByText("I compared the routes first.")).toBeInTheDocument();
   });
 
@@ -491,7 +491,7 @@ describe("WorkTrace after the reply", () => {
           status: "ok",
           durationMs: 9000,
           activityTrace: [
-            { id: "route", label: "Routing request", detail: "Using M." },
+            { id: "route", label: "Starting deck", detail: "Using M." },
             { id: "generate", label: "Generating answer" },
             { id: "validator", label: "Content validator loop" },
             { id: "finalize", label: "Finalizing response" },
@@ -526,7 +526,7 @@ describe("WorkTraceStreamStatus under the streaming reply", () => {
 
     const status = screen.getByRole("status");
     // Screen readers hear one steady announcement, not a line counter.
-    expect(within(status).getByText("Streaming reply…")).toHaveClass("sr-only");
+    expect(within(status).getByText("Writing reply…")).toHaveClass("sr-only");
     expect(within(status).getByText("Writing html · 2 lines")).toHaveAttribute("aria-hidden", "true");
   });
 });

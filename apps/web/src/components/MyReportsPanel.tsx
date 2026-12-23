@@ -71,7 +71,7 @@ export function MyReportsPanel({
       setLoadError(null);
       onUnreadChange?.(next.filter((item) => item.unread).length);
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Your reports could not be loaded.");
+      setLoadError(error instanceof Error ? error.message : "Couldn't load your reports. Please try again.");
     }
   }, [api, onUnreadChange]);
 
@@ -145,7 +145,7 @@ export function MyReportsPanel({
         </div>
       ) : visible.length === 0 ? (
         <div className="drawer-card my-reports-empty">
-          <strong>{counts.all === 0 ? "No reports yet" : filter === "open" ? "Nothing open" : "Nothing here"}</strong>
+          <strong>{counts.all === 0 ? "No reports yet" : filter === "open" ? "No open reports" : "No closed reports"}</strong>
           <span>
             {counts.all === 0
               ? "When you report a problem or share an idea, you can follow it here."
@@ -215,7 +215,7 @@ function MyReportDetail({
         }
       })
       .catch((loadError) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "This report could not be loaded.");
+        if (active) setError(loadError instanceof Error ? loadError.message : "Couldn't load this report. Please try again.");
       });
     return () => {
       active = false;
@@ -270,7 +270,7 @@ function MyReportDetail({
       setDetail(next);
       setReply("");
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : "Your message could not be sent.");
+      setError(sendError instanceof Error ? sendError.message : "Couldn't send your reply. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -379,7 +379,7 @@ function MyReportDetail({
             maxLength={5000}
             value={reply}
             onChange={(event) => setReply(event.currentTarget.value)}
-            placeholder={open ? "Add detail or answer a question from support" : "Tell support what's still happening (optional)"}
+            placeholder={open ? "Add details or answer a question from support" : "Add a note to reopen this report (optional)"}
           />
         </label>
         {error && <p className="form-error" role="alert">{error}</p>}

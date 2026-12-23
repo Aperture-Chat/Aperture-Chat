@@ -156,7 +156,7 @@ test("knowledge bases render as cards with honest status and open into a detail 
   fireEvent.click(within(card).getByRole("button", { name: "Open" }));
   expect(await screen.findByRole("heading", { name: "Synthetic Matter Files" })).toBeInTheDocument();
   expect(await screen.findByText("brief.pdf")).toBeInTheDocument();
-  expect(screen.getByText(/12 passages/)).toBeInTheDocument();
+  expect(screen.getByText(/12 searchable sections/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Sync now" })).not.toBeInTheDocument();
 });
 
@@ -182,7 +182,7 @@ test("the on/off switch sends only enabled and reverts when the server refuses",
   const toggle = screen.getByRole("switch", { name: "Assistants can search Synthetic Matter Files" });
   fireEvent.click(toggle);
 
-  expect(await screen.findByText(/was not changed: Knowledge base is locked/)).toBeInTheDocument();
+  expect(await screen.findByText(/Couldn't update Synthetic Matter Files: Knowledge base is locked/)).toBeInTheDocument();
   const patch = requests.find((request) => request.method === "PATCH");
   expect(patch?.body).toEqual({ enabled: false });
   await waitFor(() => expect(view.data().knowledgeBases[0].enabled).toBe(true));
@@ -256,7 +256,7 @@ test("uploads run one file per request with progress, skip unreadable types, and
       provider_message: "Indexed 1 of 1 uploaded file (3 passages).",
     } as unknown as KnowledgeSyncResult),
   );
-  expect(await screen.findByText(/Added · 3 passages/)).toBeInTheDocument();
+  expect(await screen.findByText(/Added · 3 searchable sections/)).toBeInTheDocument();
   expect(screen.getByText("1 indexed file")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
@@ -353,7 +353,7 @@ test("a web page can also read the pages it links to and turn off fresh lookups"
     max_pages: 40,
     live_lookup: false,
   });
-  expect(screen.getByText(/30 passages · 12 pages · Refreshed by Sync now$/)).toBeInTheDocument();
+  expect(screen.getByText(/30 searchable sections · 12 pages · Refreshed by Sync now$/)).toBeInTheDocument();
 });
 
 test("pasted page text hides the crawl and fresh-lookup options", async () => {
@@ -591,7 +591,7 @@ test("knowledge authors without the API grant see API sources locked, not missin
 
   fireEvent.click(screen.getByRole("button", { name: "Open" }));
   fireEvent.mouseDown(await screen.findByRole("tab", { name: /API/ }));
-  expect(await screen.findByText(/turn on Can add API sources/)).toBeInTheDocument();
+  expect(await screen.findByText(/turn on \"Can add API sources\"/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Fetch and add/ })).not.toBeInTheDocument();
 });
 
@@ -671,8 +671,8 @@ test("a wall that names no known group is shown as hidden", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Open" }));
   expect(await screen.findByText("Hidden")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show details for brief.pdf" }));
-  expect(screen.getByText(/It names no group in this workspace, so nobody can find it until the group exists\./)).toBeInTheDocument();
-  expect(screen.getByText(/"Project Kestrel" matches no group, so it admits nobody\./)).toBeInTheDocument();
+  expect(screen.getByText(/It doesn't match any group in this workspace, so nobody can find it until a matching group is created\./)).toBeInTheDocument();
+  expect(screen.getByText(/"Project Kestrel" doesn't match any group, so nobody has access through it\./)).toBeInTheDocument();
 });
 
 test("administrators limit a document to groups through the access endpoint", async () => {
@@ -834,7 +834,7 @@ test("a new knowledge base can be filed under a new client-matter number, which 
   fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Deal Room" } });
   const field = within(dialog).getByRole("combobox", { name: /Client-matter number/ });
   fireEvent.change(field, { target: { value: " 100234-0001 " } });
-  expect(within(dialog).getByText("A new number. It is saved for next time.")).toBeInTheDocument();
+  expect(within(dialog).getByText("New number — it will be saved for next time.")).toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
 
   expect(await screen.findByText(/Deal Room was created and filed under 100234-0001\./)).toBeInTheDocument();
@@ -876,7 +876,7 @@ test("a knowledge base still opens when filing it is refused, and the notice say
 
   expect(
     await screen.findByText(
-      "Deal Room was created, but it is not filed under 100234-0003: This matter is being deleted and cannot accept assignments. Add the number in Settings.",
+      "Deal Room was created, but couldn't be filed under 100234-0003: This matter is being deleted and cannot accept assignments. You can add the number in Settings.",
     ),
   ).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Deal Room" })).toBeInTheDocument();
@@ -915,7 +915,7 @@ test("records staff find a matter's bases by number and delete only those", asyn
   fireEvent.click(screen.getByRole("menuitem", { name: /Delete the 2 shown/ }));
 
   expect(window.confirm).toHaveBeenCalledWith(
-    "Delete these 2 knowledge bases: Lease Review (100234-0001), Closing Binder (100234-0001)? Every document and search index in them is removed, and agents stop using them. This can't be undone.",
+    "Delete these 2 knowledge bases: Lease Review (100234-0001), Closing Binder (100234-0001)? All of their documents will be removed from search, and agents will stop using them. This can't be undone.",
   );
   expect(await screen.findByText("Deleted 2 knowledge bases.")).toBeInTheDocument();
   const deleted = requests.filter((request) => request.method === "DELETE").map((request) => request.url.split("/").pop());
@@ -994,7 +994,7 @@ test("a narrowed delete names one base in the singular and cuts a long list shor
   fireEvent.click(screen.getByRole("button", { name: "More knowledge actions" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Delete the 9 shown/ }));
   expect(window.confirm).toHaveBeenLastCalledWith(
-    `Delete these 9 knowledge bases: ${many.slice(0, 8).map((base) => `${base.name} (200001-0009)`).join(", ")}, and 1 more? Every document and search index in them is removed, and agents stop using them. This can't be undone.`,
+    `Delete these 9 knowledge bases: ${many.slice(0, 8).map((base) => `${base.name} (200001-0009)`).join(", ")}, and 1 more? All of their documents will be removed from search, and agents will stop using them. This can't be undone.`,
   );
   expect(await screen.findByText("Deleted 9 knowledge bases.")).toBeInTheDocument();
 
@@ -1002,7 +1002,7 @@ test("a narrowed delete names one base in the singular and cuts a long list shor
   fireEvent.click(screen.getByRole("button", { name: "More knowledge actions" }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Delete the 1 shown/ }));
   expect(window.confirm).toHaveBeenLastCalledWith(
-    "Delete this knowledge base: Solo Base (300003-0003)? Every document and search index in it is removed, and agents stop using it. This can't be undone.",
+    "Delete this knowledge base: Solo Base (300003-0003)? All of its documents will be removed from search, and agents will stop using it. This can't be undone.",
   );
 });
 

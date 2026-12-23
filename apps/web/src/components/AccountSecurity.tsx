@@ -200,7 +200,7 @@ function AccountSecurityForUser({
       <h4 id={`${id}-title`}>Two-step verification</h4>
       <div ref={stepRoot} className="account-security-step">
       {loading ? <p className="account-security-note" role="status"><Loader2 size={15} className="spin" /> Loading security settings…</p> : !status ? (
-        <div className="drawer-form-actions"><button className="secondary-button compact" type="button" onClick={() => setLoadAttempt((value) => value + 1)}>Retry security settings</button></div>
+        <div className="drawer-form-actions"><button className="secondary-button compact" type="button" onClick={() => setLoadAttempt((value) => value + 1)}>Try again</button></div>
       ) : step === "overview" ? (
         <>
           {status.tenant_required && <p className="account-security-note">Required by your organization. You cannot turn this off.</p>}
@@ -212,7 +212,7 @@ function AccountSecurityForUser({
             </div>
           </> : user.auth_method === "local" ? (
             <div className="drawer-form-actions"><button className="secondary-button compact" type="button" onClick={() => begin("start")}><ShieldCheck size={15} /> Set up authenticator</button></div>
-          ) : <p className="account-security-note">Your organization manages sign-in. Use your identity provider's security settings to manage verification. Contact your administrator if this workspace requires an additional authenticator.</p>}
+          ) : <p className="account-security-note">Your organization manages your sign-in. Manage two-step verification in your organization's account settings, or contact your administrator if this workspace requires an extra authenticator app.</p>}
         </>
       ) : step === "recovery" && recoveryCodes ? (
         <div className="account-security-form">
@@ -224,7 +224,7 @@ function AccountSecurityForUser({
           <div className="drawer-form-actions">
             <button className="secondary-button compact" type="button" onClick={async () => {
               try { await navigator.clipboard.writeText(recoveryCodes.join("\n")); setCopyStatus("Codes copied. Store them somewhere safe."); }
-              catch { setCopyStatus("Copy was unavailable. Select and copy the codes manually."); }
+              catch { setCopyStatus("Could not copy automatically. Select and copy the codes manually."); }
             }}><Copy size={15} /> Copy recovery codes</button>
             <button className="primary-button compact" type="button" disabled={!savedCodes} onClick={() => { resetEditor(); setLoading(true); setLoadAttempt((value) => value + 1); }}><Check size={15} /> Done</button>
           </div>
@@ -255,7 +255,7 @@ function AccountSecurityForUser({
         </form>
       )}
       {error && <p className="drawer-error" role="alert">{error}</p>}
-      {retrySeconds > 0 && <p className="account-security-note" role="status">Try again in {retrySeconds} seconds.</p>}
+      {retrySeconds > 0 && <p className="account-security-note" role="status">Try again in {retrySeconds} {retrySeconds === 1 ? "second" : "seconds"}.</p>}
       </div>
     </section>
   );

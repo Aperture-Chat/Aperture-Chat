@@ -83,10 +83,10 @@ function PartialExport({ why, onRetry }: { why: ExportRows<unknown>["why"]; onRe
   }
   return (
     <p className="data-export-message" role={why === "failed" ? "alert" : "status"}>
-      {why === "failed" ? "The rest could not be loaded." : "You stopped before every row had arrived."} Older records are
-      not in this file.{" "}
+      {why === "failed" ? "Could not load the remaining records." : "You stopped loading before all rows arrived."} Older records are
+      not included in this file.{" "}
       <button className="link-button" type="button" onClick={onRetry}>
-        {why === "failed" ? "Try again" : "Get every row"}
+        {why === "failed" ? "Try again" : "Load all rows"}
       </button>
     </p>
   );
@@ -120,13 +120,13 @@ function exportChoice<T>(
 function ExportStatus({ answer, count, selected }: { answer: Loaded<unknown>; count: number; selected: string }) {
   if (answer === "failed") return null;
   if (answer !== "loading") return <small>{selected}</small>;
-  return <small role="status">Getting every row...{count > 0 && ` ${count.toLocaleString()} so far.`}</small>;
+  return <small role="status">Loading records…{count > 0 && ` ${count.toLocaleString()} so far.`}</small>;
 }
 
 function ExportFailed({ onRetry }: { onRetry: () => void }) {
   return (
     <p className="data-export-message" role="alert">
-      The full list could not be loaded, so nothing was exported.{" "}
+      Could not load the full list, so nothing was exported.{" "}
       <button className="link-button" type="button" onClick={onRetry}>Try again</button>
     </p>
   );
@@ -163,7 +163,7 @@ function useDownload({ onDone }: { onDone: () => void }) {
       if (warnings.length > 0) setNotice(`${warnings.join(" ")} The CSV file keeps the full text.`);
       else onDone();
     } catch {
-      setProblem("The Excel file could not be built. Try again, or choose CSV file.");
+      setProblem("Could not create the Excel file. Try again, or choose CSV instead.");
     } finally {
       setBusy(false);
     }
@@ -249,7 +249,7 @@ export function DataExportControl<T>({
             />
           </label>
           {answer === "loading" && count > 0 && (
-            <button className="secondary-button compact" type="button" onClick={inPanel(stop)}>Stop here</button>
+            <button className="secondary-button compact" type="button" onClick={inPanel(stop)}>Stop loading</button>
           )}
           {choice.partial && <PartialExport why={choice.why} onRetry={inPanel(retry)} />}
           {answer === "failed" && <ExportFailed onRetry={inPanel(retry)} />}

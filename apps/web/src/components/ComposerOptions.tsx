@@ -32,10 +32,10 @@ export const SEND_MENU_TABS: RailSwitchOption<SendMenuTab>[] = [
  */
 export const RESOURCE_CATEGORIES = [
   { section: "Knowledge bases", label: "Knowledge bases", detail: "Document collections", icon: BookOpen },
-  { section: "Files in knowledge sources", label: "Knowledge files", detail: "One saved document", icon: FileText },
-  { section: "MCP connections", label: "Connections", detail: "Outside tools and apps", icon: Plug },
-  { section: "Prompts", label: "Prompts", detail: "Saved wording to reuse", icon: MessageSquare },
-  { section: "Agents", label: "Agents", detail: "Assistants for set tasks", icon: Bot },
+  { section: "Files in knowledge sources", label: "Knowledge files", detail: "Attach a saved document", icon: FileText },
+  { section: "MCP connections", label: "Connections", detail: "Connected tools and apps", icon: Plug },
+  { section: "Prompts", label: "Prompts", detail: "Reusable saved prompts", icon: MessageSquare },
+  { section: "Agents", label: "Agents", detail: "Specialized assistants", icon: Bot },
   { section: "Skill files", label: "Skill files", detail: "Saved instructions", icon: ScrollText },
   { section: "Automations", label: "Automations", detail: "Run a saved routine", icon: CalendarClock },
 ] as const;
@@ -83,7 +83,7 @@ export function agentOptionDetail(agentName?: string) {
 
 /** Why the agents shared with someone who has no others cannot be chosen. */
 export function lockedAgentsNote(names: readonly string[]) {
-  return `${sentenceList(names)} ${names.length === 1 ? "needs" : "need"} Hermes approval first. Ask your administrator.`;
+  return `${sentenceList(names)} ${names.length === 1 ? "needs" : "need"} admin approval for Hermes before you can use ${names.length === 1 ? "it" : "them"}.`;
 }
 
 /** The switch of someone who has no agents: the model may use their tools. */
@@ -107,7 +107,7 @@ export function matterOptionDetail({
 }) {
   if (error) return `Not filed: ${error}`;
   if (!matterId) return "Add a client-matter number.";
-  if (!label) return loading ? "Filed under a matter." : "Filed under a matter you can no longer open.";
+  if (!label) return loading ? "Loading matter…" : "Filed under a matter you no longer have access to.";
   return waiting ? `Filed under ${label} when you send.` : `Filed under ${label}.`;
 }
 
@@ -213,7 +213,7 @@ function SettingSwitch({
 
 export function StreamSwitch({ checked, onToggle }: { checked: boolean; onToggle: () => void }) {
   return (
-    <SettingSwitch icon={PenLine} title="Stream replies" detail="Show the words as they are written." checked={checked} onToggle={onToggle} />
+    <SettingSwitch icon={PenLine} title="Stream replies" detail="Show replies as they're written." checked={checked} onToggle={onToggle} />
   );
 }
 
@@ -223,7 +223,7 @@ export function AskSwitch({ checked, onToggle }: { checked: boolean; onToggle: (
     <SettingSwitch
       icon={MessageCircleQuestion}
       title="Ask me when unclear"
-      detail={checked ? "Ask first when a request is unclear." : "Decide, then say what was assumed."}
+      detail={checked ? "Ask clarifying questions before answering." : "Make a reasonable choice and explain what was assumed."}
       checked={checked}
       onToggle={onToggle}
     />

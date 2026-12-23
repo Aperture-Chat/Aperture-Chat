@@ -37,7 +37,7 @@ export function pictureModelNotice(data: BootstrapData): PictureModelNotice | nu
   const on = connected.find((model) => model.platform_enabled);
   if (on) {
     return {
-      headline: "An image model is on, but your group cannot use it.",
+      headline: "An image model is enabled, but your group doesn't have access to it.",
       fix: admin
         ? `In the Admin console, open Model Access and share ${on.name} with your group.`
         : "Ask your administrator to share it with your group.",
@@ -48,12 +48,12 @@ export function pictureModelNotice(data: BootstrapData): PictureModelNotice | nu
   // them: the notice names both remedies and claims neither cause.
   return admin
     ? {
-        headline: "Your groups have no image model they can use.",
+        headline: "No image model is available to your groups.",
         fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
       }
     : {
-        headline: "You have no image model you can use.",
-        fix: "Ask your administrator to turn one on, or to share one with your group.",
+        headline: "No image model is available to you yet.",
+        fix: "Ask your administrator to enable one or share one with your group.",
       };
 }
 

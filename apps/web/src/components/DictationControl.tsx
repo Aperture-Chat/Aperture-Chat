@@ -110,7 +110,7 @@ export function DictationControl({
     }
     const audio = encodeWavPcm16(chunks, sourceRate);
     if (audio.size <= 44) {
-      onError("No audio was captured. Check the selected microphone and try again.");
+      onError("No audio was detected. Check your microphone and try again.");
       setPhase("idle");
       return;
     }
@@ -121,13 +121,13 @@ export function DictationControl({
         onTranscript(result.text);
         onError(null);
       } else {
-        onError("The dictation model heard no speech in the recording.");
+        onError("No speech was detected in the recording. Please try again.");
       }
     } catch (error) {
       onError(
         error instanceof ChatRequestError
           ? error.message
-          : "The dictation could not be transcribed. Try again.",
+          : "Couldn't transcribe your recording. Please try again.",
       );
     } finally {
       setPhase("idle");
@@ -146,7 +146,7 @@ export function DictationControl({
   const startRecording = async () => {
     onError(null);
     if (!navigator.mediaDevices?.getUserMedia) {
-      onError("Microphone capture is not available in this browser.");
+      onError("Voice dictation isn't supported in this browser.");
       return;
     }
     let stream: MediaStream;
@@ -160,7 +160,7 @@ export function DictationControl({
         },
       });
     } catch {
-      onError("Microphone access was denied. Allow microphone use for this site to dictate.");
+      onError("Microphone access is blocked. Allow microphone permission for this site to use dictation.");
       return;
     }
     // Capture at the transcription rate so the browser's resampler does the
@@ -254,9 +254,9 @@ export function DictationControl({
         }
         data-tooltip={
           recording
-            ? "Stop recording and insert the transcript"
+            ? "Stop recording and insert text"
             : phase === "transcribing"
-              ? "Transcribing your dictation..."
+              ? "Transcribing…"
               : `Dictate your ${subjectLabel} with the microphone`
         }
         aria-pressed={recording}

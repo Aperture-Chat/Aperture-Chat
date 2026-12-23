@@ -252,7 +252,7 @@ function AnswerSteps({
         onBack={step.index > 0 ? () => goTo(step.index - 1) : undefined}
       />
       <p className="clarify-note">
-        {several ? "Skip a question and the assistant decides it. " : ""}
+        {several ? "Skip any question to let the assistant decide. " : ""}
         {onAlwaysDecide && (
           <button type="button" className="clarify-always" disabled={disabled} onClick={onAlwaysDecide}>
             Always decide for me
@@ -295,8 +295,8 @@ export function ClarifyCard({
           <MessageCircleQuestion size={20} />
         </span>
         <div className="draft-handoff-copy">
-          <h3 id={headingId}>{`${assistantName} has ${asked} before going on`}</h3>
-          <p>{clarification.intro || "Pick an answer, type your own, or let it decide."}</p>
+          <h3 id={headingId}>{`${assistantName} has ${asked} before continuing`}</h3>
+          <p>{clarification.intro || "Choose an option, type your own answer, or let the assistant decide."}</p>
         </div>
       </div>
       {state === "passed" ? (

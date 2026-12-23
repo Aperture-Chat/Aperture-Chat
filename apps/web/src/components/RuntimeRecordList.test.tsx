@@ -91,7 +91,7 @@ test("a failed load says so", async () => {
     />,
   );
   fireEvent.click(screen.getByRole("button", { name: /Open the conversation/ }));
-  expect(await screen.findByText("The conversation could not be loaded. Try again in a moment.")).toBeInTheDocument();
+  expect(await screen.findByText("Could not load this conversation. Please try again in a moment.")).toBeInTheDocument();
 });
 
 test("Escape closes the conversation", async () => {

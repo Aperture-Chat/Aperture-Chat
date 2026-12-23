@@ -23,9 +23,9 @@ const DRAFT_KEY = "aperture.issue-report-draft";
 
 const COPY: Record<IssueReportKind, { subject: string; body: string; intro: string }> = {
   bug: {
-    intro: "Describe what happened, what you expected, and any steps that help reproduce it.",
+    intro: "Describe what happened, what you expected, and the steps that led to it.",
     subject: "Short summary of the problem",
-    body: "What happened? What were you trying to do? Steps that reproduce it help most.",
+    body: "What happened, and what were you trying to do? Sharing the steps that led to it helps most.",
   },
   feature: {
     intro: "Tell us what you'd like to do and the problem it would solve.",
@@ -89,14 +89,14 @@ function screenshotProblem(file: File): string | null {
 /** A cancelled picker and a browser that refuses outright arrive looking alike. */
 function captureProblem(failure: unknown): string {
   if (failure instanceof DOMException) return CAPTURE_NOT_TAKEN;
-  return failure instanceof Error ? failure.message : "The screen could not be captured.";
+  return failure instanceof Error ? failure.message : "Couldn't capture the screen. You can take a screenshot yourself and paste it here.";
 }
 
 async function captureVisibleTab(): Promise<File> {
   const media = navigator.mediaDevices as MediaDevices & {
     getDisplayMedia?: (options?: unknown) => Promise<MediaStream>;
   };
-  if (!media?.getDisplayMedia) throw new Error("This browser can't capture the screen.");
+  if (!media?.getDisplayMedia) throw new Error("Screen capture isn't supported in this browser. You can take a screenshot yourself and paste it here.");
   const stream = await media.getDisplayMedia({
     video: { displaySurface: "browser" },
     audio: false,
@@ -116,7 +116,7 @@ async function captureVisibleTab(): Promise<File> {
     canvas.height = video.videoHeight;
     canvas.getContext("2d")?.drawImage(video, 0, 0);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-    if (!blob) throw new Error("The screen capture could not be saved.");
+    if (!blob) throw new Error("Couldn't save the screenshot. Try again or paste one instead.");
     return new File([blob], `screenshot-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-")}.png`, {
       type: "image/png",
     });
@@ -209,13 +209,13 @@ export function IssueReportForm({
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!onSubmit) {
-      setError("Issue reporting is not connected right now.");
+      setError("Issue reporting isn't available right now. Please try again shortly.");
       return;
     }
     const cleanSubject = subject.trim();
     const cleanBody = body.trim();
     if (!cleanSubject || !cleanBody) {
-      setError("Add both a subject and a message.");
+      setError("Please add both a subject and a message.");
       return;
     }
     setBusy(true);
@@ -237,7 +237,7 @@ export function IssueReportForm({
       setImpact("normal");
       writeDraft(null);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "The issue report could not be sent.");
+      setError(submitError instanceof Error ? submitError.message : "Couldn't send your report. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
@@ -262,7 +262,7 @@ export function IssueReportForm({
             </button>
           )}
           <button className="secondary-button" type="button" onClick={() => setSent(null)}>
-            Report another issue
+            Send another report
           </button>
         </div>
       </div>
@@ -371,7 +371,7 @@ export function IssueReportForm({
                 </button>
               )}
             </div>
-            {canCapture && <small>This panel hides for the picture. Your browser will ask what to share, so choose this tab.</small>}
+            {canCapture && <small>This panel will hide while the screenshot is taken. When your browser asks what to share, choose this tab.</small>}
             <small>Or paste or drop an image here. PNG, JPEG, GIF, or WebP up to 10 MB.</small>
           </>
         )}

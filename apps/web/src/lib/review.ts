@@ -37,13 +37,13 @@ export const QUESTION_SETS: readonly QuestionSet[] = [
   {
     key: "contracts",
     name: "Contracts",
-    summary: "Parties, dates, renewal, how it ends, and who is liable",
+    summary: "Parties, key dates, renewal, termination, and liability",
     questions: [
       ["Parties", "Who are the parties to this agreement?"],
       ["Start date", "When does the agreement take effect?", "date"],
       ["End date", "When does the agreement end or expire?", "date"],
-      ["Renews by itself", "Does the agreement renew automatically? If so, how much notice stops it?", "yes_no"],
-      ["Ending it early", "How can each side end the agreement early, and with how much notice?"],
+      ["Auto-renewal", "Does the agreement renew automatically? If so, how much notice stops it?", "yes_no"],
+      ["Early termination", "How can each side end the agreement early, and with how much notice?"],
       ["Liability limit", "Is there a limit on liability, and how much is it?", "amount"],
       ["Governing law", "Which state or country's law governs the agreement?"],
     ],
@@ -51,37 +51,37 @@ export const QUESTION_SETS: readonly QuestionSet[] = [
   {
     key: "invoices",
     name: "Invoices",
-    summary: "Who billed, how much, when it is due, and what for",
+    summary: "Vendor, amount due, due date, and description",
     questions: [
       ["From", "Who sent this invoice?"],
       ["Invoice number", "What is the invoice number?"],
       ["Total due", "What is the total amount due?", "amount"],
       ["Due date", "When is payment due?", "date"],
-      ["What it is for", "What goods or services does the invoice cover?"],
+      ["Description", "What goods or services does the invoice cover?"],
     ],
   },
   {
     key: "resumes",
     name: "Résumés",
-    summary: "Experience, skills, education, and what to ask about",
+    summary: "Experience, skills, education, and follow-up questions",
     questions: [
       ["Name", "What is the candidate's name?"],
       ["Latest role", "What is the candidate's most recent job, and since when?"],
       ["Years of experience", "How many years of relevant work experience does the candidate have?"],
       ["Key skills", "What are the candidate's main skills?"],
       ["Education", "What degrees or certifications does the candidate hold?"],
-      ["Worth asking about", "What gaps or unclear points would you ask the candidate about?"],
+      ["Follow-up questions", "What gaps or unclear points would you ask the candidate about?"],
     ],
   },
   {
     key: "research",
     name: "Research and reports",
-    summary: "The question asked, the method, the findings, and the limits",
+    summary: "Research question, methodology, findings, and limitations",
     questions: [
       ["Main question", "What question does this document set out to answer?"],
       ["Method", "What method or data does it use?"],
       ["Main findings", "What are the main findings?"],
-      ["Limits", "What limits or cautions does it state?"],
+      ["Limitations", "What limits or cautions does it state?"],
       ["Recommendations", "What does it recommend?"],
     ],
   },
@@ -92,7 +92,7 @@ export const QUESTION_SETS: readonly QuestionSet[] = [
     questions: [
       ["Covers", "Who does this policy apply to?"],
       ["Requires", "What does the policy require people to do?"],
-      ["Does not allow", "What does the policy forbid?"],
+      ["Restrictions", "What does the policy forbid?"],
       ["Owner", "Who is responsible for the policy?"],
       ["Last reviewed", "When was the policy last reviewed or updated?", "date"],
     ],
@@ -192,17 +192,17 @@ export function reviewFormProblem(form: ReviewForm): string | null {
     [form.documents.length === 0, "Choose at least one document."],
     [
       form.documents.length > MAX_REVIEW_DOCUMENTS,
-      `A review holds up to ${MAX_REVIEW_DOCUMENTS} documents. Take out ${form.documents.length - MAX_REVIEW_DOCUMENTS}.`,
+      `A review can include up to ${MAX_REVIEW_DOCUMENTS} documents. Remove ${form.documents.length - MAX_REVIEW_DOCUMENTS} to continue.`,
     ],
     [questions.length === 0, "Write at least one question."],
     [
       questions.length > MAX_REVIEW_QUESTIONS,
-      `A review holds up to ${MAX_REVIEW_QUESTIONS} questions. Take out ${questions.length - MAX_REVIEW_QUESTIONS}.`,
+      `A review can include up to ${MAX_REVIEW_QUESTIONS} questions. Remove ${questions.length - MAX_REVIEW_QUESTIONS} to continue.`,
     ],
-    [questions.some((question) => !question.question.trim()), "One heading has no question. Write its question or take it out."],
+    [questions.some((question) => !question.question.trim()), "One column heading is missing a question. Enter a question or remove the row."],
     [
       answersNeeded(form) > MAX_REVIEW_ANSWERS,
-      `A review holds up to ${MAX_REVIEW_ANSWERS} answers. Yours would need ${answersNeeded(form)}: use fewer documents or fewer questions.`,
+      `A review can generate up to ${MAX_REVIEW_ANSWERS} answers, and this setup needs ${answersNeeded(form)}. Select fewer documents or questions.`,
     ],
     [!form.name.trim(), "Give the review a name."],
     [!form.modelId, "Choose a model."],
@@ -272,18 +272,18 @@ export type ReviewState = { label: string; tone: "ok" | "warn" | "danger" | "mut
 /** Where a table stands, in words. */
 export function reviewState({ status, progress }: Pick<ReviewListItem, "status" | "progress">): ReviewState {
   const done = answeredCount(progress);
-  if (status === "running") return { label: `Working: ${done} of ${progress.total} answered`, tone: "ok" };
-  if (progress.failed > 0) return { label: `${plural(progress.failed, "answer")} could not be given`, tone: "danger" };
+  if (status === "running") return { label: `In progress: ${done} of ${progress.total} answered`, tone: "ok" };
+  if (progress.failed > 0) return { label: `${plural(progress.failed, "question")} couldn't be answered`, tone: "danger" };
   if (progress.waiting === 0) return { label: "Finished", tone: "ok" };
-  if (done === 0) return { label: status === "interrupted" ? "Stopped before the first answer" : "Not started", tone: "muted" };
+  if (done === 0) return { label: status === "interrupted" ? "Stopped before completing any answers" : "Not started", tone: "muted" };
   return { label: `${done} of ${progress.total} answered`, tone: "warn" };
 }
 
 export function progressSentence(progress: ReviewProgress): string {
   const parts = [`${progress.answered.toLocaleString()} answered`];
-  if (progress.not_found) parts.push(`${progress.not_found.toLocaleString()} not in the document`);
+  if (progress.not_found) parts.push(`${progress.not_found.toLocaleString()} not found`);
   if (progress.failed) parts.push(`${progress.failed.toLocaleString()} failed`);
-  if (progress.waiting) parts.push(`${progress.waiting.toLocaleString()} still to answer`);
+  if (progress.waiting) parts.push(`${progress.waiting.toLocaleString()} remaining`);
   return parts.join(" · ");
 }
 
@@ -292,7 +292,7 @@ export function progressSentence(progress: ReviewProgress): string {
 export function startLabel({ total, waiting, failed }: ReviewProgress): string | null {
   if (waiting + failed === 0) return null;
   if (waiting === total) return "Start review";
-  return waiting === 0 ? `Try ${failed.toLocaleString()} again` : `Answer the other ${(waiting + failed).toLocaleString()}`;
+  return waiting === 0 ? `Retry ${failed.toLocaleString()} failed` : `Answer remaining ${(waiting + failed).toLocaleString()}`;
 }
 
 /** Why answers could not be given, the most common reason first. */
@@ -300,7 +300,7 @@ export function failureReasons(cells: readonly ReviewCell[]): Array<{ reason: st
   const counts = new Map<string, number>();
   for (const cell of cells) {
     if (cell.status !== "failed") continue;
-    const reason = cell.error || "No reason was given.";
+    const reason = cell.error || "No details were provided.";
     counts.set(reason, (counts.get(reason) ?? 0) + 1);
   }
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);

@@ -173,8 +173,8 @@ const ROUTE_ID = "route:model";
 const ROUTE_WITH = "With ";
 const WEB_OPTION = "web search";
 const WEB_FAILED_ID = "flag:web-search";
-const NO_WEB_RESULTS = "The reply has no web results behind it.";
-const WEB_DID_NOT_SUCCEED = "Web was switched on for this reply, but its search did not succeed.";
+const NO_WEB_RESULTS = "This reply was written without web results.";
+const WEB_DID_NOT_SUCCEED = "Web search was on, but no search results could be retrieved.";
 
 /** What the route step says the reply was sent with. */
 function routeDetail(options: string[]): string | undefined {
@@ -208,7 +208,7 @@ function withWebFailureNoted(trace: ChatActivityTraceStep[]): ChatActivityTraceS
 
 const RECONNECTING = "Connection lost — trying to reconnect";
 const RECONNECTED = "Connection dropped — resumed where it left off";
-const TRY_COUNT = /^Try (\d+)$/;
+const TRY_COUNT = /^(?:Try|Attempt) (\d+)$/;
 
 function isReconnecting(step: { id: string; label: string }): boolean {
   return kindOf(step.id) === "resume" && step.label === RECONNECTING;
@@ -218,16 +218,16 @@ function isReconnecting(step: { id: string; label: string }): boolean {
  * counts them; whether one worked is known only once the reply moves again. */
 function withReconnectAttempt(trace: ChatActivityTraceStep[], id: string): ChatActivityTraceStep[] {
   const open = trace.find(isReconnecting);
-  if (!open) return [...trace, stepOf(uniqueId(trace, id), RECONNECTING, "Try 1")];
+  if (!open) return [...trace, stepOf(uniqueId(trace, id), RECONNECTING, "Attempt 1")];
   const tries = Number(TRY_COUNT.exec(open.detail ?? "")?.[1] ?? 1) + 1;
-  return trace.map((step) => (step === open ? stepOf(open.id, RECONNECTING, `Try ${tries}`) : step));
+  return trace.map((step) => (step === open ? stepOf(open.id, RECONNECTING, `Attempt ${tries}`) : step));
 }
 
 /** The reply moved again, so the attempt being made did reconnect. */
 function withReconnected(trace: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
   if (!trace.some(isReconnecting)) return trace;
   return trace.map((step) =>
-    isReconnecting(step) ? stepOf(step.id, RECONNECTED, step.detail?.replace(TRY_COUNT, "On try $1")) : step,
+    isReconnecting(step) ? stepOf(step.id, RECONNECTED, step.detail?.replace(TRY_COUNT, "On attempt $1")) : step,
   );
 }
 
@@ -284,7 +284,7 @@ export function startTrace(start: TraceStart): ChatActivityTraceStep[] {
     start.tools > 0 ? plural(start.tools, "tool") : "",
     start.attachments > 0 ? plural(start.attachments, "attachment") : "",
   ].filter(Boolean);
-  return [stepOf(ROUTE_ID, `Routed to ${start.modelLabel}`, routeDetail(parts))];
+  return [stepOf(ROUTE_ID, `Sent to ${start.modelLabel}`, routeDetail(parts))];
 }
 
 /* ------------------------------------------------------------------ */
@@ -300,7 +300,7 @@ const ENGINE_LABELS: Record<string, string> = {
 };
 
 function webSteps(results: number, engine: string): ChatActivityTraceStep[] {
-  if (results === 0) return [stepOf("web:search", "Searched the web", "No results came back.")];
+  if (results === 0) return [stepOf("web:search", "Searched the web", "No results found.")];
   const via = engine ? `Via ${ENGINE_LABELS[engine] ?? engine}` : undefined;
   return [stepOf("web:search", `Searched the web · ${plural(results, "result")}`, via)];
 }
@@ -328,10 +328,10 @@ function knowledgeSteps(passages: number, sources: number): ChatActivityTraceSte
 }
 
 function toolSteps(servers: number, calls: Array<{ name: string; ok: boolean }>): ChatActivityTraceStep[] {
-  if (calls.length === 0) return [stepOf("tools:servers", `Connected ${plural(servers, "tool server")}`)];
+  if (calls.length === 0) return [stepOf("tools:servers", `Connected to ${plural(servers, "tool")}`)];
   return calls.map((call, index) =>
     call.ok
-      ? stepOf(`tools:call-${index + 1}`, `Ran ${call.name}`, "Its result was added to the context.")
+      ? stepOf(`tools:call-${index + 1}`, `Ran ${call.name}`, "Used the result to inform the reply.")
       : stepOf(`flag:tool-${index + 1}`, `${call.name} returned an error`, "The reply was written without that result."),
   );
 }
@@ -345,7 +345,7 @@ function requirementSteps(checks: Array<{ label: string; met: boolean }>): ChatA
   return checks.map((check, index) =>
     check.met
       ? stepOf(`check:req-${index + 1}`, `Verified: ${check.label}`)
-      : stepOf(`flag:req-${index + 1}`, `Not met: ${check.label}`, "Regenerate or ask a follow-up to cover it."),
+      : stepOf(`flag:req-${index + 1}`, `Not met: ${check.label}`, "Try regenerating or ask a follow-up to include this."),
   );
 }
 
@@ -381,16 +381,16 @@ const RESEARCH_STEPS: Record<
     kind: "knowledge",
     done: ({ found, about }) =>
       found
-        ? [`Looked again in workspace knowledge · ${plural(found, "passage")}`, about ? `For “${about}”` : undefined]
-        : ["Looked again in workspace knowledge", about ? `Nothing more matched “${about}”` : "Nothing more matched."],
-    failed: () => "Could not look again in workspace knowledge",
+            ? [`Searched workspace knowledge again · ${plural(found, "passage")}`, about ? `For “${about}”` : undefined]
+            : ["Searched workspace knowledge again", about ? `Nothing more matched “${about}”` : "Nothing more matched."],
+        failed: () => "Couldn't search workspace knowledge again",
   },
   search_web: {
     kind: "web",
     done: ({ found, about }) =>
       found
         ? [`Searched the web again · ${plural(found, "result")}`, about ? `For “${about}”` : undefined]
-        : ["Searched the web again", "No results came back."],
+        : ["Searched the web again", "No results found."],
     failed: () => "Could not search the web again",
   },
   read_page: {
@@ -400,12 +400,12 @@ const RESEARCH_STEPS: Record<
   },
   calculate: {
     kind: "calc",
-    done: ({ about }) => ["Worked out a figure", about || undefined],
-    failed: () => "Could not work out a figure",
+    done: ({ about }) => ["Ran a calculation", about || undefined],
+    failed: () => "Couldn't complete a calculation",
   },
   use_tool: {
     kind: "tools",
-    done: ({ about }) => [`Used ${about || "a connected tool"}`, "The assistant read what it returned."],
+    done: ({ about }) => [`Used ${about || "a connected tool"}`, "Used the result to inform the reply."],
     failed: ({ about }) => `Could not use ${about || "a connected tool"}`,
   },
 };
@@ -413,7 +413,7 @@ const RESEARCH_STEPS: Record<
 function researchSteps(step: ResearchStep): ChatActivityTraceStep[] {
   const known = RESEARCH_STEPS[step.do];
   if (!known || !step.ok) {
-    const label = known ? known.failed(step) : "Tried a step that is not available";
+    const label = known ? known.failed(step) : "Skipped an unavailable step";
     return [stepOf(`flag:step-${step.number}`, label, "The reply was written without it.")];
   }
   return [stepOf(`${known.kind}:step-${step.number}`, ...known.done(step))];
@@ -429,14 +429,14 @@ function folderSteps({ name, notes, knowledge, turnedOff, unavailable }: Extract
           stepOf(
             `flag:folder-${id}`,
             `${what} ${count === 1 ? "is" : "are"} ${why}, so the reply was written without ${count === 1 ? "it" : "them"}`,
-            `You can change this in the settings of the folder ${name}.`,
+            `You can update this in the “${name}” folder settings.`,
           ),
         ]
       : [];
   return [
-    ...(used.length ? [stepOf("context:folder", `Used ${sentenceList(used)} of ${name}`)] : []),
+    ...(used.length ? [stepOf("context:folder", `Used ${sentenceList(used)} from folder “${name}”`)] : []),
     ...leftOut("off", sentenceList(turnedOff), turnedOff.length, "turned off"),
-    ...leftOut("closed", `${plural(unavailable, "knowledge base")} of this folder`, unavailable, "no longer open to you"),
+    ...leftOut("closed", `${plural(unavailable, "knowledge base")} in this folder`, unavailable, "no longer accessible"),
   ];
 }
 
@@ -452,7 +452,7 @@ const at = (servedBy: string) => (servedBy ? ` at ${servedBy}` : "");
 /** Why the first model did not give the reply; `continued` when it had
  * written part of it before the other model took over. */
 const FALLBACK_CAUSE: Record<FallbackWhy, (from: string, servedBy: string, continued: boolean) => string> = {
-  filter: (from, servedBy) => `A safety filter${at(servedBy)} kept withholding ${from}`,
+  filter: (from, servedBy) => `A safety filter${at(servedBy)} blocked ${from}'s reply`,
   unavailable: (from, servedBy, continued) => `${from} was ${continued ? "no longer" : "not"} available${at(servedBy)}`,
   failed: (from, servedBy, continued) => `${from} ran into an error${at(servedBy)}${continued ? " part-way through" : ""}`,
   empty: (from) => `${from} returned an empty reply`,
@@ -466,7 +466,7 @@ const ACTIVITY_STEPS: StepBuilders = {
   web: ({ results, engine }) => webSteps(results, engine),
   "web-failed": ({ engine, reason }) => webFailedSteps(engine, reason),
   "web-provider": () => [
-    stepOf("web:provider", "Handed web search to the model provider", "Its results arrive with the reply's citations."),
+    stepOf("web:provider", "Searched the web via the model provider", "Sources appear in the reply's citations."),
   ],
   fetch: ({ pages }) => [stepOf("fetch:pages", `Read ${plural(pages, "linked page")}`)],
   tools: ({ servers, calls }) => toolSteps(servers, calls),
@@ -477,26 +477,26 @@ const ACTIVITY_STEPS: StepBuilders = {
     stepOf(
       "memory:recall",
       `Recalled ${plural(recalled + companion, "memory", "memories")}`,
-      companion ? `${companion} from the agent's companion` : undefined,
+      companion ? `${companion} from agent memory` : undefined,
     ),
   ],
   skills: ({ skills, templates }) => skillSteps(skills, templates),
   "requirements-noted": ({ count }) => [
-    stepOf("plan:requirements", `Picked out ${plural(count, "thing")} to verify`, "Checked against the finished reply"),
+    stepOf("plan:requirements", `Noted ${plural(count, "requirement")} to verify`, "Checked against the finished reply"),
   ],
   "requirements-checked": ({ checks }) => requirementSteps(checks),
   "screen-hold": () => [
-    stepOf("screen:hold", "Holding the reply for content-rule screening", "It appears once screening finishes."),
+    stepOf("screen:hold", "Reviewing the reply against content rules", "It will appear once the check finishes."),
   ],
-  "screen-done": () => [stepOf("screen:done", "Screened the reply against content rules")],
-  continue: ({ round }) => [stepOf(`continue:r${round}`, "Reached the output limit and kept writing", `Continuation ${round}`)],
+  "screen-done": () => [stepOf("screen:done", "Checked the reply against content rules")],
+  continue: ({ round }) => [stepOf(`continue:r${round}`, "Continued writing past the length limit", `Continuation ${round}`)],
   "provider-filter": ({ attempt, servedBy }) => [
     stepOf(
       `continue:filter${attempt}`,
       servedBy
         ? `A safety filter at ${servedBy} withheld the reply`
         : "The model provider's safety filter withheld the reply",
-      `Asked again (try ${attempt + 1})`,
+      `Retried (attempt ${attempt + 1})`,
     ),
   ],
   "model-fallback": ({ from, to, servedBy, why, continued }) => [
@@ -513,7 +513,7 @@ const ACTIVITY_STEPS: StepBuilders = {
   step: researchSteps,
   answered: ({ questions, summary, delegated }) => [
     delegated
-      ? stepOf("answer:reply", "You left the choices to the assistant", "It picks what it judges best and says what it chose.")
+      ? stepOf("answer:reply", "You left the choices to the assistant", "The assistant will choose the best approach and explain its assumptions.")
       : stepOf("answer:reply", `You answered ${plural(questions, "question")}`, summary || undefined),
   ],
 };
@@ -803,7 +803,7 @@ function fenceChecks(content: string, blocks: MarkdownBlock[], code: CodeBlock[]
     const language = (blocks.at(-1) as CodeBlock).language || "code";
     return [stepOf("flag:fences", "A code block was left open", `The reply ends inside a ${language} block, so it may be cut off.`)];
   }
-  return [stepOf("check:fences", "Code blocks are all closed", plural(code.length, "fenced block"))];
+  return [stepOf("check:fences", "Code blocks are complete", plural(code.length, "code block"))];
 }
 
 function isHtmlPage(block: CodeBlock): boolean {
@@ -884,7 +884,7 @@ function citationChecks(blocks: MarkdownBlock[], citations: ChatCitation[]): Cha
   }
   const listed = missing.slice(0, MAX_LISTED_MARKERS).map((marker) => `[${marker}]`).join(", ");
   const more = missing.length > MAX_LISTED_MARKERS ? ", …" : "";
-  return [stepOf("flag:citations", `Cites ${listed}${more} with no source`, "Those markers have nothing behind them in this reply.")];
+  return [stepOf("flag:citations", `Unlinked citations: ${listed}${more}`, "These citation markers don't match a source in this reply.")];
 }
 
 /** Checks Aperture runs on the finished reply itself. A pass is a `check`
@@ -952,7 +952,7 @@ function writingTraceView(
     const waited = `${wholeSeconds(live.nowMs - live.startedAtMs)}s`;
     steps.push(
       held
-        ? { id: "screen:live", kind: "screen", label: "Writing behind the content screen", detail: waited }
+        ? { id: "screen:live", kind: "screen", label: "Checking reply against content rules", detail: waited }
         : { id: "think:live", kind: "think", label: "Thinking", detail: waited },
     );
   }
@@ -962,7 +962,7 @@ function writingTraceView(
   const upNext = hasContent
     ? "Check the work and finish"
     : held
-      ? "Show the reply once it clears screening"
+      ? "Show the reply once content checks finish"
       : "Start writing the reply";
   return { steps, activeIndex, current: steps[activeIndex]!, upNext };
 }

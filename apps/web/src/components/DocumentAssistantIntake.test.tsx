@@ -77,7 +77,7 @@ const documentText = () => screen.getByRole("textbox", { name: "Document body" }
 const prompt = (payload: Payload) => payload.messages[0]!.content;
 
 async function questionCard() {
-  return (await screen.findByRole("heading", { name: /has a question before going on/ })).closest("section")!;
+  return (await screen.findByRole("heading", { name: /has a question before continuing/ })).closest("section")!;
 }
 
 test("an unclear request gets a question first, and nothing is written until it is answered", async () => {
@@ -112,7 +112,7 @@ test("the answers go to the writing call and show under the request", async () =
   expect(sent).toHaveLength(2);
   expect(sent[1]).toMatchObject({ stream: false, surface: "draft", clarify_mode: null });
   expect(prompt(sent[1]!)).toContain("Draft a memo about the renewal\n\nMy answers:\n- Who is it for? The partner");
-  expect(screen.queryByRole("heading", { name: /has a question before going on/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /has a question before continuing/ })).not.toBeInTheDocument();
   // One request in the draft chat, as the user finally put it.
   expect(screen.getAllByText(/Draft a memo about the renewal/)).toHaveLength(1);
   expect(screen.getByText(/Who is it for\? The partner/)).toBeInTheDocument();
@@ -229,11 +229,11 @@ test("the writing call may research on its own, and the trace shows what it did"
   await waitFor(() => expect(documentText()).toContain("renewal terms are summarised"));
   expect(sent[0]!.work_steps).toBe(true);
   const trace = screen.getByRole("region", { name: "Aperture Chat activity trace" });
-  await waitFor(() => expect(within(trace).getByText("Worked out a figure")).toBeInTheDocument(), { timeout: 8000 });
+  await waitFor(() => expect(within(trace).getByText("Ran a calculation")).toBeInTheDocument(), { timeout: 8000 });
   expect(within(trace).getByText("1250000 * 0.065 / 12")).toBeInTheDocument();
   // The steps play in one at a time, as they do in the chat.
   await waitFor(
-    () => expect(within(trace).getByText(/Looked again in workspace knowledge · 3 passages/)).toBeInTheDocument(),
+    () => expect(within(trace).getByText(/Searched workspace knowledge again · 3 passages/)).toBeInTheDocument(),
     { timeout: 8000 },
   );
 });

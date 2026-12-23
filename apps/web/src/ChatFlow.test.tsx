@@ -544,12 +544,12 @@ test("streams the reply into the pending bubble token by token", async () => {
   sse.push('data: {"delta":"Oak trees grow "}\n\n');
   expect(await screen.findByText(/Oak trees grow/)).toBeInTheDocument();
   expect(screen.getByText(/is working/)).toBeInTheDocument();
-  expect(screen.getByText(/Streaming reply/)).toBeInTheDocument();
+  expect(screen.getByText(/Writing reply/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Stop this response" })).toBeInTheDocument();
 
   sse.push('data: {"delta":"slowly and live for centuries."}\n\n');
   expect(await screen.findByText(/live for centuries\./)).toBeInTheDocument();
-  expect(screen.getByText(/Streaming reply/)).toBeInTheDocument();
+  expect(screen.getByText(/Writing reply/)).toBeInTheDocument();
 
   sse.push('data: {"done":true,"citations":[],"usage":null}\n\n');
   sse.push("data: [DONE]\n\n");
@@ -557,7 +557,7 @@ test("streams the reply into the pending bubble token by token", async () => {
 
   // Completion swaps the streaming chrome for the normal finished message.
   await waitFor(() => {
-    expect(screen.queryByText(/Streaming reply/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Writing reply/)).not.toBeInTheDocument();
   });
   expect(screen.getByText(/Oak trees grow slowly and live for centuries\./)).toBeInTheDocument();
 });
@@ -619,7 +619,7 @@ test("the work trace grows from what the API reports and the reply itself, then 
     "Drafted “Plan”",
     "Wrote html",
     "Not met: Include a markdown table",
-    "Code blocks are all closed",
+    "Code blocks are complete",
     "HTML page is complete",
     "Every citation links to a source",
     "Delivered the reply",
@@ -746,7 +746,7 @@ test("Stream replies toggled off keeps the finished-only pending view and persis
   // text stays hidden while the preference is off.
   await new Promise((resolve) => setTimeout(resolve, 220));
   expect(screen.queryByText(/Oak trees grow slowly\./)).not.toBeInTheDocument();
-  expect(screen.queryByText(/Streaming reply/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/Writing reply/)).not.toBeInTheDocument();
 
   sse.push('data: {"done":true,"citations":[],"usage":null}\n\n');
   sse.push("data: [DONE]\n\n");
@@ -790,7 +790,7 @@ test("the composer tucks the reasoning rail inside the send options menu", async
   // the rail stays disabled and says why instead of pretending to work.
   for (const stop of within(rail).getAllByRole("radio")) expect(stop).toBeDisabled();
   expect(within(rail).getByRole("radio", { name: "Balanced" })).toBeChecked();
-  expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent("does not support reasoning levels");
+  expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent("doesn't support adjustable reasoning levels");
 
   fireEvent.keyDown(document, { key: "Escape" });
   await waitFor(() => {
@@ -801,7 +801,7 @@ test("the composer tucks the reasoning rail inside the send options menu", async
 // Fast travels as "minimal", the fast-path marker the API sends on as "low".
 test.each([
   ["Fast", "Quicker answers, less time thinking.", "minimal"],
-  ["Smart", "Takes longer and thinks it through.", "high"],
+  ["Smart", "Takes more time for deeper, more thorough answers.", "high"],
 ])("the %s reasoning stop chosen in send options reaches the chat request", async (stop, help, effort) => {
   const model = sampleData.models.find((item) => item.id === "agent-client-update")!;
   const capabilities = model.capabilities;
@@ -886,7 +886,7 @@ test("checking Auto is remembered in a later session", async () => {
     fireEvent.click(autoReasoningBox());
     expect(autoReasoningBox()).toBeChecked();
     expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent(
-      "Aperture picks the level for each message.",
+      "Automatically adjusts depth based on each message.",
     );
     first.unmount();
 
@@ -931,7 +931,7 @@ test("unchecking Auto restores the user's own level untouched", async () => {
     expect(within(rail).getByRole("radio", { name: "Smart" })).toBeChecked();
     expect(within(rail).getByRole("radio", { name: "Fast" })).toBeEnabled();
     expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent(
-      "Takes longer and thinks it through.",
+      "Takes more time for deeper, more thorough answers.",
     );
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(textarea, { key: "Enter" });
@@ -959,7 +959,7 @@ test("a model without reasoning levels disables Auto and sends no effort", async
   const textarea = await screen.findByLabelText("Message");
   await openSendOptions();
   expect(autoReasoningBox()).toBeDisabled();
-  expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent("does not support reasoning levels");
+  expect(screen.getByRole("group", { name: "Reasoning level" })).toHaveTextContent("doesn't support adjustable reasoning levels");
   fireEvent.keyDown(document, { key: "Escape" });
   fireEvent.change(textarea, { target: { value: "Compare these two options in depth." } });
   fireEvent.keyDown(textarea, { key: "Enter" });
@@ -1026,9 +1026,9 @@ test("session details panel reports provider token usage and gathered sources", 
   expect(within(panel).getByText("119 in · 26 out")).toBeInTheDocument();
   expect(within(panel).getByText("145 total")).toBeInTheDocument();
   expect(within(panel).getByText("Context window")).toBeInTheDocument();
-  expect(within(panel).getByText("Context window healthy")).toBeInTheDocument();
+  expect(within(panel).getByText("Context window has room")).toBeInTheDocument();
   expect(within(panel).getByText("145 of 128,000 tokens used")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Context window healthy: <1% used/i })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Context window has room: <1% used/i })).toBeInTheDocument();
   expect(within(panel).queryByText("Sources gathered")).not.toBeInTheDocument();
 
   const conversation = document.querySelector(".message-list") as HTMLElement;
@@ -1112,14 +1112,14 @@ test("session details panel labels the estimate when the provider reports no usa
   const panel = document.querySelector(".session-panel") as HTMLElement;
   // Token totals stay strictly provider-reported; only the context meter
   // falls back to a clearly labeled length-based estimate.
-  expect(within(panel).getByText("Not reported by the provider")).toBeInTheDocument();
-  expect(within(panel).getByText("Context window healthy (estimated)")).toBeInTheDocument();
+  expect(within(panel).getByText("Not reported by this model")).toBeInTheDocument();
+  expect(within(panel).getByText("Context window has room (estimated)")).toBeInTheDocument();
   expect(within(panel).getByText(/tokens used \(estimated\)/)).toBeInTheDocument();
   expect(
-    within(panel).getByText(/Estimated from this chat's message length/),
+    within(panel).getByText(/Estimated from the length of this chat/),
   ).toBeInTheDocument();
   const contextButton = screen.getByRole("button", {
-    name: /Context window healthy \(estimated\)/i,
+    name: /Context window has room \(estimated\)/i,
   });
   expect(contextButton).toHaveClass("is-safe");
   expect(contextButton).toHaveClass("has-context-progress");
@@ -1131,7 +1131,7 @@ test("empty chats show no context usage until there is something to measure", as
   await renderApp();
   fireEvent.click(screen.getByRole("button", { name: "New chat" }));
   const contextButton = screen.getByRole("button", {
-    name: /Context window not reported/i,
+    name: /No usage yet/i,
   });
   expect(contextButton).toHaveClass("is-unknown");
   expect(contextButton).toHaveClass("is-empty");
@@ -1155,7 +1155,7 @@ test("context window meter warns without blocking when reported usage reaches th
   expect(await screen.findByText(CANNED)).toBeInTheDocument();
 
   expect(
-    screen.getByText("Context window full. This session may stop using earlier details reliably."),
+    screen.getByText("This chat has reached the model's context limit. Earlier details may be missed — start a new chat for best results."),
   ).toBeInTheDocument();
   const contextButton = screen.getByRole("button", {
     name: /Context window full: 100% used/i,
@@ -1192,11 +1192,11 @@ test("an approaching context window shows an early warning without blocking the 
   // 108,000 of 128,000 tokens = 84%: warned early, never blocked.
   expect(
     screen.getByText(
-      "Context window 84% used. You can keep chatting — start a new chat when you want a fresh window with full attention on the details.",
+      "This chat is 84% full. You can keep going, or start a new chat when you want a fresh start with full attention on your details.",
     ),
   ).toBeInTheDocument();
   expect(
-    screen.queryByText("Context window full. This session may stop using earlier details reliably."),
+    screen.queryByText("This chat has reached the model's context limit. Earlier details may be missed — start a new chat for best results."),
   ).not.toBeInTheDocument();
   const contextButton = screen.getByRole("button", {
     name: /Context window getting full: 84% used/i,
@@ -1294,9 +1294,9 @@ test("context window meter uses the latest reported request instead of cumulativ
   await waitFor(() => expect(chatRequests).toHaveLength(2));
 
   expect(
-    screen.queryByText("Context window full. This session may stop using earlier details reliably."),
+    screen.queryByText("This chat has reached the model's context limit. Earlier details may be missed — start a new chat for best results."),
   ).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Context window healthy: 39% used/i })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: /Context window has room: 39% used/i })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Session info" }));
   const panel = document.querySelector(".session-panel") as HTMLElement;
@@ -1608,7 +1608,7 @@ test("assistant response feedback persists into platform owner analytics", async
   const feedbackPanel = screen.getByRole("heading", { name: "Chat Feedback" }).closest(".panel") as HTMLElement;
   const expandButton = within(feedbackPanel).queryByRole("button", { name: "Expand panel" });
   if (expandButton) fireEvent.click(expandButton);
-  expect(screen.getByText("Negative sentiment")).toBeInTheDocument();
+  expect(screen.getByText("Rated unhelpful")).toBeInTheDocument();
   expect(screen.getByText(assistantReply)).toBeInTheDocument();
 });
 
@@ -2129,7 +2129,7 @@ test("denying approval-required MCP tools prevents the chat API call", async () 
   expect(chatRequests).toHaveLength(0);
   fireEvent.click(within(approvalPanel).getByRole("button", { name: "Deny" }));
 
-  expect(screen.getByText("Not allowed. Your message was not sent.")).toBeInTheDocument();
+  expect(screen.getByText("Tool access declined. Your message wasn't sent.")).toBeInTheDocument();
   expect(chatRequests).toHaveLength(0);
 });
 
@@ -2245,7 +2245,7 @@ test("pending assistant response shows an activity trace for enabled tools", asy
   expect(await within(trace).findByText("Thinking", {}, { timeout: 3000 })).toBeInTheDocument();
   // Only what is known for certain is shown up front: the route and what the
   // user switched on. No preset steps are promised before they happen.
-  expect(within(trace).getByText("Routed to Client Update Agent")).toBeInTheDocument();
+  expect(within(trace).getByText("Sent to Client Update Agent")).toBeInTheDocument();
   expect(within(trace).getByText(/^With \d+ knowledge sources? and web search$/)).toBeInTheDocument();
   expect(within(trace).queryByText("Content validator loop")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Aperture Chat is typing")).not.toBeInTheDocument();
@@ -2281,7 +2281,7 @@ test("exposed think tags move into a nested subsection of the work trace", async
   expect(within(trace).getByText(/^\d+ steps · thinking$/)).toBeInTheDocument();
   fireEvent.click(within(trace).getByRole("button", { name: "Expand work trace" }));
 
-  const thinkingSummary = within(trace).getByText("Thinking the model exposed").closest("summary");
+  const thinkingSummary = within(trace).getByText("Model reasoning").closest("summary");
   expect(thinkingSummary).not.toBeNull();
   fireEvent.click(thinkingSummary!);
   expect(within(trace).getByText("I compared the available routes before choosing the approved model.")).toBeInTheDocument();
@@ -3237,7 +3237,7 @@ test("send options consolidates settings and searchable resources", async () => 
   expect(guide).toHaveTextContent("Type a symbol directly in the chat message box");
   // The symbol legend is for people who want it, so it starts folded away.
   expect(guide).not.toHaveAttribute("open");
-  for (const [symbol, label] of [["/", "Prompts & MCP connections"], ["@", "Agents"], ["#", "Knowledge bases & files"], ["$", "Skill files"], [">", "Automations"]]) {
+  for (const [symbol, label] of [["/", "Prompts & connections"], ["@", "Agents"], ["#", "Knowledge bases & files"], ["$", "Skill files"], [">", "Automations"]]) {
     const description = within(guide).getByText(label).closest("div")!;
     expect(description.querySelector("dt")).toHaveTextContent(symbol);
   }
@@ -3495,7 +3495,7 @@ test("session details lists every composer symbol shortcut", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Session info" }));
   const shortcuts = await screen.findByRole("group", { name: "Symbol shortcuts" });
   expect(shortcuts).toHaveTextContent("Start a word in the message box with a symbol");
-  for (const [symbol, label] of [["/", "Prompts & MCP connections"], ["@", "Agents"], ["#", "Knowledge bases & files"], ["$", "Skill files"], [">", "Automations"]]) {
+  for (const [symbol, label] of [["/", "Prompts & connections"], ["@", "Agents"], ["#", "Knowledge bases & files"], ["$", "Skill files"], [">", "Automations"]]) {
     const row = within(shortcuts).getByText(label).closest("div")!;
     expect(row.querySelector("dt")).toHaveTextContent(symbol);
   }
@@ -4275,7 +4275,7 @@ test("a bare # lists knowledge bases and their files together", async () => {
 
   expect(await screen.findByRole("option", { name: new RegExp(HASH_FILE) })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: /^Litigation Playbook/ })).toBeInTheDocument();
-  expect(screen.getByText("Choose a file to attach it, or a knowledge base to bring in all of it.")).toBeInTheDocument();
+  expect(screen.getByText("Choose a file to attach it, or a knowledge base to include all of its files.")).toBeInTheDocument();
 });
 
 test("typing a file's name also shows the base it lives in, and no others", async () => {
@@ -4547,7 +4547,7 @@ test("a reply that pauses to ask shows its questions, and answering carries the 
 
   pauseToAsk(streams[0]);
 
-  const card = await screen.findByRole("region", { name: "Aperture Chat has a question before going on" });
+  const card = await screen.findByRole("region", { name: "Aperture Chat has a question before continuing" });
   expect(within(card).getByText("One question first.")).toBeInTheDocument();
   expect(await screen.findByText("Waiting for your answer")).toBeInTheDocument();
   fireEvent.click(within(card).getByRole("radio", { name: /California/ }));
@@ -4559,7 +4559,7 @@ test("a reply that pauses to ask shows its questions, and answering carries the 
     "One question first.\n\nI paused to ask:\n1. Which state's law applies? (California / New York)",
     "My answers:\n1. Which state's law applies? California\n\nContinue with these answers.",
   ]);
-  expect(screen.queryByRole("region", { name: "Aperture Chat has a question before going on" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Aperture Chat has a question before continuing" })).not.toBeInTheDocument();
 
   streams[1].push('data: {"delta":"The clause, under California law."}\n\n');
   streams[1].push('data: {"done":true,"citations":[],"usage":null}\n\ndata: [DONE]\n\n');
@@ -4593,9 +4593,9 @@ test("a reply that researches on its own lists each step it took in the work tra
   const trace = await screen.findByRole("region", { name: "Aperture Chat activity trace" });
   fireEvent.click(within(trace).getByRole("button", { name: "Collapse work trace" }));
   fireEvent.click(within(trace).getByRole("button", { name: "Expand work trace" }));
-  expect(within(trace).getByText("Looked again in workspace knowledge · 2 passages")).toBeInTheDocument();
+  expect(within(trace).getByText("Searched workspace knowledge again · 2 passages")).toBeInTheDocument();
   expect(within(trace).getByText("For “note interest rate”")).toBeInTheDocument();
-  expect(within(trace).getByText("Worked out a figure")).toBeInTheDocument();
+  expect(within(trace).getByText("Ran a calculation")).toBeInTheDocument();
   expect(within(trace).getByText("1250000 * 0.065 / 12")).toBeInTheDocument();
 });
 
@@ -4626,7 +4626,7 @@ test("Always decide for me lets the assistant decide now and stops it asking lat
   await waitFor(() => expect(streams).toHaveLength(1));
   pauseToAsk(streams[0]);
 
-  const card = await screen.findByRole("region", { name: "Aperture Chat has a question before going on" });
+  const card = await screen.findByRole("region", { name: "Aperture Chat has a question before continuing" });
   fireEvent.click(within(card).getByRole("button", { name: "Always decide for me" }));
 
   await waitFor(() => expect(streams).toHaveLength(2));

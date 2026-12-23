@@ -25,7 +25,7 @@ export function DraftHistoryCard(props: Props) {
     if (preview !== null || loading.current) return;
     loading.current = true;
     try { setPreview(await props.loadPreview()); }
-    catch { setPreview("Preview unavailable. Reopen the draft to retry."); }
+    catch { setPreview("Couldn't load a preview right now. Open the draft to view it."); }
     finally { loading.current = false; }
   }
   return (
@@ -33,7 +33,7 @@ export function DraftHistoryCard(props: Props) {
       onMouseLeave={() => setExpanded(false)} onFocus={() => void showPreview()}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false); }}>
       <button type="button" className="draft-history-document-card" disabled={props.opening} aria-busy={props.opening} onClick={() => { setExpanded(false); props.onRestore(); }}
-        aria-label={`Restore ${props.title} from document history (${props.status})`}
+        aria-label={`Open ${props.title} (${props.status})`}
         data-tooltip={props.archived ? "Open this archived draft" : "Open this draft"}>
         <span className="draft-history-doc-icon" aria-hidden="true">
           {props.opening ? (

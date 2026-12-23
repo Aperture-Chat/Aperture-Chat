@@ -256,12 +256,12 @@ function readFailure(error: unknown): string {
     return "The folder could not be found on this computer. It may have been moved or renamed.";
   }
   if (error instanceof DOMException && (error.name === "NotAllowedError" || error.name === "SecurityError")) {
-    return "This browser did not allow Aperture to read the folder.";
+    return "Your browser didn't allow Aperture to read this folder.";
   }
   return errorText(error);
 }
 
 function errorText(error: unknown): string {
   const message = error instanceof Error || error instanceof DOMException ? error.message : "";
-  return message || "Unknown error.";
+  return message || "Something went wrong. Please try again.";
 }

@@ -76,7 +76,7 @@ export function mfaSummary(status: MfaAccountStatus | null, authMethod?: string 
     const left = codes > 0 ? `${plural(codes, "recovery code")} left` : "No recovery codes left";
     return `On · ${left}`;
   }
-  if (authMethod !== "local") return "Managed by your identity provider";
+  if (authMethod !== "local") return "Managed by your organization";
   return status.tenant_required ? "Required by your organization" : "Off";
 }
 
@@ -141,7 +141,7 @@ const PERIOD_SPAN: Record<Exclude<MyUsageBudgetCap["budget_period"], "lifetime">
 };
 
 export function capTitle(cap: MyUsageBudgetCap): string {
-  if (cap.budget_period === "lifetime") return "Temporary token grant";
+  if (cap.budget_period === "lifetime") return "Temporary token limit";
   const adjective = PERIOD_ADJECTIVE[cap.budget_period];
   if (cap.scope === "user") return `${adjective[0].toUpperCase()}${adjective.slice(1)} tokens`;
   return `${cap.label} · ${adjective}`;
@@ -228,11 +228,11 @@ export function profileDraftProblem(draft: ProfileDraft): string | null {
   if (!draft.displayName.trim()) return "Enter a display name.";
   if (websiteUrl && !/^https?:\/\/\S+$/i.test(websiteUrl)) return "Enter a web address, such as example.com.";
   if (avatarUrl && !isProfileImageReference(avatarUrl)) {
-    return "Use an http(s), relative, or uploaded image for your profile photo.";
+    return "Enter a valid image web address (starting with https://) or upload a photo from your device.";
   }
   if (!avatarUrl.startsWith("data:image/")) return null;
   const decodedBytes = dataUrlByteLength(avatarUrl);
-  if (decodedBytes === null) return "Uploaded profile photo data is invalid.";
+  if (decodedBytes === null) return "That image file could not be read. Try uploading a different photo.";
   return decodedBytes > PROFILE_IMAGE_MAX_BYTES ? "Choose a profile photo that is 5 MB or smaller." : null;
 }
 

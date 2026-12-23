@@ -49,7 +49,7 @@ test("logout accepts an already invalid session and reports server revocation fa
   vi.stubGlobal("fetch", vi.fn(async () => new Response("Already revoked", { status: 401 })));
   await expect(revokeSession("ended-session")).resolves.toBeUndefined();
   vi.stubGlobal("fetch", vi.fn(async () => new Response("Unavailable", { status: 503 })));
-  await expect(revokeSession("ended-session")).rejects.toThrow("could not confirm session revocation");
+  await expect(revokeSession("ended-session")).rejects.toThrow("Couldn't confirm that you were signed out. Please try again.");
 });
 
 test("the SSO redirect URI is absolute in a same-origin deployment", async () => {

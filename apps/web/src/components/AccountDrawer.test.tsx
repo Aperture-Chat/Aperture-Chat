@@ -365,7 +365,7 @@ test("usage explains what a request is", async () => {
   mockApi();
   const { drawer } = openAccount();
 
-  expect(await within(drawer).findByText(/including automatic chat titles/)).toBeInTheDocument();
+  expect(await within(drawer).findByText(/such as replies and automatic chat titles/)).toBeInTheDocument();
 });
 
 test("an empty archive explains itself when opened", () => {
@@ -429,7 +429,7 @@ test("a lifetime token grant does not read as used this lifetime", async () => {
   });
   const { drawer } = openAccount();
 
-  expect(await within(drawer).findByText("Temporary token grant")).toBeInTheDocument();
+  expect(await within(drawer).findByText("Temporary token limit")).toBeInTheDocument();
   expect(within(drawer).getByText("250 of 1,000 used")).toBeInTheDocument();
   expect(within(drawer).queryByText(/lifetime/)).not.toBeInTheDocument();
 });
@@ -559,7 +559,7 @@ test.each([
 
   submitPhoto(drawer, value);
 
-  expect(within(drawer).getByText("Use an http(s), relative, or uploaded image for your profile photo.")).toBeInTheDocument();
+  expect(within(drawer).getByText("Enter a valid image web address (starting with https://) or upload a photo from your device.")).toBeInTheDocument();
   expect(onProfileUpdate).not.toHaveBeenCalled();
 });
 
@@ -584,7 +584,7 @@ test("an uploaded photo that is not base64 is refused", () => {
   fireEvent.click(within(drawer).getByRole("button", { name: /Edit account profile/ }));
   fireEvent.click(within(drawer).getByRole("button", { name: "Save profile" }));
 
-  expect(within(drawer).getByText("Uploaded profile photo data is invalid.")).toBeInTheDocument();
+  expect(within(drawer).getByText("That image file could not be read. Try uploading a different photo.")).toBeInTheDocument();
   expect(onProfileUpdate).not.toHaveBeenCalled();
 });
 
@@ -620,7 +620,7 @@ test("the admin console row reports waiting model access requests", () => {
   const drawer = screen.getByRole("dialog", { name: "Account" });
 
   expect(within(drawer).getByText("1 model access request waiting")).toBeInTheDocument();
-  expect(within(drawer).getByLabelText("1 pending model access requests")).toBeInTheDocument();
+  expect(within(drawer).getByLabelText("1 pending model access request")).toBeInTheDocument();
   view.unmount();
 
   const many = shellProps({ role: "TENANT_ADMIN" }, "TENANT_ADMIN");
@@ -1110,7 +1110,7 @@ test("answer alerts are turned on in the drawer, and the row says when the brows
   expect(toggle).toHaveAttribute("aria-checked", "false");
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
-  expect(screen.getByText(/This computer tells you when an answer is ready/)).toBeInTheDocument();
+  expect(screen.getByText(/Send a notification on this device when a reply is ready/)).toBeInTheDocument();
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
 
@@ -1119,5 +1119,5 @@ test("answer alerts are turned on in the drawer, and the row says when the brows
   render(<AppShell {...shellProps({}, "USER")} />);
   fireEvent.click(screen.getByRole("button", { name: /^Account:/ }));
   expect(screen.getByRole("switch", { name: "Answer alerts" })).toBeDisabled();
-  expect(screen.getByText(/Your browser is blocking alerts from this site/)).toBeInTheDocument();
+  expect(screen.getByText(/Your browser is blocking notifications from this site/)).toBeInTheDocument();
 });

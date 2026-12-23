@@ -115,7 +115,7 @@ test("admin reviews a pending request and approves Luna-only temporary access", 
   fireEvent.change(screen.getByLabelText("Access level for Jamie Rivera"), {
     target: { value: "TEMP_USER" },
   });
-  expect(screen.getByText("Luna only; requests stop after 30,000 reported tokens.")).toBeInTheDocument();
+  expect(screen.getByText("Luna access only; stops after 30,000 tokens.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Approve" }));
 
   expect(await screen.findByText(/approved as a Temp User with Luna-only access and a 30,000-token grant/)).toBeInTheDocument();
@@ -211,9 +211,9 @@ test("admin console keeps users, platform groups, and model grants in separate t
 
   selectTab("Groups");
   expect(await screen.findByRole("heading", { name: "Groups" })).toBeInTheDocument();
-  expect(screen.getByText(/Default Users stays protected for baseline access/i)).toBeInTheDocument();
-  expect(screen.getByText("5 platform groups · 0 unassigned users")).toBeInTheDocument();
-  expect(screen.getAllByText("1 platform member").length).toBeGreaterThan(0);
+  expect(screen.getByText(/Default Users stays protected as your baseline group/i)).toBeInTheDocument();
+  expect(screen.getByText("5 groups · 0 unassigned users")).toBeInTheDocument();
+  expect(screen.getAllByText("1 member").length).toBeGreaterThan(0);
   expect(screen.getByText("Default group")).toBeInTheDocument();
   expect(screen.getByLabelText("Select Default Users for removal")).toBeDisabled();
   expect(screen.getByRole("button", { name: "Remove Default Users" })).toBeDisabled();
@@ -271,7 +271,7 @@ test("tenant admins can inspect peer profile context without seeing platform own
       "Drew Parker",
       "Email: drew.parker@example.com",
       "Phone: +1 555 0199",
-      "Position: Drew Parker Legal",
+      "Firm / organization: Drew Parker Legal",
       "Bio: Tenant administration and litigation operations.",
       "Website: https://drew.example.com",
       "Role: Admin",
@@ -446,7 +446,7 @@ test("admin model access explains that groups are required before enabling model
   selectTab("Model Access");
 
   expect(await screen.findByText("Create a group before enabling models.")).toBeInTheDocument();
-  expect(screen.getByText(/Users inherit a model only after they belong to an allowed group/i)).toBeInTheDocument();
+  expect(screen.getByText(/People get access to models through their groups/i)).toBeInTheDocument();
   const grantSwitch = await screen.findByRole("switch", { name: "Enable OpenAI: GPT-5.5 for users" });
   expect(grantSwitch).toBeDisabled();
   fireEvent.click(grantSwitch);
@@ -653,7 +653,7 @@ test("a tenant admin creates a group with Add me on and joins it", async () => {
   expect(await screen.findByText("Trial Team was created, and you are a member.")).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Remove me from Trial Team" })).toHaveAttribute("aria-checked", "true");
   const card = screen.getByLabelText("Select Trial Team for removal").closest(".managed-group-card") as HTMLElement;
-  expect(within(card).getByText("1 platform member")).toBeInTheDocument();
+  expect(within(card).getByText("1 member")).toBeInTheDocument();
 });
 
 test("a tenant admin can turn Add me off before creating a group", async () => {
@@ -724,7 +724,7 @@ test("a tenant admin adds and removes themself in a group they created", async (
   selectTab("Groups");
   fireEvent.click(await screen.findByText("Corporate"));
   const card = screen.getByLabelText("Select Corporate for removal").closest(".managed-group-card") as HTMLElement;
-  expect(within(card).getByText("0 platform members")).toBeInTheDocument();
+  expect(within(card).getByText("0 members")).toBeInTheDocument();
   expect(screen.getByText(/You created this group, so you can add yourself\./)).toBeInTheDocument();
   const myRow = screen.getByRole("row", { name: /Alex Morgan/ });
   expect(within(myRow).getByText("You")).toBeInTheDocument();
@@ -736,7 +736,7 @@ test("a tenant admin adds and removes themself in a group they created", async (
   );
   expect(await screen.findByText("You are now a member of Corporate.")).toBeInTheDocument();
   expect(screen.getByRole("switch", { name: "Remove me from Corporate" })).toHaveAttribute("aria-checked", "true");
-  expect(within(card).getByText("1 platform member")).toBeInTheDocument();
+  expect(within(card).getByText("1 member")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("switch", { name: "Remove me from Corporate" }));
 
@@ -744,7 +744,7 @@ test("a tenant admin adds and removes themself in a group they created", async (
     expect(adminApi.setOwnGroupMembership).toHaveBeenLastCalledWith("user-admin", "group-corporate", false, expect.any(Object)),
   );
   expect(await screen.findByText("You are no longer a member of Corporate.")).toBeInTheDocument();
-  expect(within(card).getByText("0 platform members")).toBeInTheDocument();
+  expect(within(card).getByText("0 members")).toBeInTheDocument();
   expect(adminApi.updateUser).not.toHaveBeenCalled();
 });
 
@@ -757,10 +757,10 @@ test("a tenant admin cannot join someone else's group or add another administrat
   selectTab("Groups");
   fireEvent.click(await screen.findByText("Corporate"));
 
-  expect(screen.getByText(/Only your service team can add administrators to a group\./)).toBeInTheDocument();
+  expect(screen.getByText(/Only your service team can add or remove other administrators\./)).toBeInTheDocument();
   const mySwitch = screen.getByRole("switch", { name: "Add Alex Morgan to Corporate" });
   expect(mySwitch).toBeDisabled();
-  expect(mySwitch).toHaveAttribute("data-tooltip", "You can add yourself only to groups you created");
+  expect(mySwitch).toHaveAttribute("data-tooltip", "You can only add yourself to groups you created");
   const peerSwitch = screen.getByRole("switch", { name: "Add Drew Parker to Corporate" });
   expect(peerSwitch).toBeDisabled();
   expect(peerSwitch).toHaveAttribute("data-tooltip", "Only your service team can add or remove administrators");
@@ -941,7 +941,7 @@ test.each([
 
   const button = await authorizeButton();
   expect(button).toBeDisabled();
-  expect(button).toHaveAttribute("data-tooltip", "Provider sign-in is not connected to the admin API");
+  expect(button).toHaveAttribute("data-tooltip", "Provider sign-in is not available right now");
   fireEvent.click(button);
   expect(open).not.toHaveBeenCalled();
 });
@@ -978,20 +978,20 @@ test("admin audit tab renders tenant audit events from the admin API", async () 
   const expandAll = screen.queryByRole("button", { name: "Expand all" });
   if (expandAll) fireEvent.click(expandAll);
   const auditEventsCard = await screen.findByRole("button", {
-    name: "Audit events: 1 tenant events in range. Open investigation.",
+    name: "Audit events: 1 workspace event in range. View details.",
   });
   const adminSignalRows = document.querySelectorAll(".audit-signal-row");
   expect(adminSignalRows).toHaveLength(18);
   adminSignalRows.forEach((row) => {
     expect(row.tagName).toBe("BUTTON");
     expect(row).toHaveAttribute("aria-haspopup", "dialog");
-    expect(row).toHaveAttribute("data-tooltip", expect.stringContaining("review every record"));
+    expect(row).toHaveAttribute("data-tooltip", expect.stringContaining("Select to view details"));
   });
   fireEvent.click(auditEventsCard);
   const auditEventsDialog = screen.getByRole("dialog", { name: "Audit events" });
   expect(within(auditEventsDialog).getByText("GROUP_UPDATED")).toBeInTheDocument();
   expect(within(auditEventsDialog).getByText(/Alex Morgan.*Litigation.*Permissions synced/)).toBeInTheDocument();
-  fireEvent.click(within(auditEventsDialog).getByRole("button", { name: "Close Audit events investigation" }));
+  fireEvent.click(within(auditEventsDialog).getByRole("button", { name: "Close Audit events details" }));
   expandPanel("Audit Trail");
   expect(await screen.findByText("GROUP_UPDATED")).toBeInTheDocument();
   expect(screen.getByText(/Alex Morgan \(Admin\) · Group: Litigation · Permissions synced/)).toBeInTheDocument();
@@ -1125,7 +1125,7 @@ test("admin analytics and audit monitors hide platform owner prompt records", as
   selectTab("Audit");
   expect(await screen.findByText("User Prompt Activity")).toBeInTheDocument();
   const promptWatchlistCard = await screen.findByRole("button", {
-    name: "Prompt watchlist: 1 active DLP or misuse alerts. Open investigation.",
+    name: "Prompt watchlist: 1 active data-protection or safety alert. View details.",
   });
   fireEvent.click(promptWatchlistCard);
   const promptWatchlistDialog = screen.getByRole("dialog", { name: "Prompt watchlist" });
@@ -1133,7 +1133,7 @@ test("admin analytics and audit monitors hide platform owner prompt records", as
   expect(within(promptWatchlistDialog).getByText(/Jane Smith.*gpt-4o.*high dlp/i)).toBeInTheDocument();
   expect(within(promptWatchlistDialog).queryByText("Owner private alert")).not.toBeInTheDocument();
   fireEvent.click(
-    within(promptWatchlistDialog).getByRole("button", { name: "Close Prompt watchlist investigation" }),
+    within(promptWatchlistDialog).getByRole("button", { name: "Close Prompt watchlist details" }),
   );
   expandPanel("User Prompt Activity");
   expandPanel("Security Alerts");
@@ -1148,7 +1148,7 @@ test("admin analytics and audit monitors hide platform owner prompt records", as
   expect(promptFilterNames).toContain("Alex Morgan");
   expect(promptFilterNames).toContain("Jane Smith");
   fireEvent.click(screen.getByRole("button", { name: "Preview prompt and model output: Matter intake DLP check" }));
-  const previewDialog = screen.getByRole("dialog", { name: "Prompt and model output" });
+  const previewDialog = screen.getByRole("dialog", { name: "Conversation preview" });
   expect(within(previewDialog).getByText(/SSN exposure/)).toBeInTheDocument();
   expect(within(previewDialog).getByText(/restricted-data workflow/)).toBeInTheDocument();
 });
@@ -1178,7 +1178,7 @@ test("admin analytics shows user-submitted platform issue reports", async () => 
   fireEvent.click(screen.getByRole("button", {
     name: "Preview issue report: Knowledge access label is wrong",
   }));
-  expect(screen.getByRole("dialog", { name: "Platform issue report" })).toHaveTextContent(
+  expect(screen.getByRole("dialog", { name: "Issue report" })).toHaveTextContent(
     "The row shows a person after sharing with Default Users.",
   );
 });
@@ -1301,7 +1301,7 @@ test("prompt preview loads and shows the clicked thread's full conversation", as
     }),
   );
 
-  const dialog = screen.getByRole("dialog", { name: "Prompt and model output" });
+  const dialog = screen.getByRole("dialog", { name: "Conversation preview" });
   await waitFor(() =>
     expect(adminApi.listThreadPromptActivity).toHaveBeenCalledWith(
       "user-admin",
@@ -1380,7 +1380,7 @@ test("sso tab creates a tenant SSO configuration through the admin API", async (
   fireEvent.click(screen.getByRole("button", { name: "Create SSO configuration" }));
 
   expect(
-    await screen.findByText("Google Workspace SSO configuration created. Test the connection before enforcing it."),
+    await screen.findByText("Created Google Workspace. Run a connection test before requiring everyone to use it."),
   ).toBeInTheDocument();
   expect(adminApi.createSsoConfig).toHaveBeenCalledWith(
     "user-admin",
@@ -1429,7 +1429,7 @@ test("sso tab creates a WorkOS configuration with the deployment's own keys", as
   fireEvent.click(screen.getByRole("button", { name: "Create SSO configuration" }));
 
   expect(
-    await screen.findByText("WorkOS SSO configuration created. Test the connection before enforcing it."),
+    await screen.findByText("Created WorkOS. Run a connection test before requiring everyone to use it."),
   ).toBeInTheDocument();
   expect(adminApi.createSsoConfig).toHaveBeenCalledWith(
     "user-admin",
@@ -1515,7 +1515,7 @@ test("sso tab is read-only when organization policy does not permit management",
   expect(screen.queryByRole("button", { name: /Add SSO configuration/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Test connection/ })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Save mappings/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("switch", { name: "Enforce Microsoft Entra ID" })).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "Require Microsoft Entra ID" })).toBeDisabled();
 });
 
 test("group API grants stay blocked while service policy withholds downstream access", async () => {
@@ -1532,7 +1532,7 @@ test("group API grants stay blocked while service policy withholds downstream ac
 
   expect(screen.getByRole("switch", { name: "Can use API" })).toBeDisabled();
   expect(
-    screen.getByText("Downstream API access is unavailable under the current service policy."),
+    screen.getByText("Personal API keys are turned off under your current service policy."),
   ).toBeInTheDocument();
 });
 
@@ -1564,7 +1564,7 @@ test("policies expose neutral service availability and persist downstream defaul
   expect(screen.getByText(/Service policy: Administrator accounts are created by your service team\./)).toBeInTheDocument();
   expect(screen.queryByText(/Administrators must sign in with SSO/)).not.toBeInTheDocument();
 
-  const apiDefault = screen.getByRole("switch", { name: "Default users can use downstream API" });
+  const apiDefault = screen.getByRole("switch", { name: "Default users can create personal API keys" });
   expect(apiDefault).not.toBeDisabled();
   fireEvent.click(apiDefault);
   await waitFor(() =>
@@ -1581,7 +1581,7 @@ test("policies expose neutral service availability and persist downstream defaul
   expect(screen.getByRole("switch", { name: "Default users can use memory" })).toBeDisabled();
   expect(screen.getByRole("heading", { name: "Memory governance" })).toBeInTheDocument();
   expandPanel("Memory governance");
-  expect(screen.getByText(/personalization memory is unavailable under the current service policy/i)).toBeInTheDocument();
+  expect(screen.getByText(/personalization memory is turned off under your current service policy/i)).toBeInTheDocument();
   expect(document.body).not.toHaveTextContent(/platform owner/i);
 });
 
@@ -1696,7 +1696,7 @@ test("audit groups retention schedules and tags outside prompt activity", async 
   });
 
   fireEvent.click(screen.getByRole("button", { name: "Schedule and rules" }));
-  const toggle = screen.getByRole("switch", { name: "Tag chats that use MCP connections" });
+  const toggle = screen.getByRole("switch", { name: "Tag chats that use connected apps (MCP)" });
   fireEvent.click(toggle);
   await waitFor(() =>
     expect(updateRetentionPolicy).toHaveBeenCalledWith(
@@ -1835,19 +1835,19 @@ test("admin documentation lists narrated walkthroughs for every console tab", as
     "Review feedback and reported issues",
     "Users and accounts",
     "Groups and permissions",
-    "Tenant model access",
+    "Organization model access",
     "Review model requests and explain access",
     "Response actions and Library connections",
     "Manage workspace connectors",
-    "Tenant SSO and provisioning",
-    "Tenant analytics",
+    "Organization SSO and provisioning",
+    "Organization analytics",
     "Policies and memory governance",
     "Protect personal data",
     "Build training datasets from ratings and corrections",
-    "Tenant audit",
+    "Organization audit",
     "Alerts and delivery",
     "Data retention and tagging",
-    "Work reported problems in Reports",
+    "Manage user reports",
     "Wall off documents and read file properties",
   ]) {
     expect(screen.getByRole("button", { name: `Watch ${title}` })).toBeInTheDocument();
@@ -1858,15 +1858,15 @@ test("admin documentation lists narrated walkthroughs for every console tab", as
   expect(guidePdf).toHaveAttribute("href", "/docs/aperture-admin-guide.pdf");
   expect(guidePdf).toHaveAttribute("download");
 
-  fireEvent.click(screen.getByRole("button", { name: "Watch Tenant SSO and provisioning" }));
-  expect(screen.getByRole("dialog", { name: "Tenant SSO and provisioning video" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Watch Organization SSO and provisioning" }));
+  expect(screen.getByRole("dialog", { name: "Organization SSO and provisioning" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/admin/admin-sso.mp3");
-  expect(screen.getByText("Voiceover, captions, and highlights use the same timeline.")).toBeInTheDocument();
+  expect(screen.getByText("Voiceover, captions, and on-screen highlights stay in sync.")).toBeInTheDocument();
   expect(screen.getByRole("tab", { name: "Step by step" })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
   fireEvent.click(screen.getByRole("button", { name: "Watch Policies and memory governance" }));
-  expect(screen.getByRole("dialog", { name: "Policies and memory governance video" })).toBeInTheDocument();
+  expect(screen.getByRole("dialog", { name: "Policies and memory governance" })).toBeInTheDocument();
   expect(screen.getByTestId("remotion-player")).toHaveAttribute("data-audio-src", "training/admin/admin-policies.mp3");
   expect(screen.getByText(/its sections start collapsed/i)).toBeInTheDocument();
 
@@ -2086,7 +2086,7 @@ test("alert deliveries render real failure detail with an honest status pill", a
   renderAdmin(adminApi);
   selectTab("Alerts");
 
-  expect(await screen.findByText("failed")).toBeInTheDocument();
+  expect(await screen.findByText("Failed")).toBeInTheDocument();
   expect(screen.getByText(/Connection refused by smtp.example.com/)).toBeInTheDocument();
   expect(screen.getByText(/5 attempts/)).toBeInTheDocument();
 });
@@ -2128,7 +2128,7 @@ test("audit trail severity pills carry reasons and the severity filter narrows r
         redacted: true,
         metadata: {},
         severity: "info",
-        severity_reason: "No elevated rule matched; routine activity.",
+        severity_reason: "Routine workspace activity",
       },
     ]),
   };
@@ -2267,15 +2267,15 @@ test("analytics shows the tenant daily token budget read-only", async () => {
     expect(screen.getByText("UTC 2026-07-20 – 2026-07-20.")).toBeInTheDocument();
 
     // Metered and unmetered completions stay distinct values.
-    const meteredCard = screen.getByText("Reported completions").closest(".feedback-summary-card") as HTMLElement;
+    const meteredCard = screen.getByText("Counted responses").closest(".feedback-summary-card") as HTMLElement;
     expect(within(meteredCard).getByText("5")).toBeInTheDocument();
     const unmeteredCard = screen
-      .getByText("Unreported completions")
+      .getByText("Unreported responses")
       .closest(".feedback-summary-card") as HTMLElement;
     expect(within(unmeteredCard).getByText("3")).toBeInTheDocument();
 
     // Read-only for organization admins: honest service-policy status, no edit input.
-    expect(screen.getByText(/managed at the service level/)).toBeInTheDocument();
+    expect(screen.getByText(/managed by your service team/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Token budget limit")).not.toBeInTheDocument();
   } finally {
     // Restore the suite's hermetic offline default for any later tests.
@@ -2368,7 +2368,7 @@ test("token allocations panel manages per-user and per-group daily caps", async 
     expect(screen.queryByText(/more than the/)).not.toBeInTheDocument();
 
     // Add a user cap.
-    const picker = screen.getByLabelText("Allocation principal");
+    const picker = screen.getByLabelText("Person or group");
     const userOption = within(picker).getAllByRole("option").find((option) =>
       option.textContent?.startsWith("User ·"),
     ) as HTMLOptionElement;
@@ -2484,7 +2484,7 @@ test("the platform owner's Analytics reads the budget of the tenant it previews"
 
     expandPanel("Token Allocations");
     expect(await screen.findByText("Litigation")).toBeInTheDocument();
-    const picker = screen.getByLabelText("Allocation principal");
+    const picker = screen.getByLabelText("Person or group");
     const userOption = within(picker).getAllByRole("option").find((option) =>
       option.textContent?.startsWith("User ·"),
     ) as HTMLOptionElement;
@@ -2536,7 +2536,7 @@ test("an owner with no organization in scope reads no budget and is told why in 
 
     expandPanel("Workspace Usage Budget");
     expandPanel("Token Allocations");
-    expect(await screen.findAllByText("No single organization to show")).toHaveLength(2);
+    expect(await screen.findAllByText("Multiple organizations configured")).toHaveLength(2);
     expect(screen.queryByText("Budget state could not be loaded")).not.toBeInTheDocument();
     expect(screen.queryByText(/Unknown tenant slug/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set cap" })).not.toBeInTheDocument();

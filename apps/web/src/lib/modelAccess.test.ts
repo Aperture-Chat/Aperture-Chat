@@ -419,7 +419,7 @@ test("the picture notice says why no picture can be generated and what the reade
   // A tenant administrator shares a model that is on.
   const admin = { ...regularUser, role: "TENANT_ADMIN" as const };
   expect(pictureModelNotice(world(admin, unshared))).toEqual({
-    headline: "An image model is on, but your group cannot use it.",
+    headline: "An image model is enabled, but your group doesn't have access to it.",
     fix: "In the Admin console, open Model Access and share MAI-Image 2.5 Pro with your group.",
   });
   expect(pictureModelNotice(world(admin, shared))).toBeNull();
@@ -427,7 +427,7 @@ test("the picture notice says why no picture can be generated and what the reade
   // that is on and not shared: non-owners only receive models their groups
   // may use. So the notice names both remedies and claims neither cause.
   const adminHasNone = {
-    headline: "Your groups have no image model they can use.",
+    headline: "No image model is available to your groups.",
     fix: "In the Admin console, open Model Access and share one with your group. If none is listed there, ask your service team to turn one on.",
   };
   expect(pictureModelNotice(world(admin))).toEqual(adminHasNone);
@@ -435,14 +435,14 @@ test("the picture notice says why no picture can be generated and what the reade
 
   // Everyone else is told whom to ask, for either remedy.
   const userHasNone = {
-    headline: "You have no image model you can use.",
-    fix: "Ask your administrator to turn one on, or to share one with your group.",
+    headline: "No image model is available to you yet.",
+    fix: "Ask your administrator to enable one or share one with your group.",
   };
   expect(pictureModelNotice(world(regularUser))).toEqual(userHasNone);
   expect(pictureModelNotice(world(regularUser, { ...shared, platform_enabled: false }))).toEqual(userHasNone);
   expect(pictureModelNotice(disconnected(world(regularUser, shared)))).toEqual(userHasNone);
   expect(pictureModelNotice(world(regularUser, unshared))).toEqual({
-    headline: "An image model is on, but your group cannot use it.",
+    headline: "An image model is enabled, but your group doesn't have access to it.",
     fix: "Ask your administrator to share it with your group.",
   });
   for (const notice of [adminHasNone, userHasNone]) {
@@ -450,6 +450,6 @@ test("the picture notice says why no picture can be generated and what the reade
   }
 
   expect(pictureModelNoticeText(userHasNone)).toBe(
-    "You have no image model you can use. Ask your administrator to turn one on, or to share one with your group.",
+    "No image model is available to you yet. Ask your administrator to enable one or share one with your group.",
   );
 });

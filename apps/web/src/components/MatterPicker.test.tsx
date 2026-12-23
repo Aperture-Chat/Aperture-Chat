@@ -42,11 +42,11 @@ describe("matterFieldHint", () => {
       `${EMPTY_HINT} Pick a saved number or type a new one.`,
     );
     expect(matterFieldHint("", { matters: [], status: "failed" }, EMPTY_HINT)).toBe(
-      `${EMPTY_HINT} Your saved numbers could not load; you can still type one.`,
+      `${EMPTY_HINT} Couldn't load your saved numbers, but you can still type one.`,
     );
-    expect(matterFieldHint(" 100234-0002 ", { matters: MATTERS, status: "ready" }, EMPTY_HINT)).toBe("One of your saved numbers.");
+    expect(matterFieldHint(" 100234-0002 ", { matters: MATTERS, status: "ready" }, EMPTY_HINT)).toBe("Matches a saved number.");
     expect(matterFieldHint("100234-0003", { matters: MATTERS, status: "ready" }, EMPTY_HINT)).toBe(
-      "A new number. It is saved for next time.",
+      "New number — it will be saved for next time.",
     );
     expect(matterFieldHint("x".repeat(201), { matters: MATTERS, status: "ready" }, EMPTY_HINT)).toBe("Use 200 characters or fewer.");
   });
@@ -63,7 +63,7 @@ describe("MatterField", () => {
     fireEvent.mouseDown(options[1]);
     expect(screen.getByTestId("value").textContent).toBe("100234-0002");
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(screen.getByText("One of your saved numbers.")).toBeTruthy();
+    expect(screen.getByText("Matches a saved number.")).toBeTruthy();
   });
 
   it("narrows the list as a number is typed and says a new one will be saved", () => {
@@ -73,7 +73,7 @@ describe("MatterField", () => {
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["Acme Lease Review"]);
     fireEvent.change(input, { target: { value: "100999-0001" } });
     expect(screen.queryByRole("listbox")).toBeNull();
-    expect(screen.getByText("A new number. It is saved for next time.")).toBeTruthy();
+    expect(screen.getByText("New number — it will be saved for next time.")).toBeTruthy();
   });
 
   it("picks with the arrow keys and Enter, and Escape closes only the list", () => {
@@ -157,9 +157,9 @@ describe("MatterChooser", () => {
     const onChoose = vi.fn();
     const retry = vi.fn();
     render(<MatterChooser saved={saved({ matters: [], status: "failed", retry })} currentId="matter-1" onChoose={onChoose} />);
-    fireEvent.click(screen.getByRole("button", { name: /did not load/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Couldn't load/ }));
     expect(retry).toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Remove the tag from this chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove matter from this chat" }));
     expect(onChoose).toHaveBeenCalledWith(null);
   });
 
@@ -187,7 +187,7 @@ describe("MatterField details", () => {
 
   it("accepts a label of exactly the limit", () => {
     expect(matterFieldHint("x".repeat(200), { matters: MATTERS, status: "ready" }, EMPTY_HINT)).toBe(
-      "A new number. It is saved for next time.",
+      "New number — it will be saved for next time.",
     );
   });
 
@@ -259,7 +259,7 @@ describe("MatterChooser details", () => {
     const busy = await screen.findByRole("button", { name: "Saving…" });
     expect((busy as HTMLButtonElement).disabled).toBe(true);
     refuse("offline");
-    expect((await screen.findByRole("alert")).textContent).toBe("The number was not saved.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save that number. Please try again.");
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -270,7 +270,7 @@ describe("MatterChooser details", () => {
     render(<MatterChooser saved={saved({ resolve })} currentId={null} onChoose={vi.fn()} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Client-matter number" }), { target: { value: "100999-0004" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("The number was not saved.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save that number. Please try again.");
   });
 
   it("marks the chat's matter with a check", () => {

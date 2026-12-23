@@ -115,7 +115,7 @@ export function DateRangeFilter({
           Today
         </button>
         <button type="button" className="secondary-button compact" onClick={() => applyPreset("week")}>
-          Week
+          This week
         </button>
         <button type="button" className="secondary-button compact" onClick={() => applyPreset("30d")}>
           30 days

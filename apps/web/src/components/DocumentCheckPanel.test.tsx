@@ -54,5 +54,5 @@ test("a clean document says so in words, and what was looked for", () => {
 test("the panel always says the checks do not replace a read", () => {
   render(<DocumentCheckPanel findings={[]} onJump={vi.fn()} onClose={vi.fn()} />);
 
-  expect(screen.getByText(/They do not replace your own read/)).toBeInTheDocument();
+  expect(screen.getByText(/do not replace your own review/)).toBeInTheDocument();
 });

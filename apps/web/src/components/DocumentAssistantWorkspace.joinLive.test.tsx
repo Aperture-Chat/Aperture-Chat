@@ -109,7 +109,7 @@ test("unsent words opened from Document history join the live copy beside the ot
   ]));
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: /History/i }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Harbor lease/i }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Harbor lease/i }));
 
   await waitFor(() => expect(server.liveSaves.at(-1)).toContain("says Alex"));
   expect(server.liveSaves.at(-1)).toContain("says Bea");

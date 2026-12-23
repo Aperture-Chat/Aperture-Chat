@@ -38,14 +38,14 @@ const fence = (language: string, body: string, closed = true) =>
 describe("startTrace", () => {
   test("names the model and only what the user switched on", () => {
     expect(startTrace({ modelLabel: "GPT-6 Astra", knowledge: 0, tools: 0, web: false, attachments: 0 })).toEqual([
-      { id: "route:model", label: "Routed to GPT-6 Astra" },
+      { id: "route:model", label: "Sent to GPT-6 Astra" },
     ]);
     expect(
       startTrace({ modelLabel: "Client Update Agent", knowledge: 2, tools: 1, web: true, attachments: 3 }),
     ).toEqual([
       {
         id: "route:model",
-        label: "Routed to Client Update Agent",
+        label: "Sent to Client Update Agent",
         detail: "With 2 knowledge sources, web search, 1 tool, and 3 attachments",
       },
     ]);
@@ -69,19 +69,19 @@ describe("recordActivity", () => {
     [{ kind: "knowledge", passages: 0, sources: 0 }, "knowledge:hits", "Searched workspace knowledge"],
     [{ kind: "web", results: 5, engine: "searxng" }, "web:search", "Searched the web · 5 results"],
     [{ kind: "web", results: 0, engine: "" }, "web:search", "Searched the web"],
-    [{ kind: "web-provider" }, "web:provider", "Handed web search to the model provider"],
+    [{ kind: "web-provider" }, "web:provider", "Searched the web via the model provider"],
     [{ kind: "fetch", pages: 2 }, "fetch:pages", "Read 2 linked pages"],
-    [{ kind: "tools", servers: 2, calls: [] }, "tools:servers", "Connected 2 tool servers"],
+    [{ kind: "tools", servers: 2, calls: [] }, "tools:servers", "Connected to 2 tools"],
     [{ kind: "attachments", files: 1, images: 0 }, "attachments:files", "Read 1 attachment"],
     [{ kind: "memory", recalled: 2, companion: 1 }, "memory:recall", "Recalled 3 memories"],
     [{ kind: "skills", skills: 1, templates: 0 }, "skills:loaded", "Loaded 1 skill"],
     [{ kind: "skills", skills: 0, templates: 2 }, "skills:loaded", "Loaded 2 prompt templates"],
     [{ kind: "skills", skills: 2, templates: 1 }, "skills:loaded", "Loaded 2 skills and 1 prompt template"],
-    [{ kind: "requirements-noted", count: 2 }, "plan:requirements", "Picked out 2 things to verify"],
-    [{ kind: "requirements-noted", count: 1 }, "plan:requirements", "Picked out 1 thing to verify"],
-    [{ kind: "screen-hold" }, "screen:hold", "Holding the reply for content-rule screening"],
-    [{ kind: "screen-done" }, "screen:done", "Screened the reply against content rules"],
-    [{ kind: "continue", round: 1 }, "continue:r1", "Reached the output limit and kept writing"],
+    [{ kind: "requirements-noted", count: 2 }, "plan:requirements", "Noted 2 requirements to verify"],
+    [{ kind: "requirements-noted", count: 1 }, "plan:requirements", "Noted 1 requirement to verify"],
+    [{ kind: "screen-hold" }, "screen:hold", "Reviewing the reply against content rules"],
+    [{ kind: "screen-done" }, "screen:done", "Checked the reply against content rules"],
+    [{ kind: "continue", round: 1 }, "continue:r1", "Continued writing past the length limit"],
     [
       { kind: "provider-filter", attempt: 1, servedBy: "Azure" },
       "continue:filter1",
@@ -133,10 +133,10 @@ describe("recordActivity", () => {
     expect(recordActivity([], { kind: "web", results: 5, engine: "searxng" })[0].detail).toBe("Via SearXNG");
     expect(recordActivity([], { kind: "web", results: 3, engine: "duckduckgo" })[0].detail).toBe("Via DuckDuckGo");
     expect(recordActivity([], { kind: "web", results: 3, engine: "brave" })[0].detail).toBe("Via brave");
-    expect(recordActivity([], { kind: "web", results: 0, engine: "" })[0].detail).toBe("No results came back.");
+    expect(recordActivity([], { kind: "web", results: 0, engine: "" })[0].detail).toBe("No results found.");
     expect(recordActivity([], { kind: "attachments", files: 2, images: 1 })[0].detail).toBe("Including 1 image");
     expect(recordActivity([], { kind: "memory", recalled: 2, companion: 1 })[0].detail).toBe(
-      "1 from the agent's companion",
+      "1 from agent memory",
     );
     expect(recordActivity([], { kind: "memory", recalled: 2, companion: 0 })[0].detail).toBeUndefined();
     expect(recordActivity([], { kind: "continue", round: 2 })[0].detail).toBe("Continuation 2");
@@ -146,8 +146,8 @@ describe("recordActivity", () => {
   });
 
   test.each([
-    ["filter", "Azure", "A safety filter at Azure kept withholding GPT-6 Astra"],
-    ["filter", "", "A safety filter kept withholding GPT-6 Astra"],
+    ["filter", "Azure", "A safety filter at Azure blocked GPT-6 Astra's reply"],
+    ["filter", "", "A safety filter blocked GPT-6 Astra's reply"],
     ["unavailable", "Azure", "GPT-6 Astra was not available at Azure"],
     ["unavailable", "", "GPT-6 Astra was not available"],
     ["failed", "", "GPT-6 Astra ran into an error"],
@@ -168,7 +168,7 @@ describe("recordActivity", () => {
   });
 
   test.each([
-    ["filter", "A safety filter kept withholding GPT-6 Astra"],
+    ["filter", "A safety filter blocked GPT-6 Astra's reply"],
     ["unavailable", "GPT-6 Astra was no longer available"],
     ["failed", "GPT-6 Astra ran into an error part-way through"],
   ] as const)("a reply another model finished says why (%s)", (why, detail) => {
@@ -194,7 +194,7 @@ describe("recordActivity", () => {
       ],
     });
     expect(next).toEqual([
-      { id: "tools:call-1", label: "Ran lookup", detail: "Its result was added to the context." },
+      { id: "tools:call-1", label: "Ran lookup", detail: "Used the result to inform the reply." },
       { id: "flag:tool-2", label: "fetch_case returned an error", detail: "The reply was written without that result." },
     ]);
   });
@@ -212,7 +212,7 @@ describe("recordActivity", () => {
       {
         id: "flag:req-2",
         label: "Not met: Include images or diagrams",
-        detail: "Regenerate or ask a follow-up to cover it.",
+        detail: "Try regenerating or ask a follow-up to include this.",
       },
     ]);
   });
@@ -258,7 +258,7 @@ describe("a dropped connection", () => {
 
   test("says it is trying for as long as no attempt has worked, on one line", () => {
     const trace = drop(drop(drop(wrote, 1), 2), 3);
-    expect(reconnects(trace)).toEqual([[TRYING, "Try 3"]]);
+    expect(reconnects(trace)).toEqual([[TRYING, "Attempt 3"]]);
   });
 
   test("says it resumed once more of the reply arrives", () => {
@@ -268,24 +268,24 @@ describe("a dropped connection", () => {
       nowMs: 9000,
       final: false,
     });
-    expect(reconnects(trace)).toEqual([[RESUMED, "On try 2"]]);
+    expect(reconnects(trace)).toEqual([[RESUMED, "On attempt 2"]]);
   });
 
   test("says it resumed when the run reports anything else, or delivers its reply", () => {
     const reported = recordActivity(drop(wrote, 1), { kind: "continue", round: 1 });
-    expect(reconnects(reported)).toEqual([[RESUMED, "On try 1"]]);
+    expect(reconnects(reported)).toEqual([[RESUMED, "On attempt 1"]]);
     const finished = finishTrace(drop(wrote, 1), { content: "The first half", citations: [], waitedMs: 2000 });
-    expect(reconnects(finished)).toEqual([[RESUMED, "On try 1"]]);
+    expect(reconnects(finished)).toEqual([[RESUMED, "On attempt 1"]]);
   });
 
   test("does not claim it resumed when the reply ends as a failure", () => {
     const failed = advanceTrace(drop(wrote, 1), { content: "The first half", startedAtMs: 0, nowMs: 9000, final: true });
-    expect(reconnects(failed)).toEqual([[TRYING, "Try 1"]]);
+    expect(reconnects(failed)).toEqual([[TRYING, "Attempt 1"]]);
   });
 
   test("a second drop later on is its own step, counting its own tries", () => {
     const resumed = recordActivity(drop(wrote, 1), { kind: "continue", round: 1 });
-    expect(reconnects(drop(drop(resumed, 2), 3))).toEqual([[RESUMED, "On try 1"], [TRYING, "Try 2"]]);
+    expect(reconnects(drop(drop(resumed, 2), 3))).toEqual([[RESUMED, "On attempt 1"], [TRYING, "Attempt 2"]]);
   });
 
   test("while it tries, that is what the running line says", () => {
@@ -333,8 +333,8 @@ describe("the privacy step", () => {
 });
 
 describe("a web search that failed", () => {
-  const NO_RESULTS = "The reply has no web results behind it.";
-  const WEB_FAILED = "Web was switched on for this reply, but its search did not succeed.";
+  const NO_RESULTS = "This reply was written without web results.";
+  const WEB_FAILED = "Web search was on, but no search results could be retrieved.";
   const failed = (engine = "duckduckgo", reason = "could not be reached") =>
     ({ kind: "web-failed", engine, reason }) as const;
   const routed = (start: Partial<Parameters<typeof startTrace>[0]>) =>
@@ -377,7 +377,7 @@ describe("a web search that failed", () => {
   });
 
   test("a route step that never listed web search is left alone", () => {
-    const bare = [{ id: "route:model", label: "Routed to M" }];
+    const bare = [{ id: "route:model", label: "Sent to M" }];
     expect(recordActivity(bare, failed())[0]).toEqual(bare[0]);
     const other = routed({ web: false, knowledge: 1 });
     expect(recordActivity(other, failed())[0]).toEqual(other[0]);
@@ -404,7 +404,7 @@ describe("a web search that failed", () => {
     expect(readTrace(saved)[0]).toEqual({
       id: "route:model",
       kind: "route",
-      label: "Routed to M",
+      label: "Sent to M",
       detail: `With 2 knowledge sources. ${WEB_FAILED}`,
     });
   });
@@ -588,11 +588,11 @@ describe("advanceTrace", () => {
 
   test("a step the reply outgrew does not survive, while reported steps stay put", () => {
     const transient: ChatActivityTraceStep[] = [
-      { id: "route:model", label: "Routed to M" },
+      { id: "route:model", label: "Sent to M" },
       { id: "think:first-token", label: "Thought for 2s" },
       { id: "write:s1", label: "Drafting “Game layout”" },
       { id: "code:c1", label: "Writing aperture-", detail: "0 lines" },
-      { id: "continue:r1", label: "Reached the output limit and kept writing" },
+      { id: "continue:r1", label: "Continued writing past the length limit" },
     ];
     const content = "## Game layout\n\n" + fence("aperture-diagram", '{"rows": [[{"id": "a", "title": "A"}]]}');
     const done = finishTrace(transient, { content, citations: [], startedAtMs: T0, nowMs: T0 + 5000 });
@@ -691,7 +691,7 @@ describe("selfChecks", () => {
 
   test("prose after the last code block does not make it look open", () => {
     expect(selfChecks(fence("py", "a = 1") + "\n\nThat's all.", [])).toEqual([
-      { id: "check:fences", label: "Code blocks are all closed", detail: "1 fenced block" },
+      { id: "check:fences", label: "Code blocks are complete", detail: "1 code block" },
     ]);
   });
 
@@ -709,14 +709,14 @@ describe("selfChecks", () => {
   });
 
   test("up to four missing markers are listed in full, and more are shortened", () => {
-    expect(selfChecks("[K1] [K2] [K3] [K4]", [])[0]?.label).toBe("Cites [K1], [K2], [K3], [K4] with no source");
-    expect(selfChecks("[K1] [K2] [K3] [K4] [K5]", [])[0]?.label).toBe("Cites [K1], [K2], [K3], [K4], … with no source");
+    expect(selfChecks("[K1] [K2] [K3] [K4]", [])[0]?.label).toBe("Unlinked citations: [K1], [K2], [K3], [K4]");
+    expect(selfChecks("[K1] [K2] [K3] [K4] [K5]", [])[0]?.label).toBe("Unlinked citations: [K1], [K2], [K3], [K4], …");
     expect(selfChecks("Only [K7].", [citation({ k_index: 7 })])[0]?.detail).toBe("1 marker matched");
   });
 
   test("closed code blocks pass; a block left open is flagged", () => {
     expect(selfChecks(fence("py", "a = 1") + "\n\n" + fence("sh", "ls"), [])).toEqual([
-      { id: "check:fences", label: "Code blocks are all closed", detail: "2 fenced blocks" },
+      { id: "check:fences", label: "Code blocks are complete", detail: "2 code blocks" },
     ]);
     expect(selfChecks("Intro\n\n" + fence("py", "a = 1", false), [])).toEqual([
       {
@@ -774,25 +774,25 @@ describe("selfChecks", () => {
     expect(selfChecks("Seven years [K1] and ten [K3] and [U2].", citations)).toEqual([
       {
         id: "flag:citations",
-        label: "Cites [K3], [U2] with no source",
-        detail: "Those markers have nothing behind them in this reply.",
+        label: "Unlinked citations: [K3], [U2]",
+        detail: "These citation markers don't match a source in this reply.",
       },
     ]);
     expect(selfChecks("Grouped [K1, K2], ranged [K1-K2], full-width 【K1】.", [citation({ id: "a", k_index: 1 }), citation({ id: "b", k_index: 2 })])).toEqual([
       { id: "check:citations", label: "Every citation links to a source", detail: "4 markers matched" },
     ]);
-    expect(selfChecks("Grouped [K3, K4].", citations)[0]?.label).toBe("Cites [K3], [K4] with no source");
+    expect(selfChecks("Grouped [K3, K4].", citations)[0]?.label).toBe("Unlinked citations: [K3], [K4]");
     expect(selfChecks("A hallucinated range [K2-K999999].", citations)[0]?.id).toBe("flag:citations");
     expect(selfChecks("A range reaching one source [K1-K9].", citations)[0]?.id).toBe("check:citations");
     expect(selfChecks("Fetched [U4].", [citation({ id: "x", u_index: 4 })])[0]?.id).toBe("check:citations");
     expect(selfChecks("From the web [W2].", [citation({ id: "x", w_index: 2 })])[0]?.id).toBe("check:citations");
-    expect(selfChecks("From the web [W3].", [citation({ id: "x", w_index: 2 })])[0]?.label).toBe("Cites [W3] with no source");
+    expect(selfChecks("From the web [W3].", [citation({ id: "x", w_index: 2 })])[0]?.label).toBe("Unlinked citations: [W3]");
     // With no web source in the reply, [W2] is a tax form, not a claim of one.
     expect(selfChecks("See the [W2] form.", citations)).toEqual([]);
     expect(selfChecks("[K1 statement]", [])).toEqual([]);
     // Markers inside code are code, not citations.
     expect(selfChecks(fence("txt", "array[K9]"), [])).toEqual([
-      { id: "check:fences", label: "Code blocks are all closed", detail: "1 fenced block" },
+      { id: "check:fences", label: "Code blocks are complete", detail: "1 code block" },
     ]);
   });
 });
@@ -847,13 +847,13 @@ describe("readTrace", () => {
   test("new ids carry their kind", () => {
     expect(
       readTrace([
-        { id: "route:model", label: "Routed to M" },
-        { id: "check:fences", label: "Code blocks are all closed", detail: "2 fenced blocks" },
+        { id: "route:model", label: "Sent to M" },
+        { id: "check:fences", label: "Code blocks are complete", detail: "2 code blocks" },
         { id: "mystery:x", label: "Something" },
       ]),
     ).toEqual([
-      { id: "route:model", kind: "route", label: "Routed to M" },
-      { id: "check:fences", kind: "check", label: "Code blocks are all closed", detail: "2 fenced blocks" },
+      { id: "route:model", kind: "route", label: "Sent to M" },
+      { id: "check:fences", kind: "check", label: "Code blocks are complete", detail: "2 code blocks" },
       { id: "mystery:x", kind: "context", label: "Something" },
     ]);
   });
@@ -904,8 +904,8 @@ describe("liveTraceView", () => {
   test("a screened reply shows the hold instead of thinking", () => {
     const held = recordActivity(route, { kind: "screen-hold" });
     const view = liveTraceView(held, { content: "", startedAtMs: T0, nowMs: T0 + 2000 });
-    expect(view.current).toMatchObject({ kind: "screen", label: "Writing behind the content screen" });
-    expect(view.upNext).toBe("Show the reply once it clears screening");
+    expect(view.current).toMatchObject({ kind: "screen", label: "Checking reply against content rules" });
+    expect(view.upNext).toBe("Show the reply once content checks finish");
   });
 
   test("while writing, the step in progress is current and the finish is up next", () => {
@@ -940,7 +940,7 @@ describe("liveTraceView", () => {
   test("the step in progress is current even when it is the first step", () => {
     const trace: ChatActivityTraceStep[] = [
       { id: "write:intro", label: "Writing the reply" },
-      { id: "continue:r1", label: "Reached the output limit and kept writing" },
+      { id: "continue:r1", label: "Continued writing past the length limit" },
     ];
     const view = liveTraceView(trace, { content: "Hello", startedAtMs: T0, nowMs: T0 });
     expect(view.activeIndex).toBe(0);
@@ -1004,7 +1004,7 @@ describe("clarifying questions", () => {
     const trace = recordActivity([], { kind: "answered", questions: 1, summary: "", delegated: true });
 
     expect(trace).toEqual([
-      { id: "answer:reply", label: "You left the choices to the assistant", detail: "It picks what it judges best and says what it chose." },
+      { id: "answer:reply", label: "You left the choices to the assistant", detail: "The assistant will choose the best approach and explain its assumptions." },
     ]);
   });
 
@@ -1032,39 +1032,39 @@ describe("research steps", () => {
     trace = recordActivity(trace, step(5, "use_tool", true, 1, "Calendar: find_events"));
 
     expect(readTrace(trace)).toEqual([
-      { id: "knowledge:step-1", kind: "knowledge", label: "Looked again in workspace knowledge · 3 passages", detail: "For “seller indemnity cap”" },
+      { id: "knowledge:step-1", kind: "knowledge", label: "Searched workspace knowledge again · 3 passages", detail: "For “seller indemnity cap”" },
       { id: "web:step-2", kind: "web", label: "Searched the web again · 1 result", detail: "For “prime rate history”" },
       { id: "fetch:step-3", kind: "fetch", label: "Read a web page", detail: "example.com/rates/today" },
-      { id: "calc:step-4", kind: "calc", label: "Worked out a figure", detail: "1250000 * 0.065 / 12" },
-      { id: "tools:step-5", kind: "tools", label: "Used Calendar: find_events", detail: "The assistant read what it returned." },
+      { id: "calc:step-4", kind: "calc", label: "Ran a calculation", detail: "1250000 * 0.065 / 12" },
+      { id: "tools:step-5", kind: "tools", label: "Used Calendar: find_events", detail: "Used the result to inform the reply." },
     ]);
   });
 
   test("a search that found nothing says so", () => {
     expect(readTrace(recordActivity([], step(1, "search_knowledge", true, 0, "force majeure")))).toEqual([
-      { id: "knowledge:step-1", kind: "knowledge", label: "Looked again in workspace knowledge", detail: "Nothing more matched “force majeure”" },
+      { id: "knowledge:step-1", kind: "knowledge", label: "Searched workspace knowledge again", detail: "Nothing more matched “force majeure”" },
     ]);
     expect(readTrace(recordActivity([], step(1, "search_web", true, 0, "")))).toEqual([
-      { id: "web:step-1", kind: "web", label: "Searched the web again", detail: "No results came back." },
+      { id: "web:step-1", kind: "web", label: "Searched the web again", detail: "No results found." },
     ]);
   });
 
   test("a step held for screening is listed without what it was about", () => {
     expect(readTrace(recordActivity([], step(1, "search_knowledge", true, 2)))).toEqual([
-      { id: "knowledge:step-1", kind: "knowledge", label: "Looked again in workspace knowledge · 2 passages" },
+      { id: "knowledge:step-1", kind: "knowledge", label: "Searched workspace knowledge again · 2 passages" },
     ]);
     expect(readTrace(recordActivity([], step(2, "calculate", true, 1)))).toEqual([
-      { id: "calc:step-2", kind: "calc", label: "Worked out a figure" },
+      { id: "calc:step-2", kind: "calc", label: "Ran a calculation" },
     ]);
   });
 
   test.each([
-    ["search_knowledge", "Could not look again in workspace knowledge"],
+    ["search_knowledge", "Couldn't search workspace knowledge again"],
     ["search_web", "Could not search the web again"],
     ["read_page", "Could not read a web page"],
-    ["calculate", "Could not work out a figure"],
+    ["calculate", "Couldn't complete a calculation"],
     ["use_tool", "Could not use anything"],
-    ["send_email", "Tried a step that is not available"],
+    ["send_email", "Skipped an unavailable step"],
   ])("a %s step that failed is flagged", (kind, label) => {
     expect(readTrace(recordActivity([], step(1, kind, false, 0, "anything")))).toEqual([
       { id: "flag:step-1", kind: "flag", label, detail: "The reply was written without it." },

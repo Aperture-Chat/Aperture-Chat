@@ -45,7 +45,7 @@ function Sources({ cell, onOpenDocument }: { cell: ReviewCell; onOpenDocument: (
 
 const COVERAGE_NOTES = {
   whole: "The model read the whole document.",
-  passages: "This document is long, so the model read its opening and the passages closest to the question, not all of it.",
+  passages: "This is a long document, so the model read the opening and the most relevant passages rather than the entire file.",
 } as const;
 
 function CompleteAnswer({
@@ -157,7 +157,7 @@ export function ReviewAnswerPanel({
   const documentName = place.document.name ?? UNAVAILABLE_DOCUMENT;
   return (
     <div className="review-panel-layer">
-      <button className="dv-backdrop" type="button" aria-label="Close the answer" tabIndex={-1} onClick={onClose} />
+      <button className="dv-backdrop" type="button" aria-label="Close answer" tabIndex={-1} onClick={onClose} />
       <section className="review-panel" ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={`${place.column.label}: ${documentName}`}>
         <header className="review-panel-head">
           <div>

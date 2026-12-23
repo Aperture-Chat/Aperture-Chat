@@ -51,7 +51,7 @@ export function TwoStepStatus({ user }: { user: User }) {
 function twoStepWords({ two_step_verification: set, auth_method: method }: User): string | null {
   if (set) return "Two-step on";
   if (method !== "local" || set === undefined) return null;
-  return set === null ? "Two-step not known" : "Two-step not set up";
+  return set === null ? "Two-step status unavailable" : "Two-step not set up";
 }
 
 export type PersonActions = {

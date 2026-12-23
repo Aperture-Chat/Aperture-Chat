@@ -119,7 +119,7 @@ export function AccountUsage({ userId, threads }: { userId: string; threads: Cha
           <>
             <UsageStats summary={summary} />
             <small className="account-usage-note">
-              Every model request for your account, including automatic chat titles. {usageTokensNote(summary)}
+              Includes all AI requests on your account, such as replies and automatic chat titles. {usageTokensNote(summary)}
             </small>
           </>
         ) : (

@@ -122,7 +122,7 @@ describe("recordResearch", () => {
       "Routing request",
       "Preparing context",
       "Generating answer",
-      "Worked out a figure",
+      "Ran a calculation",
       "Finalizing response",
     ]);
   });
@@ -155,7 +155,7 @@ describe("recordResearch", () => {
   it("adds a spreadsheet run's research to what it has recorded", () => {
     const factRun = { activity: [{ id: "route:model", label: "Used Model" }], thinking: [], requestEventId: "e1" };
     const once = recordResearch(run({ factRun }), [calc("1 + 1")]);
-    expect(labels(recordResearch(once, [calc("2 + 2")]))).toEqual(["Used Model", "Worked out a figure", "Worked out a figure"]);
+    expect(labels(recordResearch(once, [calc("2 + 2")]))).toEqual(["Used Model", "Ran a calculation", "Ran a calculation"]);
   });
 
   it("records only research steps, and leaves a run alone when there are none", () => {
@@ -181,7 +181,7 @@ describe("recordResearch", () => {
       "Preparing context",
       "Generating answer",
       "Claude Opus 5.5 answered instead",
-      "Worked out a figure",
+      "Ran a calculation",
       "Finalizing response",
     ]);
     expect(shown[3]).toMatchObject({ id: "route:fallback", detail: "GPT-6.2 Sol ran into an error" });

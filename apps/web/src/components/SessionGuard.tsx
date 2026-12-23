@@ -78,8 +78,8 @@ function SessionEndedDialog({ trouble, onSignIn }: { trouble: SessionTrouble; on
         <div id={bodyId} className="confirm-dialog-body">
           <p>{what}</p>
           <p>
-            You will come back to this page. What you were writing is kept on this computer: a chat message is where you
-            left it, and a draft opens with your changes, or keeps them in its Document history.
+            You'll return right to this page. Anything you were writing stays saved on this device — unsent chat
+            messages stay where you left them, and draft changes reopen automatically or stay in Document history.
           </p>
         </div>
         <div className="modal-actions">

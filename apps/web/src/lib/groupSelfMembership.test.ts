@@ -125,7 +125,7 @@ test("my own switch on someone else's group explains the rule", () => {
   const admin = user("user-admin");
   expect(groupMemberToggleCopy(admin, admin, group("user-drew"), false)).toEqual({
     label: "Add Alex Morgan to Corporate",
-    tooltip: "You can add yourself only to groups you created",
+    tooltip: "You can only add yourself to groups you created",
   });
 });
 
@@ -145,10 +145,10 @@ test("regular members and the platform owner keep the plain add and remove wordi
   const drew = user("user-drew");
   expect(groupMemberToggleCopy(admin, jane, group(), false)).toEqual({
     label: "Add Jane Smith to Corporate",
-    tooltip: "Add Jane Smith to Corporate and grant its access",
+    tooltip: "Add Jane Smith to Corporate and give them its access",
   });
   expect(groupMemberToggleCopy(owner, drew, group(), true)).toEqual({
     label: "Remove Drew Parker from Corporate",
-    tooltip: "Remove Drew Parker from Corporate and its access",
+    tooltip: "Remove Drew Parker from Corporate and revoke its access",
   });
 });

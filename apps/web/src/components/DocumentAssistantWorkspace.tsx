@@ -1141,7 +1141,7 @@ const accountRevisionReads = new Set<string>();
 class DraftSourceChangedError extends Error {
   constructor() {
     super(
-      "The document changed while the assistant was working, so the new draft was not substituted. Submit the request again from the current version.",
+      "The document changed while the assistant was working, so your edits were kept. Submit your request again to apply it to the current version.",
     );
   }
 }
@@ -1183,13 +1183,13 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   { id: "ai-continue", label: "Continue writing", group: "AI", icon: WandSparkles, keywords: "ai next more keep going" },
   { id: "ai-summary", label: "Summarize the document", group: "AI", icon: ClipboardList, keywords: "ai summary tldr overview" },
   { id: "ai-actions", label: "List action items", group: "AI", icon: ListChecks, keywords: "ai todo tasks next steps" },
-  { id: "p", label: "Text", group: "Basic blocks", icon: Pilcrow, hint: "⌘⌥0", keywords: "paragraph body normal plain" },
-  { id: "h1", label: "Title", group: "Basic blocks", icon: Heading1, hint: "#", keywords: "heading h1 large" },
-  { id: "h2", label: "Heading", group: "Basic blocks", icon: Heading2, hint: "##", keywords: "heading h2 section" },
-  { id: "h3", label: "Subheading", group: "Basic blocks", icon: Heading3, hint: "###", keywords: "heading h3 small" },
-  { id: "ul", label: "Bulleted list", group: "Basic blocks", icon: List, hint: "-", keywords: "bullet unordered points" },
-  { id: "ol", label: "Numbered list", group: "Basic blocks", icon: ListOrdered, hint: "1.", keywords: "numbered ordered steps" },
-  { id: "blockquote", label: "Quote", group: "Basic blocks", icon: TextQuote, hint: ">", keywords: "blockquote callout pull" },
+  { id: "p", label: "Text", group: "Text & lists", icon: Pilcrow, hint: "⌘⌥0", keywords: "paragraph body normal plain" },
+  { id: "h1", label: "Title", group: "Text & lists", icon: Heading1, hint: "#", keywords: "heading h1 large" },
+  { id: "h2", label: "Heading", group: "Text & lists", icon: Heading2, hint: "##", keywords: "heading h2 section" },
+  { id: "h3", label: "Subheading", group: "Text & lists", icon: Heading3, hint: "###", keywords: "heading h3 small" },
+  { id: "ul", label: "Bulleted list", group: "Text & lists", icon: List, hint: "-", keywords: "bullet unordered points" },
+  { id: "ol", label: "Numbered list", group: "Text & lists", icon: ListOrdered, hint: "1.", keywords: "numbered ordered steps" },
+  { id: "blockquote", label: "Quote", group: "Text & lists", icon: TextQuote, hint: ">", keywords: "blockquote callout pull" },
   { id: "table", label: "Table", group: "Insert", icon: Table2, keywords: "grid rows columns" },
   { id: "divider", label: "Divider", group: "Insert", icon: SeparatorHorizontal, hint: "---", keywords: "rule line hr horizontal separator" },
   { id: "page-break", label: "Page break", group: "Insert", icon: ScissorsLineDashed, keywords: "new page" },
@@ -1253,7 +1253,7 @@ const DOCUMENT_EXPORT_OPTIONS: Array<{
   {
     format: "word",
     label: "Word document",
-    description: "Editable Word file with preview page breaks and embedded images.",
+    description: "Editable Word file (.docx) with page breaks and embedded images.",
     icon: FileText,
   },
   {
@@ -3414,7 +3414,7 @@ function DraftsWorkspaceForScope({
       .catch((error) => {
         if (!active) return;
         setServerListNotice(
-          `Account drafts could not be loaded (${draftErrorText(error)}). Showing drafts stored on this device only.`,
+          `Couldn't load drafts from your account (${draftErrorText(error)}). Showing drafts saved on this device only.`,
         );
       });
     return () => {
@@ -3670,8 +3670,8 @@ function DraftsWorkspaceForScope({
         if (hydration.rendered > 0) {
           setStatus(
             hydration.rendered === 1
-              ? "Diagram rendered onto the document page."
-              : `${hydration.rendered} diagrams rendered onto the document pages.`,
+              ? "Diagram added to the document page."
+              : `${hydration.rendered} diagrams added to the document pages.`,
           );
           scheduleSheetOverflowHeal(hydration.html);
         }
@@ -3864,7 +3864,7 @@ function DraftsWorkspaceForScope({
   useEffect(() => {
     if (webSearchAvailable || !webSearchEnabled) return;
     setWebSearchEnabled(false);
-    if (selectedAgent) setStatus("Web search is turned off for this model by your workspace configuration.");
+    if (selectedAgent) setStatus("Web search isn't enabled for this model in your workspace settings.");
   }, [selectedAgent?.id, webSearchAvailable, webSearchEnabled]);
 
   useEffect(() => () => clearDraftTimers(), []);
@@ -4158,7 +4158,7 @@ function DraftsWorkspaceForScope({
 
   function toggleWebSearch() {
     if (!webSearchAvailable) {
-      reportProblem("web", "Web search is turned off for this model by your workspace configuration.");
+      reportProblem("web", "Web search isn't enabled for this model in your workspace settings.");
       return;
     }
     const next = !webSearchEnabled;
@@ -4392,7 +4392,7 @@ function DraftsWorkspaceForScope({
       });
       setDocumentHistory(nextHistory);
       if (!lastDraftHistoryWriteSucceededRef.current) {
-        setDraftNavigationError("Browser storage could not keep a recovery copy. Keep editing and export your work, or explicitly discard these edits to continue.");
+        setDraftNavigationError("This browser couldn't save a backup copy. Keep editing and export your work, or discard these edits to continue.");
         return;
       }
     }
@@ -5432,7 +5432,7 @@ function DraftsWorkspaceForScope({
     });
     const url = extractGeneratedImageUrl(reply.content ?? "");
     if (!url) {
-      throw new ChatRequestError("The image model returned no image for this prompt.");
+      throw new ChatRequestError("No image was created for that description. Try rewording it.");
     }
     let dataUrl = await imageUrlToJpegDataUrl(`${apiBase}${url}`);
     if (dataUrl && dataUrl.length > 900_000) {
@@ -5440,7 +5440,7 @@ function DraftsWorkspaceForScope({
     }
     if (!dataUrl || dataUrl.length > 900_000) {
       throw new ChatRequestError(
-        "The generated image could not be stored in this deck (too large to keep).",
+        "The generated image was too large to save in this deck. Try a simpler image.",
       );
     }
     return dataUrl;
@@ -5555,7 +5555,7 @@ function DraftsWorkspaceForScope({
           ? error.message
           : error instanceof Error
             ? error.message
-            : "Image generation failed before an image was returned.";
+            : "Couldn't create the image. Please try again.";
       settle((current) => ({ ...current, working: false, error: message }));
       if (deckPictureRequestRef.current === ticket) setStatus(`Slide image generation failed: ${message}`);
       else reportProblem("picture", `The picture "${request.slice(0, 60)}" could not be made. ${message}`);
@@ -5830,7 +5830,7 @@ function DraftsWorkspaceForScope({
     setDeckAi((current) =>
       current && { ...current, phase: "working", runLabel: label, stream: "", error: null, pendingMessages: messages },
     );
-    setStatus(`Calling ${agent.name} to edit the slide.`);
+    setStatus(`Editing the slide with ${agent.name}…`);
     const deckTitle = documentTitle.trim() || deckState.title || EMPTY_DOCUMENT_TITLE;
     let pendingStream = "";
     let frame: number | null = null;
@@ -5885,7 +5885,7 @@ function DraftsWorkspaceForScope({
           raw = splitAssistantThinking(reply.content).visibleContent.trim();
           parsed = parseAiSlideReply(raw, deckNow, session.slideId, session.addPlace);
         }
-        if (!parsed.ok) throw new Error(`The model's slide did not pass validation: ${parsed.error}`);
+        if (!parsed.ok) throw new Error(`Couldn't apply the AI's slide update (${parsed.error}). Try rephrasing your request.`);
         // Fit check before review: one measured fix turn in this
         // conversation, kept only if it measures better.
         let reviewMessages = messages;
@@ -6081,7 +6081,7 @@ function DraftsWorkspaceForScope({
           ? error.message
           : error instanceof Error
             ? error.message
-            : "Image generation failed before an image was returned.";
+            : "Couldn't create the image. Please try again.";
       setDeckAiImageDialog((current) => ({ ...current, working: false, error: message }));
       setStatus(`Slide image generation failed: ${message}`);
     }
@@ -6169,7 +6169,7 @@ function DraftsWorkspaceForScope({
         setDeckState(working);
       } catch (error) {
         failures.push(
-          `slide picture: ${error instanceof Error ? error.message : "generation failed"}`,
+          `slide picture: ${error instanceof Error ? error.message : "couldn't create the image"}`,
         );
       }
     }
@@ -6299,7 +6299,7 @@ function DraftsWorkspaceForScope({
     const version = appendDeckVersion(themed, `${template.name} template started`);
     rememberDeckSnapshot(title, version.content, version.summary);
     setStatus(
-      `${template.name} template started with ${themed.slides.length} slides. Replace the scaffold text with your content.`,
+      `${template.name} template started with ${themed.slides.length} slides. Replace the placeholder text with your own.`,
     );
   }
 
@@ -6332,7 +6332,7 @@ function DraftsWorkspaceForScope({
       const notes = [...parsed.warnings];
       if (!stored) {
         notes.push(
-          "This template was too large for this device's storage, so it is available for this session only.",
+          "This template is too large to save on this device, so it's available for this session only.",
         );
       }
       if (notes.length) {
@@ -6604,8 +6604,8 @@ function DraftsWorkspaceForScope({
       });
       if (!flow.ok) {
         finish({ kind: "unreadable" });
-        setStatus("The spreadsheet assistant's reply could not be read as workbook changes, so nothing was applied.");
-        setEvents((list) => [...list, draftEvent("system", "sheet-failed", "The model's reply was not valid spreadsheet changes twice, so nothing was applied. Try rephrasing the request.")]);
+        setStatus("Couldn't apply the AI's reply to this workbook, so nothing was changed.");
+        setEvents((list) => [...list, draftEvent("system", "sheet-failed", "Couldn't turn the AI's reply into spreadsheet changes, so nothing was changed. Try rephrasing your request.")]);
         return;
       }
       const { result, message, problems } = flow;
@@ -6667,7 +6667,7 @@ function DraftsWorkspaceForScope({
         ...list,
         draftEvent("system", "sheet-opened", `Opened ${file.name} (${workbook.sheets.length} sheet${workbook.sheets.length === 1 ? "" : "s"}).`),
       ]);
-      reportLeftOut("open", `${file.name} opened in the spreadsheet editor, but not exactly as it was. Import note:`, warnings);
+      reportLeftOut("open", `${file.name} opened in the spreadsheet editor with a few differences:`, warnings);
     } catch (error) {
       reportProblem("open", `${file.name} could not be opened: ${draftErrorText(error)}`);
     }
@@ -6806,22 +6806,22 @@ function DraftsWorkspaceForScope({
           markdownToDocumentHtml(replyText),
         );
         nextDeck = { ...fallbackDeck, theme };
-        summary = `Deck drafted from outline (validation fallback): ${request.slice(0, 60)}`;
+        summary = `Deck drafted from outline: ${request.slice(0, 60)}`;
         fallbackNotice = [
-          "The model's structured output failed validation twice, so the deck was built from its outline instead.",
+          "The AI's slide layout couldn't be used directly, so the deck was built from its outline instead.",
           ...leftOut,
         ].join(" ");
       } else {
-        finishDraftTrace(`The revision failed validation twice: ${parsed.error}`);
+        finishDraftTrace(`Couldn't apply the slide changes (${parsed.error})`);
         setStatus(
-          `The deck revision failed validation twice and was not applied: ${parsed.error}`,
+          `Couldn't apply the deck changes (${parsed.error}). Your slides weren't changed.`,
         );
         setEvents((current) => [
           ...current,
           draftEvent(
             "system",
             "deck-revision-failed",
-            `Deck revision was not applied: ${parsed.error}`,
+            `Couldn't apply the deck changes (${parsed.error}). Your slides weren't changed.`,
           ),
         ]);
         return;
@@ -6888,7 +6888,7 @@ function DraftsWorkspaceForScope({
       }
       setStatus(
         fallbackNotice
-          ? `${nextDeck.slides.length} slides drafted from the model's outline (structured output failed validation).`
+          ? `${nextDeck.slides.length} ${nextDeck.slides.length === 1 ? "slide" : "slides"} drafted from the AI's outline.`
           : `${nextDeck.slides.length} slide${nextDeck.slides.length === 1 ? "" : "s"} ${
               revising ? "revised" : "drafted"
             }${
@@ -7975,7 +7975,7 @@ function DraftsWorkspaceForScope({
         kind: "conflict",
         serverId: binding.id,
         message:
-          "The server copy of this draft has revisions this device has not seen. Reload it before saving.",
+          "Your account has newer changes to this draft that aren't shown here yet. Reload the latest copy before saving.",
       };
     }
     return null;
@@ -8021,11 +8021,11 @@ function DraftsWorkspaceForScope({
         kind: "conflict",
         serverId: binding.id,
         message:
-          "This draft changed somewhere else (another tab or device) before this save. Reload the server copy to continue from it — nothing was overwritten.",
+          "This draft was updated in another tab or device before you saved. Reload the latest copy to continue — nothing was overwritten.",
       };
     }
     if (binding.id === null && isPermanentRefusal(error)) rememberRefusedFirstSave(snapshot);
-    return unstoredSaveState(snapshot, `Server save failed (${draftErrorText(error)})`);
+    return unstoredSaveState(snapshot, `Couldn't save to your account (${draftErrorText(error)})`);
   }
 
   /** A first save the account refused for good is not sent again by itself
@@ -8577,14 +8577,14 @@ function DraftsWorkspaceForScope({
       setServerSaveState({
         kind: "conflict",
         serverId,
-        message: "The server copy was not opened because browser storage could not preserve your local edits. Export your changes before reloading.",
+        message: "Couldn't load the latest copy from your account because this browser couldn't save a backup of your edits. Export your changes before reloading.",
       });
     } catch (error) {
       if (!stillCurrent()) return;
       setServerSaveState({
         kind: "conflict",
         serverId,
-        message: `Could not reload the server copy (${draftErrorText(error)}).`,
+        message: `Couldn't reload the latest copy from your account (${draftErrorText(error)}).`,
       });
     }
   }
@@ -8686,7 +8686,7 @@ function DraftsWorkspaceForScope({
       // The account changed (or the browser did): a list already on its way is out of date.
       if (stored || item.serverId) historyMutationGenerationRef.current += 1;
       if (!stored) {
-        fail(item.serverId ? "Account updated, but browser history could not be updated. Reload to refresh it." : "Browser storage could not save the history change. Please retry.");
+        fail(item.serverId ? "Updated in your account, but this browser's list couldn't be refreshed. Reload the page to see the change." : "Couldn't save this change in this browser. Please try again.");
         return;
       }
       documentHistoryRef.current = asStored(next, stored);
@@ -8722,8 +8722,8 @@ function DraftsWorkspaceForScope({
       const imported: DraftDocumentHistoryItem = {
         ...item,
         id: `server-${snapshot.document.id}`,
-        summary: `Imported from this browser's legacy drafts`,
-        sourceLabel: "Imported legacy draft",
+        summary: `Imported from earlier drafts on this browser`,
+        sourceLabel: "Imported earlier draft",
         updatedAt: snapshot.document.updated_at,
         status: "complete",
         serverId: snapshot.document.id,
@@ -8739,7 +8739,7 @@ function DraftsWorkspaceForScope({
     } catch (error) {
       reportProblem(
         "open",
-        `Legacy import failed (${draftErrorText(error)}). The draft stays on this device only.`,
+        `Couldn't import this draft (${draftErrorText(error)}). It stays on this device only.`,
       );
     } finally {
       setLegacyImportBusyId(null);
@@ -9027,7 +9027,7 @@ function DraftsWorkspaceForScope({
     if (!selectedAgent) { setStatus(draftAiUnavailableReason); return; }
     const useWebSearch = options?.useWebSearch ?? webSearchEnabled;
     if (useWebSearch && !webSearchAvailable) {
-      setStatus("Web search is turned off for this model by your workspace configuration.");
+      setStatus("Web search isn't enabled for this model in your workspace settings.");
       return;
     }
     await startProviderDraftFromTemplate(
@@ -9197,7 +9197,7 @@ function DraftsWorkspaceForScope({
       summary: `Layout: ${appliedList}`,
       status: `Applied ${appliedList}. Nothing was rewritten.`,
       eventKind: "layout-format",
-      eventText: `Applied the requested layout directly in the editor (${appliedList}); no model call was needed.`,
+      eventText: `Applied the requested layout directly (${appliedList}).`,
       userRequest: request,
     });
   }
@@ -9289,7 +9289,7 @@ function DraftsWorkspaceForScope({
       createdAt: requestStartedAt,
     });
     const runningSummary = liveWebSearch
-      ? `Drafting with provider web search through ${selectedAgent.name}`
+      ? `Drafting with web search using ${selectedAgent.name}`
       : `Drafting with ${selectedAgent.name}`;
     // Running placeholders stay cache-only — the server never stores a fake
     // "drafting" state it cannot honestly resume. The current document keeps
@@ -9317,8 +9317,8 @@ function DraftsWorkspaceForScope({
     setShowEdits(false);
     setStatus(
       liveWebSearch
-        ? `Routing live web-search draft to ${selectedAgent.name}.`
-        : `Routing live draft to ${selectedAgent.name}.`,
+        ? `Drafting with web search using ${selectedAgent.name}…`
+        : `Drafting with ${selectedAgent.name}…`,
     );
     setInstruction("");
     setActiveAssistantTool(null);
@@ -9342,8 +9342,8 @@ function DraftsWorkspaceForScope({
       advanceDraftTrace("context");
       setStatus(
         liveWebSearch
-          ? "Calling provider-hosted public web search before drafting."
-          : "Calling the selected drafting model before writing.",
+          ? "Searching the web before drafting…"
+          : "Preparing your draft…",
       );
       const reply = await sendChat(completionUserId, {
         model: selectedAgent.id,
@@ -9475,10 +9475,10 @@ function DraftsWorkspaceForScope({
         error instanceof ChatRequestError || error instanceof DraftSourceChangedError
           ? error.message
           : liveWebSearch
-            ? "The provider web-search request failed before a draft was returned."
-            : "The provider drafting request failed before a draft was returned.";
+            ? "The web search request couldn't finish before a draft was returned."
+            : "The drafting request couldn't finish before a draft was returned.";
       const failedAt = draftNowIso();
-      const failureEvent = draftEvent("system", "provider-draft-error", `No local draft was substituted. ${message}`, {
+      const failureEvent = draftEvent("system", "provider-draft-error", `Couldn't create the draft. Your current document wasn't changed. ${message}`, {
         createdAt: failedAt,
         executedAt: requestStartedAt,
         durationMs: timestampDifferenceMs(requestStartedAt, failedAt),
@@ -9499,7 +9499,7 @@ function DraftsWorkspaceForScope({
         events: [userEvent, failureEvent],
       });
       liveDraftRunIds.delete(historyItemId);
-      setStatus(`${liveWebSearch ? "Provider web search" : "Provider drafting"} could not complete: ${message}`);
+      setStatus(`${liveWebSearch ? "Web search" : "Drafting"} couldn't complete: ${message}`);
       setDocumentHistory(failedHistory);
       setActiveHistoryItemId(null);
       setEvents([userEvent, failureEvent]);
@@ -9518,7 +9518,7 @@ function DraftsWorkspaceForScope({
         setStatus("Current version already matches the workbook.");
         return null;
       }
-      const nextVersion = appendSpreadsheetVersion(workbookState, "Manual spreadsheet edit snapshot");
+      const nextVersion = appendSpreadsheetVersion(workbookState, "Saved spreadsheet edits");
       setStatus(`${nextVersion.label} saved from spreadsheet edits.`);
       rememberSpreadsheetSnapshot(documentTitle, serialized, nextVersion.summary);
       return nextVersion;
@@ -9533,7 +9533,7 @@ function DraftsWorkspaceForScope({
         setStatus("Current version already matches the deck.");
         return null;
       }
-      const nextVersion = appendDeckVersion(deck, "Manual deck edit snapshot");
+      const nextVersion = appendDeckVersion(deck, "Saved slide deck edits");
       setDeckState(deck);
       setStatus(`${nextVersion.label} saved from deck edits.`);
       rememberDeckSnapshot(documentTitle, serialized, nextVersion.summary);
@@ -9548,7 +9548,7 @@ function DraftsWorkspaceForScope({
       time: draftTimeLabel(executedAt),
       executedAt,
       content,
-      summary: "Manual edit snapshot",
+      summary: "Saved edits",
     });
     setStatus(`${nextVersion.label} saved from manual edits.`);
     rememberDocumentSnapshot(documentTitle, content, nextVersion.summary);
@@ -9609,7 +9609,7 @@ function DraftsWorkspaceForScope({
     const ensureUnchanged = () => {
       if (contentRef.current !== sourceHtml || serverDraftRef.current !== revisionBinding) {
         throw new Error(
-          "The document changed while the assistant was working, so the returned revision was not applied. Submit the instruction again from the current version.",
+          "The document changed while the assistant was working, so your edits were kept. Submit your request again to apply it to the current version.",
         );
       }
     };
@@ -9681,12 +9681,12 @@ function DraftsWorkspaceForScope({
       const message =
         error instanceof ChatRequestError || error instanceof Error
           ? error.message
-          : "The provider revision request failed before revised text was returned.";
+          : "The revision request couldn't finish before any changes were returned.";
       const failedAt = draftNowIso();
       const failureEvent = draftEvent(
         "system",
         "provider-revision-error",
-        `No revision was applied. ${message}`,
+        `Couldn't apply the revision. ${message}`,
         {
           createdAt: failedAt,
           executedAt: requestStartedAt,
@@ -9706,7 +9706,7 @@ function DraftsWorkspaceForScope({
         request,
         events: failedEvents,
       });
-      setStatus(`Provider revision could not complete: ${message}`);
+      setStatus(`Couldn't complete the revision: ${message}`);
       setDocumentHistory(failedHistory);
       setEvents(failedEvents);
       setDraftTrace(null);
@@ -9731,7 +9731,7 @@ function DraftsWorkspaceForScope({
     const agent = selectedAgent;
     const useWebSearch = webSearchEnabled && revisionNeedsWebSearch(request);
     if (useWebSearch && !webSearchAvailable) {
-      setStatus("Web search is turned off for this model by your workspace configuration.");
+      setStatus("Web search isn't enabled for this model in your workspace settings.");
       return;
     }
     const sourceHtml = contentRef.current;
@@ -9867,11 +9867,11 @@ function DraftsWorkspaceForScope({
         const writer = answeredBy(agent.name, reply.activity);
         return {
           html: revisedHtml,
-          versionSummary: `Provider revision through ${writer}`,
+          versionSummary: `Revised with ${writer}`,
           completionMessage: requestedAdditionalPages
-            ? `Expanded the document by ${revisedPageCount - originalPageCount} page${revisedPageCount - originalPageCount === 1 ? "" : "s"} through ${writer}.`
-            : `Provider revision completed through ${writer}; ${reply.citations.length} citation${reply.citations.length === 1 ? "" : "s"} returned.`,
-          status: (versionLabel) => `${versionLabel} applied from provider revision.`,
+            ? `Expanded the document by ${revisedPageCount - originalPageCount} page${revisedPageCount - originalPageCount === 1 ? "" : "s"} with ${writer}.`
+            : `Revised with ${writer} (${reply.citations.length} citation${reply.citations.length === 1 ? "" : "s"}).`,
+          status: (versionLabel) => `${versionLabel} saved with your revision.`,
         };
       },
     });
@@ -9897,7 +9897,7 @@ function DraftsWorkspaceForScope({
     const reasoningEffort = reasoningEffortForRequest(request, blocks.map((block) => block.text).join("\n"));
     await runDocumentChange(agent, request, {
       workingMessage: `Changing ${documentTitle} through ${agent.name}.`,
-      workingStatus: `Calling ${agent.name} to change ${documentTitle}.`,
+      workingStatus: `Updating ${documentTitle} with ${agent.name}…`,
       traceSteps: [
         {
           id: "revise",
@@ -9912,7 +9912,7 @@ function DraftsWorkspaceForScope({
         {
           id: "finalize",
           label: "Finalizing the new version",
-          detail: "Repaginating the document and preparing the next saved version.",
+          detail: "Adjusting page breaks and saving the new version.",
         },
       ],
       produce: async ({ requestStartedAt, ensureUnchanged }) => {
@@ -10063,7 +10063,7 @@ function DraftsWorkspaceForScope({
     ) {
       if (webSearchEnabled) {
         if (!webSearchAvailable) {
-          setStatus("Web search is turned off for this model by your workspace configuration.");
+          setStatus("Web search isn't enabled for this model in your workspace settings.");
           return;
         }
       }
@@ -10706,7 +10706,7 @@ function DraftsWorkspaceForScope({
       void uploadChatAttachment(completionUserId, file, { tenantId: data.currentTenant?.id })
         .then((uploaded) => {
           const attachmentId = uploaded.id;
-          if (!attachmentId) throw new ChatRequestError("The server did not return an attachment id.");
+          if (!attachmentId) throw new ChatRequestError("The upload couldn't be completed. Please try again.");
           const hasText = Boolean(uploaded.text_preview?.trim()) || uploaded.kind === "image";
           setAttachedFiles((current) =>
             current.map((item) =>
@@ -10887,7 +10887,7 @@ function DraftsWorkspaceForScope({
       ),
     ]);
     rememberDocumentSnapshot(title, nextContentHtml, summary);
-    const partly = reportLeftOut("open", `${opened.filename} opened in the editor, but not exactly as it was. Import note:`, opened.warnings);
+    const partly = reportLeftOut("open", `${opened.filename} opened in the editor with a few differences:`, opened.warnings);
     if (!partly) notifyRail(`${opened.filename} opened in the editor.`);
     // On narrow screens the drawer rail would cover the document just opened.
     setRailOpen(false);
@@ -10959,7 +10959,7 @@ function DraftsWorkspaceForScope({
         { createdAt: executedAt, executedAt },
       ),
     ]);
-    const partly = reportLeftOut("open", `${filename} opened in the deck editor, but not exactly as it was. Import note:`, opened.notes);
+    const partly = reportLeftOut("open", `${filename} opened in the deck editor with a few differences:`, opened.notes);
     if (!partly) notifyRail(`${filename} opened in the deck editor.`);
     setRailOpen(false);
     setRailPeek(false);
@@ -10974,7 +10974,7 @@ function DraftsWorkspaceForScope({
         // user discover on reload that it was never kept.
         reportProblem(
           "template",
-          `${persistedTemplate.name} is available for this session, but browser storage is full so it will not be remembered after a reload.`,
+          `${persistedTemplate.name} is available for this session, but this browser is out of space so it won't be saved after you reload.`,
         );
       }
       return nextTemplates;
@@ -13220,7 +13220,7 @@ function DraftsWorkspaceForScope({
               className="icon-button"
               type="button"
               aria-label="Document history"
-              data-tooltip="Browse saved documents and versions you can restore"
+              data-tooltip="Browse saved drafts and versions you can restore"
               aria-pressed={activeAssistantTool === "history"}
               onClick={() => {
                 setActiveAssistantTool((current) =>
@@ -13339,8 +13339,8 @@ function DraftsWorkspaceForScope({
               disabled={!webSearchAvailable}
               data-tooltip={
                 webSearchAvailable
-                  ? "Turn web search on or off to ground this draft in current facts"
-                  : "Web search is turned off for this model by your workspace"
+                  ? "Turn web search on or off to include up-to-date web information in this draft"
+                  : "Web search isn't enabled for this model in your workspace"
               }
               onClick={toggleWebSearch}
             >
@@ -13561,7 +13561,7 @@ function DraftsWorkspaceForScope({
                         className="deck-brand-upload"
                         type="button"
                         aria-label={deckBrandTheme ? "Replace brand template" : "Upload brand template"}
-                        data-tooltip="Upload a .pptx or .potx brand template; colors, fonts, logo, and background are extracted on the server and stored only on this device"
+                        data-tooltip="Upload a .pptx or .potx brand template; its colors, fonts, logo, and background are read and stored only on this device"
                         disabled={deckBrandUploadState.kind === "working"}
                         onClick={triggerDeckBrandUpload}
                       >
@@ -13659,7 +13659,7 @@ function DraftsWorkspaceForScope({
                       type="button"
                       data-tooltip={`Start a ${
                         builtInDeckTemplate(selectedDeckTemplateId)?.name ?? "deck"
-                      } with scaffold slides you replace`}
+                      } with starter slides you can customize`}
                       onClick={() => startDeckFromTemplate(selectedDeckTemplateId)}
                     >
                       <Presentation size={16} />
@@ -13915,7 +13915,7 @@ function DraftsWorkspaceForScope({
                     )}
                     {visibleDocumentHistory.length === 0 ? (
                       <p className="draft-history-empty">
-                        {showArchivedDrafts ? "No archived drafts." : "Saved documents will appear here after you draft or save them."}
+                        {showArchivedDrafts ? "No archived drafts." : "Saved drafts will appear here after you create or save one."}
                       </p>
                     ) : (
                       <div className="draft-document-history-list">
@@ -13959,13 +13959,13 @@ function DraftsWorkspaceForScope({
                     </div>
                   )}
                   {legacyDraftHistory.length > 0 && (
-                    <div className="draft-history-section" aria-label="Legacy local drafts">
-                      <strong className="draft-history-section-title">Legacy local drafts</strong>
+                    <div className="draft-history-section" aria-label="Earlier drafts on this device">
+                      <strong className="draft-history-section-title">Earlier drafts on this device</strong>
                       <p className="draft-history-empty">
-                        These drafts were stored in this browser before drafts were scoped to
+                        These drafts were saved in this browser before drafts were tied to
                         individual accounts, so they may belong to someone else who used this
-                        device. They stay on this device and are never uploaded unless you
-                        explicitly import one below.
+                        device. They stay on this device and won't be uploaded unless you
+                        import one below.
                       </p>
                       <div className="draft-document-history-list">
                         {legacyDraftHistory.map((item) => (
@@ -14119,7 +14119,7 @@ function DraftsWorkspaceForScope({
                       openHint={
                         file.status === "error"
                           ? file.error ?? "This file could not be attached"
-                          : `See ${file.name} as it opens from a citation`
+                          : `Preview ${file.name}`
                       }
                       removeHint={`Remove ${file.name} from this draft's sources`}
                       onOpen={() => {
@@ -14203,7 +14203,7 @@ function DraftsWorkspaceForScope({
                 <button
                   type="button"
                   aria-label="Attach file"
-                  data-tooltip="Attach files or connect cloud sources to ground this draft"
+                  data-tooltip="Attach files or connect cloud sources for the assistant to reference"
                   aria-expanded={attachMenuOpen}
                   aria-haspopup="menu"
                   onClick={() => setAttachMenuOpen((value) => !value)}
@@ -14267,7 +14267,7 @@ function DraftsWorkspaceForScope({
                           role="menuitem"
                           className="attach-option"
                           key={connector.id}
-                          data-tooltip={`Pull files from ${connector.label} into this draft's context`}
+                          data-tooltip={`Use files from ${connector.label} as sources for this draft`}
                           onClick={() => attachConnectorSource(connector)}
                         >
                           <Icon size={16} />
@@ -14455,9 +14455,8 @@ function DraftsWorkspaceForScope({
                     </button>
                   </div>
                   <p>
-                    This draft has document content. A deck is a separate structured format —
-                    convert the document into slides, or start blank. Your document versions are
-                    kept either way.
+                    This draft already has document content. You can turn it into slides or
+                    start with a blank deck — your document versions are kept either way.
                   </p>
                   <div className="inline-ai-actions">
                     <button
@@ -14728,7 +14727,7 @@ function DraftsWorkspaceForScope({
                       <LoaderCircle className="document-export-spinner" size={17} />
                       <span>
                         <strong>Preparing the print view</strong>
-                        <small>Rendering the saved version for the browser print dialog.</small>
+                        <small>Formatting the saved version for printing.</small>
                       </span>
                     </div>
                   )}
@@ -14767,7 +14766,7 @@ function DraftsWorkspaceForScope({
                         </strong>
                         <small>
                           {exportingFormat === "word"
-                            ? "Packaging saved pages and embedding images in parallel."
+                            ? "Packaging saved pages and images…"
                             : "Packaging the latest saved version."}
                         </small>
                       </span>
@@ -14804,7 +14803,7 @@ function DraftsWorkspaceForScope({
             {!draftAiAvailable && (
               <p className="draft-ai-unavailable" id="draft-ai-unavailable" role="status">
                 <strong>AI drafting is unavailable.</strong> {draftAiUnavailableReason}{" "}
-                You can still edit, import, save, and export documents and decks.
+                You can still edit, import, save, and export documents, decks, and spreadsheets.
               </p>
             )}
           </header>
@@ -15034,7 +15033,7 @@ function DraftsWorkspaceForScope({
                   type="button"
                   aria-label={control.label}
                   aria-pressed={formatState.align === control.value}
-                  data-tooltip={`${control.label === "Justify" ? "Justify" : control.label.replace("Align", "Align the")} selected paragraphs`}
+                  data-tooltip={control.label === "Justify" ? "Justify the selected paragraphs" : `${control.label} the selected paragraphs`}
                   onClick={() => applyAlignment(control.value)}
                 >
                   <control.icon size={18} />
@@ -15314,7 +15313,7 @@ function DraftsWorkspaceForScope({
                     <button
                       type="button"
                       role="menuitem"
-                      data-tooltip="Insert a sample bar chart. It is a picture of a chart; it cannot take your own numbers"
+                      data-tooltip="Insert a sample bar chart image (placeholder graphic — doesn't connect to live data)"
                       onClick={() => void insertVisual("chart")}
                     >
                       <BarChart3 size={16} />
@@ -15421,7 +15420,7 @@ function DraftsWorkspaceForScope({
                   type="button"
                   aria-label="Bold"
                   aria-pressed={formatState.bold}
-                  data-tooltip="Make the selected bullet text bold"
+                  data-tooltip="Make the selected slide text bold"
                   onClick={() => runDeckTextCommand("bold", "Bold formatting applied.")}
                 >
                   <Bold size={18} />
@@ -15430,7 +15429,7 @@ function DraftsWorkspaceForScope({
                   type="button"
                   aria-label="Italic"
                   aria-pressed={formatState.italic}
-                  data-tooltip="Set the selected bullet text in italics"
+                  data-tooltip="Set the selected slide text in italics"
                   onClick={() => runDeckTextCommand("italic", "Italic formatting applied.")}
                 >
                   <Italic size={18} />
@@ -15439,7 +15438,7 @@ function DraftsWorkspaceForScope({
                   type="button"
                   aria-label="Underline"
                   aria-pressed={formatState.underline}
-                  data-tooltip="Underline the selected bullet text"
+                  data-tooltip="Underline the selected slide text"
                   onClick={() => runDeckTextCommand("underline", "Underline formatting applied.")}
                 >
                   <Underline size={18} />
@@ -15485,7 +15484,7 @@ function DraftsWorkspaceForScope({
                   type="button"
                   aria-label="Strikethrough"
                   aria-pressed={formatState.strikethrough}
-                  data-tooltip="Cross out the selected bullet text"
+                  data-tooltip="Cross out the selected slide text"
                   onClick={() => runDeckTextCommand("strikeThrough", "Strikethrough formatting applied.")}
                 >
                   <Strikethrough size={18} />
@@ -15493,7 +15492,7 @@ function DraftsWorkspaceForScope({
                 <button
                   type="button"
                   aria-label="Clear formatting"
-                  data-tooltip="Remove bold, color, and other styling from the selected bullet text"
+                  data-tooltip="Remove bold, color, and other styling from the selected slide text"
                   onClick={() => runDeckTextCommand("removeFormat", "Formatting cleared from the selected text.")}
                 >
                   <RemoveFormatting size={18} />
@@ -15513,7 +15512,7 @@ function DraftsWorkspaceForScope({
                         key={color}
                         type="button"
                         aria-label={`Apply text color ${color}`}
-                        data-tooltip={`Recolor the selected bullet text to ${color}`}
+                        data-tooltip={`Recolor the selected slide text to ${color}`}
                         aria-pressed={textColor === color}
                         onClick={() => applyTextColor(color)}
                         style={{ "--swatch-color": color } as CSSProperties}
@@ -15549,7 +15548,7 @@ function DraftsWorkspaceForScope({
                       ? "Add a slide first"
                       : selectedPicture
                         ? "Add or replace this slide's picture: upload, web, or AI"
-                        : "Add a picture: this layout has none, so pick a layout with a picture first"
+                        : "This layout doesn't have a picture spot — switch to a layout with a picture first"
                   }
                   disabled={!selectedSlide}
                   onClick={(event) => toggleDeckPictures(event.currentTarget)}
@@ -15740,7 +15739,7 @@ function DraftsWorkspaceForScope({
                         onClick={triggerDeckBackgroundUpload}
                       >
                         <Upload size={16} />
-                        {deckBackgroundWorking ? "Reading image…" : "Upload background…"}
+                        {deckBackgroundWorking ? "Uploading image…" : "Upload background…"}
                       </button>
                       <button
                         type="button"
@@ -17021,7 +17020,7 @@ function DraftsWorkspaceForScope({
                 <div>
                   <div className="draft-redline-title">
                     <h2>Visual redline</h2>
-                    <span className="draft-redline-qualifier">Not DOCX tracked changes</span>
+                    <span className="draft-redline-qualifier">Not Word tracked changes</span>
                   </div>
                   <p>
                     Read-only comparison of two saved versions. Pick any two snapshots; comparing
@@ -17731,7 +17730,7 @@ function libraryPromptTemplateBody(name: string, description: string, prompt: st
   return `${name} Draft
 
 Summary
-This reusable prompt is ready to guide a document draft. Ask the assistant what to write and it will apply this template without pasting prompt metadata into the document.
+This reusable template is ready to guide your draft. Ask the assistant what to write and it will follow this template without adding these instructions to your document.
 
 Drafting Guidance
 ${description || prompt}`;
@@ -17865,7 +17864,7 @@ function revisionContentPreservationIssue(
 
   const minimumWords = Math.ceil(sourceWords.length * 0.82);
   if (revisedWords.length < minimumWords) {
-    return `The drafting agent returned only ${revisedWords.length.toLocaleString()} words for a ${sourceWords.length.toLocaleString()}-word document; an in-place transformation must retain at least ${minimumWords.toLocaleString()} words unless shortening is explicitly requested.`;
+    return `The assistant's revision shortened your ${sourceWords.length.toLocaleString()}-word document to ${revisedWords.length.toLocaleString()} words (at least ${minimumWords.toLocaleString()} words are expected unless you ask to shorten it).`;
   }
 
   // Length alone cannot stop a generic substitute padded to the same size.
@@ -17879,7 +17878,7 @@ function revisionContentPreservationIssue(
       const retainedTerms = sourceTerms.filter((term) => revisedTerms.has(term)).length;
       const minimumTerms = Math.ceil(sourceTerms.length * 0.55);
       if (retainedTerms < minimumTerms) {
-        return `The drafting agent retained only ${retainedTerms} of ${sourceTerms.length} distinctive source terms; the response appears to substitute new material instead of transforming the existing document.`;
+        return `The assistant's reply replaced too much of your original content instead of editing your document (only ${retainedTerms} of ${sourceTerms.length} key terms remained).`;
       }
     }
   }
@@ -18269,7 +18268,7 @@ async function readUploadedWordTemplate(file: File): Promise<UploadedWordTemplat
       : textToDocumentHtml(rawText);
     if (extension === "doc") {
       warnings.push(
-        "Legacy .doc files are imported from readable text or Word-saved HTML. Use .docx for higher fidelity.",
+        "Older .doc files are imported with basic formatting only. Save as .docx in Word to preserve more formatting.",
       );
     }
   }
@@ -19189,7 +19188,7 @@ function draftAgentTraceSteps({
   const steps: DraftTraceStep[] = [
     {
       id: "route",
-      label: "Routing request",
+      label: "Starting deck",
       detail: `Using ${agentName} for document drafting.`,
     },
     {
@@ -19471,9 +19470,9 @@ function accountCopyDigest(content: string, kind: ServerDraftKind) {
 }
 
 const TOO_LARGE_FOR_ACCOUNT: Record<ServerDraftKind, string> = {
-  document: "This draft exceeds the 8 MB server draft limit",
-  deck: "This deck exceeds the 8 MB server deck limit",
-  spreadsheet: "This workbook exceeds the 8 MB server spreadsheet limit",
+  document: "This draft is over the 8 MB account storage limit",
+  deck: "This deck is over the 8 MB account storage limit",
+  spreadsheet: "This spreadsheet is over the 8 MB account storage limit",
 };
 
 /** A save that did not reach the account, said as where the work is kept. */
@@ -19482,7 +19481,7 @@ function unstoredSaveState(snapshot: DraftServerSyncSnapshot, reason: string): D
     kind: snapshot.storedLocally ? "local-only" : "not-stored",
     message: snapshot.storedLocally
       ? `${reason}. Your changes are kept on this device.`
-      : `${reason}, and browser storage could not keep a copy. Keep this workspace open and retry or export your changes.`,
+      : `${reason}, and this browser couldn't save a backup copy. Keep this tab open and retry saving, or export your work.`,
   };
 }
 
@@ -19619,8 +19618,8 @@ function refreshedFromAccount(item: DraftDocumentHistoryItem, snapshot: Awaited<
 
 const UNREAD_LIVE_CHANGE = "A colleague's change could not be shown here. Copy anything you just typed, then reload the page to see the latest version.";
 
-const UNSENT_BESIDE_CHANGED_DRAFT = "This draft was changed after you last wrote in it, so it opened as your account has it now. The changes you made here are not in it. They are kept in Document history.";
-const UNSENT_BESIDE_SHARED_DRAFT = "Other people can work on this draft, so it opened as your account has it now. The changes you made here are not in it. They are kept in Document history.";
+const UNSENT_BESIDE_CHANGED_DRAFT = "This draft was updated after your last edit, so the latest version from your account is open. Your earlier edits on this device weren't lost — you can find them in Document history.";
+const UNSENT_BESIDE_SHARED_DRAFT = "This is a shared draft, so the latest version from your account is open. Your earlier edits on this device weren't lost — you can find them in Document history.";
 
 /** How many of a workbook's versions Compare reads and offers. */
 const SHEET_COMPARE_VERSIONS = 20;
@@ -19642,7 +19641,7 @@ function savedVersionContent(content: string, kind: DraftFormat): string {
 /** How an entry the editor opens stands with the account. */
 function openedSaveState(item: DraftDocumentHistoryItem): DraftServerSaveState {
   if (item.serverSavePending) {
-    return { kind: "local-only", message: "This version is kept on this device; its account save has not completed." };
+    return { kind: "local-only", message: "This version is saved on this device only — it hasn't been saved to your account yet." };
   }
   return item.serverId ? { kind: "saved", revision: item.serverRevision ?? 0 } : { kind: "idle" };
 }
@@ -21866,7 +21865,7 @@ function draftEventTimestamp(event: AssistantEvent) {
 function draftErrorText(error: unknown) {
   return error instanceof Error && error.message
     ? error.message
-    : "the API did not respond";
+    : "the service didn't respond";
 }
 
 function slugify(value: string) {
@@ -23381,12 +23380,12 @@ function parseAiSlideReply(
   addPlace?: DeckAddPlace | null,
 ): SlideEditResult {
   const block = extractDeckJsonBlock(reply);
-  if (!block) return { ok: false, error: "The reply contained no slide JSON." };
+  if (!block) return { ok: false, error: "The reply didn't include usable slide content." };
   let candidate: unknown;
   try {
     candidate = JSON.parse(block);
   } catch {
-    return { ok: false, error: "The reply's JSON could not be parsed." };
+    return { ok: false, error: "The reply wasn't formatted properly." };
   }
   const record = candidate && typeof candidate === "object" && !Array.isArray(candidate)
     ? (candidate as Record<string, unknown>)
@@ -23444,12 +23443,12 @@ function parseAiDeckReply(
   keptSlides: Map<string, DeckSlide> = new Map(),
 ): ReturnType<typeof parseSlideDeck> {
   const block = extractDeckJsonBlock(reply);
-  if (!block) return { ok: false, error: "The reply contained no JSON deck object." };
+  if (!block) return { ok: false, error: "The reply didn't include a usable slide deck." };
   let candidate: unknown;
   try {
     candidate = JSON.parse(block);
   } catch {
-    return { ok: false, error: "The reply's JSON could not be parsed." };
+    return { ok: false, error: "The reply wasn't formatted properly." };
   }
   if (candidate && typeof candidate === "object" && !Array.isArray(candidate)) {
     const record = candidate as Record<string, unknown>;
@@ -23532,12 +23531,12 @@ function applyDeckFitReply(
   slideIds: string[],
 ): { ok: true; deck: SlideDeck } | { ok: false; error: string } {
   const block = extractDeckJsonBlock(reply);
-  if (!block) return { ok: false, error: "The reply contained no slide JSON." };
+  if (!block) return { ok: false, error: "The reply didn't include usable slide content." };
   let candidate: unknown;
   try {
     candidate = JSON.parse(block);
   } catch {
-    return { ok: false, error: "The reply's JSON could not be parsed." };
+    return { ok: false, error: "The reply wasn't formatted properly." };
   }
   const record = candidate && typeof candidate === "object" && !Array.isArray(candidate)
     ? (candidate as Record<string, unknown>)
@@ -23679,11 +23678,11 @@ function deckFitSummary(review: DeckFitReview, agentName: string): string {
       }`,
     );
   } else if (review.rounds && review.invalidReplies === review.rounds && !review.error) {
-    parts.push(`${agentName}'s rewrite failed validation, so the slides were kept`);
+    parts.push(`${agentName}'s rewrite couldn't be applied, so your slides were kept as-is`);
   } else if (review.rounds && !review.error) {
     parts.push(`${agentName}'s rewrite did not fit better, so the slides were kept`);
   }
-  if (review.error) parts.push(`the fix request failed (${review.error})`);
+  if (review.error) parts.push(`couldn't finish adjusting the slides (${review.error})`);
   parts.push(
     review.remaining.length
       ? `still too large: ${review.remaining
@@ -23719,7 +23718,7 @@ function deckAgentTraceSteps({
   return [
     {
       id: "route",
-      label: "Routing request",
+      label: "Starting deck",
       detail: `Using ${agentName} for slide drafting.`,
     },
     {
@@ -23728,23 +23727,23 @@ function deckAgentTraceSteps({
       detail: revising
         ? "Sending the current slides so edits keep your content."
         : useWebSearch
-          ? "Structuring the deck; public web research mode is available."
+          ? "Structuring the deck with web search enabled."
           : `Structuring the deck for: ${request.slice(0, 80)}`,
     },
     {
       id: "generate",
       label: revising ? "Revising slide content" : "Writing slide content and speaker notes",
-      detail: "Slides return as structured JSON and pass validation before anything renders.",
+      detail: "Checking slide structure and layout before adding them to your deck.",
     },
     {
       id: "fit",
       label: "Checking slide fit",
-      detail: "Each slide is laid out as PowerPoint will and measured against its text boxes; text that does not fit goes back to the model with the measurements.",
+      detail: "Measuring each slide's text so it fits cleanly, and tightening any slide that overflows.",
     },
     {
       id: "apply",
       label: "Applying layouts and theme",
-      detail: "Validated slides land in the deck editor as a new version.",
+      detail: "Adding the finished slides to your deck as a new version.",
     },
     ...artworkStep,
   ];
@@ -23859,7 +23858,7 @@ function openedPresentationDeck(
     { pictures: false, designs: true },
     { pictures: false, designs: false },
   ];
-  let lastError = "the opened deck could not be validated.";
+  let lastError = "Couldn't open this presentation cleanly.";
   for (const attempt of attempts) {
     const built = buildOpenedPresentationDeck(parsed, theme, title, attempt);
     const checked = parseSlideDeck(serializeSlideDeck(built.deck));
@@ -23992,7 +23991,7 @@ function buildOpenedPresentationDeck(
     );
   }
   const skipped = parsed.slides.length - sourceSlides.length;
-  if (skipped > 0) notes.push(`${skipped} slides past the ${MAX_DECK_SLIDES}-slide limit were left out.`);
+  if (skipped > 0) notes.push(`${skipped} ${skipped === 1 ? "slide" : "slides"} past the ${MAX_DECK_SLIDES}-slide limit ${skipped === 1 ? "was" : "were"} left out.`);
   return {
     deck: {
       schema: DECK_SCHEMA_VERSION,

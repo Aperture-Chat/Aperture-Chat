@@ -223,7 +223,7 @@ export function DownloadOriginal({
         <Download size={16} />
         {labelled && "Download original"}
       </button>
-      {status === "failed" && <span className="dv-inline-error" role="alert">Download failed. Try again.</span>}
+      {status === "failed" && <span className="dv-inline-error" role="alert">Couldn't download the file. Please try again.</span>}
     </>
   );
 }
@@ -277,7 +277,7 @@ function DocumentDetails({ view, id }: { view: KnowledgeDocumentView; id: string
           ))}
         </dl>
       ) : (
-        <p className="dv-details-note">This file carried no properties beyond its name.</p>
+        <p className="dv-details-note">This file has no additional properties.</p>
       )}
     </section>
   );
@@ -464,7 +464,7 @@ export function PassageMissingNotice({ missing, atCitedPage }: { missing: boolea
   return (
     <p className="dv-notice">
       {atCitedPage
-        ? "This passage has moved or was removed, so this opens at the page it was cited from."
+        ? "This passage has moved or was removed, so the document opens to the page it was cited from."
         : "This passage has moved or was removed, so the document opens at the top."}
     </p>
   );

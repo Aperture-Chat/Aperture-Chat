@@ -132,7 +132,7 @@ test("empty query explains conversation retrieval and never duplicates navigatio
   expect(screen.getByText(/Archived chats are included/)).toBeInTheDocument();
   // The intro promises only kinds of result that can be opened from here.
   const promise = screen.getByText(/^Results can also include/);
-  expect(promise).toHaveTextContent("Results can also include agents, automations, drafts, reviews, and indexed documents.");
+  expect(promise).toHaveTextContent("Results can also include agents, automations, drafts, reviews, and knowledge documents.");
   expect(promise).not.toHaveTextContent(/matter/i);
   expect(screen.queryAllByRole("option")).toHaveLength(0);
   expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
@@ -225,7 +225,7 @@ test("a result the build cannot route stays open with an honest notice", async (
 
   expect(onNavigate).toHaveBeenCalledWith({ view: "drafts", draft_id: "draft-9" });
   expect(onClose).not.toHaveBeenCalled();
-  const notice = screen.getByText('"Policy rollout memo" has no screen in this build yet.');
+  const notice = screen.getByText('"Policy rollout memo" can\'t be opened from here yet.');
   expect(notice).toHaveAttribute("role", "status");
   // Above the results and outside the list, so it is seen without scrolling
   // and is not read out as one of the options.
@@ -327,7 +327,7 @@ test("focusing a draft result fetches and previews the saved document", async ()
   const preview = await screen.findByRole("tooltip");
   expect(preview).toHaveTextContent("Draft preview");
   await waitFor(() => expect(preview).toHaveTextContent("Phase one starts in September."));
-  expect(preview).toHaveTextContent("Click to open in the Drafter");
+  expect(preview).toHaveTextContent("Click to open in Drafts");
 });
 
 test("a query without matches shows an honest empty line instead of placeholders", async () => {
@@ -427,7 +427,7 @@ test("the empty palette lists top commands and recent items; > filters to comman
   expect(screen.getByRole("group", { name: "Recent" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: /Opened before/ })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Commands" })).toBeInTheDocument();
-  expect(screen.getByText("Type > to see every command.")).toBeInTheDocument();
+  expect(screen.getByText("Type > to see all commands.")).toBeInTheDocument();
   expect(mockedSearch).not.toHaveBeenCalled();
 
   fireEvent.click(screen.getByRole("option", { name: /Opened before/ }));
@@ -460,7 +460,7 @@ test("matching commands ride along with search results and a backfilling index i
   expect(mockedSearch).toHaveBeenCalledWith("user-admin", "drafts", 8, expect.objectContaining({ tenantSlug: "t" }));
   expect(screen.getByRole("option", { name: /Quarterly policy review/ })).toBeInTheDocument();
   expect(screen.getByRole("group", { name: "Commands" })).toHaveTextContent("Go to Drafts");
-  expect(screen.getByText(/Indexing your workspace/)).toBeInTheDocument();
+  expect(screen.getByText(/Updating search results for your workspace/)).toBeInTheDocument();
   vi.useRealTimers();
 });
 
@@ -496,7 +496,7 @@ test("with no organization in scope the palette searches nothing and says why in
   expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
   expect(
     screen.getByText(
-      "This service has more than one organization, and saved chats, drafts, and matters belong to one of them, so they are not searched here.",
+      "This deployment has more than one organization, and saved chats, drafts, and matters belong to individual organizations, so they aren't included in search here.",
     ),
   ).toBeInTheDocument();
 });

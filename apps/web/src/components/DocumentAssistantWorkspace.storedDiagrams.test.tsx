@@ -150,7 +150,7 @@ async function openStored(form: StoredForm) {
   );
   render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" />);
   fireEvent.click(screen.getByRole("button", { name: "Document history" }));
-  fireEvent.click(await screen.findByRole("button", { name: /Restore Harbor record/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open Harbor record/ }));
   const body = screen.getByRole("textbox", { name: "Document body" });
   await waitFor(() => expect(body.textContent).toContain("After the diagram."));
   return body;

@@ -10,7 +10,7 @@ export function ComposerQuoteBlock({ text, onRemove }: { text: string; onRemove:
         type="button"
         className="attach-chip-remove"
         aria-label="Remove the quoted passage"
-        data-tooltip="Take this passage out of your message"
+        data-tooltip="Remove this quote from your message"
         onClick={onRemove}
       >
         <X size={14} />

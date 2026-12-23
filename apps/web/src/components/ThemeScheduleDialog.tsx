@@ -35,7 +35,7 @@ export function ThemeScheduleDialog({ schedule, onSave, onClose }: {
               onChange={(event) => setDraft({ ...draft, dark: event.target.value })} /></label>
           </div>
           {!valid && <p className="composer-error" role="alert">Choose two different times.</p>}
-          <p className="theme-schedule-hint">Uses this device’s local time, every day. Saved in this browser. You can still switch manually until the next scheduled change.</p>
+          <p className="theme-schedule-hint">Runs daily using this device's local time and is saved in this browser. You can still switch modes manually at any time.</p>
           <div className="theme-schedule-actions">
             <button className="secondary-button" type="button" onClick={onClose}>Cancel</button>
             <button className="primary-button" type="submit" disabled={!valid}>Save schedule</button>

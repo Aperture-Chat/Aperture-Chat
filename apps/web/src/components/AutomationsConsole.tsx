@@ -139,7 +139,7 @@ const RECIPES: Recipe[] = [
   {
     key: "agent",
     name: "Weekly digest from an agent",
-    summary: "Pick one of your agents as the step so its instructions and knowledge shape the result.",
+    summary: "Run one of your agents on a schedule so its instructions and knowledge shape the result.",
     icon: Bot,
     form: {
       name: "Weekly knowledge digest",
@@ -283,7 +283,7 @@ export function scheduleSummary(automation: Pick<Automation, "trigger_type" | "t
     const [date, time] = oneTimeWallClock(automation.run_at, automation.timezone).split("T");
     return `Once on ${dayLabel(date)}${time ? ` at ${clockLabel(time.slice(0, 5))}` : ""} · ${zone}`;
   }
-  if (!automation.cron_expression) return "Custom schedule · expression not set";
+  if (!automation.cron_expression) return "Custom schedule · not set";
   const described = describeCron(automation.cron_expression);
   return `${described ?? `Custom schedule (${automation.cron_expression})`} · ${zone}`;
 }
@@ -324,7 +324,7 @@ function describeMonthly(day: string, at: string): string | null {
   if (day === "l") return `Monthly on the last day at ${at}`;
   if (!/^\d{1,2}$/.test(day)) return null;
   const everyMonthHasIt = Number(day) <= 28;
-  return `Monthly on day ${day} at ${at}${everyMonthHasIt ? "" : ", only in months that have one"}`;
+  return `Monthly on day ${day} at ${at}${everyMonthHasIt ? "" : " (skipped in shorter months)"}`;
 }
 
 function formatInstant(iso: string, timeZone?: string | null): string {
@@ -605,7 +605,7 @@ export function AutomationsConsole({
   function openDuplicate(automation: Automation) {
     setEditingId(null);
     setForm({ ...formFromAutomation(automation, defaultModelId), name: `${automation.name} (copy)`, enabled: false });
-    setNotice({ tone: "success", message: `Editing a copy of “${automation.name}”. It is not saved until you save it.` });
+    setNotice({ tone: "success", message: `Editing a copy of “${automation.name}”. Nothing is saved until you select Save automation.` });
     setOpenMenu(null);
     setShowForm(true);
   }
@@ -653,7 +653,7 @@ export function AutomationsConsole({
       }
       closeForm();
     } catch (error) {
-      setNotice({ tone: "danger", message: `Could not save: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't save this automation: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -665,7 +665,7 @@ export function AutomationsConsole({
       const updated = await updateAutomation(actorUserId, automation.id, { enabled });
       patchAutomations((list) => list.map((item) => (item.id === automation.id ? updated : item)));
     } catch (error) {
-      setNotice({ tone: "danger", message: `Could not update “${automation.name}”: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't update “${automation.name}”: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -673,7 +673,7 @@ export function AutomationsConsole({
 
   async function handleDelete(automation: Automation) {
     setOpenMenu(null);
-    if (!window.confirm(`Delete “${automation.name}”? Its schedule stops and its run history is removed.`)) return;
+    if (!window.confirm(`Delete “${automation.name}”? Its schedule will stop and its run history will be removed.`)) return;
     setPending(`delete-${automation.id}`);
     try {
       await deleteAutomation(actorUserId, automation.id);
@@ -685,7 +685,7 @@ export function AutomationsConsole({
       });
       setNotice({ tone: "success", message: `“${automation.name}” was deleted.` });
     } catch (error) {
-      setNotice({ tone: "danger", message: `Could not delete: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't delete this automation: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -762,7 +762,7 @@ export function AutomationsConsole({
         <div className="ws-notice is-warning">
           <AlertTriangle size={16} />
           <span>
-            No approved models are available yet. An administrator must enable at least one available model before
+            No AI models are available yet. An administrator needs to enable at least one model before
             automations can run.
           </span>
         </div>
@@ -847,7 +847,7 @@ export function AutomationsConsole({
                 className="primary-button compact-button"
                 type="button"
                 disabled={noModels}
-                data-tooltip="Create a scheduled run with one or more model or agent steps"
+                data-tooltip="Create a scheduled automation with one or more AI steps"
                 onClick={() => openCreate()}
               >
                 <Plus size={16} /> New automation
@@ -1016,7 +1016,7 @@ function AutomationCard({
                     Step {entry.step} · {entry.model_name}
                     {entry.agent ? " (agent)" : ""}
                     {entry.knowledge_sources?.length ? ` · ${entry.knowledge_sources.length} knowledge source${entry.knowledge_sources.length === 1 ? "" : "s"}` : ""}
-                    {entry.truncated ? " · cut off at its token limit" : ""}
+                    {entry.truncated ? " · reached the maximum response length" : ""}
                   </strong>
                   {/* Rendered like the chat it is delivered to, so tables,
                       diagrams, and formatting read the same here. */}
@@ -1165,7 +1165,7 @@ function AutomationEditor({
       <div className="automation-editor-section">
         <header>
           <strong>What it does</strong>
-          <p>The prompt is the first step's input. Later steps receive the previous step's output.</p>
+          <p>Your prompt starts the first step. Each additional step builds on the previous step's result.</p>
         </header>
         <div className="automation-editor-fields">
           <label className="automation-field">
@@ -1247,7 +1247,7 @@ function AutomationEditor({
                     type="button"
                     className="icon-button"
                     aria-label={`Remove step ${index + 1}`}
-                    data-tooltip={`Remove step ${index + 1} from the chain`}
+                    data-tooltip={`Remove step ${index + 1}`}
                     onClick={() => setForm((c) => ({ ...c, steps: c.steps.filter((_, i) => i !== index) }))}
                   >
                     <X size={14} />
@@ -1260,7 +1260,7 @@ function AutomationEditor({
             <button
               type="button"
               className="secondary-button compact-button"
-              data-tooltip="Add another step that receives the previous step's output"
+              data-tooltip="Add another step that builds on the previous step's result"
               onClick={() =>
                 setForm((c) => ({
                   ...c,
@@ -1273,8 +1273,8 @@ function AutomationEditor({
           </div>
           {hasAgentStep && (
             <p className="chain-editor-note">
-              Agent steps bring the agent's instructions, skills, and knowledge. Tools and MCP servers need a person to
-              approve them, so they run only in chat.
+              Agent steps include the agent's instructions, skills, and knowledge bases. Connected tools (MCP) require
+              approval from a person, so they only run during live chats.
             </p>
           )}
         </div>
@@ -1400,7 +1400,8 @@ function AutomationEditor({
           )}
           {form.trigger_type === "cron" && (
             <p className="chain-editor-note">
-              Five fields: minute, hour, day of month, month, day of week. “30 7 * * 1-5” is 7:30 AM on weekdays.
+              Enter five values separated by spaces: minute, hour (0–23), day of month, month, and day of week. Examples:
+              “30 7 * * 1-5” runs at 7:30 AM on weekdays; “0 9 1 * *” runs at 9:00 AM on the 1st of each month.
             </p>
           )}
           <SchedulePreview preview={preview} timeZone={form.timezone} />
@@ -1410,7 +1411,7 @@ function AutomationEditor({
       <div className="automation-editor-section">
         <header>
           <strong>Deliver results to</strong>
-          <p>Every run, scheduled or run now, saves its final output here and links it from the run history.</p>
+          <p>Every scheduled or manual run saves its final result here and adds a link in run history.</p>
         </header>
         <div className="automation-editor-fields">
           <div className="ws-segmented" role="group" aria-label="Deliver results to">
@@ -1423,7 +1424,7 @@ function AutomationEditor({
           </div>
           <p className="chain-editor-note">
             {form.surface === "draft"
-              ? "The last step is asked for a complete document, which is saved as a new draft you can edit and export."
+              ? "The final step creates a complete document saved as a new draft you can edit and export."
               : "Each run appears as a new conversation in your chat list, ready for follow-up questions."}
           </p>
         </div>
@@ -1516,7 +1517,7 @@ function automationStepOptions(data: BootstrapData): StepOption[] {
 function triggerLabel(trigger: string): string {
   if (trigger === "scheduled") return "on schedule";
   if (trigger === "chat") return "from chat";
-  return "run now";
+  return "manual run";
 }
 
 function formatDuration(ms: number): string {
@@ -1527,5 +1528,5 @@ function formatDuration(ms: number): string {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : "Unexpected error.";
+  return error instanceof Error && error.message ? error.message : "Something went wrong. Please try again.";
 }

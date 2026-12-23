@@ -114,7 +114,7 @@ describe("filling described slide pictures from Wikimedia Commons", () => {
     expect(find).not.toHaveBeenCalled();
     expect(untouched).toBe(deck);
     expect(deckPictureFillReply(report)).toBe(
-      "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons. The 1 described slide picture keeps its empty placeholder.",
+      "Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons. The 1 described slide picture keeps its empty placeholder.",
     );
   });
 
@@ -124,7 +124,7 @@ describe("filling described slide pictures from Wikimedia Commons", () => {
 
     expect(find).not.toHaveBeenCalled();
     expect(deckPictureFillReply(report)).toBe(
-      "Web search is turned off for this model by your workspace, so no photos were searched for. The 2 described slide pictures keep their empty placeholders.",
+      "Web search isn't enabled for this model in your workspace, so no photos were searched. The 2 described slide pictures keep their empty placeholders.",
     );
   });
 
@@ -139,7 +139,7 @@ describe("filling described slide pictures from Wikimedia Commons", () => {
     expect(find).toHaveBeenCalledTimes(1);
     expect(untouched).toBe(deck);
     expect(deckPictureFillReply(report)).toBe(
-      "No photos were placed for the 3 described slide pictures. Their placeholders stay empty. The picture search was refused, so nothing was searched. Web search is turned off for this workspace.",
+      "No photos were placed for the 3 described slide pictures. Their placeholders stay empty. The picture search wasn't allowed, so nothing was searched. Web search is turned off for this workspace.",
     );
   });
 

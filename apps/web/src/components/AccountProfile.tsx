@@ -132,7 +132,7 @@ function PhotoEditor({
             <button
               className="secondary-button"
               type="button"
-              data-tooltip="Remove your photo and go back to your initials avatar"
+              data-tooltip="Remove your photo and show your initials instead"
               onClick={() => onPhotoChange("")}
             >
               Remove
@@ -185,7 +185,7 @@ function ProfileForm({
     try {
       await onSave(profileUpdateFromDraft(draft));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "Could not save profile.");
+      setError(failure instanceof Error ? failure.message : "Could not save your profile. Please try again.");
       setSaving(false);
     }
   };
@@ -257,7 +257,7 @@ export function AccountIdentity({
 
   const announce = useAnnounce();
   const save = async (payload: AccountProfileUpdateRequest) => {
-    if (!onProfileUpdate) throw new Error("Profile updates are not connected.");
+    if (!onProfileUpdate) throw new Error("Profile updates are currently unavailable.");
     await onProfileUpdate(payload);
     close();
     setSaved(true);

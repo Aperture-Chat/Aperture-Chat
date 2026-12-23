@@ -89,6 +89,7 @@ export function DocumentImageToolbar({ getRect, size, align, alt, onSize, onAlig
         value={altDraft}
         aria-label="Alt text"
         placeholder="Alt text"
+        data-tooltip="Short description read aloud by screen readers and kept in exported PDFs"
         onChange={(event) => setAltDraft(event.target.value)}
         onBlur={() => altDraft !== alt && onAlt(altDraft)}
         onKeyDown={(event) => {

@@ -24,7 +24,7 @@ test("each blank is a labelled field, and the finished words go into the message
 
 test("a field left empty is allowed, and the dialog says what happens to it", () => {
   const { onUse } = open();
-  expect(screen.getByText(/stays in the message in brackets/)).toBeInTheDocument();
+  expect(screen.getByText(/will stay in brackets/)).toBeInTheDocument();
   fireEvent.submit(screen.getByLabelText("Topic").closest("form")!);
   expect(onUse).toHaveBeenCalledWith("Write to [client name] about [topic].");
 });

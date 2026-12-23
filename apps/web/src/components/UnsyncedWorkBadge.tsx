@@ -230,7 +230,7 @@ export function UnsyncedWorkBadge({
         type="button"
         className="minor-row unsynced-work-badge"
         aria-label={label}
-        data-tooltip="Work that has not reached your account yet. Open to review or clear reminders."
+        data-tooltip="View work saved only on this device that hasn't synced to your account yet"
         onClick={() => { setPreferenceError(""); setOpen(true); }}
       >
         <CloudOff size={16} aria-hidden="true" />
@@ -263,7 +263,7 @@ export function UnsyncedWorkBadge({
             <div className="command-palette-heading">
               <span>
                 <strong>Only on this device</strong>
-                <small>These items have changes kept in this browser that have not reached your account yet.</small>
+                <small>These items are saved on this device, but haven't synced to your account yet.</small>
               </span>
               <button className="icon-button" type="button" aria-label="Close unsynced work dialog" onClick={() => setOpen(false)}>
                 <X size={17} />
@@ -311,7 +311,7 @@ export function UnsyncedWorkBadge({
                       <li key={draft.id}>
                         {draft.title || "Untitled draft"}
                         {draft.kind === "deck" ? " (deck)" : draft.kind === "spreadsheet" ? " (spreadsheet)" : ""}
-                        {draft.serverId ? " — local changes pending" : " — never uploaded"}
+                        {draft.serverId ? " — unsaved edits on this device" : " — saved only on this device"}
                       </li>
                     ))}
                   </ul>
@@ -323,10 +323,10 @@ export function UnsyncedWorkBadge({
               {summary.legacyCount > 0 && (
                 <section aria-label="Legacy browser history" style={{ display: "grid", gap: "6px" }}>
                   <strong style={{ fontSize: "12.5px" }}>
-                    {summary.legacyCount} older {summary.legacyCount === 1 ? "draft" : "drafts"} from before account sync
+                    {summary.legacyCount} older {summary.legacyCount === 1 ? "draft" : "drafts"} saved on this device
                   </strong>
                   <small style={{ color: "var(--muted)" }}>
-                    Kept quarantined in this browser. Import each one explicitly from Drafts › Draft history to upload it to your account.
+                    Kept safely in this browser from an earlier version. Open Drafts › Draft history to import any you want to save to your account.
                   </small>
                   <button className="secondary-button compact" type="button" style={{ justifySelf: "start" }} onClick={() => { setOpen(false); onOpenDrafts(); }}>
                     Open Drafts
@@ -335,13 +335,13 @@ export function UnsyncedWorkBadge({
               )}
             </div>
             <div className="unsynced-work-footer">
-              <small>Clear list dismisses these reminders without deleting or uploading work. New edits may appear again. Applies to this account in this browser.</small>
+              <small>Clearing this list only hides these reminders — it won't delete or upload your work. New unsaved edits will still appear here.</small>
               {preferenceError && <small role="alert">{preferenceError}</small>}
               <div className="unsynced-work-actions">
                 <button className="secondary-button compact" type="button" onClick={() => dismiss(false)}>Clear list</button>
                 <button className="secondary-button compact" type="button" onClick={() => dismiss(true)}>Hide this reminder</button>
               </div>
-              <small>Hide this reminder turns off the sidebar notice. Save status remains available in Drafts and chats.</small>
+              <small>Hiding this reminder turns off the sidebar notice on this device. You can still see save status inside each draft and chat.</small>
             </div>
           </div>
         </>,

@@ -139,7 +139,7 @@ export function AskAboutSelection({ rootRef, onAsk }: { rootRef: RefObject<HTMLE
         ref={buttonRef}
         type="button"
         className="document-selection-ai"
-        data-tooltip="Put this passage in your message and ask about it"
+        data-tooltip="Quote this passage in your message"
         onClick={() => {
           release();
           onAsk(passage.text);

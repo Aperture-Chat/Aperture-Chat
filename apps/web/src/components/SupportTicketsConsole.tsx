@@ -20,6 +20,7 @@ import { createPortal } from "react-dom";
 
 import {
   absoluteTime,
+  describeActorEvent,
   describeEvent,
   issueStateLabel,
   KIND_LABELS,
@@ -27,6 +28,7 @@ import {
   OPEN_STATUSES,
   PRIORITY_LABELS,
   relativeTime,
+  ROLE_LABELS,
   STATUS_LABELS,
   STATUS_ORDER,
   STATUS_TONES,
@@ -190,7 +192,7 @@ function TicketQueue({
       setQueue(await api.queue());
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Reports could not be loaded.");
+      setError(loadError instanceof Error ? loadError.message : "Couldn't load reports. Please try again.");
     } finally {
       setRefreshing(false);
     }
@@ -304,11 +306,11 @@ function TicketQueue({
             <div className="audit-empty-state">
               <Inbox size={18} />
               <span>
-                <strong>{(queue?.items.length ?? 0) === 0 ? "No reports yet" : "Nothing matches"}</strong>
+                <strong>{(queue?.items.length ?? 0) === 0 ? "No reports yet" : "No matching reports"}</strong>
                 <small>
                   {(queue?.items.length ?? 0) === 0
                     ? "Reports people send from Help › Report a problem appear here."
-                    : "Try another filter or search."}
+                    : "Try adjusting your filters or search."}
                 </small>
               </span>
             </div>
@@ -375,7 +377,11 @@ function TicketQueue({
               <MessageSquare size={18} />
               <span>
                 <strong>Select a report</strong>
-                <small>Read it, reply to the person, change its status, or share it with the maintainers.</small>
+                                <small>
+                  {variant === "owner"
+                    ? "Read the report, reply to the sender, update its status, or share it with the maintainers."
+                    : "Read the report, reply to the sender, or update its status."}
+                </small>
               </span>
             </div>
           )}
@@ -421,7 +427,7 @@ function TicketDetail({
         if (active) setDetail(next);
       })
       .catch((loadError) => {
-        if (active) setError(loadError instanceof Error ? loadError.message : "This report could not be loaded.");
+        if (active) setError(loadError instanceof Error ? loadError.message : "Couldn't load this report. Please try again.");
       });
     return () => {
       active = false;
@@ -456,7 +462,7 @@ function TicketDetail({
       onChanged(next);
       return true;
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "The change could not be saved.");
+      setError(saveError instanceof Error ? saveError.message : "Couldn't save your change. Please try again.");
       return false;
     } finally {
       setSaving(false);
@@ -582,7 +588,7 @@ function TicketDetail({
           {diagnosticsOpen && (
             <dl>
               {diagnostics.app_version && (<><dt>Version</dt><dd>{diagnostics.app_version}</dd></>)}
-              {diagnostics.reporter_role && (<><dt>Role</dt><dd>{diagnostics.reporter_role}</dd></>)}
+              {diagnostics.reporter_role && (<><dt>Role</dt><dd>{ROLE_LABELS[diagnostics.reporter_role] ?? diagnostics.reporter_role}</dd></>)}
               {diagnostics.route && (<><dt>Page</dt><dd>{diagnostics.route}</dd></>)}
               {diagnostics.viewport && (<><dt>Window</dt><dd>{[diagnostics.viewport, diagnostics.color_scheme].filter(Boolean).join(" · ")}</dd></>)}
               {diagnostics.user_agent && (<><dt>Browser</dt><dd>{diagnostics.user_agent}</dd></>)}
@@ -637,7 +643,7 @@ function TicketDetail({
           ) : (
             <li key={event.id} className={clsx("ticket-event", event.visibility === "internal" && "is-internal")}>
               <span>
-                <strong>{event.actor_name}</strong> {describeEvent(event).replace(/^./, (letter) => letter.toLowerCase())}
+                <strong>{event.actor_name}</strong> {describeActorEvent(event)}
               </span>
               <time dateTime={event.created_at} title={absoluteTime(event.created_at)}>{relativeTime(event.created_at)}</time>
             </li>
@@ -747,7 +753,7 @@ function UpstreamCard({
         <strong>{UPSTREAM_LABELS[upstream.state]}{issue ? ` · ${issue}` : ""}</strong>
         <small>
           {upstream.state === "failed"
-            ? `${upstream.last_error ?? "The hub could not be reached."} ${upstream.attempts} attempt${upstream.attempts === 1 ? "" : "s"}.`
+            ? `${upstream.last_error ?? "Couldn't reach the community hub."} ${upstream.attempts} attempt${upstream.attempts === 1 ? "" : "s"}.`
             : upstream.maintainer_note
               ? `Maintainer note: ${upstream.maintainer_note}`
               : `Shared ${relativeTime(upstream.sent_at ?? upstream.queued_at)}${upstream.shared_by_name ? ` by ${upstream.shared_by_name}` : ""}${upstream.checked_at ? ` · checked ${relativeTime(upstream.checked_at)}` : ""}`}
@@ -810,7 +816,7 @@ function ShareUpstreamDialog({
         }
         if (next.ai_error) setError(next.ai_error);
       } catch (draftError) {
-        setError(draftError instanceof Error ? draftError.message : "The draft could not be prepared.");
+        setError(draftError instanceof Error ? draftError.message : "Couldn't prepare a redacted draft. Please try again.");
       } finally {
         setLoading(null);
       }
@@ -828,7 +834,7 @@ function ShareUpstreamDialog({
     try {
       onShared(await share({ title: title.trim(), body: body.trim(), include_diagnostics: includeDiagnostics }));
     } catch (sendError) {
-      setError(sendError instanceof Error ? sendError.message : "The report could not be shared.");
+      setError(sendError instanceof Error ? sendError.message : "Couldn't share this report. Please try again.");
       setLoading(null);
     }
   };
@@ -865,10 +871,9 @@ function ShareUpstreamDialog({
         </div>
         <div className="support-share-body">
           <p className="support-share-explainer">
-            Nothing leaves this platform until you send. Names, organizations, email addresses,
-            links, hosts, and keys are replaced with placeholders, and screenshots never leave. The
-            maintainers' community hub reviews it and files a public GitHub issue; this ticket then
-            shows the issue's status.
+            {ticketKind(report) === "security"
+              ? "Security concerns are never posted publicly. Use the private security advisory link below to report this directly to the maintainers."
+              : "Nothing leaves your workspace until you send. Names, organizations, email addresses, links, server addresses, and keys are replaced with placeholders, and screenshots never leave. After the maintainers' community hub reviews it and opens a GitHub issue, this ticket will show the issue's status."}
           </p>
           {loading === "draft" && !current ? (
             <p className="support-muted">Preparing a redacted draft…</p>

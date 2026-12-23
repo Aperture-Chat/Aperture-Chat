@@ -28,15 +28,15 @@ export function scopedTenantId(data: TenantScopeSource): string | undefined {
 }
 
 /** Shown where a reading needs one organization and none is in scope. */
-export const NO_TENANT_IN_SCOPE_TITLE = "No single organization to show";
+export const NO_TENANT_IN_SCOPE_TITLE = "Multiple organizations configured";
 export const NO_TENANT_IN_SCOPE_DETAIL =
-  "This service has more than one organization, and each keeps its own budget. There is no single one to show here.";
+  "This deployment has more than one organization, and each maintains its own usage budget, so no single workspace budget can be shown here.";
 /** Drafts and client-matter numbers belong to one organization. */
 export const NO_TENANT_FOR_DRAFTS =
-  "This service has more than one organization, and saved drafts belong to one of them. Showing drafts stored on this device only.";
+  "This deployment has more than one organization, and saved drafts belong to a specific organization. Only drafts saved on this device are shown here.";
 export const NO_TENANT_FOR_DRAFT_SAVE =
-  "This service has more than one organization, and saved drafts belong to one of them. This draft is kept on this device only";
+  "This deployment has more than one organization, and synced drafts belong to a specific organization, so this draft is saved on this device only";
 export const NO_TENANT_FOR_MATTERS =
-  "This service has more than one organization, and client-matter numbers belong to one of them, so numbers cannot be saved here.";
+  "This deployment has more than one organization, and client-matter numbers belong to a specific organization, so they can't be saved from this view.";
 export const NO_TENANT_FOR_SEARCH =
-  "This service has more than one organization, and saved chats, drafts, and matters belong to one of them, so they are not searched here.";
+  "This deployment has more than one organization, and saved chats, drafts, and matters belong to individual organizations, so they aren't included in search here.";

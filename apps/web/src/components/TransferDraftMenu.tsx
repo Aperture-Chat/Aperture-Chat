@@ -25,8 +25,8 @@ const OPTIONS: TransferOption[] = [
     icon: SheetIcon,
     detail: (tables) =>
       tables
-        ? `${tables === 1 ? "Its table becomes a sheet" : `Its ${tables} tables become sheets`}, as edited here`
-        : "Its lines go down the first column",
+        ? `${tables === 1 ? "Turns the table into a sheet" : `Turns all ${tables} tables into sheets`}`
+        : "Places each line into the first column",
   },
 ];
 

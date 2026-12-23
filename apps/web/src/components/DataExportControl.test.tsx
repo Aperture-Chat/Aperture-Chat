@@ -107,7 +107,7 @@ test("a workbook that cannot be built says so and offers CSV, and nothing downlo
   excelFailure.active = true;
   renderControl();
   fireEvent.click(screen.getByRole("button", { name: "Download 2 rows" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("The Excel file could not be built. Try again, or choose CSV file.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not create the Excel file. Try again, or choose CSV instead.");
   expect(downloads).toHaveLength(0);
   expect(screen.getByRole("button", { name: "Download 2 rows" })).toBeEnabled();
 });
@@ -188,7 +188,7 @@ function renderLoading(loadRows: (progress: ExportProgress) => Promise<ExportRow
 test("an export asks for every row, not only those on screen, and says it is doing so", async () => {
   let answer = (_rows: ExportRows<Row>) => {};
   renderLoading(() => new Promise((resolve) => { answer = resolve; }));
-  expect(screen.getByRole("status")).toHaveTextContent(/Getting every row/);
+  expect(screen.getByRole("status")).toHaveTextContent(/Loading records/);
   // Not "Download 0 rows": nobody knows yet how many there are.
   expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
   await act(async () => answer({ rows: ROWS, stoppedAt: null }));
@@ -232,7 +232,7 @@ test("dates the server did reach are complete, and are not called partial", asyn
 test("a list that could not be loaded is never exported short; it can be tried again", async () => {
   const loadRows = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ rows: ROWS, stoppedAt: null });
   renderLoading(loadRows);
-  expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Could not load/);
   expect(screen.getByRole("button", { name: /^Download/ })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("button", { name: "Download 2 rows" })).toBeEnabled();
@@ -256,10 +256,10 @@ test("a long list counts up as it arrives, and can be stopped with what has arri
       given.signal?.addEventListener("abort", () => resolve({ rows: ROWS, stoppedAt: ROWS[1].at, why: "stopped" }));
     });
   });
-  expect(screen.queryByRole("button", { name: "Stop here" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Stop loading" })).not.toBeInTheDocument();
   act(() => progress.onCount?.(12_000));
   expect(screen.getByRole("status")).toHaveTextContent("12,000");
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop here" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop loading" })); });
   expect(screen.getByRole("button", { name: "Download newest 2 rows only" })).toBeEnabled();
   expect(screen.getByRole("dialog")).toHaveTextContent(/You stopped/);
   // Focus was on a button that is gone; it stays in the panel.
@@ -273,7 +273,7 @@ test("when the rest could not be loaded, the panel says so and offers to try aga
     .mockResolvedValue({ rows: ROWS, stoppedAt: null });
   renderLoading(loadRows);
   expect(await screen.findByRole("button", { name: "Download newest 1 row only" })).toBeEnabled();
-  expect(screen.getByRole("alert")).toHaveTextContent(/The rest could not be loaded/);
+  expect(screen.getByRole("alert")).toHaveTextContent(/Could not load the remaining records/);
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(await screen.findByRole("button", { name: "Download 2 rows" })).toBeEnabled();
 });

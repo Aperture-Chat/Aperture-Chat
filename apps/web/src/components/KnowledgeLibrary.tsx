@@ -446,12 +446,12 @@ export function KnowledgeLibrary({
       setNotice({
         tone: "success",
         message: enabled
-          ? `${item.name} is on. Assistants can search it again.`
+          ? `${item.name} is on. Assistants can search it now.`
           : `${item.name} is off. Assistants won't search it until you turn it back on.`,
       });
     } catch (error) {
       replaceBase(item.id, { enabled: item.enabled });
-      setNotice({ tone: "danger", message: `${item.name} was not changed: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't update ${item.name}: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -469,7 +469,7 @@ export function KnowledgeLibrary({
       });
       void refreshIndexStatus(item.id);
     } catch (error) {
-      setNotice({ tone: "danger", message: `${item.name} could not sync: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't sync ${item.name}: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -477,7 +477,7 @@ export function KnowledgeLibrary({
 
   async function deleteBase(item: KnowledgeBase) {
     const confirmed = window.confirm(
-      `Delete ${item.name}? Its documents and search index are removed, and agents stop using it.`,
+      `Delete ${item.name}? Its documents will be removed from search, and agents will stop using it.`,
     );
     if (!confirmed) return;
     setPending(`delete:${item.id}`);
@@ -489,7 +489,7 @@ export function KnowledgeLibrary({
       if (openId === item.id) leaveDetail();
       setNotice({ tone: "success", message: `${item.name} was deleted.` });
     } catch (error) {
-      setNotice({ tone: "danger", message: `${item.name} was not deleted: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't delete ${item.name}: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -500,7 +500,7 @@ export function KnowledgeLibrary({
     if (!count) return;
     await deleteBases(
       knowledgeBases,
-      `Delete all ${count} knowledge base${count === 1 ? "" : "s"}? Every document and search index is removed, and agents stop using them. This can't be undone.`,
+      `Delete all ${count} knowledge base${count === 1 ? "" : "s"}? All of their documents will be removed from search, and agents will stop using them. This can't be undone.`,
     );
   }
 
@@ -523,13 +523,13 @@ export function KnowledgeLibrary({
     setPending(null);
     setNotice(
       failures.length
-        ? { tone: "danger", message: `Deleted ${deleted.size}. Not deleted: ${failures.join("; ")}` }
+        ? { tone: "danger", message: `Deleted ${deleted.size}. Couldn't delete: ${failures.join("; ")}` }
         : { tone: "success", message: `Deleted ${deleted.size} knowledge base${deleted.size === 1 ? "" : "s"}.` },
     );
   }
 
   async function removeDocument(item: KnowledgeBase, document: KnowledgeDocument) {
-    const confirmed = window.confirm(`Remove ${document.name} from ${item.name}? Its passages are deleted from search.`);
+    const confirmed = window.confirm(`Remove ${document.name} from ${item.name}? Assistants will no longer be able to search or cite it.`);
     if (!confirmed) return;
     setPending(`document:${document.id}`);
     try {
@@ -538,7 +538,7 @@ export function KnowledgeLibrary({
       setNotice({ tone: "success", message: `${document.name} was removed from ${item.name}.` });
       void refreshIndexStatus(item.id);
     } catch (error) {
-      setNotice({ tone: "danger", message: `${document.name} was not removed: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't remove ${document.name}: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -557,7 +557,7 @@ export function KnowledgeLibrary({
       setNotice({ tone: "success", message: result.provider_message ?? `Access for ${document.name} was saved.` });
       return true;
     } catch (error) {
-      setNotice({ tone: "danger", message: `Access for ${document.name} was not changed: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't update access for ${document.name}: ${errorText(error)}` });
       return false;
     } finally {
       setPending(null);
@@ -600,7 +600,7 @@ export function KnowledgeLibrary({
       setNotice(createdNotice(saved, START_OPTIONS[draft.startWith].next, draft.matterLabel, filed.refusal));
       return true;
     } catch (error) {
-      setNotice({ tone: "danger", message: `The knowledge base was not created: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't create the knowledge base: ${errorText(error)}` });
       return false;
     } finally {
       setPending(null);
@@ -626,13 +626,13 @@ export function KnowledgeLibrary({
         try {
           replaceBase(item.id, await fileUnderMatter(updated, patch.matterLabel));
         } catch (error) {
-          setNotice({ tone: "danger", message: `${name} settings saved, but the client-matter number was not: ${errorText(error)}` });
+          setNotice({ tone: "danger", message: `${name} settings saved, but couldn't save the client-matter number: ${errorText(error)}` });
           return;
         }
       }
       setNotice({ tone: "success", message: `${name} settings saved.` });
     } catch (error) {
-      setNotice({ tone: "danger", message: `Settings were not saved: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't save settings: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -651,7 +651,7 @@ export function KnowledgeLibrary({
       void refreshIndexStatus(item.id);
       return true;
     } catch (error) {
-      setNotice({ tone: "danger", message: `The page was not added: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't add the page: ${errorText(error)}` });
       return false;
     } finally {
       setPending(null);
@@ -681,7 +681,7 @@ export function KnowledgeLibrary({
       return true;
     } catch (error) {
       popup?.close();
-      setNotice({ tone: "danger", message: `The API was not connected: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't connect the API: ${errorText(error)}` });
       return false;
     } finally {
       setPending(null);
@@ -715,7 +715,7 @@ export function KnowledgeLibrary({
       signInWatchers.current.add(timer);
     } catch (error) {
       popup.close();
-      setNotice({ tone: "danger", message: `Sign-in could not start: ${errorText(error)}` });
+      setNotice({ tone: "danger", message: `Couldn't start sign-in: ${errorText(error)}` });
     } finally {
       setPending(null);
     }
@@ -1353,8 +1353,7 @@ function KnowledgeDetail({
           <Tabs.Content className="tab-content knowledge-tab" value="files">
             {connector ? (
               <p className="agent-tab-intro">
-                Files come from {item.source}. Use Sync now to pull the latest versions; files are read, split into
-                passages, and indexed for search.
+                Files come from {item.source}. Select Sync now to bring in the latest versions and make them searchable.
               </p>
             ) : (
               canManage && (
@@ -1415,8 +1414,8 @@ function KnowledgeDetail({
                 <div className="ws-notice is-warning knowledge-waiting-api" key={source.name}>
                   <KeyRound size={15} />
                   <span>
-                    <strong>{source.name}</strong> is waiting for provider sign-in. Its data is indexed as soon as access
-                    is granted.
+                    <strong>{source.name}</strong> needs you to sign in with its provider. Once you allow access, its data will
+                    become searchable.
                   </span>
                   {canManage && (
                     <button
@@ -1434,7 +1433,7 @@ function KnowledgeDetail({
               {canManage && !apiAllowed && (
                 <div className="ws-notice" role="note">
                   <Lock size={15} />
-                  <span>{API_SOURCES_LOCKED_MESSAGE} API data already indexed here stays searchable.</span>
+                  <span>{API_SOURCES_LOCKED_MESSAGE} Any API data already added here stays searchable.</span>
                 </div>
               )}
               {canManage && apiAllowed && (
@@ -1461,7 +1460,7 @@ function KnowledgeDetail({
                     ? `${source.method ?? "GET"} · ${authLabel(source.auth_type)} · refreshed by Sync now`
                     : "Connection details only, no API data. Remove it and connect the API again to fetch its data.";
                 }}
-                emptyText="No API data yet. Connect an endpoint above; its response is fetched and indexed."
+                emptyText="No API data yet. Connect an API above to bring in its data and make it searchable."
                 onRetry={onRetryDocuments}
                 onRemove={onRemoveDocument}
                 access={access}
@@ -1503,8 +1502,7 @@ function SemanticIndexLine({ status }: { status: KnowledgeIndexStatus | undefine
     <div className="knowledge-index-line" role="status">
       <Loader2 size={14} className="is-spinning" aria-hidden="true" />
       <span>
-        Improving search in the background: {done.toLocaleString()} of {status.total_chunks.toLocaleString()} passages
-        ready for meaning-based search. Keyword search already works.
+        Finishing deeper search indexing in the background ({done.toLocaleString()} of {status.total_chunks.toLocaleString()} sections ready). You can already search by keyword.
       </span>
       <span className="knowledge-progress" aria-hidden="true">
         <span style={{ width: `${Math.round(fraction * 100)}%` }} />
@@ -1627,7 +1625,7 @@ function DocumentList({
     return (
       <div className="ws-notice is-danger">
         <AlertTriangle size={15} />
-        <span>The {label} list could not load: {error}</span>
+        <span>Couldn't load {label}: {error}</span>
         <button className="secondary-button compact-button" type="button" onClick={onRetry}>
           Try again
         </button>
@@ -1747,7 +1745,7 @@ function DocumentRow({
           className="icon-button"
           type="button"
           aria-label={`Preview ${document.name}`}
-          data-tooltip="See this file as it opens from a citation"
+          data-tooltip="Preview this document as it opens from a citation"
           onClick={openThisDocument}
         >
           <Eye size={15} />
@@ -1758,7 +1756,7 @@ function DocumentRow({
           aria-expanded={expanded}
           aria-controls={detailsId}
           aria-label={`${expanded ? "Hide" : "Show"} details for ${document.name}`}
-          data-tooltip={expanded ? "Hide properties and access" : "Properties and who can find it"}
+          data-tooltip={expanded ? "Hide details and access" : "View details and access"}
           onClick={onToggle}
         >
           <ChevronDown size={15} />
@@ -1768,7 +1766,7 @@ function DocumentRow({
             className="icon-button"
             type="button"
             aria-label={`Remove ${document.name}`}
-            data-tooltip="Remove this item and its passages from search"
+            data-tooltip="Remove this item from search"
             disabled={removing}
             onClick={onRemove}
           >
@@ -1802,12 +1800,12 @@ function documentSummary(
   const size =
     document.status === "metadata-only"
       ? "No readable text — only the name is searchable"
-      : `${document.chunk_count.toLocaleString()} ${plural(document.chunk_count, "passage")}`;
+      : `${document.chunk_count.toLocaleString()} searchable ${plural(document.chunk_count, "section")}`;
   const when = describe
     ? describe(document)
     : `${documentDateVerb(document, label)} ${document.updated_at}`;
   const folder = document.folder_file ? `In ${document.folder_file.path.split("/").slice(0, -1).join("/")} · ` : "";
-  return `${folder}${size} · ${when}${waiting > 0 ? " · improving search" : ""}`;
+  return `${folder}${size} · ${when}${waiting > 0 ? " · indexing for search" : ""}`;
 }
 
 /** Folder files are added and later updated by syncs; plain uploads are only ever added. */
@@ -1843,8 +1841,8 @@ const CRAWL_DEPTH_OPTIONS: RailSwitchOption<string>[] = [
 ];
 
 const LIVE_LOOKUP_OPTIONS: RailSwitchOption<string>[] = [
-  { value: "on", label: "On", tooltip: "Look up pages that were not read up front when a question needs them" },
-  { value: "off", label: "Off", tooltip: "Answer only from the pages read now and on Sync" },
+  { value: "on", label: "On", tooltip: "Check other pages on this site automatically when a question needs them" },
+  { value: "off", label: "Off", tooltip: "Answer only from pages already saved here" },
 ];
 
 /** The request body: pasted text skips fetching, so crawl options are left out. */
@@ -1922,7 +1920,7 @@ function WebReadOptions({
           options={LIVE_LOOKUP_OPTIONS}
         />
         <span className="knowledge-field-hint">
-          When a question needs a page that was not read up front, it is looked up on this site and cited.
+          If a question needs information from a page not saved here yet, Aperture checks this site and cites what it finds.
         </span>
       </fieldset>
     </>
@@ -1951,8 +1949,8 @@ function WebPageForm({
   return (
     <form className="knowledge-source-form" onSubmit={(event) => void submit(event)} aria-label="Add a web page">
       <p className="agent-tab-intro">
-        Pages are fetched now and again whenever you choose Sync now. Only public pages can be read; sign-in pages and
-        anything the site's robots.txt excludes are skipped.
+        Pages are read now, and refreshed whenever you choose Sync now. Only public pages can be read; pages behind a
+        sign-in or blocked by the site are skipped.
       </p>
       <div className="knowledge-form-grid">
         <label>
@@ -2083,8 +2081,8 @@ function ApiSourceForm({
   return (
     <form className="knowledge-source-form" onSubmit={(event) => void submit(event)} aria-label="Connect an API">
       <p className="agent-tab-intro">
-        Aperture calls the endpoint, turns the response (JSON or text) into searchable passages, and calls it again
-        whenever you choose Sync now. Nothing is added unless the request succeeds.
+        Aperture connects to this API, makes the returned data searchable, and refreshes it whenever you choose Sync
+        now. Nothing is added unless the connection succeeds.
       </p>
       <div className="knowledge-form-grid">
         <label>
@@ -2154,7 +2152,7 @@ function ApiSourceForm({
               autoComplete="new-password"
               required
               value={draft.secret}
-              placeholder="Stored encrypted; sent as Authorization: Bearer"
+              placeholder="Stored encrypted; sent as a bearer token"
               onChange={(event) => update({ secret: event.target.value })}
             />
           </label>
@@ -2230,7 +2228,7 @@ function ApiSourceForm({
               <span className="knowledge-label-text">Extra headers <span className="knowledge-optional">One "Name: value" per line; don't put secrets here</span></span>
               <textarea
                 value={draft.headers}
-                placeholder={"Accept: application/json\nX-Tenant: example"}
+                placeholder={"Accept: application/json\nX-Workspace: example"}
                 onChange={(event) => update({ headers: event.target.value })}
               />
             </label>
@@ -2316,7 +2314,7 @@ function SettingsForm({
           onChange={matter.setValue}
           saved={savedMatters}
           disabled={saving}
-          emptyHint="Files every file, page, and API result here under one number. Clear it to remove the tag."
+          emptyHint="Tags every document, web page, and API source here under one client-matter number. Clear it to remove the tag."
         />
       </div>
       <fieldset className="knowledge-access">
@@ -2367,7 +2365,7 @@ function SettingsForm({
       <div className="knowledge-danger-zone">
         <div>
           <strong>Delete this knowledge base</strong>
-          <small>Removes its documents and search index. Agents that use it stop citing it.</small>
+          <small>Removes all documents from search. Agents that use this knowledge base will stop citing it.</small>
         </div>
         <button className="danger-button compact-button" type="button" onClick={onDelete}>
           <Trash2 size={15} /> Delete
@@ -2392,8 +2390,8 @@ function PageReadingFieldset({
       <legend>Handwriting and images</legend>
       <p className="agent-tab-intro">
         {reading?.available
-          ? `${reading.model_name} reads handwriting, stamps, signatures, and pictures in scanned pages, images, Word, and PowerPoint files (up to ${reading.max_pages.toLocaleString()} pages per file). Turn it off to keep pages on this server; standard OCR still reads printed scans.`
-          : "No image-capable model is set up for this workspace, so scanned pages use standard OCR, which cannot read handwriting."}
+          ? `${reading.model_name} reads handwriting, stamps, signatures, and pictures in scanned pages, images, Word, and PowerPoint files (up to ${reading.max_pages.toLocaleString()} pages per file). Turn it off to keep pages on this server; standard text recognition (OCR) still reads printed scans.`
+          : "No image-capable model is set up for this workspace, so scanned pages use standard text recognition (OCR), which only reads printed text and cannot read handwriting."}
       </p>
       <RailSwitch
         ariaLabel="Read handwriting and images with AI"
@@ -2413,10 +2411,11 @@ function WallFieldsFieldset({ value, onChange }: { value: string; onChange: (val
     <fieldset className="knowledge-access">
       <legend>Ethical walls</legend>
       <p className="agent-tab-intro">
-        A file whose metadata names a group in an ethical wall field can only be found by that group&apos;s members,
-        administrators included. &quot;Ethical wall&quot; and &quot;Information barrier&quot; are always read, from Box
-        metadata, SharePoint columns, Office and PDF properties, and Google Drive properties. A name that matches no
-        group hides the file until the group exists.
+        When a file&apos;s properties name a group in an ethical wall field, only members of that group can find it —
+        even administrators cannot search it unless they belong to that group. &quot;Ethical wall&quot; and
+        &quot;Information barrier&quot; are always read from Box metadata, SharePoint columns, Office and PDF
+        properties, and Google Drive properties. If a listed name does not match any group, the file stays hidden until
+        that group exists.
       </p>
       <div className="knowledge-form-grid">
         <label>
@@ -2431,7 +2430,7 @@ function WallFieldsFieldset({ value, onChange }: { value: string; onChange: (val
 // ===================================================================== create
 
 const API_SOURCES_LOCKED_MESSAGE =
-  "Connecting APIs needs approval. Ask your administrator to turn on Can add API sources for one of your groups.";
+  "Connecting APIs needs approval. Ask your administrator to turn on \"Can add API sources\" for one of your groups.";
 
 type CreateDraft = { name: string; description: string; startWith: StartWith; groupIds: string[]; matterLabel: string };
 
@@ -2442,7 +2441,7 @@ const START_OPTIONS: Record<StartWith, { label: string; helper: string; icon: Re
     icon: <Upload size={16} />,
     source: "Uploaded files",
     description: "Uploaded files.",
-    next: "Drop files into it to start indexing.",
+    next: "Add files or folders below to make them searchable.",
   },
   web: {
     label: "Add web pages",
@@ -2450,15 +2449,15 @@ const START_OPTIONS: Record<StartWith, { label: string; helper: string; icon: Re
     icon: <Globe size={16} />,
     source: "Web pages",
     description: "Web pages.",
-    next: "Add a page address to fetch it.",
+    next: "Add a page address to read it.",
   },
   api: {
     label: "Connect an API",
-    helper: "JSON or text from an endpoint, with a key or sign-in.",
+    helper: "Live data from an external API, with a key or provider sign-in.",
     icon: <KeyRound size={16} />,
     source: "API data",
     description: "API data.",
-    next: "Connect an endpoint to fetch its data.",
+    next: "Enter an API address to bring in its data.",
   },
 };
 
@@ -2541,7 +2540,7 @@ function CreateKnowledgeDialog({
             onChange={(matterLabel) => setDraft((current) => ({ ...current, matterLabel }))}
             saved={savedMatters}
             disabled={saving}
-            emptyHint="Files every file, page, and API result in this base under one number, so it can be found and cleared by matter."
+            emptyHint="Tags every document, web page, and API source in this knowledge base under one client-matter number so it can be found and cleared by matter."
           />
           <fieldset className="knowledge-start-options">
             <legend>Start with</legend>
@@ -2617,7 +2616,7 @@ function withKnownMatterLabel(previous: KnowledgeBase, next: KnowledgeBase): Kno
 function MatterFact({ label }: { label: string | null | undefined }) {
   if (!label) return null;
   return (
-    <li className="ws-fact knowledge-matter-fact" title="Everything in this base is filed under this client-matter number">
+    <li className="ws-fact knowledge-matter-fact" title="Everything in this knowledge base is filed under this client-matter number">
       <Briefcase size={13} /> {label}
     </li>
   );
@@ -2632,7 +2631,7 @@ function createdNotice(base: KnowledgeBase, next: string, typedLabel: string, re
   if (refusal) {
     return {
       tone: "warning",
-      message: `${base.name} was created, but it is not filed under ${cleanMatterLabel(typedLabel)}: ${errorText(refusal)} Add the number in Settings.`,
+      message: `${base.name} was created, but couldn't be filed under ${cleanMatterLabel(typedLabel)}: ${errorText(refusal)} You can add the number in Settings.`,
     };
   }
   const filed = base.matter_label ? ` and filed under ${base.matter_label}` : "";
@@ -2645,7 +2644,7 @@ function shownDeletePrompt(items: KnowledgeBase[]): string {
   const rest = items.length - names.length;
   const more = rest > 0 ? `, and ${rest} more` : "";
   const noun = `knowledge base${items.length === 1 ? "" : "s"}`;
-  return `Delete ${items.length === 1 ? "this" : `these ${items.length}`} ${noun}: ${names.join(", ")}${more}? Every document and search index in ${items.length === 1 ? "it" : "them"} is removed, and agents stop using ${items.length === 1 ? "it" : "them"}. This can't be undone.`;
+  return `Delete ${items.length === 1 ? "this" : `these ${items.length}`} ${noun}: ${names.join(", ")}${more}? All of ${items.length === 1 ? "its" : "their"} documents will be removed from search, and agents will stop using ${items.length === 1 ? "it" : "them"}. This can't be undone.`;
 }
 
 function KindIcon({ item }: { item: KnowledgeBase }) {
@@ -2759,13 +2758,14 @@ function singleUploadSummary(message: string | null | undefined): string | undef
   if (!match) return message;
   const [, readable, passages, notes] = match;
   if (readable === "0") return notes || "No readable text was found.";
-  return notes ? `${passages} · ${notes}` : passages;
+  const sections = passages.replace(/passage(s?)/, "searchable section$1");
+  return notes ? `${sections} · ${notes}` : sections;
 }
 
 function uploadStateLabel(item: UploadItem): string {
   if (item.state === "queued") return "Waiting";
   if (item.state === "uploading") return `Uploading ${Math.round(item.progress * 100)}%`;
-  if (item.state === "processing") return "Reading and indexing";
+  if (item.state === "processing") return "Indexing for search";
   if (item.state === "done") return item.alreadyHere ? "Not added" : "Added";
   if (item.state === "cancelled") return "Cancelled";
   return "Failed";
@@ -2819,6 +2819,6 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
 }
 
 function errorText(error: unknown): string {
-  return error instanceof Error && error.message ? error.message : "Unknown error.";
+  return error instanceof Error && error.message ? error.message : "Something went wrong. Please try again.";
 }
 

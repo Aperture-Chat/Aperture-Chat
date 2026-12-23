@@ -46,7 +46,7 @@ describe("useChatMatter", () => {
   it("names the matter the open chat is filed under once the saved numbers load", async () => {
     vi.spyOn(mattersApi, "listMatters").mockResolvedValue([MATTER]);
     const view = renderHook(() => useChatMatter(chat(thread({ matter_id: "matter-1" })), sampleData, true));
-    expect(view.result.current.detail).toBe("Filed under a matter.");
+    expect(view.result.current.detail).toBe("Loading matter…");
     await waitFor(() => expect(view.result.current.detail).toBe("Filed under 100234-0001."));
     expect(view.result.current.currentId).toBe("matter-1");
   });
@@ -102,7 +102,7 @@ describe("useChatMatter", () => {
 
     expect(view.result.current.saved.status).toBe("ready");
     await expect(view.result.current.saved.resolve("100234-0001")).rejects.toThrow(
-      "This service has more than one organization, and client-matter numbers belong to one of them, so numbers cannot be saved here.",
+      "This deployment has more than one organization, and client-matter numbers belong to a specific organization, so they can't be saved from this view.",
     );
     expect(list).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();

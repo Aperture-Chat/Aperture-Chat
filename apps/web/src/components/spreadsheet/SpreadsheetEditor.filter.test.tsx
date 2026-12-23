@@ -34,7 +34,7 @@ describe("SpreadsheetEditor on a filtered list", () => {
     const editor = openEditor(FEES);
     goTo("A2:B6");
     expect(await copyKeys("x")).toBe("");
-    expect(editor.notices.at(-1)).toMatch(/hidden by the filter.*Copy.*clear the filter/i);
+    expect(editor.notices.at(-1)).toMatch(/Hidden rows sit within your selection.*Copy.*clear the filter/i);
     goTo("A2:B2");
     expect(await copyKeys("x")).toBe("Abbott\t100");
   });

@@ -86,7 +86,7 @@ export function UserModelAccessTrace({
           <span>
             <strong>Model access trace: {targetName}</strong>
             <small>
-              Groups: {trace ? groupNames(trace.group_ids) : "…"}. Every gate the policy evaluates, in order.
+              Groups: {trace ? groupNames(trace.group_ids) : "…"}. Shows each access check in order so you can see why a model is allowed or blocked.
             </small>
           </span>
           <button className="icon-button" type="button" aria-label="Close trace dialog" onClick={onClose}>
@@ -95,7 +95,7 @@ export function UserModelAccessTrace({
         </div>
         <div style={{ overflowY: "auto", padding: "12px", display: "grid", gap: "8px" }}>
           {error && <p role="alert" style={{ margin: 0 }}>{error}</p>}
-          {!trace && !error && <p role="status" style={{ margin: 0, color: "var(--muted)" }}>Evaluating…</p>}
+          {!trace && !error && <p role="status" style={{ margin: 0, color: "var(--muted)" }}>Checking access…</p>}
           {trace && trace.entries.length === 0 && (
             <p role="status" style={{ margin: 0, color: "var(--muted)" }}>No models are enabled for this organization.</p>
           )}

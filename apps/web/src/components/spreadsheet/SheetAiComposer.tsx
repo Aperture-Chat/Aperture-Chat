@@ -133,8 +133,8 @@ function clippedUnion(boxes: DOMRect[], scroller: DOMRect): AiComposerAnchor {
 /** The model streams sheet operations, not prose, so the working view says
  * what stage it is at instead of echoing JSON. */
 function progressText(state: SheetAiState): string {
-  if (state.phase === "fixing") return "Checking the formulas it wrote and fixing any errors…";
-  if (state.phase === "thinking" && state.streamed) return "Writing the changes into the sheet…";
+  if (state.phase === "fixing") return "Checking formulas and fixing any errors…";
+  if (state.phase === "thinking" && state.streamed) return "Updating the spreadsheet…";
   return "";
 }
 

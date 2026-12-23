@@ -70,19 +70,19 @@ const SEVERITY_OPTIONS = [
 ] as const;
 
 const ACTION_PATTERN_HINT =
-  "Exact actions or prefixes: security.*, admin.*, auth.*, chat.*, platform.*, agent.*, automation.*, knowledge.*, tool.*, scim.*, hermes.*, support.*";
+  "Enter specific event names or prefixes (for example: security.*, admin.*, auth.*, chat.*, platform.*, agent.*, automation.*, knowledge.*, tool.*, scim.*, hermes.*, support.*)";
 
 // Mirrors DLP_RULES in services/api/app/core/dlp.py. The API rejects any id
 // outside that list, so drift surfaces as a save error, never a dead rule.
 const PROMPT_DETECTIONS = [
-  { id: "prompt-injection", label: "Prompt injection", hint: "Ignore or override previous instructions" },
-  { id: "system-prompt-probe", label: "System-prompt extraction", hint: "Reveal or repeat hidden instructions" },
-  { id: "credential-probe", label: "Credential extraction", hint: "Asks for API keys, secrets, or .env values" },
-  { id: "api-credential", label: "API key or token shared", hint: "A live-looking key pasted into a prompt" },
-  { id: "private-key", label: "Private key shared", hint: "PEM private key material" },
-  { id: "password-disclosure", label: "Password shared", hint: "\"password is …\" style disclosures" },
-  { id: "ssn", label: "US Social Security number", hint: "Formatted SSNs" },
-  { id: "credit-card", label: "Payment card number", hint: "Card numbers that pass the Luhn check" },
+  { id: "prompt-injection", label: "Prompt injection", hint: "Tries to ignore or override AI instructions" },
+  { id: "system-prompt-probe", label: "System-prompt extraction", hint: "Tries to reveal hidden system instructions" },
+  { id: "credential-probe", label: "Credential extraction", hint: "Asks for API keys, secrets, or server settings" },
+  { id: "api-credential", label: "API key or token shared", hint: "Looks like an API key or access token pasted in chat" },
+  { id: "private-key", label: "Private key shared", hint: "A cryptographic private key (PEM format) pasted in chat" },
+  { id: "password-disclosure", label: "Password shared", hint: "Phrases that appear to share a password" },
+  { id: "ssn", label: "US Social Security number", hint: "Numbers formatted like a US Social Security number" },
+  { id: "credit-card", label: "Payment card number", hint: "Valid-format credit or debit card numbers" },
 ] as const;
 
 const DETECTION_LABELS = new Map<string, string>(PROMPT_DETECTIONS.map((item) => [item.id, item.label]));
@@ -100,7 +100,7 @@ type RuleTemplate = {
 
 const SUSPICIOUS_TEMPLATE: RuleTemplate = {
   name: "Suspicious activity",
-  description: "Security flags, content-filter hits, and elevated-severity governance events.",
+  description: "Flagged prompts, sensitive-data alerts, and warning or critical security events.",
   actionPatterns: "security.*",
   minSeverity: "warning",
   thresholdCount: "1",
@@ -110,7 +110,7 @@ const SUSPICIOUS_TEMPLATE: RuleTemplate = {
 
 const PROMPT_INJECTION_TEMPLATE: RuleTemplate = {
   name: "Prompt injection",
-  description: "Prompts that try to override instructions, extract the system prompt, or pull platform credentials.",
+  description: "Prompts that try to override instructions, reveal hidden system prompts, or ask for credentials.",
   actionPatterns: "security.prompt_flagged",
   detectorIds: ["prompt-injection", "system-prompt-probe", "credential-probe"],
   minSeverity: "warning",
@@ -204,14 +204,14 @@ function payloadFromDraft(draft: RuleDraft): AlertRuleCreateRequest {
 }
 
 function ruleCriteriaSummary(rule: AlertRule): string {
-  const patterns = rule.action_patterns.length ? rule.action_patterns.join(", ") : "any action";
+  const patterns = rule.action_patterns.length ? rule.action_patterns.join(", ") : "all events";
   const detections = (rule.detector_ids ?? []).map((id) => DETECTION_LABELS.get(id) ?? id);
-  const severity = `≥ ${rule.min_severity}`;
+  const severity = rule.min_severity === "critical" ? "critical only" : `${rule.min_severity}+`;
   const actors = rule.actor_ids.length
-    ? `${rule.actor_ids.length} watched user${rule.actor_ids.length === 1 ? "" : "s"}`
-    : "any actor";
+    ? `${rule.actor_ids.length} specific ${rule.actor_ids.length === 1 ? "person" : "people"}`
+    : "anyone";
   const threshold =
-    rule.threshold_count > 1 ? `≥ ${rule.threshold_count} in ${rule.window_minutes}m` : "every match";
+    rule.threshold_count > 1 ? `${rule.threshold_count}+ in ${rule.window_minutes}m` : "every match";
   const criteria = [patterns, ...(detections.length ? [`only ${detections.join(", ")}`] : [])];
   return `${criteria.join(" · ")} · ${severity} · ${actors} · ${threshold}`;
 }
@@ -227,8 +227,11 @@ function notificationPillTone(
 }
 
 function notificationStatusLabel(status: string): string {
-  if (status === "not_configured") return "email not configured";
-  if (status === "logged") return "logged in-app";
+  if (status === "sent") return "Sent";
+  if (status === "queued") return "Queued";
+  if (status === "failed") return "Failed";
+  if (status === "not_configured") return "Email not set up";
+  if (status === "logged") return "Logged in-app";
   return status;
 }
 
@@ -456,7 +459,7 @@ export function AlertsConsole({
   const submitRule = async () => {
     if (!api) return;
     if (!draft.name.trim()) {
-      setFormError("A rule name is required.");
+      setFormError("Give this alert rule a name.");
       return;
     }
     const payload = payloadFromDraft(draft);
@@ -530,7 +533,7 @@ export function AlertsConsole({
         setEmailSettings(saved);
         setSettingsDraft((current) => (current ? { ...current, password: "" } : current));
       }
-      setSettingsNotice({ tone: "success", text: "SMTP settings saved." });
+      setSettingsNotice({ tone: "success", text: "Email settings saved." });
     } catch (error: unknown) {
       setSettingsNotice({ tone: "danger", text: errorText(error) });
     } finally {
@@ -585,15 +588,15 @@ export function AlertsConsole({
         }
         subtitle={
           variant === "owner"
-            ? "SMTP settings for alert emails. The password is stored in the encrypted vault and never shown again."
-            : "Where alert emails stand for this workspace. Alerts are always logged in-app regardless of email."
+            ? "Configure your outgoing mail server (SMTP) to send alert emails. Your password is stored encrypted and never shown again."
+            : "Email delivery status for this workspace. Alerts are always recorded here in Aperture Chat even if email isn't set up."
         }
       >
         {emailError ? (
           <div className="audit-empty-state">
             <ShieldAlert size={20} />
             <span>
-              <strong>Email delivery state could not be loaded</strong>
+              <strong>Couldn't load email delivery status</strong>
               <small>{emailError}</small>
             </span>
           </div>
@@ -602,16 +605,16 @@ export function AlertsConsole({
             <div className="audit-empty-state">
               <Mail size={20} />
               <span>
-                <strong>Email status endpoint is not connected</strong>
-                <small>Delivery status loads from the admin API when it is available.</small>
+                <strong>Email delivery status isn't connected</strong>
+                <small>Email status will appear once this workspace connects to the server.</small>
               </span>
             </div>
           ) : emailStatus === null ? (
             <div className="audit-empty-state">
               <Mail size={20} />
               <span>
-                <strong>Checking email delivery status</strong>
-                <small>Reading the platform email configuration state.</small>
+                <strong>Checking email settings…</strong>
+                <small>Loading email delivery status.</small>
               </span>
             </div>
           ) : (
@@ -629,16 +632,16 @@ export function AlertsConsole({
           <div className="audit-empty-state">
             <Mail size={20} />
             <span>
-              <strong>Email settings endpoint is not connected</strong>
-              <small>SMTP configuration loads from the platform API when it is available.</small>
+              <strong>Email settings aren't connected</strong>
+              <small>Email settings will appear once this workspace connects to the server.</small>
             </span>
           </div>
         ) : settingsDraft === null ? (
           <div className="audit-empty-state">
             <Mail size={20} />
             <span>
-              <strong>Email settings are loading</strong>
-              <small>Reading the stored SMTP configuration.</small>
+              <strong>Loading email settings…</strong>
+              <small>Loading your saved email server configuration.</small>
             </span>
           </div>
         ) : (
@@ -700,8 +703,8 @@ export function AlertsConsole({
                   autoComplete="new-password"
                   placeholder={
                     emailSettings?.password_set
-                      ? `Stored (${emailSettings.masked_password || "vaulted"}) — enter to replace`
-                      : "Vaulted server-side, never shown again"
+                      ? `Saved (${emailSettings.masked_password || "encrypted"}) — enter a new password to replace`
+                      : "Stored encrypted, never shown again"
                   }
                   onChange={(event) =>
                     setSettingsDraft((current) => (current ? { ...current, password: event.target.value } : current))
@@ -722,9 +725,9 @@ export function AlertsConsole({
                 />
               </label>
               <small className="field-hint alert-email-hint">
-                Use your email provider&apos;s SMTP relay, for example SendGrid, Amazon SES, Mailgun, or Postmark:
-                STARTTLS on port 587 or SSL/TLS on 465. The server&apos;s TLS certificate is verified, so a relay with
-                a self-signed certificate is refused.
+                Enter the SMTP details from your email provider (such as Microsoft 365, Google Workspace, SendGrid,
+                Amazon SES, Mailgun, or Postmark)—typically STARTTLS on port 587 or SSL/TLS on port 465. A valid TLS
+                certificate is required; self-signed certificates aren&apos;t accepted.
               </small>
             </div>
             <div className="alert-email-actions">
@@ -752,8 +755,8 @@ export function AlertsConsole({
                 disabled={pendingAction === "email:test" || !testRecipient.trim() || settingsDirty}
                 data-tooltip={
                   settingsDirty
-                    ? "Save the SMTP settings first; the test uses the saved settings"
-                    : "Send a real test email through the saved SMTP settings"
+                    ? "Save your email settings first so the test uses your latest changes"
+                    : "Send a test email using your saved settings"
                 }
                 onClick={() => void sendTestEmail()}
               >
@@ -783,15 +786,15 @@ export function AlertsConsole({
         }
         subtitle={
           variant === "owner"
-            ? "Platform-wide watch rules over audit activity. Tenant rules created by admins are listed with their scope."
-            : "Watch rules over this organization's admin and user audit activity."
+            ? "Get notified when specific security or workspace events happen. Organization rules created by tenant admins are also listed below."
+            : "Get notified when specific security or administrative events happen in your organization."
         }
         actions={
           <>
             <button
               className="secondary-button compact"
               type="button"
-              data-tooltip="Prefill a rule that emails on prompt-injection, system-prompt, and credential-extraction attempts"
+              data-tooltip="Start a rule that alerts when a prompt tries to override instructions, reveal system prompts, or ask for credentials"
               onClick={() => openCreateForm(PROMPT_INJECTION_TEMPLATE)}
             >
               <ShieldX size={14} /> Prompt-injection template
@@ -799,7 +802,7 @@ export function AlertsConsole({
             <button
               className="secondary-button compact"
               type="button"
-              data-tooltip="Prefill a rule that watches security flags and elevated-severity events"
+              data-tooltip="Start a rule that watches for flagged prompts and warning or critical security events"
               onClick={() => openCreateForm(SUSPICIOUS_TEMPLATE)}
             >
               <ShieldAlert size={14} /> Suspicious-activity template
@@ -807,7 +810,7 @@ export function AlertsConsole({
             <button
               className="secondary-button compact"
               type="button"
-              data-tooltip="Prefill a rule that emails on every new support report and reporter reply"
+              data-tooltip="Start a rule that alerts whenever someone sends or replies to a support report"
               onClick={() => openCreateForm(SUPPORT_REPORTS_TEMPLATE)}
             >
               <Bug size={14} /> Support-reports template
@@ -852,7 +855,7 @@ export function AlertsConsole({
                   placeholder="security.*, admin.user_deleted"
                   onChange={(event) => setDraft((current) => ({ ...current, actionPatterns: event.target.value }))}
                 />
-                <small className="field-hint">{ACTION_PATTERN_HINT}. Empty matches every action.</small>
+                <small className="field-hint">{ACTION_PATTERN_HINT}. Leave blank to match all events.</small>
               </label>
               <label>
                 <span className="connector-field-label">Minimum severity</span>
@@ -875,7 +878,7 @@ export function AlertsConsole({
                   aria-label="Watched user"
                   onChange={(event) => setDraft((current) => ({ ...current, actorId: event.target.value }))}
                 >
-                  <option value="any">Any actor</option>
+                  <option value="any">Anyone</option>
                   {actorOptions.map((option) => (
                     <option key={option.id} value={option.id}>
                       {option.label}
@@ -884,7 +887,7 @@ export function AlertsConsole({
                 </SelectControl>
               </label>
               <label>
-                <span className="connector-field-label">Fire when</span>
+                <span className="connector-field-label">Alert after</span>
                 <div className="alert-threshold-row">
                   <input
                     className="alert-threshold-input"
@@ -913,7 +916,7 @@ export function AlertsConsole({
                   inputMode="numeric"
                   onChange={(event) => setDraft((current) => ({ ...current, cooldownMinutes: event.target.value }))}
                 />
-                <small className="field-hint">Quiet period after a trigger before this rule can fire again.</small>
+                <small className="field-hint">Minimum wait time before this rule sends another alert.</small>
               </label>
               <label>
                 <span className="connector-field-label">Email recipients</span>
@@ -931,8 +934,8 @@ export function AlertsConsole({
             <fieldset className="alert-detection-field">
               <legend className="connector-field-label">Only these detections</legend>
               <small className="field-hint">
-                Narrows the rule to prompts flagged by the chosen detectors. Leave all unchecked to match every event
-                the patterns above allow.
+                Optional. Select specific checks to alert only on matching flagged prompts. Leave all unchecked to
+                match everything covered by the event patterns above.
               </small>
               <div className="model-group-check-grid">
                 {PROMPT_DETECTIONS.map((detection) => (
@@ -975,7 +978,7 @@ export function AlertsConsole({
           <div className="audit-empty-state">
             <ShieldAlert size={20} />
             <span>
-              <strong>Alert rules could not be loaded</strong>
+              <strong>Couldn't load alert rules</strong>
               <small>{rulesError}</small>
             </span>
           </div>
@@ -983,16 +986,16 @@ export function AlertsConsole({
           <div className="audit-empty-state">
             <BellRing size={20} />
             <span>
-              <strong>Alert rules endpoint is not connected</strong>
-              <small>Rules load from the alerting API when it is available.</small>
+              <strong>Alert rules aren't connected</strong>
+              <small>Alert rules will appear once this workspace connects to the server.</small>
             </span>
           </div>
         ) : rules === null ? (
           <div className="audit-empty-state">
             <BellRing size={20} />
             <span>
-              <strong>Alert rules are loading</strong>
-              <small>Reading stored alert rules.</small>
+              <strong>Loading alert rules…</strong>
+              <small>Loading your saved alert rules.</small>
             </span>
           </div>
         ) : ruleRows.length === 0 && !formOpen ? (
@@ -1001,8 +1004,7 @@ export function AlertsConsole({
             <span>
               <strong>No alert rules yet</strong>
               <small>
-                Create a rule, or start from the prompt-injection or suspicious-activity template, to get alerted
-                when matching audit events occur.
+                Create a custom rule or pick one of the templates above to get notified when important events happen.
               </small>
             </span>
           </div>
@@ -1028,9 +1030,11 @@ export function AlertsConsole({
                 </span>
                 <span className="alert-rule-actions">
                   {variant === "owner" ? (
-                    <Pill tone={rule.scope === "platform" ? "info" : "neutral"}>{rule.scope}</Pill>
+                    <Pill tone={rule.scope === "platform" ? "info" : "neutral"}>
+                      {rule.scope === "platform" ? "Platform" : "Organization"}
+                    </Pill>
                   ) : null}
-                  <Pill tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? "enabled" : "disabled"}</Pill>
+                  <Pill tone={rule.enabled ? "success" : "neutral"}>{rule.enabled ? "Enabled" : "Disabled"}</Pill>
                   <button
                     className="secondary-button compact"
                     type="button"
@@ -1072,7 +1076,7 @@ export function AlertsConsole({
             <ListChecks size={18} /> Alert Deliveries
           </>
         }
-        subtitle="Every alert trigger and its real delivery status — sent, queued, failed with the actual SMTP error, not configured, or logged in-app. Archiving hides a delivery from this list without deleting its history."
+        subtitle="History of triggered alerts and whether each email was sent, queued, failed, or logged in-app only. Archiving hides an item from this list while keeping it in your records."
         actions={
           <>
             {(archivedNotificationCount > 0 || showArchived) && (
@@ -1125,7 +1129,7 @@ export function AlertsConsole({
           <div className="audit-empty-state">
             <ShieldAlert size={20} />
             <span>
-              <strong>Alert deliveries could not be loaded</strong>
+              <strong>Couldn't load alert deliveries</strong>
               <small>{notificationsError}</small>
             </span>
           </div>
@@ -1133,31 +1137,31 @@ export function AlertsConsole({
           <div className="audit-empty-state">
             <ListChecks size={20} />
             <span>
-              <strong>Alert deliveries endpoint is not connected</strong>
-              <small>The delivery log loads from the alerting API when it is available.</small>
+              <strong>Alert deliveries aren't connected</strong>
+              <small>Alert delivery history will appear once this workspace connects to the server.</small>
             </span>
           </div>
         ) : notifications === null ? (
           <div className="audit-empty-state">
             <ListChecks size={20} />
             <span>
-              <strong>Alert deliveries are loading</strong>
-              <small>Reading the alert delivery log.</small>
+              <strong>Loading alert deliveries…</strong>
+              <small>Loading recent alert notifications.</small>
             </span>
           </div>
         ) : notificationRows.length === 0 ? (
           <div className="audit-empty-state">
             <ListChecks size={20} />
             <span>
-              <strong>No alerts have fired yet</strong>
-              <small>When an enabled rule matches audit activity, its trigger and delivery status appear here.</small>
+              <strong>No alerts sent yet</strong>
+              <small>When an active alert rule is triggered, its notification and email delivery status will appear here.</small>
             </span>
           </div>
         ) : visibleNotificationRows.length === 0 ? (
           <div className="audit-empty-state">
             <Archive size={20} />
             <span>
-              <strong>Every delivery is archived</strong>
+              <strong>All deliveries are archived</strong>
               <small>
                 {archivedNotificationCount.toLocaleString()} archived deliver
                 {archivedNotificationCount === 1 ? "y" : "ies"} — use Show archived to review or restore them.
@@ -1201,8 +1205,8 @@ export function AlertsConsole({
                         }
                         data-tooltip={
                           notification.archived
-                            ? "Bring this delivery back into the default list"
-                            : "Hide this delivery from the default list; its history is kept"
+                            ? "Restore this alert to the main list"
+                            : "Hide this alert from the main list without deleting its history"
                         }
                         onClick={() => void archiveNotification(notification, !notification.archived)}
                       >

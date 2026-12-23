@@ -66,7 +66,7 @@ describe("a history change that fails says so where the person acted", () => {
 
     const alert = await within(history).findByRole("alert");
     expect(alert).toHaveTextContent(CONFLICT);
-    expect(screen.getByRole("button", { name: /Restore Lease summary from document history/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open Lease summary/ })).toBeInTheDocument();
   });
 
   test("a server failure is told apart from a conflict, and the next change clears the old reason", async () => {
@@ -175,7 +175,7 @@ describe("the delete-draft dialog", () => {
     dialog = openDeleteDialog();
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "Delete draft" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Restore Lease summary from document history/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Open Lease summary/ })).toBeInTheDocument();
   });
 
   test("while the deletion is in flight it cannot be closed, and both buttons wait", async () => {

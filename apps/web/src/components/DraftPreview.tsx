@@ -161,7 +161,7 @@ export function DraftPreview({
         if (cancelled) return;
         setFetchState({
           kind: "error",
-          message: error instanceof Error ? error.message : "The draft could not be loaded.",
+          message: error instanceof Error ? error.message : "Please try again.",
         });
       });
     return () => {
@@ -300,11 +300,11 @@ export function DraftPreview({
               ref={scrollRef}
             >
               {fetchState.kind === "loading" && (
-                <p className="chat-hover-preview-empty">Loading the saved document…</p>
+                <p className="chat-hover-preview-empty">Loading preview…</p>
               )}
               {fetchState.kind === "error" && (
                 <p className="chat-hover-preview-empty">
-                  This draft could not be loaded for preview ({fetchState.message}).
+                  Couldn't load a preview of this draft. {fetchState.message}
                 </p>
               )}
               {fetchState.kind === "ready" &&
@@ -320,7 +320,7 @@ export function DraftPreview({
             </div>
             <div className="chat-hover-preview-footer">
               <span>Scroll to read · starts at top</span>
-              <span>Click to open in the Drafter</span>
+              <span>Click to open in Drafts</span>
             </div>
           </aside>,
           document.body,

@@ -104,7 +104,7 @@ export function ModelFilterDialog({
         if (!cancelled) setFilters(loaded);
       })
       .catch((error: unknown) => {
-        if (!cancelled) setLoadError(error instanceof Error ? error.message : "Filters could not load.");
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : "Couldn't load content filters. Please try again.");
       });
     return () => {
       cancelled = true;
@@ -123,7 +123,7 @@ export function ModelFilterDialog({
         next ? `${filter.name} is now enforced on ${model.name}.` : `${filter.name} removed from ${model.name}.`,
       );
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "The filter assignment did not save.");
+      setStatusMessage(error instanceof Error ? error.message : "Couldn't update this filter. Please try again.");
     } finally {
       setPendingFilterId(null);
     }
@@ -174,7 +174,7 @@ export function ModelFilterDialog({
       setEditor(null);
       setStatusMessage(`${saved.name} saved.`);
     } catch (error) {
-      setEditorError(error instanceof Error ? error.message : "The filter did not save.");
+      setEditorError(error instanceof Error ? error.message : "Couldn't save this filter. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -193,7 +193,7 @@ export function ModelFilterDialog({
       }
       setStatusMessage(`${filter.name} deleted.`);
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "The filter could not be deleted.");
+      setStatusMessage(error instanceof Error ? error.message : "Couldn't delete this filter. Please try again.");
     } finally {
       setPendingFilterId(null);
     }
@@ -207,7 +207,7 @@ export function ModelFilterDialog({
       const result = await api.previewFilter(editorRulesForApi(editor), testSample);
       setTestResult(result);
     } catch (error) {
-      setEditorError(error instanceof Error ? error.message : "The test run failed.");
+      setEditorError(error instanceof Error ? error.message : "Couldn't run the test. Please try again.");
       setTestResult(null);
     } finally {
       setTesting(false);
@@ -242,8 +242,8 @@ export function ModelFilterDialog({
           <div>
             <h2 id={titleId}>Content filters for {model.name}</h2>
             <p>
-              Filters run inside the chat pipeline for this model: block rules refuse the request, redact rules
-              rewrite matches before they leave the platform. All filters start off.
+              Filters check messages sent to and from this model. Block rules stop matching messages; redact rules
+              replace sensitive text before it leaves your workspace. All filters start off.
             </p>
           </div>
           <button
@@ -300,7 +300,7 @@ export function ModelFilterDialog({
                                 className="icon-button"
                                 type="button"
                                 aria-label={`Delete ${filter.name}`}
-                                data-tooltip={`Delete ${filter.name} and detach it from every model`}
+                                data-tooltip={`Delete ${filter.name} and remove it from all models`}
                                 disabled={pendingFilterId === filter.id}
                                 onClick={() => void removeFilter(filter)}
                               >
@@ -332,7 +332,7 @@ export function ModelFilterDialog({
                 <button
                   className="secondary-button"
                   type="button"
-                  data-tooltip="Author a custom filter with your own regex rules"
+                  data-tooltip="Create a custom filter with your own text-matching rules"
                   onClick={() => openEditor(null)}
                 >
                   <Plus size={15} /> New custom filter
@@ -364,8 +364,8 @@ export function ModelFilterDialog({
               <div className="model-filter-rules">
                 <strong>Rules</strong>
                 <small>
-                  Each rule is a Python regular expression. Redact rewrites matches as
-                  {" [REDACTED · label]"}; block refuses the whole message.
+                  Each rule uses a text pattern (Python regular expression). Redact replaces matches with
+                  {" [REDACTED · label]"}; block stops the whole message.
                 </small>
                 {editor.rules.map((rule) => (
                   <div className="model-filter-rule-row" key={rule.key}>
@@ -379,7 +379,7 @@ export function ModelFilterDialog({
                       aria-label="Rule pattern"
                       className="model-filter-pattern"
                       value={rule.pattern}
-                      placeholder="Regular expression"
+                      placeholder="Text pattern (regular expression)"
                       spellCheck={false}
                       onChange={(event) => updateEditorRule(rule.key, { pattern: event.target.value })}
                     />
@@ -438,7 +438,7 @@ export function ModelFilterDialog({
                   aria-label="Sample text for rule testing"
                   value={testSample}
                   rows={3}
-                  placeholder="Paste sample text to see what these rules match. Nothing is saved or alerted."
+                  placeholder="Paste sample text to preview what these rules catch. Nothing is saved or logged."
                   onChange={(event) => setTestSample(event.target.value)}
                 />
                 <div className="model-filter-test-actions">
@@ -446,7 +446,7 @@ export function ModelFilterDialog({
                     className="secondary-button compact"
                     type="button"
                     disabled={!editorValid || !testSample.trim() || testing}
-                    data-tooltip="Dry-run these rules on the server against the sample"
+                    data-tooltip="Preview how these rules handle your sample text"
                     onClick={() => void runRuleTest()}
                   >
                     <FlaskConical size={14} /> {testing ? "Testing…" : "Test rules"}
@@ -455,7 +455,7 @@ export function ModelFilterDialog({
                 {testResult && (
                   <div className="model-filter-test-result" role="status">
                     {testResult.matches.length === 0 ? (
-                      <p>No rule matched the sample.</p>
+                      <p>No rules matched this sample.</p>
                     ) : (
                       <>
                         <p>
@@ -487,7 +487,7 @@ export function ModelFilterDialog({
                   className="primary-button"
                   type="button"
                   disabled={!editorValid || saving}
-                  data-tooltip="Save this filter for the whole tenant"
+                  data-tooltip="Save this filter for your entire organization"
                   onClick={() => void saveEditor()}
                 >
                   <StableLabel

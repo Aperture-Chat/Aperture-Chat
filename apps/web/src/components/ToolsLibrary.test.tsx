@@ -139,7 +139,7 @@ test("a refused Enable switch reverts and says why", async () => {
   fireEvent.click(toggle);
 
   expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Docs Search was not turned on: MCP stdio commands are managed at the service level.",
+    "Couldn't turn Docs Search on: MCP stdio commands are managed at the service level.",
   );
   expect(within(card("Docs Search")).getByRole("switch", { name: "Turn Docs Search on or off" })).toHaveAttribute(
     "aria-checked",
@@ -229,7 +229,7 @@ test("a failed Add connection keeps the form and the catalog unchanged, and retr
   fireEvent.change(within(form).getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
   fireEvent.click(within(form).getByRole("button", { name: "Add connection" }));
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("The connection was not added: Temporarily unavailable");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't add the connection: Temporarily unavailable");
   expect(currentData.tools).toHaveLength(0);
   expect(within(screen.getByRole("form", { name: "Add a connection" })).getByLabelText("Name")).toHaveValue("Matter search");
 
@@ -238,7 +238,7 @@ test("a failed Add connection keeps the form and the catalog unchanged, and retr
   expect(currentData.tools[0]).toMatchObject({ id: "tool-verified", enabled: false });
   expect(await screen.findByRole("heading", { name: "Matter search" })).toBeInTheDocument();
   expect(screen.getByLabelText("Server URL")).toHaveValue("https://mcp.example.com/mcp");
-  expect(screen.getByText(/was added and is off/)).toBeInTheDocument();
+  expect(screen.getByText(/was added and starts off/)).toBeInTheDocument();
 });
 
 test("Test and Run are disabled while there are unsaved changes", async () => {
@@ -400,7 +400,7 @@ test("Connect with provider uses the server-signed authorize URL", async () => {
   expect(popup.opener).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: /Check status/ }));
-  expect(await screen.findByText("Signed in — token saved")).toBeInTheDocument();
+  expect(await screen.findByText("Connected — signed in")).toBeInTheDocument();
   expect(screen.getByText("Docs OAuth is signed in.")).toBeInTheDocument();
 });
 
@@ -424,7 +424,7 @@ test("approval copy describes what actually happens", () => {
   fireEvent.click(within(card("Docs Search")).getByRole("button", { name: "Edit Docs Search" }));
   openTab("Access & approval");
   expect(
-    screen.getByText("Before Aperture calls this connection, the person sending the message is asked to approve it in chat."),
+    screen.getByText("Before Aperture uses this connection, the person chatting will be asked to approve it."),
   ).toBeInTheDocument();
   expect(screen.queryByText(/automations/i)).not.toBeInTheDocument();
   expect(screen.getByText("Everyone in the workspace can use this connection.")).toBeInTheDocument();
@@ -542,9 +542,9 @@ test("Specific groups with no group ticked is not saved as everyone", () => {
   renderTools();
   openAccess("My matters");
   fireEvent.click(within(audienceRail()).getByRole("radio", { name: "Specific groups" }));
-  expect(screen.getByText("Tick at least one group, or choose Everyone.")).toBeInTheDocument();
+  expect(screen.getByText("Select at least one group, or choose Everyone.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
-  expect(screen.getByRole("status")).toHaveTextContent("Tick at least one group, or choose Everyone.");
+  expect(screen.getByRole("status")).toHaveTextContent("Select at least one group, or choose Everyone.");
   expect(calls).toHaveLength(0);
 });
 
@@ -602,7 +602,7 @@ test("with no groups synced, Only me and Everyone are still offered", () => {
   openAccess("Docs Search");
   const radios = within(audienceRail()).getAllByRole("radio");
   expect(radios.map((radio) => radio.textContent)).toEqual(["Only me", "Everyone"]);
-  expect(screen.getByText(/No groups are synced yet/)).toBeInTheDocument();
+  expect(screen.getByText(/No groups exist yet/)).toBeInTheDocument();
 });
 
 test("one synced group is enough to offer Specific groups", () => {
@@ -697,7 +697,7 @@ test("a person adding their own connection is not told to test it or to choose w
   // Empty state: what a connection is, the two steps this person can take, and whose job the rest is.
   const empty = screen.getByRole("heading", { name: "Connect your first tool" }).parentElement!;
   expect(empty).toHaveTextContent(
-    "A connection lets agents call an external tool server through the Model Context Protocol (MCP). " +
+    "A connection links your assistants to external apps and tools using MCP (Model Context Protocol). " +
       "Add the server's address, then turn it on when you are ready. Nothing is saved until you add it. " +
       ADMIN_JOB,
   );
@@ -706,7 +706,7 @@ test("a person adding their own connection is not told to test it or to choose w
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
   const form = screen.getByRole("form", { name: "Add a connection" });
   const page = form.parentElement!;
-  expect(page).toHaveTextContent("Connect an MCP server. It starts turned off, and nobody else can use it.");
+  expect(page).toHaveTextContent("Connect an external tool server (MCP). New connections start turned off and remain private to you.");
   expect(form).toHaveTextContent("Give it a clear name, then tell Aperture where the server is.");
   expect(form).toHaveTextContent(`Sign-in and approvals are set on the next screen. ${ADMIN_JOB}`);
   expect(page).not.toHaveTextContent(ADMIN_ONLY_STEPS);
@@ -717,9 +717,9 @@ test("a person adding their own connection is not told to test it or to choose w
   fireEvent.change(within(form).getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
   fireEvent.click(within(form).getByRole("button", { name: "Add connection" }));
 
-  const status = await screen.findByText(/Matter search was added and is off/);
+  const status = await screen.findByText(/Matter search was added and starts off/);
   expect(status).toHaveTextContent(
-    `Matter search was added and is off. Only you can use it. Turn it on when you want it in Agent mode. ${ADMIN_JOB}`,
+    `Matter search was added and starts off. Only you can use it — turn it on whenever you're ready to use it in Agent mode. ${ADMIN_JOB}`,
   );
   expect(status).not.toHaveTextContent(ADMIN_ONLY_STEPS);
   // And the test itself is still an administrator's to run.
@@ -734,12 +734,12 @@ test("an administrator adding a connection is still told to test it and choose w
   renderTools();
 
   expect(screen.getByRole("heading", { name: "Connect your first tool" }).parentElement).toHaveTextContent(
-    "A connection lets agents call an external tool server through the Model Context Protocol (MCP). " +
+    "A connection links your assistants to external apps and tools using MCP (Model Context Protocol). " +
       "Add the server's address, test it, then choose who can use it. Nothing is saved until you add it.",
   );
   fireEvent.click(screen.getByRole("button", { name: "Add connection" }));
   const form = screen.getByRole("form", { name: "Add a connection" });
-  expect(form.parentElement).toHaveTextContent("Connect an MCP server. It starts turned off, so you can test it before anyone uses it.");
+  expect(form.parentElement).toHaveTextContent("Connect an external tool server (MCP). New connections start turned off so you can test them before anyone uses them.");
   expect(form).toHaveTextContent("Name it for the people who will use it, then tell Aperture where the server is.");
   expect(form).toHaveTextContent("Sign-in, access, and approvals are set on the next screen.");
   expect(form.parentElement).not.toHaveTextContent(ADMIN_JOB);
@@ -748,7 +748,7 @@ test("an administrator adding a connection is still told to test it and choose w
   fireEvent.change(within(form).getByLabelText("Server URL"), { target: { value: "https://mcp.example.com/mcp" } });
   fireEvent.click(within(form).getByRole("button", { name: "Add connection" }));
   expect(
-    await screen.findByText("Matter search was added and is off. Test it below, choose who can use it, then turn it on."),
+    await screen.findByText("Matter search was added and starts off. Test it below, choose who can use it, then turn it on."),
   ).toBeInTheDocument();
 });
 

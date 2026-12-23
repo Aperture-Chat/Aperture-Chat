@@ -49,7 +49,7 @@ export function PasswordResetDialog({
       await onSubmit(password, temporary);
       setSaved(true);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "The password was not set.");
+      setError(submitError instanceof Error ? submitError.message : "Could not save the password. Please try again.");
     } finally {
       setPending(false);
     }
@@ -89,7 +89,7 @@ export function PasswordResetDialog({
             className="icon-button"
             type="button"
             aria-label="Close password dialog"
-            data-tooltip="Close without changing anything else"
+            data-tooltip={saved ? "Close this window" : "Close without setting a password"}
             onClick={onClose}
             disabled={pending}
           >
@@ -102,7 +102,7 @@ export function PasswordResetDialog({
               <Check size={15} /> Password set for {userName}.
               {temporary ? " They must choose their own password at first sign-in." : ""}
             </p>
-            {userEmail && <p className="password-reset-hint">Sign in at {window.location.origin} with {userEmail}. Choose Email &amp; password if organization SSO is also available. An enforced SSO policy still applies.</p>}
+            {userEmail && <p className="password-reset-hint">Sign in at {window.location.origin} using {userEmail}. If organization SSO is also shown, choose Email &amp; password. Note: if SSO is required for this workspace, password sign-in won't be allowed.</p>}
             <div className="password-reveal-row">
               <code>{password}</code>
               <button
@@ -155,7 +155,7 @@ export function PasswordResetDialog({
               tooltip={
                 temporary
                   ? `${userName} must set their own password the first time they sign in`
-                  : "The password stays as issued until the user changes it themselves"
+                  : `${userName} can keep using this password until they change it in their account`
               }
             />
             <small className="password-reset-hint">
@@ -169,7 +169,7 @@ export function PasswordResetDialog({
                 className="primary-button"
                 type="button"
                 disabled={password.trim().length < 12 || pending}
-                data-tooltip="Save this password through the admin API"
+                data-tooltip={`Save this password for ${userName}`}
                 onClick={() => void save()}
               >
                 {pending ? "Setting..." : "Set password"}

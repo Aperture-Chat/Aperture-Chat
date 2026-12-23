@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { GuidePdfDownload } from "./trainingVideoKit";
 
 const COMPLETE_PDF = "%PDF-1.4\nsynthetic guide body\nstartxref\n12\n%%EOF\n";
-const FAILURE_MESSAGE = "That download did not finish, so nothing was saved. Click to try again.";
+const FAILURE_MESSAGE = "The download didn't finish. Click to try again.";
 
 type SavedFile = { name: string; blob: Blob };
 let saved: SavedFile[];

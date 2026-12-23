@@ -64,7 +64,7 @@ export function TwoStepPolicyPanel({ workspaceName, includesYou, ask, load, save
   return (
     <Panel
       title={<><ShieldCheck size={18} /> Two-step verification</>}
-      subtitle="A second check at sign-in: a six-digit code from an app on the person's phone."
+      subtitle="Adds a second step at sign-in using a six-digit code from an authenticator app."
     >
       {policy ? (
         <div className="permission-row policy-toggle-row">
@@ -74,7 +74,7 @@ export function TwoStepPolicyPanel({ workspaceName, includesYou, ask, load, save
               {policy.required
                 ? "Everyone who signs in with a password must use an authenticator app."
                 : "People who sign in with a password can choose to use an authenticator app."}{" "}
-              Sign-in through your own identity provider follows that provider's rules.
+              People who sign in through your organization's single sign-on (SSO) follow that provider's security rules instead.
             </small>
           </span>
           <Toggle
@@ -96,7 +96,7 @@ function TwoStepPolicyPending({ failed, onRetry }: { failed: boolean; onRetry: (
   return (
     <div className="audit-empty-state" role="alert">
       <span>
-        <strong>This setting could not be loaded</strong>
+        <strong>Couldn't load this setting</strong>
         <small>Nothing was changed. Try again in a moment.</small>
       </span>
       <button className="secondary-button compact" type="button" onClick={onRetry}>Try again</button>

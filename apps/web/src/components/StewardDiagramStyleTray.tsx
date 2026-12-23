@@ -131,7 +131,7 @@ export function StewardDiagramStyleTray({
           type="button"
           className="secondary-button compact sdc-reset-layout"
           disabled={!stewardHasManualLayout(model)}
-          data-tooltip="Put every dragged box back in its row and straighten bent arrows"
+          data-tooltip="Reset boxes and arrows back to their automatic layout"
           onClick={() => onChange(resetStewardLayout(model))}
         >
           <RotateCcw size={13} />

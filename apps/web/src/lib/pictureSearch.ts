@@ -99,7 +99,7 @@ export function pictureSearchFailure(error: unknown): PictureSearchFailure {
   const message = error instanceof Error ? error.message.trim() : "";
   return {
     refused: typeof status === "number" && status >= 400 && status <= 499,
-    reason: message || "The API did not respond.",
+    reason: message || "The picture service didn't respond.",
   };
 }
 
@@ -113,9 +113,9 @@ export function notePictureSearchFailure(search: PictureSearch, error: unknown):
 
 /* ------------------------------- the words ------------------------------- */
 
-const WEB_OFF = "Web is off, so no photos were searched for. Turn on Web to search Wikimedia Commons.";
+const WEB_OFF = "Web search is off, so no photos were searched. Turn on Web to search Wikimedia Commons.";
 const WEB_UNAVAILABLE =
-  "Web search is turned off for this model by your workspace, so no photos were searched for.";
+  "Web search isn't enabled for this model in your workspace, so no photos were searched.";
 
 /** Why nothing was searched, when Web was not on; empty when it was. */
 export function pictureWebReason(web: PictureWeb): string {
@@ -125,8 +125,8 @@ export function pictureWebReason(web: PictureWeb): string {
 
 export function pictureSearchFailureMessage(failure: PictureSearchFailure): string {
   return failure.refused
-    ? `The picture search was refused, so nothing was searched. ${fullStop(failure.reason)}`
-    : `The picture search could not be completed. ${fullStop(failure.reason)}`;
+    ? `The picture search wasn't allowed, so nothing was searched. ${fullStop(failure.reason)}`
+    : `Couldn't complete the picture search. ${fullStop(failure.reason)}`;
 }
 
 /** One sentence about the searches of a finished request, or empty when
@@ -152,9 +152,9 @@ export function pictureNotPlacedMessage(subject: string, search: PictureSearch, 
 /** Shown under the form's field, before anything is sent. */
 export function pictureFormHelp(web: PictureWeb, canIllustrate: boolean): string {
   if (web === "on") return "Only these words are searched on Wikimedia Commons.";
-  const why = web === "off" ? "Web is off" : "Web search is turned off for this model by your workspace";
-  if (canIllustrate) return `${why}, so no photo is searched for. An illustration is drawn from these words instead.`;
-  return `${why}, so no photo can be searched for.${web === "off" ? " Turn on Web to search Wikimedia Commons." : ""}`;
+  const why = web === "off" ? "Web search is off" : "Web search isn't enabled for this model in your workspace";
+  if (canIllustrate) return `${why}, so no web photos will be searched. An AI illustration will be created from your description instead.`;
+  return `${why}, so web photos can't be searched.${web === "off" ? " Turn on Web to search Wikimedia Commons." : ""}`;
 }
 
 export function pictureFormCanSubmit(form: {

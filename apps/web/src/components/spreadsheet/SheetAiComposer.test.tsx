@@ -78,23 +78,23 @@ describe("SheetAiComposer", () => {
 
   it("says which stage the model is at instead of echoing its JSON", () => {
     show({ phase: "fixing" });
-    expect(screen.getByText("Checking the formulas it wrote and fixing any errors…")).toBeTruthy();
+    expect(screen.getByText("Checking formulas and fixing any errors…")).toBeTruthy();
   });
 
   it("shows writing once the reply streams, and thinking before that", () => {
     show({ phase: "thinking", streamed: '{"ops":[' });
-    expect(screen.getByText("Writing the changes into the sheet…")).toBeTruthy();
+    expect(screen.getByText("Updating the spreadsheet…")).toBeTruthy();
   });
 
   it("shows thinking before anything streams", () => {
     show({ phase: "thinking", streamed: "" });
     expect(screen.getByText("Thinking…")).toBeTruthy();
-    expect(screen.queryByText("Writing the changes into the sheet…")).toBeNull();
+    expect(screen.queryByText("Updating the spreadsheet…")).toBeNull();
   });
 
   it("does not say writing while it fixes", () => {
     show({ phase: "fixing", streamed: "partial" });
-    expect(screen.queryByText("Writing the changes into the sheet…")).toBeNull();
+    expect(screen.queryByText("Updating the spreadsheet…")).toBeNull();
   });
 });
 

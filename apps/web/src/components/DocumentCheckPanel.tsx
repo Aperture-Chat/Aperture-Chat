@@ -53,7 +53,7 @@ export function DocumentCheckPanel({ findings, onJump, onClose }: Props) {
           </section>
         ))}
         <p className="document-check-note">
-          These checks read the words on the page. They do not replace your own read.
+          These checks scan the text on the page and do not replace your own review.
         </p>
       </div>
     </aside>

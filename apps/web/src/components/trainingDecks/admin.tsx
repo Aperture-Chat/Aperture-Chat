@@ -734,14 +734,14 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     id: "admin-users",
     audioSrc: "training/admin/admin-users.mp3",
     title: "Users and accounts",
-    description: "Create SSO and password accounts, change roles, reset passwords, deactivate and reactivate, work in bulk, filter by group, explain model access, and delete leavers.",
+    description: "Create SSO and password accounts, change roles, reset passwords, deactivate and reactivate, work in bulk, filter by group, explain model access, and remove former users.",
     icon: "users",
     track: "Accounts and access",
     outcomes: [
       "Accounts created for SSO and for passwords",
       "Role, password, and status changed",
       "Bulk and filtered views used",
-      "Model access explained and a leaver deleted",
+      "Model access explained and a former account removed",
     ],
     prerequisites: [
       "An Admin account. You manage User, Temp User, Power User, Auditor, and Agent Approver accounts; admin rows are locked.",
@@ -1101,7 +1101,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
   {
     id: "admin-model-access",
     audioSrc: "training/admin/admin-model-access.mp3",
-    title: "Tenant model access",
+    title: "Organization model access",
     description: "Grant a model to the right groups, check the effect for one person in the access trace, and hide a model when you need to.",
     icon: "models",
     track: "Accounts and access",
@@ -1398,7 +1398,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
   {
     id: "admin-sso",
     audioSrc: "training/admin/admin-sso.mp3",
-    title: "Tenant SSO and provisioning",
+    title: "Organization SSO and provisioning",
     description: "Set up your organization's single sign-on from the Admin console: check that policy allows it, create and test the connection, sign a test person in, map groups, enforce it, and recognize the read-only state.",
     icon: "sso",
     track: "Sign-in",
@@ -2209,7 +2209,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
     id: "admin-tools",
     audioSrc: "training/admin/admin-tools.mp3",
     title: "Response actions and Library connections",
-    description: "Build a script response action, test it, give it to a group, use it on a real reply, edit or draft it, and find where tool connections are signed in.",
+    description: "Build and test a script response action, assign it to a group, run it on a reply, save edits or switch it to draft, and locate tool sign-ins.",
     icon: "tools",
     track: "Workspace controls",
     outcomes: [
@@ -3121,8 +3121,8 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
   {
     id: "admin-analytics",
     audioSrc: "training/admin/admin-analytics.mp3",
-    title: "Tenant analytics",
-    description: "Scope each analytics section to people and dates, export to Excel or CSV, read usage and the workspace budget, and set a token cap that people actually hit.",
+    title: "Organization analytics",
+    description: "Filter analytics by person and date, export to Excel or CSV, review workspace usage and budgets, and set enforced token caps.",
     icon: "analytics",
     track: "Oversight and compliance",
     outcomes: ["Sections scoped by person and date", "Excel or CSV exported", "Usage and budget read", "Token cap set and enforced"],
@@ -3274,7 +3274,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
   {
     id: "admin-audit",
     audioSrc: "training/admin/admin-audit.mp3",
-    title: "Tenant audit",
+    title: "Organization audit",
     description: "Investigate a real flagged prompt from start to finish: the signal board, Audit Insights, the prompt and reply, the security alert, and the audit trail.",
     icon: "audit",
     track: "Oversight and compliance",
@@ -3881,8 +3881,8 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
   {
     id: "admin-reports",
     audioSrc: "training/admin/admin-reports.mp3",
-    title: "Work reported problems in Reports",
-    description: "Take a report from Help to resolved: find it in Reports, set its status, priority, and assignee, keep internal notes, reply to the person, and confirm every step in the Audit Trail.",
+    title: "Manage user reports",
+    description: "Follow a report from submission to resolution: find it in Reports, set status, priority, and assignee, add internal notes, reply to the sender, and verify the Audit Trail.",
     icon: "reports",
     track: "Oversight and compliance",
     outcomes: [
@@ -4145,7 +4145,7 @@ const ADMIN_DECK: TrainingDeck = {
     href: "docs/aperture-admin-guide.pdf",
     title: "Administrator guide (PDF)",
     description:
-      "The full user guide plus every admin tab — users, groups, model access, connections, SSO, analytics, reports, policies and memory, datasets, audit, and alerts — spelled out step by step.",
+      "The full user guide plus step-by-step instructions for every Admin console tab — users, groups, model access, connections, SSO, analytics, reports, policies, memory, datasets, audit, and alerts.",
     tooltip: "Download the printable administrator guide covering every console tab",
   },
 };
@@ -4157,7 +4157,7 @@ export function AdminDocumentationModal({ onClose }: { onClose: () => void }) {
       docTitleId="admin-doc-title"
       videoTitleId="admin-video-title"
       title="Admin console documentation"
-      description="Narrated walkthroughs of every admin surface: users, groups, model access, connections, SSO, analytics, reports, policies and memory, datasets, audit, and alerts."
+      description="Narrated walkthroughs of every Admin console tab: users, groups, model access, connections, SSO, analytics, reports, policies, memory, datasets, audit, and alerts."
       backTooltip="Return to the full list of admin walkthroughs"
       onClose={onClose}
     />
