@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
@@ -15,7 +15,7 @@ test("bulk deactivation reconciles a late success after a rejection and retries 
   renderAdmin({ deactivateUser });
   selectUser("Jane Smith");
   selectUser("Casey Doe");
-  fireEvent.click(screen.getByRole("button", { name: "Deactivate", exact: true }));
+  confirmDeactivate();
 
   await waitFor(() => expect(deactivateUser).toHaveBeenCalledTimes(2));
   expect(screen.getByRole("button", { name: "Deactivate", exact: true })).toBeDisabled();
@@ -31,7 +31,7 @@ test("bulk deactivation reconciles a late success after a rejection and retries 
   expect(screen.getByLabelText("Select Casey Doe")).toBeChecked();
 
   failCasey = false;
-  fireEvent.click(screen.getByRole("button", { name: "Deactivate", exact: true }));
+  confirmDeactivate();
   expect(await screen.findByText("Deactivated 1 user through the admin API.")).toBeInTheDocument();
   expect(deactivateUser.mock.calls.map((call) => call[1])).toEqual(["user-jane", "user-casey", "user-casey"]);
   expect(userState("user-casey").active).toBe(false);
@@ -43,7 +43,7 @@ test("bulk deactivation keeps every failed user selected even when an API throws
   renderAdmin({ deactivateUser });
   selectUser("Jane Smith");
   selectUser("Casey Doe");
-  fireEvent.click(screen.getByRole("button", { name: "Deactivate", exact: true }));
+  confirmDeactivate();
 
   expect(await screen.findByRole("alert")).toHaveTextContent("Deactivated 0 of 2 selected users.");
   expect(deactivateUser).toHaveBeenCalledTimes(2);
@@ -130,6 +130,12 @@ test("group import restores failed emails alongside a new draft entered while im
   expect(screen.getByLabelText("User emails")).toHaveValue("casey.doe@example.com\njane.smith@example.com");
   expect(userState("user-jane").group_ids).not.toContain("group-corporate");
 });
+
+/** Presses Deactivate for the ticked people, then agrees to the question. */
+function confirmDeactivate() {
+  fireEvent.click(screen.getByRole("button", { name: "Deactivate", exact: true }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Deactivate" }));
+}
 
 function renderAdmin(adminApi: AdminConsoleApi, initialData = structuredClone(sampleData) as BootstrapData) {
   function Harness() {

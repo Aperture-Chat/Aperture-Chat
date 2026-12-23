@@ -19,11 +19,14 @@ function generatePassword(): string {
 export function PasswordResetDialog({
   userName,
   userEmail,
+  reason,
   onClose,
   onSubmit,
 }: {
   userName: string;
   userEmail?: string;
+  /** Why this opened, when nobody pressed a password button. */
+  reason?: string;
   onClose: () => void;
   onSubmit: (password: string, temporary: boolean) => Promise<void>;
 }) {
@@ -79,6 +82,7 @@ export function PasswordResetDialog({
           </span>
           <div>
             <h2 id={titleId}>Set a password for {userName}</h2>
+            {reason && !saved && <p><strong>{reason}</strong></p>}
             <p>The password is stored securely and shown only here — share it with {userName} over a safe channel.</p>
           </div>
           <button

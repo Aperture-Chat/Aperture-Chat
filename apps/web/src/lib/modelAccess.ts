@@ -123,12 +123,9 @@ export function visibleAgentProfiles(data: BootstrapData) {
   return data.models.filter((model) => agentProfileVisibleToUser(data, model));
 }
 
+/** By account only, as the server does: anyone can take another person's name. */
 export function agentProfileCreatorMatches(data: BootstrapData, model: ModelConfig | null) {
-  const createdBy = model?.created_by?.trim().toLowerCase();
-  if (!createdBy) return false;
-  return [data.me.id, data.me.email, data.me.display_name].some(
-    (value) => value.trim().toLowerCase() === createdBy,
-  );
+  return Boolean(model?.created_by) && model?.created_by === data.me.id;
 }
 
 /**

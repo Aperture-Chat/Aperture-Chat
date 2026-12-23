@@ -16,6 +16,11 @@ export type AutomationSavePayload = {
   enabled: boolean;
 };
 
+/** The automations as they are now, with runs that happened since the app loaded. */
+export function listAutomations(userId: string, options: ApiMutationOptions = {}): Promise<Automation[]> {
+  return apiRequest<Automation[]>(userId, "/api/automations", { signal: options.signal });
+}
+
 export function createAutomation(
   userId: string,
   payload: AutomationSavePayload,

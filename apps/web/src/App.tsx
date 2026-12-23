@@ -11,6 +11,7 @@ import type { SupportTicketsApi } from "./components/SupportTicketsConsole";
 import type { DraftImportPayload } from "./components/DocumentAssistantWorkspace";
 import type { PlatformConsoleActions } from "./components/PlatformConsole";
 import { PwaInstallPrompt } from "./components/PwaInstallPrompt";
+import { SessionGuard } from "./components/SessionGuard";
 import { SessionRestoreScreen } from "./components/SessionRestoreScreen";
 import { FirstRunWelcome } from "./components/FirstRunWelcome";
 import { GitHubStarPrompt } from "./components/GitHubStarPrompt";
@@ -43,7 +44,9 @@ import {
   loadBootstrap,
   loadAuthOptions,
   listAdminAuditEvents,
+  getAdminTwoStepPolicy,
   listAdminModelAccess,
+  listAdminUsers,
   listAdminPromptActivity,
   listAdminThreadTitles,
   listAdminSecurityAlerts,
@@ -101,6 +104,9 @@ import {
   completePresessionMfaChallenge,
   markFirstRunGuideSeen,
   resetAdminUserPassword,
+  resetAdminUserTwoStep,
+  signOutAdminUser,
+  turnedOffNames,
   resumeSession,
   revokeSession,
   getSessionToken,
@@ -119,6 +125,7 @@ import {
   testAdminSsoConfig,
   getToolOAuthAuthorizeUrl,
   updateAdminToolConfig,
+  updateAdminTwoStepPolicy,
   updateAdminUser,
   ChatRequestError,
   updatePlatformModel,
@@ -176,6 +183,7 @@ import {
 } from "./lib/appRoute";
 import { useAppRoute, type PopInterceptor } from "./lib/useAppRoute";
 import { useGlobalTooltip } from "./lib/useGlobalTooltip";
+import { useSignOut } from "./lib/useSignOut";
 import {
   detectMobilePlatform,
   getCapturedInstallPrompt,
@@ -202,6 +210,7 @@ import type {
 } from "./lib/types";
 import { ConnectorUpdateError, type ConnectorsPanelApi } from "./components/ConnectorsPanel";
 import { useFolderSyncWatcher } from "./components/KnowledgeFolders";
+import { useReplyNotices } from "./lib/awayNotice";
 import { applyBrandTheme, cacheBrandBoot, type BrandBootCache } from "./lib/brandTheme";
 import {
   DEFAULT_BRAND_NAME,
@@ -211,7 +220,7 @@ import {
   type BrandAssets,
 } from "./lib/brandIcon";
 import { appendChatCitationsForDraft } from "./lib/draftCitations";
-import type { DraftNavigationGuard } from "./lib/draftNavigation";
+import type { DraftNavigationGuard, DraftNavigationOptions } from "./lib/draftNavigation";
 import {
   keptDraftSlots,
   returnsToHeldDraft,
@@ -231,6 +240,7 @@ import {
   AutomationsConsole,
   KeptDraftWorkspace,
   LibraryConsole,
+  ReviewConsole,
   PlatformConsole,
   ViewChunk,
 } from "./lib/viewChunks";
@@ -270,9 +280,9 @@ export function App() {
   const clearDraftImport = useCallback(() => setDraftImport(null), []);
   // Only voluntary navigation uses this guard. Session invalidation and
   // security-driven sign-out must never depend on saving a local document.
-  const requestWorkspaceNavigation = useCallback((label: string, proceed: () => void) => {
+  const requestWorkspaceNavigation = useCallback((label: string, proceed: () => void, options?: DraftNavigationOptions) => {
     const guard = draftNavigationGuardRef.current;
-    if (guard) guard(label, proceed);
+    if (guard) guard(label, proceed, options);
     else proceed();
   }, []);
   // Browser back/forward runs through the same drafts guard as rail clicks.
@@ -375,6 +385,7 @@ export function App() {
     enabled: Boolean(sessionUserId),
     // Until bootstrap loads, `data` is the bundled sample workspace.
     ready: sessionHydrated,
+    onNotice: (message) => setAppNotice({ tone: "warning", message }),
   });
   // Folders kept in sync from Library > Knowledge keep adding new files while Aperture is open.
   useFolderSyncWatcher(sessionUserId && sessionHydrated ? data.me.id : null);
@@ -463,6 +474,22 @@ export function App() {
     };
   }, [sessionUserId, authOptionsAttempt]);
 
+  /* The server no longer accepts this session. What the person was writing stays
+   * stored on this device, and signing in brings them back to the same page. */
+  const returnToSignIn = useCallback(() => {
+    clearSessionUserId();
+    setSessionToken(null);
+    clearPersonaQueryParam();
+    setSessionUserId(null);
+    setData(sampleData);
+    setSessionHydrated(false);
+    returnToRef.current = parsePath(window.location.pathname);
+    navigate(DEFAULT_ROUTE, { replace: true });
+    setViewAsRole(null);
+    setAuthError(null);
+    setBootstrapError(null);
+  }, [navigate]);
+
   useEffect(() => {
     if (!sessionUserId) {
       setLoading(false);
@@ -494,17 +521,7 @@ export function App() {
       .catch((error: unknown) => {
         if (!active) return;
         if (isInactiveSessionError(error)) {
-          clearSessionUserId();
-          setSessionToken(null);
-          clearPersonaQueryParam();
-          setSessionUserId(null);
-          setData(sampleData);
-          setSessionHydrated(false);
-          returnToRef.current = parsePath(window.location.pathname);
-          navigate(DEFAULT_ROUTE, { replace: true });
-          setViewAsRole(null);
-          setAuthError(null);
-          setBootstrapError(null);
+          returnToSignIn();
           return;
         }
         setBootstrapError(
@@ -519,7 +536,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [sessionUserId, bootstrapAttempt, navigate]);
+  }, [sessionUserId, bootstrapAttempt, returnToSignIn]);
 
   // Finish an SSO sign-in when the OIDC callback redirected back with a session
   // token (or an honest error) in the URL fragment.
@@ -678,7 +695,7 @@ export function App() {
   }, [queueFirstRunGuide, landAfterSignIn]);
 
 
-  const handleSignOut = useCallback(() => {
+  const endSession = useCallback((notice: string | null) => {
     const endedToken = getSessionToken();
     clearSessionUserId();
     setSessionToken(null);
@@ -690,22 +707,34 @@ export function App() {
     setViewAsRole(null);
     setBootstrapError(null);
     setAuthError(null);
-    setSignOutNotice(null);
+    setSignOutNotice(notice);
     setLoading(false);
     // Local cleanup must succeed offline. A captured token lets the server
     // revoke this family without touching a later sign-in or MFA replacement.
     if (endedToken) {
       void revokeSession(endedToken).catch(() => {
         if (getSessionToken() === null) {
-          setSignOutNotice("Signed out on this device. The server could not confirm that the session was revoked.");
+          setSignOutNotice([
+            "Signed out on this device. The server could not confirm that the session was revoked.",
+            notice,
+          ].filter(Boolean).join(" "));
         }
       });
     }
   }, [navigate]);
 
+  const { signOut: handleSignOut, requestSignOut: sendAndSignOut, signOutQuestion } = useSignOut({
+    userId: sessionUserId,
+    confirmed: sessionHydrated,
+    tenantId: data.currentTenant.id,
+    chat,
+    endSession,
+    onNotice: (message) => setAppNotice(message ? { tone: "warning", message } : null),
+  });
+
   const requestSignOut = useCallback(() => {
-    requestWorkspaceNavigation("sign out", handleSignOut);
-  }, [handleSignOut, requestWorkspaceNavigation]);
+    requestWorkspaceNavigation("sign out", () => void sendAndSignOut());
+  }, [requestWorkspaceNavigation, sendAndSignOut]);
 
   const handleAccountProfileUpdate = useCallback(
     async (payload: AccountProfileUpdateRequest) => {
@@ -771,14 +800,24 @@ export function App() {
     setAppNotice({ tone: "warning", message: "That page does not exist in this workspace." });
   }, [navigate, sessionHydrated]);
 
+  const reportChatNotOpened = useCallback((lookup: "gone" | "unreachable") => {
+    setAppNotice({
+      tone: "warning",
+      message: lookup === "gone"
+        ? "That chat is not available. It may have been deleted, or it belongs to someone else."
+        : "That chat could not be opened. Check your connection, then try again.",
+    });
+  }, []);
+
   /* Deep link to a specific chat: select it once the personal thread list has
-   * loaded; an id that is not in the actor's own list is reported, never fetched. */
+   * loaded, or once the server has handed over a chat the list did not have. */
   const chatThreadIds = useMemo(() => chat.threads.map((thread) => thread.id).join("\u0000"), [chat.threads]);
   const activeChatIsBlank = chat.activeThread ? isBlankNewChat(chat.activeThread) : true;
   /* The thread id most recently reconciled between URL and store. A route
    * whose id matches it carries no new request, so store-driven changes (a
    * branch, a first message) never get reverted by the URL. */
   const reconciledChatThreadRef = useRef<string | null>(null);
+  const linkBeingFetchedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!sessionHydrated || route.kind !== "chat") return;
     const linked = route.threadId ?? null;
@@ -801,9 +840,17 @@ export function App() {
       chat.selectThread(linked);
       return;
     }
-    reconciledChatThreadRef.current = null;
-    navigate(DEFAULT_ROUTE, { replace: true });
-    setAppNotice({ tone: "warning", message: "That chat is not in your workspace. It may have been deleted." });
+    if (linkBeingFetchedRef.current === linked) return;
+    linkBeingFetchedRef.current = linked;
+    void chat.findThread(linked).then((lookup) => {
+      // A found chat joins the list, which brings this effect round again.
+      if (linkBeingFetchedRef.current !== linked) return;
+      linkBeingFetchedRef.current = null;
+      if (lookup === "found") return;
+      reconciledChatThreadRef.current = null;
+      navigate(DEFAULT_ROUTE, { replace: true });
+      reportChatNotOpened(lookup);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, chat.hydrated, chatThreadIds, sessionHydrated, navigate]);
 
@@ -878,19 +925,41 @@ export function App() {
     if (mobileInstallTarget) setPwaInstallPlatform(mobileInstallTarget);
   }, [mobileInstallTarget]);
 
+  /* The chat asked for last, while this browser does not have it yet. */
+  const [chatBeingOpened, setChatBeingOpened] = useState<string | null>(null);
+  const chatBeingOpenedRef = useRef<string | null>(null);
   const openChat = useCallback(
     (id: string) => {
-      requestWorkspaceNavigation("open another chat", () => {
+      const waitFor = (chatId: string | null) => {
+        chatBeingOpenedRef.current = chatId;
+        setChatBeingOpened(chatId);
+      };
+      const show = () => requestWorkspaceNavigation("open another chat", () => {
         chat.selectThread(id);
         navigate({ kind: "chat", threadId: id });
       });
+      if (chat.threads.some((thread) => thread.id === id)) {
+        waitFor(null);
+        show();
+        return;
+      }
+      // Fetched before anything on screen changes: if it is gone, they stay.
+      waitFor(id);
+      void chat.findThread(id).then((lookup) => {
+        if (chatBeingOpenedRef.current !== id) return;
+        waitFor(null);
+        if (lookup === "found") show();
+        else reportChatNotOpened(lookup);
+      });
     },
-    [chat, navigate, requestWorkspaceNavigation],
+    [chat, navigate, reportChatNotOpened, requestWorkspaceNavigation],
   );
 
-  const startNewChat = useCallback(() => {
+  useReplyNotices(chat.threads, sessionUserId, openChat);
+
+  const startNewChat = useCallback((folderId?: string) => {
     requestWorkspaceNavigation("start a new chat", () => {
-      chat.newChat();
+      chat.newChat(folderId);
       navigate(DEFAULT_ROUTE);
     });
   }, [chat, navigate, requestWorkspaceNavigation]);
@@ -982,22 +1051,26 @@ export function App() {
       resetUserPassword: async (actorUserId, userId, payload) => {
         await resetAdminUserPassword(actorUserId, userId, payload);
       },
+      listUsers: (actorUserId) => listAdminUsers(actorUserId),
+      resetUserTwoStep: (actorUserId, userId) => resetAdminUserTwoStep(actorUserId, userId),
+      signOutUser: (actorUserId, userId) => signOutAdminUser(actorUserId, userId),
+      getTwoStepPolicy: (actorUserId, { tenantId }) => getAdminTwoStepPolicy(actorUserId, tenantId),
+      setTwoStepPolicy: (actorUserId, required, generation, { tenantId }) =>
+        updateAdminTwoStepPolicy(actorUserId, tenantId, { required, expected_generation: generation }),
       createGroup: (actorUserId, payload) =>
         createAdminGroup(actorUserId, payload),
       createGroups: (actorUserId, payload) =>
         bulkCreateAdminGroups(actorUserId, payload),
       updateGroup: (actorUserId, groupId, patch) =>
         updateAdminGroup(actorUserId, groupId, patch),
-      deleteGroup: async (actorUserId, groupId) => {
-        await deleteAdminGroup(actorUserId, groupId);
-      },
+      deleteGroup: async (actorUserId, groupId) => turnedOffNames(await deleteAdminGroup(actorUserId, groupId)),
       setOwnGroupMembership: (actorUserId, groupId, member) =>
         setAdminOwnGroupMembership(actorUserId, groupId, member),
       deleteGroups: async (actorUserId, groupIds) => {
         const result = await bulkDeleteAdminGroups(actorUserId, {
           group_ids: groupIds,
         });
-        return result.deleted_group_ids;
+        return { deletedGroupIds: result.deleted_group_ids, turnedOff: turnedOffNames(result) };
       },
       updateModelAccess: (actorUserId, modelId, patch) =>
         updateAdminModelAccess(actorUserId, modelId, patch),
@@ -1065,9 +1138,11 @@ export function App() {
         await deleteAdminSsoConfig(actorUserId, configId);
       },
       testSsoConfig: (actorUserId, configId) => testAdminSsoConfig(actorUserId, configId),
-      listAuditEvents: (actorUserId) => listAdminAuditEvents(actorUserId, { limit: AUDIT_EVENT_PAGE_SIZE }),
-      listPromptActivity: (actorUserId, targetUserId) =>
-        listAdminPromptActivity(actorUserId, { targetUserId, limit: 150 }),
+      // The page each list shows on screen; an export passes a larger one.
+      listAuditEvents: (actorUserId, _context, page = { limit: AUDIT_EVENT_PAGE_SIZE }) =>
+        listAdminAuditEvents(actorUserId, page),
+      listPromptActivity: (actorUserId, targetUserId, _context, page = { limit: 150 }) =>
+        listAdminPromptActivity(actorUserId, { targetUserId, ...page }),
       // Fetches one thread's full conversation for the audit preview; 500 is
       // the server-side maximum page size.
       listThreadPromptActivity: (actorUserId, threadId) =>
@@ -1082,16 +1157,16 @@ export function App() {
       acknowledgeSecurityAlert: (actorUserId, alertId, acknowledged) =>
         updateAdminSecurityAlert(actorUserId, alertId, { acknowledged }),
       getUsageSummary: (actorUserId, options) => getAdminUsageSummary(actorUserId, options),
-      listUsageRecords: (actorUserId, targetUserIds) =>
-        listAdminUsageRecords(actorUserId, { targetUserIds, limit: 500 }),
+      listUsageRecords: (actorUserId, targetUserIds, _context, page = { limit: 500 }) =>
+        listAdminUsageRecords(actorUserId, { targetUserIds, ...page }),
       listAlertRules: (actorUserId) => listAdminAlertRules(actorUserId),
       createAlertRule: (actorUserId, payload, context) =>
         createAdminAlertRule(actorUserId, payload, { tenantSlug: context.tenantSlug }),
       updateAlertRule: (actorUserId, ruleId, patch) =>
         updateAdminAlertRule(actorUserId, ruleId, patch),
       deleteAlertRule: (actorUserId, ruleId) => deleteAdminAlertRule(actorUserId, ruleId),
-      listAlertNotifications: (actorUserId) =>
-        listAdminAlertNotifications(actorUserId, { limit: 200 }),
+      listAlertNotifications: (actorUserId, _context, page = { limit: 200 }) =>
+        listAdminAlertNotifications(actorUserId, page),
       setAlertNotificationArchived: (actorUserId, notificationId, archived) =>
         setAdminAlertNotificationArchived(actorUserId, notificationId, archived),
       getAlertEmailStatus: (actorUserId) => getAdminAlertEmailStatus(actorUserId),
@@ -1099,7 +1174,7 @@ export function App() {
       updateMemoryPolicy: (actorUserId, patch) => updateMemoryPolicy(actorUserId, patch),
       getMemoryStats: (actorUserId) => getMemoryStats(actorUserId),
       purgeUserMemories: (actorUserId, userId) => purgeUserMemories(actorUserId, userId),
-      listChatFeedback: (actorUserId) => listAdminChatFeedback(actorUserId, { limit: 500 }),
+      listChatFeedback: (actorUserId, _context, page = { limit: 500 }) => listAdminChatFeedback(actorUserId, page),
       listIssueReports: (actorUserId) => listAdminIssueReports(actorUserId, { limit: 500 }),
       loadIssueReportScreenshot: (actorUserId, reportId) =>
         getAdminIssueReportScreenshot(actorUserId, reportId),
@@ -1308,9 +1383,10 @@ export function App() {
       resetUserPassword: async (userId, payload) => {
         await resetAdminUserPassword(data.me.id, userId, payload);
       },
-      listAuditEvents: () => listPlatformAuditEvents(data.me.id, { limit: AUDIT_EVENT_PAGE_SIZE }),
-      listPromptActivity: (targetUserId) =>
-        listPlatformPromptActivity(data.me.id, { targetUserId, limit: 150 }),
+      // The page each list shows on screen; an export passes a larger one.
+      listAuditEvents: (page = { limit: AUDIT_EVENT_PAGE_SIZE }) => listPlatformAuditEvents(data.me.id, page),
+      listPromptActivity: (targetUserId, page = { limit: 150 }) =>
+        listPlatformPromptActivity(data.me.id, { targetUserId, ...page }),
       // Fetches one thread's full conversation for the audit preview; 500 is
       // the server-side maximum page size.
       listThreadPromptActivity: (threadId) =>
@@ -1318,7 +1394,7 @@ export function App() {
       listThreadTitles: (threadIds) => listPlatformThreadTitles(data.me.id, threadIds),
       // Retention governance rides the admin endpoints, which already admit
       // platform owners and scope them to the deployment's sole tenant.
-      listChatFeedback: () => listAdminChatFeedback(data.me.id, { limit: 500 }),
+      listChatFeedback: (page = { limit: 500 }) => listAdminChatFeedback(data.me.id, page),
       listIssueReports: () => listAdminIssueReports(data.me.id, { limit: 500 }),
       loadIssueReportScreenshot: (reportId) =>
         getAdminIssueReportScreenshot(data.me.id, reportId),
@@ -1335,13 +1411,13 @@ export function App() {
       acknowledgeSecurityAlert: (alertId, acknowledged) =>
         updatePlatformSecurityAlert(data.me.id, alertId, { acknowledged }),
       getUsageSummary: (options) => getPlatformUsageSummary(data.me.id, options),
-      listUsageRecords: (targetUserIds) =>
-        listPlatformUsageRecords(data.me.id, { targetUserIds, limit: 500 }),
+      listUsageRecords: (targetUserIds, page = { limit: 500 }) =>
+        listPlatformUsageRecords(data.me.id, { targetUserIds, ...page }),
       listAlertRules: () => listPlatformAlertRules(data.me.id),
       createAlertRule: (payload) => createPlatformAlertRule(data.me.id, payload),
       updateAlertRule: (ruleId, patch) => updatePlatformAlertRule(data.me.id, ruleId, patch),
       deleteAlertRule: (ruleId) => deletePlatformAlertRule(data.me.id, ruleId),
-      listAlertNotifications: () => listPlatformAlertNotifications(data.me.id, { limit: 200 }),
+      listAlertNotifications: (page = { limit: 200 }) => listPlatformAlertNotifications(data.me.id, page),
       setAlertNotificationArchived: (notificationId, archived) =>
         setPlatformAlertNotificationArchived(data.me.id, notificationId, archived),
       getEmailSettings: () => getPlatformEmailSettings(data.me.id),
@@ -1492,6 +1568,7 @@ export function App() {
             onDataChange={setData}
             onOpenThread={(threadId) => navigate({ kind: "chat", threadId })}
             onOpenDraft={(draftId) => navigate({ kind: "drafts", draftId })}
+            openAutomationId={route.itemId}
           />
           </ViewChunk>
           ) : (
@@ -1504,10 +1581,24 @@ export function App() {
             setRequestedAgentId(modelId);
             navigate(DEFAULT_ROUTE);
           }}
+          openAgentId={route.itemId}
+          onOpenAutomations={(id) => navigate({ kind: "agents", section: "automations", itemId: id })}
         />
         </ViewChunk>
           )}
         </div>
+      );
+    }
+    if (route.kind === "review") {
+      return (
+        <ViewChunk label="Review">
+          <ReviewConsole
+            data={effectiveData}
+            reviewId={route.reviewId}
+            onOpenReview={(reviewId) => navigate({ kind: "review", reviewId: reviewId ?? undefined })}
+            onDataChange={setData}
+          />
+        </ViewChunk>
       );
     }
     const libraryTab = route.kind === "library" ? route.section : "knowledge";
@@ -1517,6 +1608,8 @@ export function App() {
         data={effectiveData}
         view={libraryTab}
         onDataChange={setData}
+        openKnowledgeId={route.kind === "library" ? route.itemId : undefined}
+        onOpenKnowledgeChange={(configId) => navigate({ kind: "library", section: "knowledge", itemId: configId ?? undefined })}
         sectionTabs={
           <SectionTabs
             ariaLabel="Library sections"
@@ -1590,14 +1683,17 @@ export function App() {
     }
     if (!demoFallbackEnabled()) {
       return (
-        <SessionRestoreScreen
-          error={bootstrapError}
-          onRetry={() => {
-            setBootstrapError(null);
-            setBootstrapAttempt((attempt) => attempt + 1);
-          }}
-          onSignOut={handleSignOut}
-        />
+        <>
+          {signOutQuestion}
+          <SessionRestoreScreen
+            error={bootstrapError}
+            onRetry={() => {
+              setBootstrapError(null);
+              setBootstrapAttempt((attempt) => attempt + 1);
+            }}
+            onSignOut={() => void sendAndSignOut()}
+          />
+        </>
       );
     }
     /* Dev and demo builds fall through to the sample-data preview; the
@@ -1646,11 +1742,16 @@ export function App() {
       {loading && (
         <div className="sr-status">Syncing {chatBrandName} controls...</div>
       )}
+      <SessionGuard userId={sessionUserId} onSignIn={() => requestWorkspaceNavigation("sign in again", returnToSignIn, { sessionEnded: true })} />
       {bootstrapError && (
         <div className="offline-banner" role="status">
           {bootstrapError} Local configuration preview is visible; changes made
           here are session-only.
         </div>
+      )}
+      {signOutQuestion}
+      {chatBeingOpened && (
+        <div className="app-notice" role="status"><span>Opening the chat…</span></div>
       )}
       {appNotice && (
         <div className={`app-notice app-notice-${appNotice.tone}`} role="status">

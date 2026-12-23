@@ -14,6 +14,7 @@ import { IssueReportForm } from "./IssueReportForm";
 import { MyReportsPanel, type MyReportsApi } from "./MyReportsPanel";
 import { RailSwitch } from "./RailSwitch";
 import { SupportTicketsConsole, type SupportTicketsApi } from "./SupportTicketsConsole";
+import { expectDialogKeyboard } from "../test/dialogKeyboard";
 
 const NOW = "2026-10-21T15:00:00Z";
 
@@ -404,4 +405,17 @@ test("rail switch moves the selection with arrow keys like the Drafts toggle", (
   expect(onChange).toHaveBeenLastCalledWith("all");
   fireEvent.click(screen.getByRole("radio", { name: "All 3" }));
   expect(onChange).toHaveBeenLastCalledWith("all");
+});
+
+test("sharing a report keeps the keyboard in its dialog and gives it back", async () => {
+  const api = consoleApi({
+    draftUpstream: vi.fn(async () => draft),
+    shareUpstream: vi.fn(), refreshUpstream: vi.fn(), getSettings: vi.fn(), updateSettings: vi.fn(),
+  });
+  render(<SupportTicketsConsole variant="owner" api={api} />);
+  fireEvent.click(await screen.findByRole("button", { name: /#3 Login loop/ }));
+  await expectDialogKeyboard(
+    await screen.findByRole("button", { name: /Share with maintainers/ }),
+    "Share with the Aperture Chat maintainers",
+  );
 });

@@ -272,6 +272,35 @@ test("title and quote formatting exports, not just bullet formatting", async () 
   expect(closingSlide).toContain('strike="sngStrike"');
 });
 
+test("a line break inside a bullet is a line break in PowerPoint, inside bold words too", async () => {
+  const deck = blankSlideDeck("Breaks");
+  deck.slides = [
+    {
+      id: "s1",
+      notes: "",
+      layout: "title-bullets",
+      title: deckRichText("Fees"),
+      bullets: [
+        { runs: [{ text: "Smith & Jones\n<flat> fee " }, { text: "due\n\nmonthly", bold: true }], level: 1 },
+        { runs: [{ text: "One line" }], level: 0 },
+      ],
+    },
+  ];
+  const { bytes } = await buildPptxExportDocument(deck);
+  const xml = storedZipEntry(bytes, "ppt/slides/slide1.xml");
+  expectWellFormedXml(xml);
+  const slide = new DOMParser().parseFromString(xml, "application/xml");
+  const paragraphs = Array.from(slide.getElementsByTagName("a:p")).map((paragraph) =>
+    Array.from(paragraph.children)
+      .filter((child) => child.tagName === "a:r" || child.tagName === "a:br")
+      .map((child) => (child.tagName === "a:br" ? "/" : `${child.getElementsByTagName("a:t")[0]!.textContent}${child.innerHTML.includes('b="1"') ? "*" : ""}`)),
+  );
+  expect(paragraphs.slice(-2)).toEqual([
+    ["Smith & Jones", "/", "<flat> fee ", "due*", "/", "/", "monthly*"],
+    ["One line"],
+  ]);
+});
+
 test("turning a layout's bold or italic off is exported, not ignored", async () => {
   const deck = blankSlideDeck("Overrides");
   deck.slides = [

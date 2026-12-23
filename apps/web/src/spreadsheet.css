@@ -296,12 +296,12 @@
 .sheet-ai-trigger:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
 .sheet-ai-trigger:focus-visible { outline: none; box-shadow: var(--tactile-raised), var(--tactile-field-focus); border-color: var(--teal); }
 
+/* Over the page, beside the field: the grid and the formula bar cut off what they hold. */
+.sheet-formula-help { position: fixed; z-index: 60; display: flex; flex-direction: column; max-width: calc(100vw - 16px); pointer-events: none; }
 .sheet-function-suggestions {
-  position: absolute;
-  z-index: 30;
-  top: calc(100% + 6px);
-  left: 0;
+  pointer-events: auto;
   width: min(420px, 86vw);
+  min-height: 0;
   max-height: 280px;
   margin: 0;
   padding: 6px;
@@ -326,10 +326,6 @@
 .sheet-function-suggestions li.is-active strong { color: var(--teal); }
 
 .sheet-function-hint {
-  position: absolute;
-  z-index: 29;
-  top: calc(100% + 6px);
-  left: 0;
   max-width: min(560px, 90vw);
   padding: 6px 10px;
   border: 1px solid var(--border);
@@ -406,9 +402,12 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overflow: clip;
 }
 
-.sheet-pane { position: absolute; overflow: hidden; }
+/* Clip, never scroll: typing or a focused control must not push the cells out
+   from under their column letters. (hidden is the fallback for old browsers.) */
+.sheet-pane { position: absolute; overflow: hidden; overflow: clip; }
 .sheet-pane-content { position: absolute; top: 0; left: 0; will-change: transform; }
 
 .sheet-gridline { position: absolute; height: 1px; background: var(--sheet-grid); pointer-events: none; }
@@ -548,12 +547,12 @@
 }
 .sheet-cell-editor textarea,
 .sheet-cell-editor .sheet-formula-mirror {
+  max-width: 100%;
   font: 500 13px/19px "Plus Jakarta Sans", "SF Pro Text", system-ui, sans-serif;
-  white-space: pre;
-  overflow-wrap: normal;
-  word-break: normal;
 }
-.sheet-cell-editor .sheet-formula-mirror { inset: 1px 4px; }
+.sheet-cell-editor textarea { max-height: calc(var(--sheet-editor-height, 100vh) - 6px); padding: 0; }
+/* The same box as the text field, so both wrap at the same word. */
+.sheet-cell-editor .sheet-formula-mirror { inset: 1px 4px; width: auto; }
 
 /* Headers */
 .sheet-col-headers,
@@ -1139,6 +1138,8 @@
   .sheet-formula-bar { grid-template-columns: 64px minmax(0, 1fr) auto; }
   .sheet-fx { display: none; }
   .sheet-name-box { padding: 0 6px; font-size: 12px; }
+  /* The assistant's pull tab sits on this edge, wherever the bar has scrolled to. */
+  .rail-drawer-mode .sheet-formula-bar { padding-left: 30px; }
   .sheet-tabs { padding: 4px 6px; }
   .sheet-find-options { grid-template-columns: 1fr; }
 }

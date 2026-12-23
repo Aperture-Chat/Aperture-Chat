@@ -546,6 +546,24 @@ test("settings save the name and group sharing", async () => {
   });
 });
 
+test("settings keep a group whose name holds a comma", async () => {
+  const [group, ...others] = sampleData.groups;
+  const shared = knowledgeBase({ acl: "Groups: Litigation, NY", acl_group_ids: [group.id], owner_group_id: group.id });
+  stubFetch((url, init) =>
+    url.includes("/api/admin/knowledge-configs/kb-synthetic") && init?.method === "PATCH" ? json(configRecord(shared)) : undefined,
+  );
+  renderLibrary([shared], undefined, { groups: [{ ...group, name: "Litigation, NY" }, ...others] });
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: /Settings/ }));
+  const settings = screen.getByRole("form", { name: "Synthetic Matter Files settings" });
+  expect(within(settings).getByRole("checkbox", { name: /Litigation, NY/ })).toBeChecked();
+  fireEvent.change(within(settings).getByLabelText("Name"), { target: { value: "Renamed Base" } });
+  fireEvent.click(within(settings).getByRole("button", { name: "Save changes" }));
+
+  await waitFor(() => expect(requests.some((request) => request.method === "PATCH")).toBe(true));
+  expect(requests.find((request) => request.method === "PATCH")?.body).toEqual({ name: "Renamed Base", acl_group_ids: [group.id] });
+});
+
 test("people without authoring rights see shared knowledge read-only", async () => {
   stubFetch();
   renderLibrary([knowledgeBase({ owner_user_id: "someone-else" })], "USER");

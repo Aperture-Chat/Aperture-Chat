@@ -1,0 +1,8 @@
+/* The card a link opened, picked out for a moment. It fades with the card's own
+   border and shadow transition, which reduced motion already turns off. */
+.ws-card.is-opened,
+.ws-card.is-opened:hover {
+  border-color: var(--teal-2);
+  box-shadow: 0 0 0 3px var(--teal-ring), var(--shadow);
+}
+.ws-card:focus-visible { border-radius: var(--radius); }

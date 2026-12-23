@@ -185,12 +185,18 @@ export function profileDraftFromUser(user: User): ProfileDraft {
   };
 }
 
+/** "example.com" is how people say an address; a link needs "https://" too. */
+function webAddress(typed: string): string {
+  const address = typed.trim();
+  return /^[^\s:/@.]+(\.[^\s:/@.]+)+([/?#]\S*)?$/.test(address) ? `https://${address}` : address;
+}
+
 /** An empty string clears a field. The API reads null as "leave it alone". */
 export function profileUpdateFromDraft(draft: ProfileDraft): AccountProfileUpdateRequest {
   return {
     display_name: draft.displayName.trim(),
     firm_name: draft.firmName.trim(),
-    website_url: draft.websiteUrl.trim(),
+    website_url: webAddress(draft.websiteUrl),
     phone: draft.phone.trim(),
     bio: draft.bio.trim(),
     avatar_url: draft.avatarUrl.trim(),
@@ -217,10 +223,10 @@ function dataUrlByteLength(value: string): number | null {
 
 /** The first problem with a draft, or null when it can be sent. */
 export function profileDraftProblem(draft: ProfileDraft): string | null {
-  const websiteUrl = draft.websiteUrl.trim();
+  const websiteUrl = webAddress(draft.websiteUrl);
   const avatarUrl = draft.avatarUrl.trim();
   if (!draft.displayName.trim()) return "Enter a display name.";
-  if (websiteUrl && !/^https?:\/\/\S+$/i.test(websiteUrl)) return "Use a complete http(s) website URL.";
+  if (websiteUrl && !/^https?:\/\/\S+$/i.test(websiteUrl)) return "Enter a web address, such as example.com.";
   if (avatarUrl && !isProfileImageReference(avatarUrl)) {
     return "Use an http(s), relative, or uploaded image for your profile photo.";
   }

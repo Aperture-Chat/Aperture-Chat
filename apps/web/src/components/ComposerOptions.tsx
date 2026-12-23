@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { sentenceList } from "../lib/workTrace";
 import type { RailSwitchOption } from "./RailSwitch";
 
 export type SendMenuTab = "settings" | "resources";
@@ -78,6 +79,16 @@ export function webOptionDetail(available: boolean) {
 
 export function agentOptionDetail(agentName?: string) {
   return agentName ? `Using ${agentName}.` : "Let a specialized assistant answer.";
+}
+
+/** Why the agents shared with someone who has no others cannot be chosen. */
+export function lockedAgentsNote(names: readonly string[]) {
+  return `${sentenceList(names)} ${names.length === 1 ? "needs" : "need"} Hermes approval first. Ask your administrator.`;
+}
+
+/** The switch of someone who has no agents: the model may use their tools. */
+export function ownToolsOptionDetail(toolCount: number) {
+  return toolCount > 0 ? "Let the assistant use your tools." : "You have no agents or tools yet.";
 }
 
 /** Where the chat is filed, in words. `waiting`: a new chat, linked once it is sent. */

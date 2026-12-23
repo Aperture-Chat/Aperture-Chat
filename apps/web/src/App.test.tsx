@@ -169,7 +169,7 @@ test("Help lets a user submit a platform issue with an optional screenshot", asy
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Help" }));
   expect(await screen.findByRole("dialog", { name: "Help" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /Report a problem/i }));
+  fireEvent.click(screen.getByRole("button", { name: /^Report a problem\s*Report an issue/i }));
 
   const reportDialog = await screen.findByRole("dialog", { name: "Report a problem" });
   expect(reportDialog).toBeInTheDocument();
@@ -2072,6 +2072,9 @@ function bootstrapFetchFor(me: (typeof sampleData)["me"]) {
         by_model: [], by_user: [], by_day: [], by_surface: [], backfilled_record_count: 0,
       });
     }
+    if (url.endsWith("/api/chat/threads/thread-missing")) {
+      return new Response(JSON.stringify({ detail: "This chat is not available." }), { status: 404 });
+    }
     if (url.includes("/api/chat/threads")) {
       return json([
         {
@@ -2130,7 +2133,7 @@ test("deep link to an unknown chat thread falls back to chat with a notice", asy
   window.history.pushState({}, "", "/chat/thread-missing");
   vi.stubGlobal("fetch", bootstrapFetchFor(sampleData.users.find((user) => user.id === "user-admin") ?? sampleData.me));
   render(<App />);
-  expect(await screen.findByText(/That chat is not in your workspace/)).toBeInTheDocument();
+  expect(await screen.findByText(/That chat is not available/)).toBeInTheDocument();
   await waitFor(() => expect(window.location.pathname).toBe("/chat"));
 });
 
@@ -2153,6 +2156,36 @@ test("unknown paths fall back to chat and browser back returns to the previous s
   window.dispatchEvent(new PopStateEvent("popstate"));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Agent workspace sections" })).not.toBeInTheDocument());
   expect(await screen.findByRole("button", { name: "Select model" })).toBeInTheDocument();
+});
+
+test("a knowledge base has its own address, which opens it and follows the person out", async () => {
+  const base = sampleData.knowledgeBases[0];
+  window.history.pushState({}, "", `/library/knowledge/${base.id}`);
+  vi.stubGlobal("fetch", bootstrapFetchFor(sampleData.users.find((user) => user.id === "user-admin") ?? sampleData.me));
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "All knowledge bases" }));
+  await waitFor(() => expect(window.location.pathname).toBe("/library/knowledge"));
+  expect(screen.queryByRole("button", { name: "All knowledge bases" })).not.toBeInTheDocument();
+});
+
+test("the notice about an automation that failed leads to that automation", async () => {
+  const me = sampleData.users.find((user) => user.id === "user-admin") ?? sampleData.me;
+  const failed = {
+    id: "automation-late", name: "Rent digest", created_by: me.id, enabled: true, trigger_type: "weekly", surface: "chat",
+    prompt: "", steps: [], run_history: [], last_run_status: "failed: The model did not answer.", next_run_at: "2027-01-04T09:00:00Z",
+  };
+  const answer = bootstrapFetchFor(me);
+  window.history.pushState({}, "", "/agents");
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const response = await answer(input);
+    if (!String(input).includes("/api/bootstrap")) return response;
+    return new Response(JSON.stringify({ ...(await response.json()), automations: [failed] }), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+  render(<App />);
+  const notice = await screen.findByText(/Rent digest/);
+  fireEvent.click(within(notice.closest(".ws-notice") as HTMLElement).getByRole("button"));
+  await waitFor(() => expect(window.location.pathname).toBe("/automations/automation-late"));
 });
 
 test("sign-out replaces the URL with the chat root", async () => {

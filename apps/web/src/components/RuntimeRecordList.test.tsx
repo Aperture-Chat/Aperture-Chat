@@ -98,7 +98,7 @@ test("Escape closes the conversation", async () => {
   render(<RuntimeRecordList records={[CHAT_RUN]} ariaLabel="Runs" formatTime={formatTime} loadThreadRecords={async () => []} />);
   fireEvent.click(screen.getByRole("button", { name: /Open the conversation/ }));
   await screen.findByRole("dialog");
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 

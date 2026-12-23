@@ -119,7 +119,7 @@ test("audit insights chart the selected range and open the records behind a mark
   expect(within(dayDialog).getByText("USER_UPDATED")).toBeInTheDocument();
   expect(within(dayDialog).getByText("PROVIDER_SYNC_FAILED")).toBeInTheDocument();
   expect(within(dayDialog).queryByText("CHAT_COMPLETION")).not.toBeInTheDocument();
-  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
   const breakdown = screen.getByRole("region", { name: "Alert breakdown" });

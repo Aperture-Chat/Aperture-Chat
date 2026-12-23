@@ -1,5 +1,6 @@
 import { FlaskConical, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useModalFocus } from "../lib/useModalFocus";
 import type {
   AdminContentFilterCreateRequest,
   AdminContentFilterUpdateRequest,
@@ -213,6 +214,10 @@ export function ModelFilterDialog({
     }
   }
 
+  // Escape goes back one step at a time, as "Back to filters" does.
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, () => (editor ? setEditor(null) : onClose()));
+
   const editorValid =
     editor !== null &&
     editor.name.trim().length > 0 &&
@@ -222,6 +227,8 @@ export function ModelFilterDialog({
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal model-filter-modal"
         role="dialog"
         aria-modal="true"

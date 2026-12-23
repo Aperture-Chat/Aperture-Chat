@@ -514,7 +514,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Select your name at the bottom of the sidebar, then choose Admin console. Users opens with an Access requests panel that lists each person's name, email, and request time.",
       "Check that you recognize the person and the email address.",
       "In Approve as, keep User, then choose Approve. The status reads \"… was approved as User.\"",
-      "In Finish sign-in setup, choose Set temporary password.",
+      "The temporary password window opens by itself when the person has no way to sign in yet. If you closed it, choose Set temporary password in Finish sign-in setup.",
       "Choose Generate (or type at least 12 characters), keep Temporary password on, and choose Set password.",
       "Choose Copy, share the password over your safe channel, then choose Done in the dialog and Done in Finish sign-in setup. The row now shows local under Auth.",
       "The person chooses Email & password on the sign-in page, signs in with the temporary password, enters their own password twice on Set a new password, and chooses Set password and continue.",
@@ -526,7 +526,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         label: "Organization SSO, no password (shown)",
         steps: [
           "Make sure single sign-on is set up on the SSO tab and the person has an account at your identity provider with a verified email on an allowed domain.",
-          "Approve the request as User. In Finish sign-in setup, choose Done. Do not set a password.",
+          "Approve the request as User. If the temporary password window opens, close it without setting a password. In Finish sign-in setup, choose Done.",
           "Tell the person to open the workspace, enter their work email, and choose Continue with SSO.",
           "They sign in at the identity provider and land on the welcome card.",
           "Users shows the account Active, with sso under Auth.",
@@ -537,7 +537,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         steps: [
           "In Access requests, choose Decline on the request you do not recognize. There is no confirmation step.",
           "The status reads \"… access request was declined.\" The pending account is deleted.",
-          "If that person tries to sign in, they see \"Unknown local account.\" They can submit a new request later.",
+          "If that person tries to sign in, they see \"That email and password did not match.\" They can submit a new request later.",
         ],
       },
       {
@@ -553,13 +553,12 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "The status reads \"… was approved as User.\" and the request leaves the queue.",
       "Users shows the person Active, with local under Auth after a password is set, or sso for the SSO path.",
       "The person reaches the welcome card and gets a real reply to a first message.",
-      "A declined person's sign-in attempt shows \"Unknown local account.\"",
+      "A declined person's sign-in attempt shows \"That email and password did not match.\"",
     ],
     troubleshooting: [
       { symptom: "\"Access was not approved. This access request is no longer pending.\"", fix: "Another administrator already approved or declined it. Reload Users to see the current queue." },
       { symptom: "\"Access was not approved. Enable a Luna model for this workspace before approving temporary access.\"", fix: "Approve as User instead, or ask your service team to enable a Luna model." },
-      { symptom: "The approved person sees \"Unknown local account.\"", fix: "Approved accounts start as SSO accounts. Set a temporary password (Finish sign-in setup, or Password in the row's Actions), or have them use Continue with SSO." },
-      { symptom: "\"Invalid local credentials.\"", fix: "The temporary password was mistyped. Set a new one; each new password replaces the last." },
+      { symptom: "The approved person sees \"That email and password did not match.\"", fix: "The account may have no password yet, or the temporary password was mistyped. Set a temporary password (Finish sign-in setup, or Password in the row's Actions); each new password replaces the last. Or have them use Continue with SSO." },
       { symptom: "Set password stays unavailable in the password dialog", fix: "Passwords need at least 12 characters. Choose Generate." },
       { symptom: "The person's model menu reads No models available", fix: "None of their groups carries a model. Grant one to Default Users in Model Access, or choose Access on their Users row to see why." },
       { symptom: "\"Too many access requests for this email. Try again shortly.\"", fix: "The sign-in page accepts three requests per email in a short window. Wait a minute, then submit once." },
@@ -693,13 +692,13 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       {
         title: "Check a declined request",
         focus: "accessDeclinedSignin",
-        caption: "A declined request leaves no account: \"Unknown local account.\"",
+        caption: "A declined request leaves no account, so the sign-in does not match.",
         narration: "A declined person has no account. If they try to sign in, they see Unknown local account. They can submit a new request later.",
         durationSeconds: 10,
       },
       {
         title: "SSO path: approve, then Done",
-        caption: "When SSO is set up, approve as User and choose Done. No password.",
+        caption: "When SSO is set up, approve as User, close the password window if it opens, and choose Done.",
         narration:
           "Now the S S O path. When single sign-on is set up and the person has an account at your identity provider, approve the request the same way, then choose Done. Do not set a password.",
         durationSeconds: 14,
@@ -755,8 +754,8 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       "Choose Create Account. The status reads \"… was created through the admin API.\" The new row shows sso under Auth.",
       "For someone who signs in with a password, choose Password in the row's Actions, then Generate, keep Temporary password on, and choose Set password. Auth changes to local.",
       "To change a role, choose it in the row's Role menu. It saves immediately.",
-      "To pause access, choose Deactivate in the row's Actions. Choose Activate to restore it.",
-      "To delete a leaver, choose the trash button in the row's Actions. Deletion is immediate and permanent.",
+      "To pause access, choose Deactivate in the row's Actions, then Deactivate again to confirm. Choose Activate to restore it.",
+      "To delete a leaver, choose the trash button in the row's Actions. Read what will be erased, then choose Delete account. This cannot be undone.",
     ],
     paths: [
       {
@@ -779,7 +778,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
         label: "Several accounts at once (shown)",
         steps: [
           "Tick the checkbox at the start of each row.",
-          "Choose Deactivate at the top of the list. The status reads \"Deactivated N users through the admin API.\"",
+          "Choose Deactivate at the top of the list, check the names, then choose Deactivate again. The status reads \"Deactivated N users through the admin API.\"",
           "Bulk deactivation also deletes each person's saved personalization memories. A row's own Deactivate button keeps them.",
           "Reactivate people one at a time with Activate.",
         ],
@@ -805,7 +804,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       { symptom: "\"Reactivate the account before setting its password.\"", fix: "Choose Activate in the row's Actions, then set the password." },
       { symptom: "\"… was not deleted. Tenant admins can only delete regular users in their own tenant.\"", fix: "Administrator accounts are managed by your service team." },
       { symptom: "\"This action is blocked by administrative continuity policy.\"", fix: "The change would leave the organization without an administrator. Ask your service team." },
-      { symptom: "A password reset did not reset two-step verification", fix: "Correct: Password does not reset the authenticator, and this screen has no authenticator reset. Verify the person's identity through your organization's recovery process and contact your service team." },
+      { symptom: "A password reset did not reset two-step verification", fix: "Password does not change the authenticator. First make sure the request really comes from that person. Then open More (the three dots) at the end of their row and choose Reset two-step verification. They are signed out, and can sign in with their password and set up a new phone." },
     ],
     scenes: [
       {
@@ -918,7 +917,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       },
       {
         title: "Delete a leaver",
-        caption: "The trash button deletes the account and its chat history at once.",
+        caption: "Choose the trash button, read what will be erased, then choose Delete account.",
         narration:
           "To remove a leaver, choose the trash button in the row's Actions. There is no confirmation step: the account and its chat history are permanently deleted, and the status confirms it. Deactivate instead if you might need the account again.",
         durationSeconds: 16,
@@ -974,7 +973,8 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       {
         label: "Remove a group",
         steps: [
-          "Choose the trash button on its card, or tick several cards and choose Remove selected. There is no confirmation step.",
+          "Choose the trash button on its card, or tick several cards and choose Remove selected.",
+          "Read the question. It lists what is shared with the group and what will be turned off. Then choose Remove group.",
           "Members lose the access that came through that group. Default Users cannot be removed.",
         ],
       },
@@ -2253,7 +2253,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       {
         label: "Remove an action",
         steps: [
-          "Choose the trash button on its row. It is deleted for the whole workspace at once, with no confirmation.",
+          "Choose the trash button on its row, then choose Delete response action. It is deleted for the whole workspace and cannot be undone.",
         ],
       },
     ],
@@ -2366,7 +2366,7 @@ export const ADMIN_TRAINING_VIDEOS: AdminTrainingVideo[] = [
       },
       {
         title: "Switch it to Draft",
-        caption: "Turn it off: Draft hides the button from replies. The trash button deletes it.",
+        caption: "Turn it off: Draft hides the button from replies. The trash button asks, then deletes it.",
         narration:
           "Switch an action off to set it to Draft. The button disappears from replies until you turn it back on. The trash button deletes it for everyone, with no confirmation.",
         durationSeconds: 12,

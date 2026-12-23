@@ -1,6 +1,7 @@
 import { ChevronRight, Eye, LayoutGrid, Rows3, Search, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useModalFocus } from "../lib/useModalFocus";
 
 export type AuditInvestigationRow = {
   label: string;
@@ -227,21 +228,14 @@ export function AuditInvestigationDialog({
     }));
   }, [item.sections, query]);
 
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onCloseRef.current();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, []);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, onClose);
 
   return createPortal(
     <div className="modal-backdrop audit-investigation-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal audit-investigation-modal"
         role="dialog"
         aria-modal="true"
@@ -259,7 +253,6 @@ export function AuditInvestigationDialog({
             <p>{intro}</p>
           </div>
           <button
-            autoFocus
             className="icon-button"
             type="button"
             aria-label={`Close ${item.label} investigation`}

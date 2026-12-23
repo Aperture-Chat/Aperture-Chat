@@ -1,0 +1,15 @@
+/* Knowledge > Test a question. Rows reuse the document rows from
+   library-console.css; a passage is read in full, so nothing is cut off. */
+
+.library-page .knowledge-found-passages { max-height: none; }
+.library-page .knowledge-found-passages .knowledge-document-row-item {
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: start;
+}
+.library-page .knowledge-found-text {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}

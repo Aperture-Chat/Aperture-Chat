@@ -11,6 +11,7 @@ import {
   routesEqual,
   viewKeyForRoute,
   type AppRoute,
+  routeLabel,
 } from "./appRoute";
 
 describe("parsePath", () => {
@@ -19,6 +20,7 @@ describe("parsePath", () => {
     expect(parsePath("")).toEqual({ kind: "chat" });
     expect(parsePath("/chat")).toEqual({ kind: "chat" });
     expect(parsePath("/drafts/")).toEqual({ kind: "drafts" });
+    expect(parsePath("/review")).toEqual({ kind: "review" });
     expect(parsePath("/agents")).toEqual({ kind: "agents", section: "agents" });
     expect(parsePath("/automations")).toEqual({ kind: "agents", section: "automations" });
     expect(parsePath("/library")).toEqual({ kind: "library", section: "knowledge" });
@@ -35,6 +37,8 @@ describe("parsePath", () => {
   test("ids are URL-decoded and trailing slashes are tolerated", () => {
     expect(parsePath("/chat/thread%20one/")).toEqual({ kind: "chat", threadId: "thread one" });
     expect(parsePath("/drafts/draft-9")).toEqual({ kind: "drafts", draftId: "draft-9" });
+    expect(parsePath("/review/review%209")).toEqual({ kind: "review", reviewId: "review 9" });
+    expect(parsePath("/review/%20")).toBeNull();
   });
 
   test("every console section round-trips", () => {
@@ -46,6 +50,13 @@ describe("parsePath", () => {
       const route: AppRoute = { kind: "platform", section };
       expect(parsePath(routeToPath(route))).toEqual(route);
     }
+    for (const route of [
+      { kind: "agents", section: "agents", itemId: "agent 1" },
+      { kind: "agents", section: "automations", itemId: "auto-1" },
+      { kind: "library", section: "knowledge", itemId: "base/1" },
+    ] as const) {
+      expect(parsePath(routeToPath(route))).toEqual(route);
+    }
     expect(parsePath(routeToPath({ kind: "library", section: "tools" }))).toEqual({ kind: "library", section: "tools" });
   });
 
@@ -55,6 +66,9 @@ describe("parsePath", () => {
     expect(parsePath("/platform/models/extra")).toBeNull();
     expect(parsePath("/chat/a/b")).toBeNull();
     expect(parsePath("/library/other")).toBeNull();
+    expect(parsePath("/library/tools/tool-1")).toBeNull();
+    expect(parsePath("/library/knowledge/base/more")).toBeNull();
+    expect(parsePath("/agents/%20")).toBeNull();
     expect(parsePath("/api/bootstrap")).toBeNull();
     expect(parsePath("/v1/chat/completions")).toBeNull();
     expect(parsePath("/scim/v2/Users")).toBeNull();
@@ -68,6 +82,9 @@ describe("routeToPath", () => {
   test("encodes ids and formats sections", () => {
     expect(routeToPath({ kind: "chat", threadId: "a b/c" })).toBe("/chat/a%20b%2Fc");
     expect(routeToPath({ kind: "drafts" })).toBe("/drafts");
+    expect(routeToPath({ kind: "review" })).toBe("/review");
+    expect(routeToPath({ kind: "review", reviewId: "a b" })).toBe("/review/a%20b");
+    expect(routeLabel({ kind: "review" })).toBe("open Review");
     expect(routeToPath({ kind: "agents", section: "automations" })).toBe("/automations");
     expect(routeToPath({ kind: "library", section: "tools" })).toBe("/library/tools");
     expect(routeToPath({ kind: "admin", section: "model-access" })).toBe("/admin/model-access");
@@ -75,7 +92,7 @@ describe("routeToPath", () => {
   });
 
   test("view keys map to and from routes", () => {
-    for (const view of ["chat", "drafts", "agents", "library", "admin", "platform"] as const) {
+    for (const view of ["chat", "drafts", "review", "agents", "library", "admin", "platform"] as const) {
       expect(viewKeyForRoute(defaultRouteForView(view))).toBe(view);
     }
   });

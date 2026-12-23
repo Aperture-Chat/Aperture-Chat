@@ -1,3 +1,4 @@
+import { recordQuery, type RecordPage } from "../exportRows";
 import { apiRequest, pathId, tenantHeaders, type ApiMutationOptions } from "./http";
 import { mapModelConfigRecordToDisplay } from "./bootstrap";
 import { usageBudgetRequest, type TenantUsageBudgetSnapshot } from "./platform";
@@ -78,13 +79,66 @@ export function listAdminUsers(userId: string, options: ApiMutationOptions = {})
   });
 }
 
+/** Removes a person's authenticator, and signs them out. */
+export async function resetAdminUserTwoStep(
+  userId: string,
+  targetUserId: string,
+  options: ApiMutationOptions = {},
+): Promise<void> {
+  await apiRequest<unknown>(userId, `/api/admin/users/${pathId(targetUserId)}/mfa/reset`, {
+    method: "POST",
+    signal: options.signal,
+  });
+}
+
+export async function signOutAdminUser(
+  userId: string,
+  targetUserId: string,
+  options: ApiMutationOptions = {},
+): Promise<void> {
+  await apiRequest<unknown>(userId, `/api/admin/users/${pathId(targetUserId)}/sessions/revoke`, {
+    method: "POST",
+    signal: options.signal,
+  });
+}
+
+export type TwoStepPolicyRecord = { tenant_id: string; required: boolean; generation: number };
+
+export function getAdminTwoStepPolicy(
+  userId: string,
+  tenantId: string,
+  options: ApiMutationOptions = {},
+): Promise<TwoStepPolicyRecord> {
+  return apiRequest<TwoStepPolicyRecord>(userId, `/api/admin/tenants/${pathId(tenantId)}/mfa-policy`, {
+    signal: options.signal,
+  });
+}
+
+/** Refused with a 409 when `expected_generation` is no longer the current one. */
+export function updateAdminTwoStepPolicy(
+  userId: string,
+  tenantId: string,
+  payload: { required: boolean; expected_generation: number },
+  options: ApiMutationOptions = {},
+): Promise<TwoStepPolicyRecord> {
+  return apiRequest<TwoStepPolicyRecord>(userId, `/api/admin/tenants/${pathId(tenantId)}/mfa-policy`, {
+    method: "PATCH",
+    body: payload,
+    signal: options.signal,
+  });
+}
+
+/** `temporary_password_needed` is false when the person can already sign in
+ * through the organization; without it nobody has looked. */
+export type ApprovedAccessRequest = User & { temporary_password_needed?: boolean };
+
 export function approveAdminAccessRequest(
   userId: string,
   targetUserId: string,
   role: "USER" | "TEMP_USER" | "TENANT_ADMIN",
   options: ApiMutationOptions = {},
-): Promise<User> {
-  return apiRequest<User>(userId, `/api/admin/access-requests/${pathId(targetUserId)}/approve`, {
+): Promise<ApprovedAccessRequest> {
+  return apiRequest<ApprovedAccessRequest>(userId, `/api/admin/access-requests/${pathId(targetUserId)}/approve`, {
     method: "POST",
     body: { role },
     signal: options.signal,
@@ -215,12 +269,17 @@ export function updateAdminGroup(
   });
 }
 
+/** What removing a group turned off, because only that group had it. */
+export type GroupRemoval = { turned_off?: { kind: string; id: string; name: string }[] };
+
+export const turnedOffNames = (removal: GroupRemoval) => (removal.turned_off ?? []).map((item) => item.name);
+
 export function deleteAdminGroup(
   userId: string,
   groupId: string,
   options: ApiMutationOptions = {},
-): Promise<{ status: string; id: string }> {
-  return apiRequest<{ status: string; id: string }>(userId, `/api/admin/groups/${pathId(groupId)}`, {
+): Promise<GroupRemoval> {
+  return apiRequest<GroupRemoval>(userId, `/api/admin/groups/${pathId(groupId)}`, {
     method: "DELETE",
     signal: options.signal,
   });
@@ -230,18 +289,22 @@ export function bulkDeleteAdminGroups(
   userId: string,
   payload: AdminGroupBulkDeleteRequest,
   options: ApiMutationOptions = {},
-): Promise<AdminGroupBulkDeleteResponse> {
-  return apiRequest<AdminGroupBulkDeleteResponse>(userId, "/api/admin/groups/bulk-delete", {
+): Promise<AdminGroupBulkDeleteResponse & GroupRemoval> {
+  return apiRequest<AdminGroupBulkDeleteResponse & GroupRemoval>(userId, "/api/admin/groups/bulk-delete", {
     method: "POST",
     body: payload,
     signal: options.signal,
   });
 }
 
+/** `restore_previous_groups` turns a model on again for the groups it had
+ * before it was turned off; `group_ids` is used only when it had none. */
+export type ModelAccessPatch = AdminModelAccessUpdateRequest & { restore_previous_groups?: boolean };
+
 export function updateAdminModelAccess(
   userId: string,
   modelId: string,
-  payload: AdminModelAccessUpdateRequest,
+  payload: ModelAccessPatch,
   options: ApiMutationOptions = {},
 ): Promise<ModelConfig> {
   return apiRequest<ModelConfig>(userId, `/api/admin/model-access/${pathId(modelId)}`, {
@@ -338,10 +401,9 @@ export function deleteAdminAgentProfile(
 
 export function listAdminAuditEvents(
   userId: string,
-  options: ApiMutationOptions & { limit?: number } = {},
+  options: ApiMutationOptions & Partial<RecordPage> = {},
 ): Promise<AuditEvent[]> {
-  const query = options.limit ? `?limit=${options.limit}` : "";
-  return apiRequest<AuditEvent[]>(userId, `/api/admin/audit-events${query}`, {
+  return apiRequest<AuditEvent[]>(userId, `/api/admin/audit-events${recordQuery(options)}`, {
     signal: options.signal,
   });
 }
@@ -353,14 +415,12 @@ export function listAdminThreadTitles(userId: string, threadIds: string[]): Prom
 
 export function listAdminPromptActivity(
   userId: string,
-  options: ApiMutationOptions & { targetUserId?: string; threadId?: string; limit?: number } = {},
+  options: ApiMutationOptions & { targetUserId?: string; threadId?: string } & Partial<RecordPage> = {},
 ): Promise<UserPromptRecord[]> {
   const params = new URLSearchParams();
   if (options.targetUserId) params.set("user_id", options.targetUserId);
   if (options.threadId) params.set("thread_id", options.threadId);
-  if (options.limit) params.set("limit", String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : "";
-  return apiRequest<UserPromptRecord[]>(userId, `/api/admin/prompt-activity${query}`, {
+  return apiRequest<UserPromptRecord[]>(userId, `/api/admin/prompt-activity${recordQuery(options, params)}`, {
     signal: options.signal,
   });
 }
@@ -414,13 +474,11 @@ export function getAdminUsageSummary(
 
 export function listAdminUsageRecords(
   userId: string,
-  options: ApiMutationOptions & { targetUserIds?: string[]; limit?: number } = {},
+  options: ApiMutationOptions & { targetUserIds?: string[] } & Partial<RecordPage> = {},
 ): Promise<UsageRecord[]> {
   const params = new URLSearchParams();
   for (const targetUserId of options.targetUserIds ?? []) params.append("user_id", targetUserId);
-  if (options.limit) params.set("limit", String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : "";
-  return apiRequest<UsageRecord[]>(userId, `/api/admin/usage-records${query}`, {
+  return apiRequest<UsageRecord[]>(userId, `/api/admin/usage-records${recordQuery(options, params)}`, {
     signal: options.signal,
   });
 }
@@ -470,10 +528,9 @@ export function deleteAdminAlertRule(
 
 export function listAdminAlertNotifications(
   userId: string,
-  options: ApiMutationOptions & { limit?: number } = {},
+  options: ApiMutationOptions & Partial<RecordPage> = {},
 ): Promise<AlertNotification[]> {
-  const query = options.limit ? `?limit=${options.limit}` : "";
-  return apiRequest<AlertNotification[]>(userId, `/api/admin/alert-notifications${query}`, {
+  return apiRequest<AlertNotification[]>(userId, `/api/admin/alert-notifications${recordQuery(options)}`, {
     signal: options.signal,
   });
 }
@@ -905,10 +962,9 @@ export function deleteAdminUsageAllocation(
 
 export function listAdminChatFeedback(
   userId: string,
-  options: ApiMutationOptions & { limit?: number } = {},
+  options: ApiMutationOptions & Partial<RecordPage> = {},
 ): Promise<ChatFeedbackRecord[]> {
-  const query = options.limit ? `?limit=${options.limit}` : "";
-  return apiRequest<ChatFeedbackRecord[]>(userId, `/api/admin/chat-feedback${query}`, {
+  return apiRequest<ChatFeedbackRecord[]>(userId, `/api/admin/chat-feedback${recordQuery(options)}`, {
     signal: options.signal,
   });
 }

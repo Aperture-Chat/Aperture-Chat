@@ -1,4 +1,5 @@
 import { sampleData } from "../../data/sampleData";
+import { knowledgeAudience } from "../knowledgeGroups";
 import {
   apiBase,
   authHeaders,
@@ -173,7 +174,7 @@ export function mapConnectorCatalogWithConfigs(connectors: Connector[], configs:
 }
 
 export function mapSsoConfigRecordToDisplay(record: SsoConfigRecord, index = 0): SsoConfig {
-  const enforced = Boolean(record.enabled && (record.settings.enforced ?? true));
+  const enforced = Boolean(record.enabled && record.settings.enforced);
   return {
     id: record.id || `sso-${index}`,
     name: ssoDisplayName(record),
@@ -254,7 +255,8 @@ export function mapKnowledgeConfigRecordToKnowledgeBase(
     // Sharing labels come from the authoritative ACL fields, never the
     // historical free-text settings value that can become stale after an
     // administrator changes a private base to group access (or vice versa).
-    acl: groups.length ? `Groups: ${groups.join(", ")}` : ownerName ? `Only ${ownerName}` : "Only creator",
+    acl: knowledgeAudience(groups, ownerName),
+    acl_group_ids: record.acl_group_ids,
     owner_group_id: record.acl_group_ids[0] ?? "",
     owner_user_id: record.owner_user_id,
     enabled: record.enabled,

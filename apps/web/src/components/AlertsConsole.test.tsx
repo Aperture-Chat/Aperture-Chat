@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { AlertsConsole, type AlertsConsoleApi } from "./AlertsConsole";
 import type { AlertRule, EmailSettings } from "../lib/types";
@@ -112,4 +112,45 @@ test("support-reports template prefills a rule for new reports and replies", asy
   expect(screen.getByLabelText("Action patterns")).toHaveValue(
     "support.issue_reported, support.issue_reporter_replied, support.issue_reopened",
   );
+});
+
+const nightWatch: AlertRule = {
+  id: "alert-rule-night",
+  scope: "tenant",
+  tenant_id: "tenant-example",
+  name: "Night sign-ins",
+  description: null,
+  enabled: true,
+  action_patterns: ["auth.*"],
+  detector_ids: [],
+  min_severity: "warning",
+  actor_ids: [],
+  provider_ids: [],
+  threshold_count: 1,
+  threshold_window_minutes: 5,
+  cooldown_minutes: 15,
+  recipients: ["soc@example.com"],
+  last_triggered_at: null,
+} as AlertRule;
+
+test("each rule's buttons say which rule they act on", async () => {
+  render(<AlertsConsole variant="admin" api={ownerApi({ listRules: vi.fn(async () => [nightWatch]) })} actorOptions={[]} />);
+  expect(await screen.findByRole("button", { name: "Edit Night sign-ins" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Delete Night sign-ins" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Disable Night sign-ins" })).toBeEnabled();
+});
+
+test("deleting a rule asks first and shows why it was refused", async () => {
+  const deleteRule = vi.fn().mockRejectedValueOnce(new Error("Service unavailable.")).mockResolvedValue(undefined);
+  render(<AlertsConsole variant="admin" api={ownerApi({ listRules: vi.fn(async () => [nightWatch]), deleteRule })} actorOptions={[]} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Delete Night sign-ins" }));
+  const question = screen.getByRole("dialog", { name: "Delete the rule Night sign-ins?" });
+  expect(deleteRule).not.toHaveBeenCalled();
+  expect(question).toHaveTextContent(/soc@example.com/);
+  fireEvent.click(within(question).getByRole("button", { name: "Delete rule" }));
+  expect(await within(question).findByRole("alert")).toHaveTextContent("Service unavailable.");
+  fireEvent.click(within(question).getByRole("button", { name: "Delete rule" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(deleteRule).toHaveBeenLastCalledWith("alert-rule-night");
 });

@@ -1,8 +1,9 @@
 import { Player } from "@remotion/player";
 import type { LucideIcon } from "lucide-react";
 import { BookOpen, CheckCircle2, ChevronLeft, FileVideo, ListChecks, Maximize2, Minimize2, Volume2, X } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { useModalFocus } from "../lib/useModalFocus";
 import { CarvedTray, sendScrollKeysToTray } from "./CarvedTray";
 import {
   GuidePdfDownload,
@@ -75,6 +76,14 @@ export function TrainingAccessVideo({ video, deck, onClose }: {
   );
 }
 
+/** Keeps the keyboard in a lesson. Escape leaves the large player before it
+ * closes anything, whichever of the two listeners hears it first. */
+function useLessonFocus(dialog: RefObject<HTMLElement | null>, open: boolean, onClose: () => void) {
+  useModalFocus(dialog, open, () => {
+    if (!dialog.current?.querySelector(".is-expanded")) onClose();
+  });
+}
+
 /** Detail view shared by all three surfaces: head, Remotion player, caption
  * note, outcomes, transcript, and the optional setup/quick-reference list.
  * The head buttons come in as slots so each surface keeps its exact chrome. */
@@ -124,7 +133,13 @@ function TrainingVideoDetail({
   useEffect(() => {
     const landscape = window.matchMedia?.("(orientation: landscape) and (max-width: 1000px) and (max-height: 500px)");
     const rotate = () => landscape?.matches ? setExpanded(true) : closeFullscreen();
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") closeFullscreen(); };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !playerCard.current?.classList.contains("is-expanded")) return;
+      // The first Escape is spent here; the dialog around it stays open.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeFullscreen();
+    };
     const fullscreen = () => { if (!document.fullscreenElement) setExpanded(false); };
     landscape?.addEventListener("change", rotate);
     document.addEventListener("keydown", escape);
@@ -423,6 +438,7 @@ function TrainingVideoGridLibrary({
                     className="owner-doc-card owner-video-card"
                     type="button"
                     key={video.id}
+                    data-lesson={video.id}
                     aria-label={`Watch ${video.title}`}
                     data-tooltip={`Play the ${video.title} walkthrough with narration, captions, and callouts`}
                     onClick={() => onOpenVideo(video)}
@@ -474,15 +490,29 @@ export function TrainingDocumentationModal({
 }) {
   const [selectedVideo, setSelectedVideo] = useState<TrainingDeckVideo | null>(null);
   const [openKey, setOpenKey] = useState(0);
+  const dialogRef = useRef<HTMLElement>(null);
+  const openedFrom = useRef<string | null>(null);
+  useLessonFocus(dialogRef, true, onClose);
 
   const openVideo = useCallback((video: TrainingDeckVideo) => {
+    openedFrom.current = video.id;
     setOpenKey((key) => key + 1);
     setSelectedVideo(video);
   }, []);
 
+  // The list and the lesson replace each other, and the button just pressed
+  // goes with them. Focus moves to Back, and from there to the same lesson.
+  useEffect(() => {
+    if (!openedFrom.current) return;
+    const target = selectedVideo ? "button" : `[data-lesson="${CSS.escape(openedFrom.current)}"]`;
+    dialogRef.current?.querySelector<HTMLElement>(target)?.focus();
+  }, [selectedVideo]);
+
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className={`modal owner-doc-modal${selectedVideo ? " owner-video-modal" : ""}`}
         role="dialog"
         aria-modal="true"
@@ -554,6 +584,8 @@ export function TrainingGuidePlaylist({
   const [selectedVideo, setSelectedVideo] = useState<TrainingDeckVideo | null>(null);
   const [openKey, setOpenKey] = useState(0);
   const guideBrand = brandName?.trim() || "Aperture Chat";
+  const dialogRef = useRef<HTMLElement>(null);
+  useLessonFocus(dialogRef, selectedVideo !== null, () => setSelectedVideo(null));
 
   const openVideo = useCallback((video: TrainingDeckVideo) => {
     setOpenKey((key) => key + 1);
@@ -611,6 +643,8 @@ export function TrainingGuidePlaylist({
         createPortal(
           <div className="modal-backdrop" role="presentation" onClick={() => setSelectedVideo(null)}>
             <section
+              ref={dialogRef}
+              tabIndex={-1}
               className="modal owner-doc-modal owner-video-modal"
               role="dialog"
               aria-modal="true"

@@ -241,8 +241,10 @@ function textShapeXml(
     const bullets = content.filter((bullet) => deckRunsText(bullet.runs).trim().length > 0);
     if (!bullets.length) return null;
     bullets.forEach((bullet) => {
-      const runs = bullet.runs.map((run) => runXml(run, spec, theme, defaultColor)).join("");
-      paragraphs.push(`<a:p>${paragraphProperties(spec, bullet.level)}${runs}</a:p>`);
+      // A line break inside a bullet stays in the bullet; as a paragraph of
+      // its own the second line would get a bullet mark too.
+      const lines = deckRichTextParagraphs(bullet.runs).map((runs) => runs.map((run) => runXml(run, spec, theme, defaultColor)).join(""));
+      paragraphs.push(`<a:p>${paragraphProperties(spec, bullet.level)}${lines.join("<a:br/>")}</a:p>`);
     });
   }
   const { xEmu, yEmu, wEmu, hEmu } = boxToEmu(spec.box);

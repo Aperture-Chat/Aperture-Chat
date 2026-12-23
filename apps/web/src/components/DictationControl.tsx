@@ -68,6 +68,7 @@ export function DictationControl({
   userId,
   disabled,
   subjectLabel = "message",
+  keepWordsOnLeave = false,
   onTranscript,
   onError,
 }: {
@@ -75,6 +76,9 @@ export function DictationControl({
   disabled?: boolean;
   /** What is being dictated — "message" in chat, "instruction" in Drafts. */
   subjectLabel?: string;
+  /** Leaving mid-sentence writes out what was said, instead of dropping it.
+   * For a place whose `onTranscript` still works once it is closed. */
+  keepWordsOnLeave?: boolean;
   onTranscript: (text: string) => void;
   onError: (message: string | null) => void;
 }) {
@@ -93,9 +97,6 @@ export function DictationControl({
     session.stream.getTracks().forEach((track) => track.stop());
     void session.context.close().catch(() => undefined);
   };
-
-  // Stop tracks and release the microphone if the composer unmounts mid-recording.
-  useEffect(() => teardown, []);
 
   const finishRecording = async (submit: boolean) => {
     const session = sessionRef.current;
@@ -132,6 +133,15 @@ export function DictationControl({
       setPhase("idle");
     }
   };
+
+  // Leaving mid-recording always releases the microphone.
+  const leave = () => {
+    const heard = (sessionRef.current?.chunks.length ?? 0) > 0;
+    void finishRecording(keepWordsOnLeave && heard);
+  };
+  const leaveRef = useRef(leave);
+  useEffect(() => { leaveRef.current = leave; });
+  useEffect(() => () => leaveRef.current(), []);
 
   const startRecording = async () => {
     onError(null);

@@ -518,7 +518,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       { symptom: "\"Key saved; model sync failed: Provider model sync failed: ConnectError.\"", fix: "The server cannot reach the Base URL. Check the address and port, that the local server is running and listening on the network, and that the URL ends in /v1." },
       { symptom: "\"Key saved; model sync failed: Provider model sync failed with HTTP 401.\"", fix: "The vendor rejected the key. Create a new key in the vendor's console, then use Replace on the key row." },
       { symptom: "The person sees No connected models in the Model menu.", fix: "Turn the model on in Models, and check Admin console › Model Access: the model needs a group the person belongs to, such as Default Users." },
-      { symptom: "\"Invalid local credentials.\" when the person signs in.", fix: "Check the email and the temporary password. Set a new temporary password from Role Boundary if it was lost; it is shown only once." },
+      { symptom: "\"That email and password did not match.\" when the person signs in.", fix: "Check the email and the temporary password. Set a new temporary password from Role Boundary if it was lost; it is shown only once." },
       { symptom: "The first reply's work trace shows a flag: \"Could not search the web\"", fix: "Web is on by default for new chats, and the server could not reach DuckDuckGo. The reply was written with no web results behind it. Choose another engine for Web Search in Admin console › Connections, or turn off Web in Send options." },
     ],
     scenes: [
@@ -753,7 +753,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       { symptom: "\"… model sync succeeded, but live chat validation failed …\"", fix: "The vendor listed models but could not answer a chat. Check model access for the key, the region, and the Base URL." },
       { symptom: "\"… does not expose a supported model discovery API yet.\"", fix: "Azure OpenAI, Azure Foundry, and Amazon Bedrock cannot sync a model list. Use a different provider kind for live chat." },
       { symptom: "Sync Models is greyed out.", fix: "There is no active key. Add one with API Keys › Add Key." },
-      { symptom: "Delete provider stays greyed out, or \"… still has models in use by …\"", fix: "Type the provider's name exactly to enable Delete provider. If automations or agent profiles use its models, repoint or remove them first." },
+      { symptom: "Delete provider stays greyed out in the question, or \"… still has models in use by …\"", fix: "Type the provider's name exactly to enable Delete provider. If automations or agent profiles use its models, repoint or remove them first." },
     ],
     scenes: [
       {
@@ -1358,7 +1358,7 @@ export const OWNER_TRAINING_VIDEOS: OwnerTrainingVideo[] = [
       { symptom: "The owner's role menu and bin button are greyed out.", fix: "At least one active platform owner must remain. Create a second owner first." },
       { symptom: "The bin button is greyed out on your own row.", fix: "Accounts cannot remove themselves. Ask another owner." },
       { symptom: "The key button is greyed out on an owner's row.", fix: "That owner already has a local password and changes it from their own account panel." },
-      { symptom: "The person sees \"Invalid local credentials.\"", fix: "Check the email and the temporary password. Issue a new temporary password if it was lost; it cannot be shown again." },
+      { symptom: "The person sees \"That email and password did not match.\"", fix: "Check the email and the temporary password. Issue a new temporary password if it was lost; it cannot be shown again." },
       { symptom: "Removing an owner deactivates them instead of deleting.", fix: "This is by design: owner accounts are never deleted. Another owner can reactivate them." },
     ],
     scenes: [

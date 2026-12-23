@@ -32,7 +32,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   createAdminAgentProfile,
   deleteAdminAgentProfile,
@@ -52,9 +52,11 @@ import {
   agentAudienceLabel,
   agentInitials,
   agentIssues,
+  agentIssuesHeadline,
   agentSummary,
   type AgentIssue,
 } from "../lib/agentReadiness";
+import { automationState, myAutomationsNeedingAttention } from "../lib/automationRuns";
 import {
   agentProfileCreatorMatches,
   isAgentProfile,
@@ -67,6 +69,8 @@ import type {
   ModelConfig,
   ProviderKey,
 } from "../lib/types";
+import { useOpenedCard } from "../lib/useOpenedCard";
+import "../opened-card.css";
 import { StableLabel, Toggle } from "./Primitives";
 import { PromptEditorField } from "./PromptEditorField";
 
@@ -210,11 +214,17 @@ export function AgentWorkspaceConsole({
   onDataChange,
   onUseInChat,
   sectionTabs,
+  openAgentId,
+  onOpenAutomations,
 }: {
   data: BootstrapData;
   onDataChange: (updater: (current: BootstrapData) => BootstrapData) => void;
   onUseInChat: (modelId: string) => void;
   sectionTabs?: ReactNode;
+  /** The agent a link names: its card is brought into view and picked out. */
+  openAgentId?: string;
+  /** Opens Automations, at one automation when an id is given. */
+  onOpenAutomations?: (automationId?: string) => void;
 }) {
   const agentProfiles = useMemo(
     () => visibleAgentProfiles(data),
@@ -306,7 +316,7 @@ export function AgentWorkspaceConsole({
 
   const issuesById = useMemo(() => {
     const map = new Map<string, AgentIssue[]>();
-    for (const agent of agentProfiles) map.set(agent.id, agentIssues(agentAttachments(agent), data));
+    for (const agent of agentProfiles) map.set(agent.id, agentIssues(agentAttachments(agent), data, agent));
     return map;
   }, [agentProfiles, data]);
   const mineCount = agentProfiles.filter((agent) => agentProfileCreatorMatches(data, agent)).length;
@@ -321,7 +331,10 @@ export function AgentWorkspaceConsole({
         .some((value) => value.toLowerCase().includes(normalizedQuery));
     })
     .sort((a, b) => a.name.localeCompare(b.name));
-  const draftIssues = useMemo(() => agentIssues(draftAttachments(draft, baseModels), data), [baseModels, data, draft]);
+  const draftIssues = useMemo(() => {
+    const created_by = selectedAgent?.created_by ?? data.me.id;
+    return agentIssues(draftAttachments(draft, baseModels), data, { ...draft, created_by });
+  }, [baseModels, data, draft, selectedAgent]);
 
   // A filter chip whose count dropped to zero would strand an empty view.
   useEffect(() => {
@@ -329,6 +342,12 @@ export function AgentWorkspaceConsole({
       setFilter("all");
     }
   }, [attentionCount, filter, mineCount]);
+
+  const linked = useOpenedCard(openAgentId, agentProfiles.some((agent) => agent.id === openAgentId), () => {
+    setIsEditorOpen(false);
+    setQuery("");
+    setFilter("all");
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -505,7 +524,7 @@ export function AgentWorkspaceConsole({
             group_ids: payload.group_ids,
             notes: `${draft.agentic_companion === "hermes" ? "Hermes companion enabled. " : ""}Agent profile.`,
             is_custom: true,
-            created_by: data.me.display_name,
+            created_by: data.me.id,
             context_window: payload.context_window,
             visibility: payload.visibility,
             agentic_companion: payload.agentic_companion,
@@ -541,7 +560,7 @@ export function AgentWorkspaceConsole({
     setOpenMenu(null);
     if (!agentId) return;
     const name = (targetAgent?.name ?? draft.name).trim() || "this agent";
-    if (!window.confirm(`Delete ${name}? People using it in chat will lose access.`)) return;
+    if (!window.confirm(`Delete ${name}? People using it in chat will lose access, and automations that use it will be paused.`)) return;
     setPendingAction(`agent:delete:${agentId}`);
     try {
       await deleteAdminAgentProfile(data.me.id, agentId);
@@ -631,16 +650,24 @@ export function AgentWorkspaceConsole({
   );
 
   const header = (
-    <header className="console-header">
-      <div>
-        <h1>Agents</h1>
-        <p>
-          Build focused assistants with their own instructions, knowledge,
-          and tools. Choose who can use them in your workspace.
-        </p>
-      </div>
-      {sectionTabs}
-    </header>
+    <>
+      <header className="console-header">
+        <div>
+          <h1>Agents</h1>
+          <p>
+            Build focused assistants with their own instructions, knowledge,
+            and tools. Choose who can use them in your workspace.
+          </p>
+        </div>
+        {sectionTabs}
+      </header>
+      {linked.missing && (
+        <div className="ws-notice is-warning" role="status">
+          <AlertTriangle size={16} />
+          <span>That agent is not available. It may have been deleted, or it is not shared with you.</span>
+        </div>
+      )}
+    </>
   );
 
   if (isEditorOpen) {
@@ -809,21 +836,7 @@ export function AgentWorkspaceConsole({
                       )}
                     </div>
                   )}
-                  {draftIssues.length > 0 && (
-                    <div className="agent-readiness" role="status">
-                      <strong>
-                        <AlertTriangle size={15} />{" "}
-                        {draftIssues.some((issue) => issue.severity === "blocker")
-                          ? "Chats with this agent will fail until this is fixed"
-                          : "This agent is running with less than you configured"}
-                      </strong>
-                      <ul>
-                        {draftIssues.map((issue, index) => (
-                          <li key={`${issue.kind}-${index}`}>{issue.message}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <AgentReadiness issues={draftIssues} />
                   <label>
                     Agent name
                     <input
@@ -950,7 +963,7 @@ export function AgentWorkspaceConsole({
                       label: item.name,
                       detail: item.enabled
                         ? `${item.type}${item.approval_required ? " · asks for approval" : ""}`
-                        : "Turned off — chats with this agent are refused while it is attached",
+                        : "Turned off — the agent answers without it until it is turned back on",
                       unavailable: !item.enabled,
                     }))}
                   onChange={(values) =>
@@ -1003,6 +1016,7 @@ export function AgentWorkspaceConsole({
               </Tabs.Content>
 
               <Tabs.Content value="access" className="tab-content agent-tab-content">
+                <AgentReadiness issues={draftIssues.filter((issue) => issue.leavesOut)} />
                 {isAgentAuthorRestricted ? (
                   <div className="agent-companion-row">
                     <span>
@@ -1202,6 +1216,8 @@ export function AgentWorkspaceConsole({
 
       {statusNotice}
 
+      <AutomationsNotice data={data} onOpenAutomations={onOpenAutomations} />
+
       {authoringBlockedReason && (
         <div className="ws-notice policy-callout">
           <Lock size={15} />
@@ -1326,6 +1342,8 @@ export function AgentWorkspaceConsole({
             <AgentCard
               key={agent.id}
               agent={agent}
+              cardRef={linked.cardRef(agent.id)}
+              highlighted={linked.highlightedId === agent.id}
               data={data}
               issues={issuesById.get(agent.id) ?? []}
               hermesToolId={hermesTool?.id}
@@ -1348,8 +1366,55 @@ export function AgentWorkspaceConsole({
   );
 }
 
+/** Tells the owner of an automation that failed, was paused, or missed its time. */
+function AutomationsNotice({
+  data,
+  onOpenAutomations,
+}: {
+  data: BootstrapData;
+  onOpenAutomations?: (automationId?: string) => void;
+}) {
+  const automations = myAutomationsNeedingAttention(data);
+  if (!automations.length) return null;
+  const only = automations.length === 1 ? automations[0] : null;
+  return (
+    <div className="ws-notice is-warning" role="status">
+      <AlertTriangle size={16} />
+      <span>
+        {only
+          ? `Your automation “${only.name}” needs attention: ${automationState(only).label.toLowerCase()}.`
+          : `${automations.length} of your automations need attention.`}
+        {!onOpenAutomations && " Open Automations to see what happened."}
+      </span>
+      {onOpenAutomations && (
+        <button className="secondary-button compact-button" type="button" onClick={() => onOpenAutomations(only?.id)}>
+          {only ? "Show it" : "Show automations"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AgentReadiness({ issues }: { issues: AgentIssue[] }) {
+  if (!issues.length) return null;
+  return (
+    <div className="agent-readiness" role="status">
+      <strong>
+        <AlertTriangle size={15} /> {agentIssuesHeadline(issues)}
+      </strong>
+      <ul>
+        {issues.map((issue, index) => (
+          <li key={`${issue.kind}-${index}`}>{issue.message}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function AgentCard({
   agent,
+  cardRef,
+  highlighted,
   data,
   issues,
   hermesToolId,
@@ -1366,6 +1431,9 @@ function AgentCard({
   onDelete,
 }: {
   agent: ModelConfig;
+  /** Set on the card a link opened, so it can take focus. */
+  cardRef?: RefObject<HTMLElement | null>;
+  highlighted: boolean;
   data: BootstrapData;
   issues: AgentIssue[];
   hermesToolId?: string;
@@ -1397,7 +1465,12 @@ function AgentCard({
   const modelLabel = baseModel?.name ?? agent.upstream_model_id ?? agent.provider_name ?? "Model";
   const hasMenu = canDuplicate || canEdit;
   return (
-    <article className={`ws-card agent-card ${issues.length ? "is-attention" : ""}`} aria-label={agent.name}>
+    <article
+      ref={cardRef}
+      tabIndex={cardRef && -1}
+      className={`ws-card agent-card ${issues.length ? "is-attention" : ""} ${highlighted ? "is-opened" : ""}`}
+      aria-label={agent.name}
+    >
       <div className="ws-card-head">
         <span className="ws-card-icon" aria-hidden="true">{agentInitials(agent.name)}</span>
         <div>

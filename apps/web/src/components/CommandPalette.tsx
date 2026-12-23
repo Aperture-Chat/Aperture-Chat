@@ -59,7 +59,7 @@ export const SEARCH_DEBOUNCE_MS = 200;
 const SEARCH_SECTION_LIMIT = 8;
 /** The kinds of result the shell has a screen for. Only these are asked
  * for, so the list never holds a result that cannot be opened. */
-const OPENABLE_KINDS: GlobalSearchKind[] = ["chat", "knowledge", "agent", "automation", "draft"];
+const OPENABLE_KINDS: GlobalSearchKind[] = ["chat", "knowledge", "review", "agent", "automation", "draft"];
 
 const KIND_ICONS: Record<GlobalSearchKind, LucideIcon> = {
   chat: MessageSquare,
@@ -285,6 +285,9 @@ export function CommandPalette({
     if (hit.kind === "chat" && hit.metadata.archived === true) {
       details.push("Archived conversation");
     }
+    if (hit.kind === "knowledge" && typeof hit.metadata.locator === "string") {
+      details.push(hit.metadata.locator);
+    }
     if (hit.snippet) details.push(hit.snippet);
     return details.join(" · ") || undefined;
   };
@@ -507,7 +510,7 @@ export function CommandPalette({
         <div className="command-palette-heading">
           <span>
             <strong>Search past work</strong>
-            <small>Chats first, workspace second</small>
+            <small>Chats, documents, drafts, and more</small>
           </span>
           <kbd>Ctrl / ⌘ K</kbd>
           <button className="icon-button" type="button" aria-label="Close search dialog" onClick={onClose}>
@@ -557,7 +560,7 @@ export function CommandPalette({
                   Search every chat title and message you can access. Archived chats are included.
                 </small>
                 <small>
-                  Results can also include agents, automations, drafts, and indexed documents.
+                  Results can also include agents, automations, drafts, reviews, and indexed documents.
                 </small>
               </span>
             </div>

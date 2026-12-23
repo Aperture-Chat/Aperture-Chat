@@ -10,6 +10,8 @@ import {
   MatterOptionRow,
   ToolSwitch,
   agentOptionDetail,
+  lockedAgentsNote,
+  ownToolsOptionDetail,
   knowledgeOptionDetail,
   matterOptionDetail,
   resourceListShows,
@@ -117,6 +119,16 @@ describe("option details", () => {
   test("Agent names the chosen profile", () => {
     expect(agentOptionDetail()).toBe("Let a specialized assistant answer.");
     expect(agentOptionDetail("Client Update Agent")).toBe("Using Client Update Agent.");
+  });
+
+  test("agents that wait for approval are named, one or several", () => {
+    expect(lockedAgentsNote(["Intake"])).toBe("Intake needs Hermes approval first. Ask your administrator.");
+    expect(lockedAgentsNote(["Intake", "Docket"])).toBe("Intake and Docket need Hermes approval first. Ask your administrator.");
+  });
+
+  test("without agents, the switch is about the person's own tools", () => {
+    expect(ownToolsOptionDetail(1)).toBe("Let the assistant use your tools.");
+    expect(ownToolsOptionDetail(0)).toBe("You have no agents or tools yet.");
   });
 });
 

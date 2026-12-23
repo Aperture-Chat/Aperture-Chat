@@ -15,7 +15,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 
 import {
@@ -53,6 +53,7 @@ import type {
 import { Pill } from "./Primitives";
 import { RailSwitch } from "./RailSwitch";
 import { SelectControl } from "./SelectControl";
+import { useModalFocus } from "../lib/useModalFocus";
 import { SupportHubConsole } from "./SupportHubConsole";
 import { SupportSettingsPanel } from "./SupportSettingsPanel";
 import { TicketKindIcon } from "./TicketKindIcon";
@@ -833,10 +834,17 @@ function ShareUpstreamDialog({
   };
 
   const blocked = current ? !current.hub_available : false;
+  const dialogRef = useRef<HTMLElement>(null);
+  const close = () => {
+    if (loading !== "send") onClose();
+  };
+  useModalFocus(dialogRef, true, close);
 
   return createPortal(
-    <div className="modal-backdrop" role="presentation" onClick={() => loading !== "send" && onClose()}>
+    <div className="modal-backdrop" role="presentation" onClick={close}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal support-share-modal"
         role="dialog"
         aria-modal="true"

@@ -19,6 +19,9 @@ export const AutomationsConsole = lazyWithReload("automations", () =>
 export const LibraryConsole = lazyWithReload("library", () =>
   import("../components/LibraryConsole").then((module) => ({ default: module.LibraryConsole })),
 );
+export const ReviewConsole = lazyWithReload("review", () =>
+  import("../components/ReviewConsole").then((module) => ({ default: module.ReviewConsole })),
+);
 export const KeptDraftWorkspace = lazyWithReload("drafts", () =>
   import("../components/KeptDraftWorkspace").then((module) => ({ default: module.KeptDraftWorkspace })),
 );
@@ -26,6 +29,7 @@ export const KeptDraftWorkspace = lazyWithReload("drafts", () =>
 const VIEW_CHUNKS: Partial<Record<ViewKey, { preload: () => Promise<unknown> }>> = {
   platform: PlatformConsole,
   admin: AdminConsole,
+  review: ReviewConsole,
   agents: AgentWorkspaceConsole,
   library: LibraryConsole,
   drafts: KeptDraftWorkspace,

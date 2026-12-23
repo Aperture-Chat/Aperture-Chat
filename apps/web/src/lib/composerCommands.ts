@@ -24,16 +24,25 @@ export function detectComposerCommandToken(value: string, caret: number | null):
   };
 }
 
-/** Sorts command matches so name-prefix hits rank above substring hits. */
+const NO_MATCH = Number.POSITIVE_INFINITY;
+
+/** How well a name answers what was typed, lower being better: called exactly
+ * that (a file's ending may be left out), starts with it, or contains it. */
+function matchDistance(name: string, query: string): number {
+  const typed = query.trim().toLowerCase();
+  const full = name.toLowerCase();
+  if (full === typed || full.replace(/\.[a-z0-9]{1,5}$/, "") === typed) return 0;
+  if (full.startsWith(typed)) return 1;
+  return full.includes(typed) ? 2 : NO_MATCH;
+}
+
+/** The entries that match, closest name first. */
 export function rankCommandMatches<T>(entries: T[], nameOf: (entry: T) => string, query: string): T[] {
-  const q = query.trim().toLowerCase();
   return entries
-    .filter((entry) => nameOf(entry).toLowerCase().includes(q))
-    .sort((a, b) => {
-      const aPrefix = nameOf(a).toLowerCase().startsWith(q) ? 0 : 1;
-      const bPrefix = nameOf(b).toLowerCase().startsWith(q) ? 0 : 1;
-      return aPrefix - bPrefix || nameOf(a).localeCompare(nameOf(b));
-    });
+    .map((entry) => ({ entry, name: nameOf(entry), distance: matchDistance(nameOf(entry), query) }))
+    .filter(({ distance }) => distance !== NO_MATCH)
+    .sort((a, b) => a.distance - b.distance || a.name.localeCompare(b.name))
+    .map(({ entry }) => entry);
 }
 
 /** Bases named by the query, then the bases holding a file it names, so typing
@@ -60,25 +69,30 @@ export function knowledgeCommandItems(
 ): KnowledgeCommandItem[] {
   const files = bases.flatMap((base) => (docsByBase[base.id] ?? []).map((doc) => ({ base, doc })));
   const matchingFiles = rankCommandMatches(files, (entry) => entry.doc.name, query);
-  return [
-    ...matchingKnowledgeBases(bases, matchingFiles, query).map((base) => ({
-      kind: "knowledge-base" as const,
-      id: `kb-${base.id}`,
-      section: "Knowledge bases",
-      name: base.name,
-      detail: `${base.document_count} files · ${base.source}`,
-      base,
-    })),
-    ...matchingFiles.map((entry) => ({
-      kind: "knowledge-file" as const,
-      id: `file-${entry.doc.id}`,
-      section: "Files in knowledge sources",
-      name: entry.doc.name,
-      detail: `In ${entry.base.name}`,
-      doc: entry.doc,
-      base: entry.base,
-    })),
-  ];
+  const baseItems = matchingKnowledgeBases(bases, matchingFiles, query).map((base) => ({
+    kind: "knowledge-base" as const,
+    id: `kb-${base.id}`,
+    section: "Knowledge bases",
+    name: base.name,
+    detail: `${base.document_count} files · ${base.source}`,
+    base,
+  }));
+  const fileItems = matchingFiles.map((entry) => ({
+    kind: "knowledge-file" as const,
+    id: `file-${entry.doc.id}`,
+    section: "Files in knowledge sources",
+    name: entry.doc.name,
+    detail: `In ${entry.base.name}`,
+    doc: entry.doc,
+    base: entry.base,
+  }));
+  // Enter takes the first row, and a whole base is a lot to attach by mistake:
+  // once something is typed, a base leads only when its own name fits better.
+  const [firstBase] = baseItems;
+  const [firstFile] = fileItems;
+  const filesLead = query.trim() !== "" && firstBase && firstFile
+    && matchDistance(firstFile.name, query) <= matchDistance(firstBase.name, query);
+  return filesLead ? [...fileItems, ...baseItems] : [...baseItems, ...fileItems];
 }
 
 export function groupCommandSections<T extends CommandMenuEntry>(items: T[]) {

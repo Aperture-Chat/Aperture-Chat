@@ -1,0 +1,38 @@
+/* A question waiting for an answer is above search (96) and the document viewer
+   (130), and below the lists a field in it may open (235). */
+.modal-backdrop:has(> .confirm-dialog) {
+  z-index: 140;
+}
+
+/* What is lost and what is kept, in a size people can read before deciding. */
+.confirm-dialog .confirm-dialog-body {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.confirm-dialog .confirm-dialog-body p {
+  margin: 0;
+  font-size: inherit;
+}
+
+.confirm-dialog .confirm-dialog-body strong {
+  color: var(--text-strong);
+}
+
+.confirm-dialog .confirm-dialog-body ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.confirm-dialog .key-reveal-header .icon-button {
+  flex: none;
+}
+
+.confirm-dialog .modal-actions button {
+  min-height: 40px;
+}

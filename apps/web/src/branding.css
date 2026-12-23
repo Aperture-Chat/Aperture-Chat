@@ -282,11 +282,12 @@ img[data-brand-pending] {
   object-fit: contain;
 }
 
+/* The stage behind it is white in both themes. */
 .branding-image-drop-hint {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--muted);
+  color: #536a6d;
   font-size: 12px;
   font-weight: 600;
 }

@@ -15,7 +15,9 @@ import type {
   ChatFeedbackRecord,
   ChatFeedbackSubmitRequest,
   ChatRole,
+  ChatSession,
   ChatThread,
+  ChatThreadChanges,
   ChatTokenUsage,
   CloudAttachmentItem,
   MemorySavedNotice,
@@ -30,11 +32,19 @@ export type ChatFolder = {
   name: string;
   created_at: string;
   tenant_id?: string | null;
+  /** The folder this one is inside; null at the top. */
+  parent_id?: string | null;
+  /** Standing notes that every chat in the folder goes by. */
+  instructions?: string;
+  /** Knowledge bases that every chat in the folder looks in. */
+  knowledge_config_ids?: string[];
 };
 
 export type ChatRuntimeOptions = {
   surface?: "chat" | "draft";
   threadId?: string | null;
+  /** The folder of a chat the server may not have yet. */
+  folderId?: string | null;
   draftTitle?: string | null;
   clientStartedAt?: string | null;
   agentProfileId?: string | null;
@@ -129,6 +139,11 @@ export function listChatThreads(userId: string, options: ApiMutationOptions = {}
   });
 }
 
+/** The person's chats without their messages: enough to see what changed. */
+export function listChatSessions(userId: string, options: ApiMutationOptions = {}): Promise<ChatSession[]> {
+  return apiRequest<ChatSession[]>(userId, "/api/chat/sessions", { signal: options.signal });
+}
+
 export function listChatFolders(userId: string, options: ApiMutationOptions = {}): Promise<ChatFolder[]> {
   return apiRequest<ChatFolder[]>(userId, "/api/chat/folders", {
     signal: options.signal,
@@ -158,17 +173,33 @@ export function deleteChatFolder(
   });
 }
 
+/** A chat as a save left it on the server. */
+export type SavedChatThread = ChatThread & {
+  /** The chat is on legal hold and kept text this save meant to remove or rewrite. */
+  kept_for_hold?: boolean;
+};
+
+/** Saves a chat with its messages. `changes` says what this page did to it, so
+ * the server never takes a message this page has not seen for a deleted one. */
 export function saveChatThread(
   userId: string,
   thread: ChatThread,
-  options: ApiMutationOptions = {},
-): Promise<ChatThread> {
-  // syncPending and the matter choice are browser-side bookkeeping and must
-  // never reach the API; only the matters API files a chat under a matter.
-  const { id, syncPending: _syncPending, pendingMatterId: _pendingMatterId, matterError: _matterError, ...payload } = thread;
-  return apiRequest<ChatThread>(userId, `/api/chat/threads/${pathId(id)}`, {
+  options: ApiMutationOptions & { changes?: ChatThreadChanges } = {},
+): Promise<SavedChatThread> {
+  // syncPending, the unsent record, and the matter choice are browser-side
+  // bookkeeping and must never reach the API; only the matters API files a
+  // chat under a matter.
+  const {
+    id,
+    syncPending: _syncPending,
+    unsent: _unsent,
+    pendingMatterId: _pendingMatterId,
+    matterError: _matterError,
+    ...payload
+  } = thread;
+  return apiRequest<SavedChatThread>(userId, `/api/chat/threads/${pathId(id)}`, {
     method: "PUT",
-    body: payload,
+    body: options.changes ? { ...payload, changes: options.changes } : payload,
     signal: options.signal,
   });
 }
@@ -189,6 +220,33 @@ export function markChatThreadRead(
     body: { message_id: messageId },
     signal: options.signal,
   });
+}
+
+/** What a person can change about a chat without touching its messages. */
+export const SEPARATE_THREAD_DETAILS = ["model_id", "pinned", "archived", "folder_id", "agent_id"] as const;
+export type ChatThreadDetails = Partial<Pick<ChatThread, (typeof SEPARATE_THREAD_DETAILS)[number]>>;
+
+/** Changes only the details sent; the chat's messages are never part of it. */
+export function changeChatThreadDetails(
+  userId: string,
+  threadId: string,
+  details: ChatThreadDetails,
+  options: ApiMutationOptions = {},
+): Promise<ChatThread> {
+  return apiRequest<ChatThread>(userId, `/api/chat/threads/${pathId(threadId)}`, {
+    method: "PATCH",
+    body: details,
+    signal: options.signal,
+  });
+}
+
+/** One chat of the person's own, as the server holds it now. */
+export function loadChatThread(
+  userId: string,
+  threadId: string,
+  options: ApiMutationOptions = {},
+): Promise<ChatThread> {
+  return apiRequest<ChatThread>(userId, `/api/chat/threads/${pathId(threadId)}`, { signal: options.signal });
 }
 
 /** Rename a chat without rewriting its messages or other session state. */
@@ -907,6 +965,7 @@ function chatRequestBody(
     stream,
     surface: runtime?.surface ?? "chat",
     thread_id: runtime?.threadId ?? null,
+    folder_id: runtime?.folderId ?? null,
     ...(runId ? { run_id: runId } : {}),
     draft_title: runtime?.draftTitle ?? null,
     client_started_at: runtime?.clientStartedAt ?? null,

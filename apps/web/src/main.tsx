@@ -1,6 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { App } from "./App";
+import { RootErrorBoundary } from "./components/RootErrorBoundary";
 // Drafts loads on its first visit, but its styles stay in the main sheet at
 // the place they always had (after the app's other component styles, before
 // styles.css), so the cascade does not change when the page opens.
@@ -53,6 +54,8 @@ applyCachedBrandBoot();
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <RootErrorBoundary>
+      <App />
+    </RootErrorBoundary>
   </React.StrictMode>,
 );

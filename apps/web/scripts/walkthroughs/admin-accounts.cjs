@@ -139,7 +139,7 @@ const adminAccess = {
     await declined.getByLabel("Email").fill(quinn.email);
     await declined.getByLabel("Password", { exact: true }).fill(syntheticPassword());
     await declined.getByRole("button", { name: "Sign in" }).click();
-    await declined.getByText("Unknown local account.").waitFor();
+    await declined.getByText("That email and password did not match.").waitFor();
     await declined.getByLabel("Password", { exact: true }).fill("");
     await shot("access-declined-signin");
   },

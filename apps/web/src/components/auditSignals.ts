@@ -2,6 +2,7 @@
 // takes records the console already loaded, so a card never claims more than
 // the current snapshot shows.
 import type { AgentRun, AuditEvent, Automation, Provider, ProviderKey, SecurityAlert, User } from "../lib/types";
+import { describeLastActive, hasSignedIn } from "../lib/lastActive";
 import type { AuditSummaryItem } from "./AuditSummaryCard";
 import { eventSeverity, isAfterHours, isGovernanceChange } from "./AuditInsights";
 
@@ -15,8 +16,6 @@ export const AUDIT_ALERT_PAGE_SIZE = 150;
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
 const KEY_EXPIRY_WINDOW_DAYS = 30;
-// Placeholder last_active values the API writes before an account first signs in.
-const NEVER_SIGNED_IN_MARKERS = new Set(["never", "pending", "provisioned via scim"]);
 const CREDENTIAL_ACTIONS = new Set([
   "auth.mfa_enabled",
   "auth.mfa_disabled",
@@ -249,14 +248,14 @@ export function passwordAdminsSignal(users: User[], requireSsoForAdmins: boolean
       {
         label: "Tenant admins on password sign-in",
         emptyText: "Every active tenant admin signs in through SSO or SCIM.",
-        items: admins.map((user) => ({ label: user.display_name || user.email, detail: `${user.email} · last active ${user.last_active}` })),
+        items: admins.map((user) => ({ label: user.display_name || user.email, detail: `${user.email} · last active: ${describeLastActive(user.last_active)}` })),
       },
       ...(owners.length
         ? [
             {
               label: "Platform owners on password sign-in",
               emptyText: "",
-              items: owners.map((user) => ({ label: user.display_name || user.email, detail: `${user.email} · last active ${user.last_active}` })),
+              items: owners.map((user) => ({ label: user.display_name || user.email, detail: `${user.email} · last active: ${describeLastActive(user.last_active)}` })),
             },
           ]
         : []),
@@ -266,7 +265,7 @@ export function passwordAdminsSignal(users: User[], requireSsoForAdmins: boolean
 
 export function neverSignedInSignal(users: User[], formatRole: Format): AuditSummaryItem {
   const records = users.filter(
-    (user) => user.active && NEVER_SIGNED_IN_MARKERS.has((user.last_active || "never").trim().toLowerCase()),
+    (user) => user.active && !hasSignedIn(user.last_active),
   );
   return {
     group: "identity",
@@ -282,7 +281,7 @@ export function neverSignedInSignal(users: User[], formatRole: Format): AuditSum
         emptyText: "Every active account has signed in at least once.",
         items: records.map((user) => ({
           label: user.display_name || user.email,
-          detail: `${user.email} · ${formatRole(user.role)} · ${user.auth_method || "sign-in method not recorded"} · ${user.last_active}`,
+          detail: `${user.email} · ${formatRole(user.role)} · ${user.auth_method || "sign-in method not recorded"} · ${describeLastActive(user.last_active)}`,
         })),
       },
     ],

@@ -73,7 +73,7 @@ const LEGACY_KINDS: Record<string, TraceKind | null> = {
 };
 
 /** Steps that can legitimately happen more than once in one reply. */
-const REPEATABLE_KINDS = new Set<TraceKind>(["continue", "resume"]);
+const REPEATABLE_KINDS = new Set<TraceKind>(["continue"]);
 
 const CONTENT_KINDS = new Set<TraceKind>(["write", "code", "diagram", "table", "image"]);
 
@@ -85,7 +85,7 @@ function plural(count: number, singular: string, many = `${singular}s`): string 
   return `${count.toLocaleString()} ${count === 1 ? singular : many}`;
 }
 
-function sentenceList(parts: string[]): string {
+export function sentenceList(parts: readonly string[]): string {
   if (parts.length <= 1) return parts.join("");
   if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
   return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
@@ -101,8 +101,14 @@ function kindOf(id: string): TraceKind | null {
   return TRACE_KINDS.has(prefix) ? (prefix as TraceKind) : "context";
 }
 
+/** The one rounding every length of time in a trace goes through. */
 function wholeSeconds(ms: number): number {
-  return Math.max(0, Math.floor(ms / 1000));
+  return Math.max(0, Math.round(ms / 1000));
+}
+
+/** Something that has finished took time, so it never reads as "0s". */
+function finishedSeconds(ms: number): number {
+  return Math.max(1, wholeSeconds(ms));
 }
 
 /* ------------------------------------------------------------------ */
@@ -124,7 +130,7 @@ function waitStep(id: string, seconds: number): ChatActivityTraceStep {
 /** How long a reply waited: before its first words (`think:first-token`), or,
  * under any other id, before the whole of it came back. */
 export function waitedStep(id: string, waitedMs: number): ChatActivityTraceStep {
-  return waitStep(id, Math.max(1, Math.round(waitedMs / 1000)));
+  return waitStep(id, finishedSeconds(waitedMs));
 }
 
 /** The wait step as traces saved it before it said what it measures. */
@@ -194,6 +200,35 @@ function routeWithoutWeb(route: ChatActivityTraceStep): ChatActivityTraceStep {
 function withWebFailureNoted(trace: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
   if (!trace.some((step) => step.id === WEB_FAILED_ID)) return trace;
   return trace.map((step) => (step.id === ROUTE_ID ? routeWithoutWeb(step) : step));
+}
+
+/* ------------------------------------------------------------------ */
+/* A dropped connection                                                */
+/* ------------------------------------------------------------------ */
+
+const RECONNECTING = "Connection lost — trying to reconnect";
+const RECONNECTED = "Connection dropped — resumed where it left off";
+const TRY_COUNT = /^Try (\d+)$/;
+
+function isReconnecting(step: { id: string; label: string }): boolean {
+  return kindOf(step.id) === "resume" && step.label === RECONNECTING;
+}
+
+/** Another attempt is starting. Attempts at the same drop share one step, which
+ * counts them; whether one worked is known only once the reply moves again. */
+function withReconnectAttempt(trace: ChatActivityTraceStep[], id: string): ChatActivityTraceStep[] {
+  const open = trace.find(isReconnecting);
+  if (!open) return [...trace, stepOf(uniqueId(trace, id), RECONNECTING, "Try 1")];
+  const tries = Number(TRY_COUNT.exec(open.detail ?? "")?.[1] ?? 1) + 1;
+  return trace.map((step) => (step === open ? stepOf(open.id, RECONNECTING, `Try ${tries}`) : step));
+}
+
+/** The reply moved again, so the attempt being made did reconnect. */
+function withReconnected(trace: ChatActivityTraceStep[]): ChatActivityTraceStep[] {
+  if (!trace.some(isReconnecting)) return trace;
+  return trace.map((step) =>
+    isReconnecting(step) ? stepOf(step.id, RECONNECTED, step.detail?.replace(TRY_COUNT, "On try $1")) : step,
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -340,7 +375,7 @@ type ResearchStep = Extract<ChatStreamActivity, { kind: "step" }>;
  * it says when it could not be done. */
 const RESEARCH_STEPS: Record<
   string,
-  { kind: TraceKind; done: (step: ResearchStep) => [label: string, detail?: string]; failed: string }
+  { kind: TraceKind; done: (step: ResearchStep) => [label: string, detail?: string]; failed: (step: ResearchStep) => string }
 > = {
   search_knowledge: {
     kind: "knowledge",
@@ -348,7 +383,7 @@ const RESEARCH_STEPS: Record<
       found
         ? [`Looked again in workspace knowledge · ${plural(found, "passage")}`, about ? `For “${about}”` : undefined]
         : ["Looked again in workspace knowledge", about ? `Nothing more matched “${about}”` : "Nothing more matched."],
-    failed: "Could not look again in workspace knowledge",
+    failed: () => "Could not look again in workspace knowledge",
   },
   search_web: {
     kind: "web",
@@ -356,32 +391,59 @@ const RESEARCH_STEPS: Record<
       found
         ? [`Searched the web again · ${plural(found, "result")}`, about ? `For “${about}”` : undefined]
         : ["Searched the web again", "No results came back."],
-    failed: "Could not search the web again",
+    failed: () => "Could not search the web again",
   },
   read_page: {
     kind: "fetch",
     done: ({ about }) => ["Read a web page", about ? pageLabel(about) : undefined],
-    failed: "Could not read a web page",
+    failed: () => "Could not read a web page",
   },
   calculate: {
     kind: "calc",
     done: ({ about }) => ["Worked out a figure", about || undefined],
-    failed: "Could not work out a figure",
+    failed: () => "Could not work out a figure",
+  },
+  use_tool: {
+    kind: "tools",
+    done: ({ about }) => [`Used ${about || "a connected tool"}`, "The assistant read what it returned."],
+    failed: ({ about }) => `Could not use ${about || "a connected tool"}`,
   },
 };
 
 function researchSteps(step: ResearchStep): ChatActivityTraceStep[] {
   const known = RESEARCH_STEPS[step.do];
   if (!known || !step.ok) {
-    const label = known ? known.failed : "Tried a step that is not available";
+    const label = known ? known.failed(step) : "Tried a step that is not available";
     return [stepOf(`flag:step-${step.number}`, label, "The reply was written without it.")];
   }
   return [stepOf(`${known.kind}:step-${step.number}`, ...known.done(step))];
 }
 
-type ActivityKind = ChatStreamActivity["kind"];
+/** What the folder of the chat gave the reply, and what of it had to be left
+ * out, with where the person can change that. */
+function folderSteps({ name, notes, knowledge, turnedOff, unavailable }: Extract<ChatStreamActivity, { kind: "folder" }>): ChatActivityTraceStep[] {
+  const used = [notes ? "the notes" : "", knowledge ? plural(knowledge, "knowledge base") : ""].filter(Boolean);
+  const leftOut = (id: string, what: string, count: number, why: string) =>
+    count
+      ? [
+          stepOf(
+            `flag:folder-${id}`,
+            `${what} ${count === 1 ? "is" : "are"} ${why}, so the reply was written without ${count === 1 ? "it" : "them"}`,
+            `You can change this in the settings of the folder ${name}.`,
+          ),
+        ]
+      : [];
+  return [
+    ...(used.length ? [stepOf("context:folder", `Used ${sentenceList(used)} of ${name}`)] : []),
+    ...leftOut("off", sentenceList(turnedOff), turnedOff.length, "turned off"),
+    ...leftOut("closed", `${plural(unavailable, "knowledge base")} of this folder`, unavailable, "no longer open to you"),
+  ];
+}
+
+/** Everything the API reports. A reconnect is the browser's own doing. */
+type ReportedActivity = Exclude<ChatStreamActivity, { kind: "resume" }>;
 type StepBuilders = {
-  [K in ActivityKind]: (activity: Extract<ChatStreamActivity, { kind: K }>) => ChatActivityTraceStep[];
+  [K in ReportedActivity["kind"]]: (activity: Extract<ReportedActivity, { kind: K }>) => ChatActivityTraceStep[];
 };
 
 /** Why another model answered: who kept `from` from answering, in plain words. */
@@ -398,6 +460,7 @@ const FALLBACK_CAUSE: Record<FallbackWhy, (from: string, servedBy: string, conti
 
 const ACTIVITY_STEPS: StepBuilders = {
   agent: ({ name }) => [stepOf("agent:profile", `Working as ${name}`, "Its instructions, knowledge, and tools apply.")],
+  folder: folderSteps,
   privacy: ({ hiddenFromModel }) => [privacyStep(hiddenFromModel)],
   knowledge: ({ passages, sources }) => knowledgeSteps(passages, sources),
   web: ({ results, engine }) => webSteps(results, engine),
@@ -444,9 +507,6 @@ const ACTIVITY_STEPS: StepBuilders = {
     ),
   ],
   hermes: ({ memories, skills, automations }) => hermesSteps(memories, skills, automations),
-  resume: ({ attempt }) => [
-    stepOf(`resume:a${attempt}`, "Connection dropped — resumed where it left off", `Reconnect ${attempt}`),
-  ],
   ask: ({ questions }) => [
     stepOf("ask:questions", `Paused to ask you ${plural(questions, "question")}`, "So the reply fits what you need"),
   ],
@@ -458,8 +518,8 @@ const ACTIVITY_STEPS: StepBuilders = {
   ],
 };
 
-function activitySteps(activity: ChatStreamActivity): ChatActivityTraceStep[] {
-  const build = ACTIVITY_STEPS[activity.kind] as (activity: ChatStreamActivity) => ChatActivityTraceStep[];
+function activitySteps(activity: ReportedActivity): ChatActivityTraceStep[] {
+  const build = ACTIVITY_STEPS[activity.kind] as (activity: ReportedActivity) => ChatActivityTraceStep[];
   return build(activity);
 }
 
@@ -477,9 +537,10 @@ export function pausedTrace(trace: ChatActivityTraceStep[] = []): ChatActivityTr
 }
 
 /** Adds what the API reported. A repeated fact replaces its step; continuation
- * rounds and reconnects always add a new one. */
+ * rounds always add a new one. */
 export function recordActivity(trace: ChatActivityTraceStep[], activity: ChatStreamActivity): ChatActivityTraceStep[] {
-  let next = trace;
+  if (activity.kind === "resume") return withReconnectAttempt(trace, `resume:a${activity.attempt}`);
+  let next = withReconnected(trace);
   for (const step of activitySteps(activity)) {
     const repeatable = REPEATABLE_KINDS.has(kindOf(step.id) as TraceKind);
     next = repeatable ? [...next, { ...step, id: uniqueId(next, step.id) }] : mergeSteps(next, [step]);
@@ -714,7 +775,8 @@ function waitFor(wait: ReplyWait): number | null {
  * for the same content. */
 export function advanceTrace(trace: ChatActivityTraceStep[], progress: TraceProgress): ChatActivityTraceStep[] {
   if (!progress.content.trim()) return trace;
-  let next = trace;
+  // Text still arriving proves the connection is back; an ending does not.
+  let next = progress.final ? trace : withReconnected(trace);
   const started = hasStep(trace, (kind, id) => kind === "think" || id === "screen:hold" || CONTENT_KINDS.has(kind as TraceKind));
   const waited = started ? null : waitFor(progress);
   if (waited !== null) next = [...next, waitedStep(FIRST_WORDS_ID, waited)];
@@ -848,7 +910,7 @@ export function finishTrace(
   trace: ChatActivityTraceStep[],
   finish: ReplyWait & { content: string; citations: ChatCitation[] },
 ): ChatActivityTraceStep[] {
-  const settled = advanceTrace(trace, { ...finish, final: true });
+  const settled = advanceTrace(withReconnected(trace), { ...finish, final: true });
   const words = proseWords(finish.content);
   const delivered = stepOf("done:reply", "Delivered the reply", words ? `≈ ${plural(words, "word")}` : undefined);
   return mergeSteps(settled, [...selfChecks(finish.content, finish.citations), delivered]);
@@ -874,6 +936,16 @@ export function liveTraceView(
   live: { content: string; startedAtMs: number; nowMs: number },
 ): LiveTraceView {
   const steps = readTrace(trace);
+  const lost = steps.findIndex(isReconnecting);
+  return lost >= 0
+    ? { steps, activeIndex: lost, current: steps[lost]!, upNext: "Carry on where the reply left off" }
+    : writingTraceView(steps, live);
+}
+
+function writingTraceView(
+  steps: TraceStep[],
+  live: { content: string; startedAtMs: number; nowMs: number },
+): LiveTraceView {
   const hasContent = Boolean(live.content.trim());
   const held = steps.some((step) => step.id === "screen:hold") && !steps.some((step) => step.id === "screen:done");
   if (!hasContent) {
@@ -925,7 +997,15 @@ export function traceSummary(steps: TraceStep[]): TraceSummary {
 
 /** "48s", "2m 05s", "1h 02m": a run's length at the precision a reader uses. */
 export function formatTraceDuration(ms: number): string {
-  const seconds = wholeSeconds(ms);
+  return secondsAsText(wholeSeconds(ms));
+}
+
+/** The same, for a run that has ended. */
+export function formatFinishedDuration(ms: number): string {
+  return secondsAsText(finishedSeconds(ms));
+}
+
+function secondsAsText(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;

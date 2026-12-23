@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { ChatMessage } from "../lib/types";
+import { finishTrace, startTrace } from "../lib/workTrace";
 import { STEP_REVEAL_MS, WorkTrace, WorkTraceStreamStatus } from "./WorkTrace";
 
 function message(overrides: Partial<ChatMessage>): ChatMessage {
@@ -419,7 +420,7 @@ describe("WorkTrace after the reply", () => {
           status: "ok",
           durationMs: 125_000,
           activityTrace: clean,
-          metadata: { chatRuntime: { agentEnabled: true } },
+          metadata: { chatRuntime: { agentEnabled: true, agentProfileId: "agent-1" } },
         })}
         state="complete"
       />,
@@ -436,6 +437,34 @@ describe("WorkTrace after the reply", () => {
     );
     expect(screen.getByText("Work trace")).toBeInTheDocument();
     expect(screen.getByText("1 step")).toBeInTheDocument();
+  });
+
+  test("a quick reply agrees with itself about how long it took", () => {
+    const quick = finishTrace(
+      startTrace({ modelLabel: "Opus", knowledge: 0, tools: 0, web: false, attachments: 0 }),
+      { content: "Done", citations: [], waitedMs: 560 },
+    );
+    render(
+      <WorkTrace
+        brandName="Aperture Chat"
+        message={message({ status: "ok", content: "Done", durationMs: 640, activityTrace: quick })}
+        state="complete"
+      />,
+    );
+    expect(screen.getByText("Worked for 1s")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Expand work trace" }));
+    expect(screen.getByText("Started writing after 1s")).toBeInTheDocument();
+  });
+
+  test("a reply over in a blink never reads as no time at all", () => {
+    render(
+      <WorkTrace
+        brandName="Aperture Chat"
+        message={message({ status: "ok", content: "Done", durationMs: 90, activityTrace: finished })}
+        state="complete"
+      />,
+    );
+    expect(screen.getByText("Worked for 1s")).toBeInTheDocument();
   });
 
   test("model-exposed thinking sits inside the expanded trace", () => {

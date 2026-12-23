@@ -18,6 +18,10 @@ export type FallbackWhy = "filter" | (typeof NAMED_FALLBACK_REASONS)[number];
 
 export type ChatStreamActivity =
   | { kind: "agent"; name: string }
+  /** What the chat's folder gave the reply. `turnedOff` names its knowledge
+   * bases that are switched off; `unavailable` counts those the person can no
+   * longer open. */
+  | { kind: "folder"; name: string; notes: boolean; knowledge: number; turnedOff: string[]; unavailable: number }
   /** Personal data was concealed in the saved chat. `hiddenFromModel`: the
    * model, too, was given only the concealed text (true) or read the real
    * values (false); absent when the reply did not say. */
@@ -144,6 +148,12 @@ const PARSERS: Record<string, Parser> = {
   agent: (raw) => {
     const name = text(raw.name);
     return name ? { kind: "agent", name } : null;
+  },
+  folder: (raw) => {
+    const name = text(raw.name);
+    const values = counts(raw, ["knowledge", "unavailable"]);
+    if (!name || !values) return null;
+    return { kind: "folder", name, notes: raw.notes === true, turnedOff: strings(raw.turned_off), ...values };
   },
   privacy: (raw) =>
     typeof raw.hidden_from_model === "boolean"

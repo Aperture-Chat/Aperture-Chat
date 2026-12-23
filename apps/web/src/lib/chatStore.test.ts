@@ -7,7 +7,7 @@ import { limitBrowserStorage } from "./__fixtures__/browserStorageQuota";
 import { draftContentDigest } from "./draftServerSync";
 import {
   messageWithActiveResponseVersion,
-  preservePendingTraceState,
+  normalizeThread,
   resumablePendingAssistant,
   targetModelForRequest,
   useChatStore,
@@ -15,7 +15,12 @@ import {
   withStreamedPendingContent,
   type ChatResponseVersion,
 } from "./chatStore";
+import { mergeThread, syncedCopy } from "./chatSync";
 import type { BootstrapData, ChatMessage, ChatThread, ModelConfig } from "./types";
+
+/** A server copy arriving on a page that has made no change of its own. */
+const preservePendingTraceState = (current: ChatThread, saved: ChatThread) =>
+  mergeThread(syncedCopy(current), current, normalizeThread(saved));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -318,13 +323,14 @@ test("a failed thread save marks it unsynced, and a later success or hydration c
   vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
   const save = vi.spyOn(api, "saveChatThread").mockRejectedValue(new Error("offline"));
   const view = renderHook(() => useChatStore(data.me.id, data));
-  await act(async () => {});
   expect(view.result.current.unsyncedThreadCount).toBe(0);
+  // The server answered and does not have this chat: it is sent, and fails.
+  await act(async () => {});
+  expect(view.result.current.unsyncedThreadCount).toBe(1);
 
   await act(async () => {
     view.result.current.togglePin("thread-unsynced");
   });
-  await act(async () => {});
   expect(view.result.current.unsyncedThreadCount).toBe(1);
   expect(view.result.current.threads.find((item) => item.id === "thread-unsynced")?.syncPending).toBe(true);
   expect(save).toHaveBeenCalled();
@@ -348,8 +354,8 @@ test("a chat the account has not received is still kept in a full browser: draft
   const draftsKey = `aperture-drafts-cache-v2:tenant-example:${data.me.id}`;
   window.localStorage.setItem(draftsKey, JSON.stringify([{ id: "held", title: "Memo", content: held, updatedAt: "2026-09-01T00:00:00Z", serverId: "d-1", serverRevision: 2, serverContentDigest: draftContentDigest(held) }]));
   window.localStorage.setItem(`aperture-chats-v2-${data.me.id}`, JSON.stringify([thread]));
-  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
-  vi.spyOn(api, "saveChatThread").mockRejectedValue(new Error("offline"));
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([thread]);
+  vi.spyOn(api, "changeChatThreadDetails").mockRejectedValue(new Error("offline"));
   const view = renderHook(() => useChatStore(data.me.id, data));
   await act(async () => {});
   // Nothing more fits: the browser's storage is full.
@@ -443,21 +449,20 @@ test("marking a chat read stores the position on the server without saving or re
   expect(markRead).toHaveBeenCalledTimes(1);
 });
 
-test("a read the server could not take yet rides along with the chat's next save", async () => {
+test("a read the server could not take yet is sent again after the chat's next save", async () => {
   const data = firstUseData();
   vi.spyOn(api, "listChatThreads").mockResolvedValue([readThread()]);
-  vi.spyOn(api, "markChatThreadRead").mockRejectedValue(new Error("409"));
-  const save = vi
-    .spyOn(api, "saveChatThread")
-    .mockImplementation(async (_user, thread) => ({ ...thread, last_read_message_id: thread.last_read_message_id ?? null }));
+  const markRead = vi.spyOn(api, "markChatThreadRead").mockRejectedValue(new Error("409"));
+  vi.spyOn(api, "changeChatThreadDetails").mockImplementation(async (_user, _id, details) => ({ ...readThread(), ...details }));
   const view = renderHook(() => useChatStore(data.me.id, data));
   await act(async () => {});
 
   await act(async () => view.result.current.markThreadRead("thread-read-sync"));
   await act(async () => view.result.current.togglePin("thread-read-sync"));
 
-  expect(save).toHaveBeenCalledTimes(1);
-  expect(save.mock.calls[0][1].last_read_message_id).toBe("a1");
+  expect(markRead).toHaveBeenCalledTimes(2);
+  expect(markRead).toHaveBeenLastCalledWith(data.me.id, "thread-read-sync", "a1");
+  expect(view.result.current.threads.find((thread) => thread.id === "thread-read-sync")?.last_read_message_id).toBe("a1");
 });
 
 test("a newer read position from this browser survives the server copy and is sent on", async () => {
@@ -665,20 +670,22 @@ test("a chat whose first save is still on its way is linked right after that sav
     .spyOn(api, "changeResourceMatter")
     .mockRejectedValueOnce(new api.ChatRequestError("Unknown private matter resource.", 404))
     .mockResolvedValue(undefined);
-  vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, thread) => ({ ...thread, matter_id: null }));
+  let finishSave!: () => void;
+  vi.spyOn(api, "saveChatThread").mockImplementation(
+    (_user, thread) => new Promise((resolve) => { finishSave = () => resolve({ ...thread, matter_id: null }); }),
+  );
   const view = renderHook(() => useChatStore(data.me.id, data));
   await act(async () => {});
 
   await act(async () => { await view.result.current.setThreadMatter("thread-first-save", "matter-a"); });
   expect(view.result.current.threads.find((thread) => thread.id === "thread-first-save")?.pendingMatterId).toBe("matter-a");
 
-  await act(async () => { view.result.current.togglePin("thread-first-save"); });
+  await act(async () => { finishSave(); });
   await act(async () => {});
   const settled = view.result.current.threads.find((thread) => thread.id === "thread-first-save");
   expect(change).toHaveBeenCalledTimes(2);
   expect(settled?.matter_id).toBe("matter-a");
   expect(settled?.pendingMatterId).toBeUndefined();
-  expect(settled?.pinned).toBe(true);
 });
 
 test("a refused matter change says why and keeps the matter the server has", async () => {
@@ -712,8 +719,8 @@ test("a save sent before a matter change cannot undo it when its reply arrives l
   const data = firstUseData();
   vi.spyOn(api, "listChatThreads").mockResolvedValue([readThread()]);
   let finishSave!: () => void;
-  vi.spyOn(api, "saveChatThread").mockImplementation(
-    (_user, thread) => new Promise((resolve) => { finishSave = () => resolve({ ...thread, matter_id: null }); }),
+  vi.spyOn(api, "changeChatThreadDetails").mockImplementation(
+    (_user, _id, details) => new Promise((resolve) => { finishSave = () => resolve({ ...readThread(), ...details, matter_id: null }); }),
   );
   vi.spyOn(api, "changeResourceMatter").mockResolvedValue(undefined);
   const view = renderHook(() => useChatStore(data.me.id, data));
@@ -1589,10 +1596,11 @@ test("a server-finished regeneration brings the notes on the version its run wro
 
 // --- saving one chat now, and the model a reply was sent to --------------
 
-test("saving a chat now reports whether the server accepted it", async () => {
+test("saving a chat now reports whether the server has it", async () => {
   const data = firstUseData();
-  vi.spyOn(api, "listChatThreads").mockResolvedValue([readThread({ id: "thread-a", title: "First" })]);
-  const save = vi.spyOn(api, "saveChatThread").mockImplementation(async (_user, saved) => saved);
+  window.localStorage.setItem(`aperture-chats-v2-${data.me.id}`, JSON.stringify([readThread({ id: "thread-a", title: "First" })]));
+  vi.spyOn(api, "listChatThreads").mockResolvedValue([]);
+  const save = vi.spyOn(api, "saveChatThread").mockRejectedValue(new Error("offline"));
   const view = renderHook(() => useChatStore(data.me.id, data));
   await act(async () => {});
 
@@ -1600,15 +1608,23 @@ test("saving a chat now reports whether the server accepted it", async () => {
   await act(async () => {
     accepted = await view.result.current.saveThreadNow("thread-a");
   });
+  expect(accepted).toBe(false);
+
+  save.mockClear();
+  save.mockImplementation(async (_user, saved) => saved);
+  await act(async () => {
+    accepted = await view.result.current.saveThreadNow("thread-a");
+  });
   expect(accepted).toBe(true);
   expect(save).toHaveBeenCalledOnce();
   expect(save.mock.calls[0][1].id).toBe("thread-a");
 
-  save.mockRejectedValue(new Error("offline"));
+  // Nothing changed since: the server already has it.
   await act(async () => {
     accepted = await view.result.current.saveThreadNow("thread-a");
   });
-  expect(accepted).toBe(false);
+  expect(accepted).toBe(true);
+  expect(save).toHaveBeenCalledOnce();
 
   // A chat this browser does not hold cannot be saved.
   save.mockClear();

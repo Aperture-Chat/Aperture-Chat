@@ -86,6 +86,23 @@ export function restoreEditorPlace(root: HTMLElement, place: EditorPlace | null)
   return true;
 }
 
+const WORD_BLOCKS = "p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th";
+
+/** Where a picture goes for a caret at `caret`: after the paragraph, list item
+ * or cell it is in, so no word is cut in two. A caret before the first word
+ * stays there, and the picture comes first. */
+export function placeForPicture(root: HTMLElement, caret: Range): Range {
+  const place = caret.cloneRange();
+  const at = caret.startContainer;
+  const block = (at instanceof Element ? at : at.parentElement)?.closest(WORD_BLOCKS);
+  if (!block || !root.contains(block)) return place;
+  place.setStart(block, 0);
+  const startsBlock = !place.toString().trim();
+  place.selectNodeContents(block);
+  place.collapse(startsBlock);
+  return place;
+}
+
 /** The last offset a range may have in `node`: characters in text, children otherwise. */
 function deepestOffset(node: Node): number {
   return node instanceof CharacterData ? node.length : node.childNodes.length;

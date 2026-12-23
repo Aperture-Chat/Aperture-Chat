@@ -415,7 +415,7 @@ body.is-resizing-rail .rail-seam {
   min-width: 16px;
   min-height: 16px;
   padding: 0 4px;
-  background: color-mix(in srgb, var(--orange) 80%, black);
+  background: color-mix(in srgb, #b9700a 80%, black);
   color: #fff;
   font-size: 11px;
   line-height: 1;

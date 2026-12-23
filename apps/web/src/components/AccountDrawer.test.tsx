@@ -1096,3 +1096,28 @@ test("a broken-up email can wrap after the @ sign", () => {
   const email = within(drawer).getByText("jordan.whitfield@harborvalepartners.example");
   expect(email.querySelector("wbr")).not.toBeNull();
 });
+
+test("answer alerts are turned on in the drawer, and the row says when the browser blocks them", async () => {
+  mockApi();
+  const permission = { value: "default" as NotificationPermission };
+  vi.stubGlobal("Notification", {
+    get permission() { return permission.value; },
+    requestPermission: async () => (permission.value = "granted"),
+  });
+  const view = render(<AppShell {...shellProps({}, "USER")} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Account:/ }));
+  const toggle = screen.getByRole("switch", { name: "Answer alerts" });
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  expect(screen.getByText(/This computer tells you when an answer is ready/)).toBeInTheDocument();
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+
+  view.unmount();
+  permission.value = "denied";
+  render(<AppShell {...shellProps({}, "USER")} />);
+  fireEvent.click(screen.getByRole("button", { name: /^Account:/ }));
+  expect(screen.getByRole("switch", { name: "Answer alerts" })).toBeDisabled();
+  expect(screen.getByText(/Your browser is blocking alerts from this site/)).toBeInTheDocument();
+});

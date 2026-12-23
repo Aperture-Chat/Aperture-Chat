@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState, type MouseEvent, type Reac
 import { createPortal } from "react-dom";
 import type { ChatFeedbackRating, Role, UserPromptRecord } from "../lib/types";
 import { ratedMessageId } from "../lib/replyRating";
+import { useModalFocus } from "../lib/useModalFocus";
 import { Markdown } from "./Markdown";
 import { renderConcealed } from "./ConcealedText";
 import { Pill } from "./Primitives";
@@ -103,16 +104,8 @@ export function PromptActivityList({
     window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
   };
 
-  useEffect(() => {
-    if (!selected) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closePreview();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [selected]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, selected !== null, closePreview);
 
   // Pulls the clicked thread's complete history. The already-listed
   // exchanges render immediately; this fills in turns that fell outside
@@ -242,6 +235,8 @@ export function PromptActivityList({
         createPortal(
           <div className="modal-backdrop prompt-output-backdrop" role="presentation" onClick={closePreview}>
             <section
+              ref={dialogRef}
+              tabIndex={-1}
               className="modal prompt-output-modal"
               role="dialog"
               aria-modal="true"
@@ -257,7 +252,6 @@ export function PromptActivityList({
                   <p>{selected.thread_title}</p>
                 </div>
                 <button
-                  autoFocus
                   className="icon-button"
                   type="button"
                   aria-label="Close prompt and model output preview"
@@ -426,18 +420,6 @@ function useThreadConversation(
   return { records, loadFailed, conversation };
 }
 
-function useCloseOnEscape(onClose: () => void) {
-  useEffect(() => {
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [onClose]);
-}
-
 function conversationCountNote(count: number) {
   if (count === 0) return "No saved exchanges were found for this chat.";
   if (count === 1) return "1 exchange in this conversation.";
@@ -551,7 +533,8 @@ export function FeedbackConversationPreview({
   const { records, loadFailed, conversation } = useThreadConversation(item.thread_id, loadThreadRecords);
   const titleId = useId();
   const ratedExchangeRef = useRef<HTMLElement | null>(null);
-  useCloseOnEscape(onClose);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, onClose);
 
   // Feedback targets an assistant message; its exchange is the prompt whose
   // saved response carries that id. A rating on a regenerated version names
@@ -569,6 +552,8 @@ export function FeedbackConversationPreview({
   return createPortal(
     <div className="modal-backdrop prompt-output-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal prompt-output-modal"
         role="dialog"
         aria-modal="true"
@@ -584,7 +569,6 @@ export function FeedbackConversationPreview({
             <p>{item.thread_title}</p>
           </div>
           <button
-            autoFocus
             className="icon-button"
             type="button"
             aria-label="Close feedback preview"
@@ -698,7 +682,8 @@ export function RunConversationPreview({
   const { records, loadFailed, conversation } = useThreadConversation(item.threadId, loadThreadRecords);
   const titleId = useId();
   const runExchangeRef = useRef<HTMLElement | null>(null);
-  useCloseOnEscape(onClose);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, onClose);
   const runExchangeId = useMemo(() => nearestExchangeId(conversation, item.executedAt), [conversation, item.executedAt]);
 
   useEffect(() => {
@@ -708,6 +693,8 @@ export function RunConversationPreview({
   return createPortal(
     <div className="modal-backdrop prompt-output-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal prompt-output-modal"
         role="dialog"
         aria-modal="true"
@@ -721,7 +708,6 @@ export function RunConversationPreview({
             <p>{conversation[0]?.thread_title || item.title}</p>
           </div>
           <button
-            autoFocus
             className="icon-button"
             type="button"
             aria-label="Close conversation"

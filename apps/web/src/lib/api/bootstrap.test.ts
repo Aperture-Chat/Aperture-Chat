@@ -24,6 +24,7 @@ test("knowledge security label follows authoritative group ACL instead of stale 
   });
 
   expect(mapped.acl).toBe("Groups: Default Users");
+  expect(mapped.acl_group_ids).toEqual(["group-default-users"]);
 });
 
 test("private knowledge security label names its sole owner", () => {
@@ -83,4 +84,15 @@ test("the waiting model access request count reaches the workspace", () => {
   // The server sends null when it could not count, and nothing to regular users.
   expect(normalizeBootstrap({ modelAccessRequestCount: null }).modelAccessRequestCount).toBeNull();
   expect(normalizeBootstrap({}).modelAccessRequestCount).toBeUndefined();
+});
+
+test.each([
+  [{ enforced: true }, true, true],
+  [{ enforced: false }, true, false],
+  // The server enforces only what was switched on.
+  [{}, true, false],
+  [{ enforced: true }, false, false],
+])("an SSO setup with settings %o, enabled %s, is shown as enforced: %s", (settings, enabled, enforced) => {
+  const record = { id: "sso-1", provider: "generic", issuer_url: "", client_id: "", secret_set: false, enabled, settings };
+  expect(mapSsoConfigRecordToDisplay(record as never).enforced).toBe(enforced);
 });

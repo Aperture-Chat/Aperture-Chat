@@ -1,0 +1,27 @@
+/* A saved prompt's blanks, one labelled field each. */
+.prompt-blanks { display: grid; gap: 16px; }
+.prompt-blanks header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.prompt-blanks header .icon-button { flex: none; }
+.prompt-blanks h2 { margin: 0 0 6px; font-size: 18px; }
+.prompt-blanks header p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.prompt-blanks label { display: grid; gap: 6px; color: var(--text); font-size: 14px; font-weight: 600; }
+.prompt-blanks textarea {
+  width: 100%;
+  min-height: 42px;
+  max-height: 160px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 450;
+  line-height: 1.4;
+  resize: vertical;
+  field-sizing: content;
+}
+.prompt-blanks textarea:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
+.prompt-blanks .modal-actions button { min-height: 40px; }
+/* iPhones zoom the page into any field smaller than this. */
+@media (max-width: 640px) { .prompt-blanks textarea { font-size: 16px; } }

@@ -1,0 +1,78 @@
+/* The settings of a chat folder. The words scroll; the buttons stay in view. */
+.modal.folder-settings {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  padding: 0;
+  overflow: hidden;
+}
+
+.folder-settings .modal-head { padding: 18px 20px 14px; }
+.folder-settings .modal-head h2 { overflow-wrap: anywhere; }
+.folder-settings .modal-head p { font-size: 14px; }
+
+.folder-settings-body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  padding: 2px 20px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.folder-settings-field { display: grid; gap: 6px; min-width: 0; }
+
+.folder-settings-field > :is(span, label),
+.folder-settings .folder-settings-knowledge legend {
+  color: var(--text-strong);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.folder-settings-hint { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+
+.folder-settings-body :is(input:not([type="checkbox"]), textarea) {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--tactile-field);
+  box-shadow: var(--tactile-field-shadow);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.folder-settings-body :is(input:not([type="checkbox"]), textarea):focus-visible {
+  border-color: var(--teal);
+  outline: 0;
+  box-shadow: var(--tactile-field-shadow), var(--tactile-field-focus);
+}
+
+.folder-settings-body textarea { min-height: 150px; resize: vertical; }
+
+.folder-settings .folder-settings-knowledge { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.folder-settings .folder-settings-knowledge legend { margin-bottom: 6px; padding: 0; }
+.folder-settings .agent-choice-grid label { align-items: center; min-height: 48px; padding: 8px 12px; gap: 12px; cursor: pointer; }
+.folder-settings .agent-choice-grid input { width: 20px; height: 20px; margin: 0; accent-color: var(--teal); }
+.folder-settings .agent-choice-grid strong { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.folder-settings .agent-choice-grid small { font-size: 14px; }
+
+.folder-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.folder-settings-actions button { min-height: 44px; font-size: 15px; }
+.folder-settings-message { flex: 1 0 100%; margin: 0; color: var(--text-strong); font-size: 15px; line-height: 1.45; }
+.folder-settings-message.is-problem { color: var(--red); }
+
+@media (max-width: 480px) {
+  .folder-settings-actions > button { flex: 1 1 auto; }
+}
