@@ -1,7 +1,7 @@
 import clsx from "clsx";
 import { AiPen } from "./AiPen";
 import { ChevronDown, Settings2 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type CellPoint,
   type CellRange,
@@ -11,33 +11,38 @@ import {
   formatRangeRef,
   normalizeRange,
   parseRangeRef,
+  quoteSheetName,
   rangeContains,
   splitSheetQualifiedRef,
 } from "../../lib/sheet/address";
-import { type ClipBlock, blockToHtml, blockToTsv, copyBlock, externalBlock, parseHtmlTable, parseTsv, pasteBlock, type PasteMode } from "../../lib/sheet/clipboard";
-import { computeDecorations, computeFilter, currentRegion } from "../../lib/sheet/decorations";
+import { mergeDraftContent } from "../../lib/draftMerge";
+import { type ClipBlock, clipContents, copyBlock, externalBlock, followedBlock, isTextOf, parseHtmlTable, parseTsv, pasteBlock, type PasteMode } from "../../lib/sheet/clipboard";
+import { type TotalFunction, selectionTotals, totalFormula } from "../../lib/sheet/autoSum";
+import { computeDecorations, computeFilter, currentRegion, filterListAt } from "../../lib/sheet/decorations";
 import { fitRowHeights, headerSpan } from "../../lib/sheet/autofit";
 import { fillFromEdge, fillRange } from "../../lib/sheet/fillSeries";
+import { followRenamedTables } from "../../lib/sheet/followTables";
+import { type WorkbookFollower, followWorkbook } from "../../lib/sheet/followWorkbook";
 import { formulaReferences } from "../../lib/sheet/formula/references";
 import { isError, type Scalar } from "../../lib/sheet/formula/values";
 import { canInsertReference, formulaSegments, referenceColor } from "../../lib/sheet/formulaEditing";
-import { buildGeometry, displayedSize, nextVisible } from "../../lib/sheet/geometry";
+import { buildGeometry, displayedSize, nearestVisible, nextVisible, stepInRange } from "../../lib/sheet/geometry";
 import { adjustDecimals, formatCellValue, parseCellInput } from "../../lib/sheet/numberFormat";
 import { computeWorkbook, tableAt, type WorkbookEngine } from "../../lib/sheet/recalc";
 import { describeChanges, diffWorkbooks } from "../../lib/sheet/sheetAi";
 import { runSheetAiFlow } from "../../lib/sheet/sheetAiFlow";
-import { type Sheet, type SheetChart, type Workbook, serializeWorkbook, sheetByName } from "../../lib/sheet/sheetModel";
+import { type Sheet, type SheetChart, type Workbook, parseWorkbook, serializeWorkbook, sheetByName } from "../../lib/sheet/sheetModel";
 import {
   type BorderPreset,
   type StylePatch,
   addSheet,
   applyBorders,
   applyStyle,
-  autoSumFormula,
+  autoSumRange,
   cellInputText,
   clearRange,
   deleteCols,
-  deleteRows,
+  deleteVisibleRows,
   effectiveStyle,
   getCell,
   insertCols,
@@ -57,6 +62,7 @@ import {
 } from "../../lib/sheet/sheetOps";
 import { type GridKeyCommand, gridKeyCommand } from "../../lib/sheet/keyboard";
 import { validateEntry } from "../../lib/sheet/validation";
+import { NO_ROWS, type SkippedRows, hidesRows, visibleRows } from "../../lib/sheet/visibleRows";
 import { type CommitDirection, FormulaInput, type FormulaInputHandle } from "./FormulaInput";
 import { DOCUMENT_ZOOM_STEPS } from "../DocumentStatusBar";
 import { EditorShortcutsDialog } from "../EditorShortcutsDialog";
@@ -132,7 +138,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
   const [selectedChartId, setSelectedChartId] = useState<string | null>(null);
   const [panel, setPanel] = useState<SidePanel | null>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
-  const [filterMenu, setFilterMenu] = useState<{ col: number; anchor: DOMRect } | null>(null);
+  const [filterMenu, setFilterMenu] = useState<{ row: number; col: number; anchor: DOMRect } | null>(null);
   const [validationList, setValidationList] = useState<{ point: CellPoint; anchor: DOMRect } | null>(null);
   const [aiState, setAiState] = useState<SheetAiState>({ open: false, phase: "idle", prompt: "", label: "" });
   const [notice, setNotice] = useState<string | null>(null);
@@ -153,14 +159,31 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
   }, [props.historyKey]);
 
   // A colleague's change on a shared workbook: undo restarts (so it can never
-  // take back their work) while a cell being typed in stays open.
+  // take back their work) while a cell being typed in stays open. When their
+  // change moved rows or columns, the selection, the typing, and cut cells
+  // move with them, before anything is painted or typed in the wrong place.
   const undoResetKeyRef = useRef(props.undoResetKey);
-  useEffect(() => {
+  const lastWorkbook = useRef(workbook);
+  useLayoutEffect(() => {
+    const before = lastWorkbook.current;
+    lastWorkbook.current = workbook;
     if (undoResetKeyRef.current === props.undoResetKey) return;
     undoResetKeyRef.current = props.undoResetKey;
     setUndo([]);
     setRedo([]);
-  }, [props.undoResetKey]);
+    const follow = followWorkbook(before, workbook);
+    setSelections((current) => Object.fromEntries(Object.entries(current).map(([id, item]) => [id, followedSelection(item, id, follow)])));
+    setClip((block) => block && followedBlock(block, follow));
+    // An open list or menu stays, unless the cell it belongs to moved away from under it.
+    const inPlace = (point: CellPoint) => { const next = follow.cell(sheetId, point); return next.row === point.row && next.col === point.col; };
+    setValidationList((open) => (open && inPlace(open.point) ? open : null));
+    setFilterMenu((open) => (open && inPlace(open) ? open : null));
+    setEditing((current) => {
+      if (!current?.text.startsWith("=")) return current;
+      const text = `=${follow.formula(sheetId, current.text.slice(1))}`;
+      return text === current.text ? current : { ...current, text, caret: Math.max(1, current.caret + text.length - current.text.length), pick: null };
+    });
+  }, [props.undoResetKey, workbook, sheetId, setEditing]);
 
   // Keep the active sheet valid when the workbook changes underneath us.
   useEffect(() => {
@@ -203,6 +226,8 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     () => buildGeometry(sheet, { rows: Math.min(MAX_SHEET_ROWS, Math.max(size.rows, selection.range.r2 + 30)), cols: Math.min(MAX_SHEET_COLS, Math.max(size.cols, selection.range.c2 + 6)) }, filter?.hiddenRows ?? new Set(), zoom),
     [sheet, size.rows, size.cols, selection.range.r2, selection.range.c2, filter, zoom],
   );
+  // While a filter hides rows, commands act on the rows in view only, as in Excel.
+  const skipRows: SkippedRows = filter?.hiddenRows.size ? geometry.hiddenRows : NO_ROWS;
   const validationCells = useMemo(() => {
     const set = new Set<string>();
     for (const rule of sheet.validations ?? []) {
@@ -234,8 +259,9 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     if (scroll) requestAnimationFrame(() => grid.current?.scrollToCell(next.active));
   }, [sheet.id]);
 
-  const commit = useCallback((next: Workbook, label: string, nextSelection?: Selection, nextSheetId?: string) => {
-    if (readOnly || next === workbook) return;
+  const commit = useCallback((edited: Workbook, label: string, nextSelection?: Selection, nextSheetId?: string) => {
+    if (readOnly || edited === workbook) return;
+    const next = followRenamedTables(workbook, edited);
     setUndo((stack) => [...stack.slice(-HISTORY_LIMIT + 1), { workbook, sheetId: sheet.id, selection, label }]);
     setRedo([]);
     onChange(next, label);
@@ -292,10 +318,11 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
       requestAnimationFrame(() => grid.current?.scrollToCell({ row, col }));
       return;
     }
-    const merge = mergeAt(sheet, row, col);
-    const active = merge ? { row: merge.r1, col: merge.c1 } : { row, col };
-    setSelection({ active, anchor: active, range: merge ?? { r1: row, c1: col, r2: row, c2: col } });
-  }, [selection, setSelection, sheet]);
+    const shown = nearestVisible(geometry, { row, col });
+    const merge = mergeAt(sheet, shown.row, shown.col);
+    const active = merge ? { row: merge.r1, col: merge.c1 } : shown;
+    setSelection({ active, anchor: active, range: merge ?? { r1: shown.row, c1: shown.col, r2: shown.row, c2: shown.col } });
+  }, [selection, setSelection, sheet, geometry]);
 
   const selectAll = useCallback(() => {
     setSelection({ ...selection, range: { r1: 0, c1: 0, r2: MAX_SHEET_ROWS - 1, c2: MAX_SHEET_COLS - 1 } }, false);
@@ -340,13 +367,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     const { row, col } = from.active;
     if (multi) {
       // Enter and Tab walk inside a multi-cell selection without losing it.
-      const { r1, r2, c1, c2 } = from.range;
-      let next = { row, col };
-      if (direction === "down") next = row < r2 ? { row: row + 1, col } : { row: r1, col: col < c2 ? col + 1 : c1 };
-      else if (direction === "up") next = row > r1 ? { row: row - 1, col } : { row: r2, col: col > c1 ? col - 1 : c2 };
-      else if (direction === "right") next = col < c2 ? { row, col: col + 1 } : { row: row < r2 ? row + 1 : r1, col: c1 };
-      else next = col > c1 ? { row, col: col - 1 } : { row: row > r1 ? row - 1 : r2, col: c2 };
-      setSelection({ ...from, active: next });
+      setSelection({ ...from, active: stepInRange(geometry, from.range, from.active, direction) });
       return;
     }
     const step = { down: [1, 0], up: [-1, 0], right: [0, 1], left: [0, -1] }[direction];
@@ -372,7 +393,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
       return;
     }
     let next: Workbook;
-    if (direction === "fill") next = setRangeInput(workbook, sheet.id, selection.range, text);
+    if (direction === "fill") next = setRangeInput(workbook, sheet.id, selection.range, text, skipRows);
     else next = setCellInput(workbook, sheet.id, row, col, text);
     next = inheritFormulaFormat(next, sheet.id, row, col, engineFor);
     setEditing(null);
@@ -385,23 +406,22 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     commit(next, `Edited ${cellKey(row, col)}`, selection);
     if (direction !== "fill") move(direction);
     requestAnimationFrame(() => grid.current?.focus());
-  }, [editing, selection, sheet, workbook, commit, move, flash, engineFor]);
+  }, [editing, selection, sheet, workbook, commit, move, flash, engineFor, skipRows]);
 
   const insertReference = useCallback((range: CellRange, anchor: CellPoint, extending: boolean) => {
     if (!editing) return false;
     const handle = editing.source === "bar" ? barInput.current : cellInput.current;
     const caret = handle?.caret() ?? editing.caret;
     const refText = rangeLabel(range);
-    if (editing.pick && (extending || editing.pick.end === caret)) {
-      const { start, end } = editing.pick;
-      const text = editing.text.slice(0, start) + refText + editing.text.slice(end);
-      setEditing({ ...editing, text, caret: start + refText.length, pick: { start, end: start + refText.length, anchor: editing.pick.anchor } });
+    // The click gave the grid the keyboard; what is typed next belongs right after the reference.
+    const put = (start: number, end: number, from: CellPoint) => {
+      const pick = { start, end: start + refText.length, anchor: from };
+      setEditing({ ...editing, text: editing.text.slice(0, start) + refText + editing.text.slice(end), caret: pick.end, pick });
+      handle?.placeCaret(pick.end);
       return true;
-    }
-    if (!canInsertReference(editing.text, caret)) return false;
-    const text = editing.text.slice(0, caret) + refText + editing.text.slice(caret);
-    setEditing({ ...editing, text, caret: caret + refText.length, pick: { start: caret, end: caret + refText.length, anchor } });
-    return true;
+    };
+    if (editing.pick && (extending || editing.pick.end === caret)) return put(editing.pick.start, editing.pick.end, editing.pick.anchor);
+    return canInsertReference(editing.text, caret) && put(caret, caret, anchor);
   }, [editing]);
 
   /* ---------------------------------------------------------- pointer */
@@ -447,9 +467,11 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 
   const styleOf = effectiveStyle(sheet, selection.active.row, selection.active.col);
 
+  // A whole column's style would reach its hidden rows too, so a filtered list is styled cell by cell.
+  const styleRange = skipRows.size ? workRange : selection.range;
   const applyStylePatch = useCallback((patch: StylePatch, label: string) => {
-    commit(applyStyle(workbook, sheet.id, selection.range, patch), label);
-  }, [commit, workbook, sheet.id, selection.range]);
+    commit(applyStyle(workbook, sheet.id, styleRange, patch, skipRows), label);
+  }, [commit, workbook, sheet.id, styleRange, skipRows]);
 
   const toggleStyle = useCallback((key: "bold" | "italic" | "underline" | "strike") => {
     const on = !styleOf?.[key];
@@ -458,45 +480,56 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 
   const clearSelection = useCallback((mode: "contents" | "formats" | "all" = "contents") => {
     if (readOnly) return;
-    commit(clearRange(workbook, sheet.id, selection.range, mode), mode === "contents" ? `Cleared ${rangeLabel(workRange)}` : `Cleared ${mode} in ${rangeLabel(workRange)}`);
-  }, [readOnly, commit, workbook, sheet.id, selection.range, workRange]);
+    commit(clearRange(workbook, sheet.id, selection.range, mode, skipRows), mode === "contents" ? `Cleared ${rangeLabel(workRange)}` : `Cleared ${mode} in ${rangeLabel(workRange)}`);
+  }, [readOnly, commit, workbook, sheet.id, selection.range, workRange, skipRows]);
 
   const copySelection = useCallback(async (cut: boolean) => {
     const range = workRange;
-    const block = copyBlock(sheet, range, cut, valueAt);
-    setClip(block);
-    const texts: string[][] = [];
-    const styles: (ReturnType<typeof effectiveStyle>)[][] = [];
-    for (let row = range.r1; row <= range.r2; row += 1) {
-      const line: string[] = [];
-      const styleLine: (ReturnType<typeof effectiveStyle>)[] = [];
-      for (let col = range.c1; col <= range.c2; col += 1) {
-        const style = effectiveStyle(sheet, row, col);
-        line.push(formatCellValue(valueAt(row, col), style?.format).text);
-        styleLine.push(style);
-      }
-      texts.push(line);
-      styles.push(styleLine);
+    if (cut && hidesRows(range, skipRows)) {
+      flash("Rows hidden by the filter sit between these rows, so they can't be cut together. Copy them, or clear the filter first.");
+      return;
     }
-    const tsv = blockToTsv(texts);
+    const block = copyBlock(sheet, range, cut, valueAt, skipRows);
+    if (!block.rows) {
+      flash("The filter hides every row here, so there was nothing to copy.");
+      return;
+    }
+    const { text, html } = clipContents(sheet, block);
+    setClip({ ...block, text });
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([tsv], { type: "text/plain" }), "text/html": new Blob([blockToHtml(texts, styles)], { type: "text/html" }) })]);
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": new Blob([text], { type: "text/plain" }), "text/html": new Blob([html], { type: "text/html" }) })]);
       } else {
-        await navigator.clipboard?.writeText(tsv);
+        await navigator.clipboard?.writeText(text);
       }
     } catch {
       // The in-app clipboard still works when the browser denies access.
     }
     flash(`${cut ? "Cut" : "Copied"} ${rangeLabel(range)}.`);
-  }, [workRange, sheet, valueAt, flash]);
+  }, [workRange, sheet, valueAt, flash, skipRows]);
 
   const pasteFrom = useCallback((block: ClipBlock, mode: PasteMode = "all") => {
     if (readOnly) return;
-    const result = pasteBlock(workbook, sheet.id, selection.range, block, mode);
+    const top = selection.range.r1;
+    if (block.cut && mode === "all" && hidesRows({ r1: top, r2: top + block.rows - 1 }, skipRows)) {
+      flash("Rows hidden by the filter are in the way, so nothing was moved. Clear the filter first, or paste below the list.");
+      return;
+    }
+    const result = pasteBlock(workbook, sheet.id, selection.range, block, mode, skipRows);
     commit(result.workbook, `Pasted into ${rangeLabel(result.range)}`, { active: selection.active, anchor: selection.active, range: result.range });
     if (block.cut) setClip(null);
-  }, [readOnly, workbook, sheet.id, selection, commit]);
+  }, [readOnly, workbook, sheet.id, selection, commit, skipRows, flash]);
+
+  /** Pastes what the clipboard holds: this editor's own copy, formulas and all, when the text is still that copy. */
+  const pasteContents = useCallback((text: string, html: string, mode: PasteMode) => {
+    if (clip && (!text || isTextOf(clip, text))) {
+      pasteFrom(clip, mode);
+      return;
+    }
+    const table = html ? parseHtmlTable(html) : null;
+    const block = table ? externalBlock(table.texts, mode === "values" ? undefined : table.styles) : text ? externalBlock(parseTsv(text)) : null;
+    if (block) pasteFrom(block, mode === "transpose" ? "transpose" : "all");
+  }, [clip, pasteFrom]);
 
   const pasteClipboard = useCallback(async (mode: PasteMode = "all") => {
     if (readOnly) return;
@@ -513,35 +546,16 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
         text = await navigator.clipboard.readText();
       }
     } catch {
-      // Fall back to the in-app clipboard below.
+      // Fall back to the in-app clipboard.
     }
-    if (clip && (!text || text === blockToTsv(clip.cells.map((line, r) => line.map((_, c) => formatCellValue(clip.values?.[r]?.[c] ?? null).text))))) {
-      pasteFrom(clip, mode);
-      return;
-    }
-    if (clip && !text) {
-      pasteFrom(clip, mode);
-      return;
-    }
-    const table = html ? parseHtmlTable(html) : null;
-    const block = table ? externalBlock(table.texts, mode === "values" ? undefined : table.styles) : text ? externalBlock(parseTsv(text)) : null;
-    if (block) pasteFrom(block, mode === "transpose" ? "transpose" : "all");
-    else if (clip) pasteFrom(clip, mode);
-  }, [readOnly, clip, pasteFrom]);
+    pasteContents(text, html, mode);
+  }, [readOnly, pasteContents]);
 
   const onPasteEvent = useCallback((event: ClipboardEvent) => {
     if (editing || readOnly) return;
-    const html = event.clipboardData?.getData("text/html") ?? "";
-    const text = event.clipboardData?.getData("text/plain") ?? "";
     event.preventDefault();
-    if (clip && text === blockToTsv(clip.cells.map((line, r) => line.map((_, c) => formatCellValue(clip.values?.[r]?.[c] ?? null).text)))) {
-      pasteFrom(clip);
-      return;
-    }
-    const table = html ? parseHtmlTable(html) : null;
-    const block = table ? externalBlock(table.texts, table.styles) : text ? externalBlock(parseTsv(text)) : clip;
-    if (block) pasteFrom(block);
-  }, [editing, readOnly, clip, pasteFrom]);
+    pasteContents(event.clipboardData?.getData("text/plain") ?? "", event.clipboardData?.getData("text/html") ?? "", "all");
+  }, [editing, readOnly, pasteContents]);
 
   const gridRoot = useRef<HTMLDivElement>(null);
   const formulaBar = useRef<HTMLDivElement>(null);
@@ -555,8 +569,8 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
   }, [onPasteEvent]);
 
   const fill = useCallback((source: CellRange, target: CellRange) => {
-    commit(fillRange(workbook, sheet.id, source, target), `Filled ${rangeLabel(target)}`, { active: selection.active, anchor: selection.anchor, range: target });
-  }, [commit, workbook, sheet.id, selection]);
+    commit(fillRange(workbook, sheet.id, source, target, skipRows), `Filled ${rangeLabel(target)}`, { active: selection.active, anchor: selection.anchor, range: target });
+  }, [commit, workbook, sheet.id, selection, skipRows]);
 
   const fillToEnd = useCallback(() => {
     // Double-clicking the fill handle fills down as far as the column to the
@@ -570,19 +584,26 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 
   const insertStructure = useCallback((kind: "rowsAbove" | "rowsBelow" | "colsLeft" | "colsRight") => {
     const range = selection.range;
-    const rows = range.r2 - range.r1 + 1;
+    const rows = Math.max(1, visibleRows(range, skipRows).length);
     const cols = range.c2 - range.c1 + 1;
     if (kind === "rowsAbove") commit(insertRows(workbook, sheet.id, range.r1, Math.min(rows, 500)), `Inserted ${Math.min(rows, 500)} row(s)`);
     else if (kind === "rowsBelow") commit(insertRows(workbook, sheet.id, range.r2 + 1, Math.min(rows, 500)), `Inserted ${Math.min(rows, 500)} row(s)`, { ...selection, active: { row: range.r2 + 1, col: selection.active.col }, anchor: { row: range.r2 + 1, col: selection.active.col }, range: { ...range, r1: range.r2 + 1, r2: range.r2 + Math.min(rows, 500) } });
     else if (kind === "colsLeft") commit(insertCols(workbook, sheet.id, range.c1, Math.min(cols, 100)), `Inserted ${Math.min(cols, 100)} column(s)`);
     else commit(insertCols(workbook, sheet.id, range.c2 + 1, Math.min(cols, 100)), `Inserted ${Math.min(cols, 100)} column(s)`, { ...selection, active: { row: selection.active.row, col: range.c2 + 1 }, anchor: { row: selection.active.row, col: range.c2 + 1 }, range: { ...range, c1: range.c2 + 1, c2: range.c2 + Math.min(cols, 100) } });
-  }, [selection, commit, workbook, sheet.id]);
+  }, [selection, commit, workbook, sheet.id, skipRows]);
 
   const deleteStructure = useCallback((axis: "rows" | "cols") => {
     const range = selection.range;
-    if (axis === "rows") commit(deleteRows(workbook, sheet.id, range.r1, range.r2 - range.r1 + 1), `Deleted row(s) ${range.r1 + 1}–${range.r2 + 1}`);
-    else commit(deleteCols(workbook, sheet.id, range.c1, range.c2 - range.c1 + 1), `Deleted column(s)`);
-  }, [selection.range, commit, workbook, sheet.id]);
+    if (axis === "cols") {
+      commit(deleteCols(workbook, sheet.id, range.c1, range.c2 - range.c1 + 1), `Deleted column(s)`);
+      return;
+    }
+    const shown = visibleRows(range, skipRows).length;
+    const kept = range.r2 - range.r1 + 1 - shown;
+    const count = (rows: number) => (rows === 1 ? "1 row" : `${rows.toLocaleString("en-US")} rows`);
+    commit(deleteVisibleRows(workbook, sheet.id, range, skipRows), kept ? `Deleted ${count(shown)}` : `Deleted row(s) ${range.r1 + 1}–${range.r2 + 1}`);
+    if (kept) flash(`Deleted ${count(shown)}. ${count(kept)} hidden by the filter ${kept === 1 ? "was" : "were"} kept.`);
+  }, [selection.range, commit, workbook, sheet.id, skipRows, flash]);
 
   const autofit = useCallback((c1: number, c2: number = c1) => {
     let next = workbook;
@@ -605,21 +626,27 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     commit(fitRowHeights(workbook, sheet, { r1, r2, lastCol: used?.c2 ?? 0 }, valueAt, measureCellText), "Auto-fit row height");
   }, [workbook, used, valueAt, sheet, commit]);
 
-  const autoSum = useCallback((fn: "SUM" | "AVERAGE" | "COUNT" | "MAX" | "MIN" = "SUM") => {
+  const autoSum = useCallback((fn: TotalFunction = "SUM") => {
     const { row, col } = selection.active;
     const multi = selection.range.r1 !== selection.range.r2 || selection.range.c1 !== selection.range.c2;
     if (multi) {
-      // Excel puts a total under each column of a selected block.
-      const r = selection.range;
-      let next = workbook;
-      for (let c = r.c1; c <= r.c2; c += 1) next = setCellInput(next, sheet.id, r.r2 + 1, c, `=${fn}(${cellKey(r.r1, c)}:${cellKey(r.r2, c)})`);
-      commit(next, `Added ${fn} under ${rangeLabel(r)}`);
+      const filled = (r: number, c: number) => getCell(sheet, r, c)?.f !== undefined || valueAt(r, c) !== null;
+      const totals = selectionTotals(workRange, fn, (r, c) => !filled(r, c), skipRows);
+      if (!totals) {
+        flash("There is no empty cell left for the total.");
+        return;
+      }
+      commit(totals.reduce((next, total) => setCellInput(next, sheet.id, total.row, total.col, `=${total.formula}`), workbook), `Added ${fn} for ${rangeLabel(workRange)}`);
+      const first = totals[0];
+      const last = totals[totals.length - 1];
+      flash(`Added the total in ${rangeLabel({ r1: first.row, c1: first.col, r2: last.row, c2: last.col })}.`);
       return;
     }
-    const formula = autoSumFormula(row, col, (r, c) => typeof valueAt(r, c) === "number");
-    const text = formula ? `=${formula.replace(/^SUM/, fn)}` : `=${fn}()`;
+    const numbers = autoSumRange(row, col, (r, c) => typeof valueAt(r, c) === "number");
+    const formula = numbers && totalFormula(fn, numbers, skipRows);
+    const text = formula ? `=${formula}` : `=${fn}()`;
     setEditing({ text, caret: formula ? text.length : text.length - 1, source: "cell", mode: "edit", pick: null });
-  }, [selection, workbook, sheet.id, commit, valueAt]);
+  }, [selection, workbook, sheet, commit, valueAt, workRange, skipRows, flash]);
 
   const toggleFilter = useCallback(() => {
     if (sheet.filter) {
@@ -673,7 +700,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
         ...state,
         phase: anyChange ? "preview" : "answered",
         message: message || (anyChange ? "Here is the proposed change." : "No changes were needed."),
-        preview: anyChange ? { workbook: result.workbook, changed, summary: describeChanges(workbook, result.workbook), warnings: result.warnings, problems: problems.length, sheetId: result.activeSheetId } : undefined,
+        preview: anyChange ? { base: base?.base ?? workbook, workbook: result.workbook, changed, summary: describeChanges(workbook, result.workbook), warnings: result.warnings, problems: problems.length, sheetId: result.activeSheetId } : undefined,
       }));
       if (anyChange && result.activeSheetId !== sheet.id) setSheetId(result.activeSheetId);
     } catch (error) {
@@ -686,9 +713,10 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     const result = aiState.preview;
     if (!result) return;
     setAiState({ open: false, phase: "idle", prompt: "", label: "" });
-    commit(result.workbook, `AI: ${aiState.label.slice(0, 60)}`, undefined, result.sheetId);
+    const next = result.base === workbook ? result.workbook : mergedWorkbook(result.base, result.workbook, workbook);
+    commit(next, `AI: ${aiState.label.slice(0, 60)}`, undefined, result.sheetId);
     flash(`Applied the AI change (${result.summary}).`);
-  }, [aiState, commit, flash]);
+  }, [aiState, workbook, commit, flash]);
 
   const discardAi = useCallback(() => {
     aiAbort.current?.abort();
@@ -787,7 +815,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
         else setSelection({ ...selection, range: region }, false);
       },
       style: ({ key }) => toggleStyle(key),
-      fill: ({ axis }) => commit(fillFromEdge(workbook, sheet.id, selection.range, axis), axis === "down" ? "Filled down" : "Filled right"),
+      fill: ({ axis }) => commit(fillFromEdge(workbook, sheet.id, selection.range, axis, skipRows), axis === "down" ? "Filled down" : "Filled right"),
       find: ({ replace }) => setPanel({ kind: "find", replace }),
       ai: () => openAi(),
       shortcuts: () => setShortcutsOpen(true),
@@ -827,6 +855,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     }).slice(0, 24).map((item, index) => (editing ? { ...item, color: Array.from(colors.values())[index] ?? item.color } : item));
   }, [editing, activeCell, sheet.name]);
 
+  const filterList = filterMenu && filterListAt(sheet, filterMenu.row, filterMenu.col);
   const activeTable = tableAt(sheet.tables, selection.active.row, selection.active.col);
   const tableRegion = useMemo(
     () => (activeTable ? null : regionForTable(engine, sheet.id, selection.range, selection.active)),
@@ -858,9 +887,10 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     style: applyStylePatch,
     numberFormat: (format) => applyStylePatch({ format: format ?? null }, format ? "Changed number format" : "Reset number format"),
     decimals: (delta) => applyStylePatch({ format: adjustDecimals(styleOf?.format, delta, typeof valueAt(selection.active.row, selection.active.col) === "number" ? (valueAt(selection.active.row, selection.active.col) as number) : undefined) }, delta > 0 ? "More decimals" : "Fewer decimals"),
-    borders: (preset: BorderPreset) => commit(applyBorders(workbook, sheet.id, selection.range, preset), "Borders"),
+    borders: (preset: BorderPreset) => commit(applyBorders(workbook, sheet.id, styleRange, preset, undefined, skipRows), "Borders"),
     merge: () => {
       if (mergeAt(sheet, selection.active.row, selection.active.col)) commit(unmergeRange(workbook, sheet.id, selection.range), "Unmerged cells");
+      else if (hidesRows(selection.range, skipRows)) flash("Rows hidden by the filter are inside this selection, and merging would erase them. Clear the filter first.");
       else commit(mergeRange(workbook, sheet.id, selection.range), `Merged ${rangeLabel(selection.range)}`);
     },
     insert: insertStructure,
@@ -919,7 +949,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
     }
     if (/^[A-Za-z_][A-Za-z0-9_.]*$/.test(trimmed)) {
       // Typing a new name with a range selected defines it, as in Excel.
-      const ref = `${sheet.name.includes(" ") ? `'${sheet.name}'` : sheet.name}!${rangeLabel(selection.range).replace(/([A-Z]+)(\d+)/g, "$$$1$$$2")}`;
+      const ref = `${quoteSheetName(sheet.name)}!${rangeLabel(selection.range).replace(/([A-Z]+)(\d+)/g, "$$$1$$$2")}`;
       const names = [...(workbook.names ?? []).filter((item) => item.name.toLowerCase() !== trimmed.toLowerCase()), { name: trimmed, ref }];
       commit({ ...workbook, names }, `Named ${rangeLabel(selection.range)} "${trimmed}"`);
       flash(`Named ${rangeLabel(selection.range)} "${trimmed}". Use it in formulas like =SUM(${trimmed}).`);
@@ -1072,7 +1102,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
               if (target.kind === "cell" && !rangeContains(selection.range, target.point.row, target.point.col)) select(target.point);
               setMenu({ x, y, target });
             }}
-            onFilterButton={(col, anchor) => setFilterMenu({ col, anchor })}
+            onFilterButton={(point, anchor) => setFilterMenu({ ...point, anchor })}
             onValidationButton={(point, anchor) => setValidationList({ point, anchor })}
             onChartSelect={(id) => {
               // As in Excel, a click selects the chart; its settings open on a double-click and then follow the selection.
@@ -1129,6 +1159,7 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
         workbook={shownWorkbook}
         sheet={sheet}
         range={workRange}
+        skip={skipRows}
         zoom={zoom}
         onZoom={actions.zoom}
         onOpenFind={() => setPanel({ kind: "find", replace: false })}
@@ -1178,39 +1209,24 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
           }}
         />
       )}
-      {filterMenu && sheet.filter && (
+      {filterMenu && filterList && (
         <SheetFilterMenu
           col={filterMenu.col}
           anchor={filterMenu.anchor}
-          filter={sheet.filter}
+          filter={filterList}
           sheet={sheet}
           engine={engine}
           readOnly={readOnly}
-          onApply={(next, label) => commit(updateSheet(workbook, sheet.id, (current) => ({ ...current, filter: next })), label)}
+          onApply={(next, label) => {
+            const replaced = sheet.filter && sheet.filter.ref !== filterList.ref && Object.keys(sheet.filter.criteria).length > 0 ? sheet.filter.ref : null;
+            commit(updateSheet(workbook, sheet.id, (current) => ({ ...current, filter: next })), label);
+            if (replaced) flash(`Only one list on a sheet can be filtered at a time, so the filter on ${replaced} was cleared.`);
+          }}
           onSort={(desc) => {
-            const range = parseRangeRef(sheet.filter!.ref)!;
-            const data = { ...range, r2: Math.min(range.r2, used?.r2 ?? range.r2) };
+            const range = parseRangeRef(filterList.ref)!;
             setFilterMenu(null);
             setPanel(null);
-            commit(sortRows(workbook, sheet.id, data, filterMenu.col, desc, valueAt), `Sorted by ${cellKey(range.r1, filterMenu.col)}`);
-          }}
-          onClose={() => setFilterMenu(null)}
-        />
-      )}
-      {filterMenu && !sheet.filter && (sheet.tables ?? []).length > 0 && (
-        <SheetFilterMenu
-          col={filterMenu.col}
-          anchor={filterMenu.anchor}
-          filter={{ ref: (sheet.tables ?? []).find((table) => { const r = parseRangeRef(table.ref); return r && filterMenu.col >= r.c1 && filterMenu.col <= r.c2; })?.ref ?? sheet.tables![0].ref, criteria: {} }}
-          sheet={sheet}
-          engine={engine}
-          readOnly={readOnly}
-          onApply={(next, label) => commit(updateSheet(workbook, sheet.id, (current) => ({ ...current, filter: next })), label)}
-          onSort={(desc) => {
-            const tableRef = (sheet.tables ?? []).find((table) => { const r = parseRangeRef(table.ref); return r && filterMenu.col >= r.c1 && filterMenu.col <= r.c2; })?.ref;
-            const range = parseRangeRef(tableRef ?? "")!;
-            setFilterMenu(null);
-            if (range) commit(sortRows(workbook, sheet.id, range, filterMenu.col, desc, valueAt), "Sorted table");
+            commit(sortRows(workbook, sheet.id, { ...range, r2: Math.min(range.r2, used?.r2 ?? range.r2) }, filterMenu.col, desc, valueAt), `Sorted by ${cellKey(range.r1, filterMenu.col)}`);
           }}
           onClose={() => setFilterMenu(null)}
         />
@@ -1235,6 +1251,16 @@ export function SpreadsheetEditor(props: SpreadsheetEditorProps) {
 }
 
 
+
+function followedSelection(selection: Selection, sheetId: string, follow: WorkbookFollower): Selection {
+  return { active: follow.cell(sheetId, selection.active), anchor: follow.cell(sheetId, selection.anchor), range: follow.range(sheetId, selection.range) };
+}
+
+/** `mine`, made from `base`, applied to what the workbook has become since. */
+function mergedWorkbook(base: Workbook, mine: Workbook, now: Workbook): Workbook {
+  const merged = parseWorkbook(mergeDraftContent("spreadsheet", serializeWorkbook(base), serializeWorkbook(mine), serializeWorkbook(now)).value);
+  return merged.ok ? merged.workbook : mine;
+}
 
 /** Excel gives a new formula the number format of the first cell it reads
  * (=SUM of currency cells shows as currency) when the formula cell has none

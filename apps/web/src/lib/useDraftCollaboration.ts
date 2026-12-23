@@ -43,6 +43,8 @@ export type CollabAdapter = {
   /** Which server draft the editor shows right now (null: none). */
   showing(): CollabTarget | null;
   read(): LiveDoc;
+  /** The account's version that what is on the page was written into. */
+  openedFrom(): Promise<LiveDoc>;
   normalize(content: string): string;
   apply(doc: LiveDoc, change: LiveRemoteChange): void;
 };
@@ -157,7 +159,9 @@ function guardedHooks(
 }
 
 /** Joins with retries: until the first fetch lands there is nothing to merge
- * against, so autosave waits rather than guessing. */
+ * against, so autosave waits rather than guessing. Words on the page that the
+ * version it was opened from does not have are this person's own: taking the
+ * page itself for that version would let the live copy wipe them out. */
 async function joinLive(
   session: DraftLiveSession,
   adapter: { current: CollabAdapter },
@@ -168,7 +172,7 @@ async function joinLive(
   for (let attempt = 0; !signal.aborted; attempt += 1) {
     if (!sameTarget(adapter.current.showing(), target)) return false;
     try {
-      await session.start(adapter.current.read());
+      await session.start(await adapter.current.openedFrom());
       return true;
     } catch {
       onStatus({ kind: "offline", message: "Connecting to the shared draft…", retryInMs: 2000 });

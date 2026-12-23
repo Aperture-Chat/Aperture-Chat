@@ -204,16 +204,22 @@ function readTableShorthand(source: string, start: number): Token | null {
 
 /** Table[spec], where the spec may nest brackets: Sales[[#This Row],[Qty]]. */
 function readStructured(source: string, start: number, specStart: number, table: string): Token {
+  // Fees[Clients'] is read as typed when no other bracket could close it.
+  const end = closingBracket(source, specStart, true) ?? closingBracket(source, specStart, false);
+  if (end === null) throw new FormulaSyntaxError("A table reference is missing its closing bracket.", start);
+  return { t: "struct", table, spec: source.slice(specStart + 1, end - 1), start, end };
+}
+
+/** Where the bracket opened at `start` is closed; `escapes` passes over the ones a name holds, spelled '[ and ']. */
+function closingBracket(source: string, start: number, escapes: boolean): number | null {
   let depth = 0;
-  let index = specStart;
-  while (index < source.length) {
-    if (source[index] === "[") depth += 1;
-    if (source[index] === "]") depth -= 1;
-    index += 1;
-    if (depth === 0) break;
+  for (let index = start; index < source.length; index += 1) {
+    if (escapes && /^'[[\]#'@]/.test(source.slice(index, index + 2))) index += 1;
+    else if (source[index] === "[") depth += 1;
+    else if (source[index] === "]") depth -= 1;
+    if (depth === 0) return index + 1;
   }
-  if (depth !== 0) throw new FormulaSyntaxError("A table reference is missing its closing bracket.", start);
-  return { t: "struct", table, spec: source.slice(specStart + 1, index - 1), start, end: index };
+  return null;
 }
 
 const TWO_CHAR_OPERATORS = ["<>", "<=", ">="];

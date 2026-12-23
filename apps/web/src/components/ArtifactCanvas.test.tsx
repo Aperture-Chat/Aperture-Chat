@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, test, vi } from "vitest";
 import type { ChatMessage } from "../lib/types";
 import { ArtifactCanvasProvider, artifactBeingWritten } from "./ArtifactCanvas";
@@ -89,6 +89,40 @@ test("the tab opens the newest artifact, steps through the others, and tucks awa
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: "Artifact canvas" })).not.toBeInTheDocument();
   expect(tab).toHaveFocus();
+});
+
+/** Escape as a running preview passes it on: a message, not a key press. */
+function escapeFrom(source: MessageEventSource | null, page: string) {
+  const data = /postMessage\("([^"]+)"/.exec(page)![1];
+  act(() => void window.dispatchEvent(new MessageEvent("message", { data, source })));
+}
+
+test("Escape closes the canvas while the preview has the focus, and only the preview can say so", () => {
+  render(<Chat messages={[message("u1", "user", "Make a game"), message("a1", "assistant", SNAKE)]} />);
+  const canvas = openFromTab();
+  const frame = within(canvas).getByTitle<HTMLIFrameElement>("snake.html preview");
+
+  escapeFrom(window, frame.srcdoc);
+  expect(canvas).toBeInTheDocument();
+
+  escapeFrom(frame.contentWindow, frame.srcdoc);
+  expect(canvas).not.toBeInTheDocument();
+});
+
+test("the preview takes the focus once its page has loaded, so Escape is never lost before that", () => {
+  render(<Chat messages={[message("u1", "user", "Make a game"), message("a1", "assistant", SNAKE)]} />);
+  const canvas = openFromTab();
+  const frame = within(canvas).getByTitle("snake.html preview");
+  expect(frame).not.toHaveFocus();
+  expect(canvas).toContainElement(document.activeElement as HTMLElement);
+  fireEvent.load(frame);
+  expect(frame).toHaveFocus();
+
+  // The page loads again as its reply streams; the reader's place is theirs.
+  const copy = within(canvas).getByRole("button", { name: /Copy/ });
+  copy.focus();
+  fireEvent.load(frame);
+  expect(copy).toHaveFocus();
 });
 
 test("Preview inside the chat opens the one shared canvas the tab controls", () => {

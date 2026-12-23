@@ -248,3 +248,24 @@ describe("cell entry, clearing, and styles", () => {
     expect(effectiveStyle(sheet, 5, 1)).toEqual({ bold: true, color: "#999999" });
   });
 });
+
+describe("rules and filters follow the cells", () => {
+  const FILTERED = { ref: "A1:D9", criteria: { B: { values: ["Open"] }, D: { condition: { op: "gt" as const, value: "5" } } }, sort: { col: "D", desc: true } };
+
+  it("moves a filter's conditions with their columns", () => {
+    const start = book([{ filter: FILTERED }]);
+    expect(insertCols(start, "s1", 1).sheets[0].filter).toEqual({ ref: "A1:E9", criteria: { C: FILTERED.criteria.B, E: FILTERED.criteria.D }, sort: { col: "E", desc: true } });
+    expect(deleteCols(start, "s1", 1).sheets[0].filter).toEqual({ ref: "A1:C9", criteria: { C: FILTERED.criteria.D }, sort: { col: "C", desc: true } });
+    expect(deleteCols(start, "s1", 3).sheets[0].filter).toEqual({ ref: "A1:C9", criteria: { B: FILTERED.criteria.B } });
+  });
+
+  it("points formulas in rules at a sheet's new name", () => {
+    const start = book([
+      { name: "Rates" },
+      { name: "Fees", conditional: [{ id: "r1", ref: "A1", type: "formula", formula: "A1>Rates!B2", style: {} }, { id: "r2", ref: "A1", type: "cell", op: "gt", value: "=Rates!B2", style: {} }], validations: [{ id: "v1", ref: "C1", kind: "decimal", op: "lt", value: "=Rates!B3" }] },
+    ]);
+    const fees = renameSheet(start, "s1", "Hourly rates").workbook.sheets[1];
+    expect(fees.conditional).toMatchObject([{ formula: "A1>'Hourly rates'!B2" }, { value: "='Hourly rates'!B2" }]);
+    expect(fees.validations).toMatchObject([{ value: "='Hourly rates'!B3" }]);
+  });
+});

@@ -7,10 +7,11 @@
 import { cellKey, columnIndex } from "../address";
 import { pxToExcelWidth, pxToPoints } from "../palette";
 import { DEFAULT_COL_WIDTH, type Sheet } from "../sheetModel";
+import { NO_ROWS } from "../visibleRows";
 import type { CellGrid } from "./cells";
 import { conditionalFormattingXml } from "./conditional";
 import { rangeText, type ExportContext, type SheetPlan } from "./context";
-import type { FilterPlan } from "./filter";
+import { autoFilterXml, type FilterPlan } from "./filter";
 import { dataValidationsXml } from "./validation";
 import { argb, attrs, NS, XML_HEADER } from "./xml";
 
@@ -95,7 +96,7 @@ function rowAttributes(ctx: ExportContext, sheet: Sheet, row: number, filterHidd
 function sheetDataXml(ctx: ExportContext, parts: SheetParts): string {
   const { sheet } = parts.plan;
   const { rows: props = {} } = sheet;
-  const hidden = parts.filter ? parts.filter.hiddenRows : new Set<number>();
+  const hidden = parts.filter ? parts.filter.hiddenRows : NO_ROWS;
   const indexes = new Set<number>([...parts.grid.rowIndexes(), ...hidden]);
   for (const key of Object.keys(props)) indexes.add(Number(key) - 1);
   const rows = Array.from(indexes)
@@ -135,7 +136,7 @@ export function worksheetXml(ctx: ExportContext, parts: SheetParts): string {
     `<sheetFormatPr${attrs({ defaultColWidth: fileColumnWidth(DEFAULT_COL_WIDTH), defaultRowHeight: 15 })}/>` +
     colsXml(ctx, sheet) +
     sheetDataXml(ctx, parts) +
-    (parts.filter ? parts.filter.xml : "") +
+    (parts.filter?.table === null ? autoFilterXml(parts.filter.range, parts.filter.body) : "") +
     mergeCellsXml(parts) +
     conditionalFormattingXml(ctx, sheet.conditional) +
     dataValidationsXml(ctx, sheet.validations) +

@@ -6,6 +6,8 @@
  * part in arithmetic exactly as they do in Excel.
  */
 
+import { compareNumbers } from "./numbers";
+
 export const ERROR_CODES = [
   "#NULL!",
   "#DIV/0!",
@@ -260,7 +262,7 @@ export function compareScalars(left: Scalar, right: Scalar): number {
   const rankA = typeRank(a);
   const rankB = typeRank(b);
   if (rankA !== rankB) return rankA - rankB;
-  if (typeof a === "number" && typeof b === "number") return a === b ? 0 : a < b ? -1 : 1;
+  if (typeof a === "number" && typeof b === "number") return compareNumbers(a, b);
   if (typeof a === "string" && typeof b === "string") {
     const x = a.toLowerCase();
     const y = b.toLowerCase();

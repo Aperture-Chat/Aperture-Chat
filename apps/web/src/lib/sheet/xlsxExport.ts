@@ -15,7 +15,7 @@ import type { Sheet, Workbook } from "./sheetModel";
 import { chartXml, drawingXml, type PlacedChart } from "./xlsx/charts";
 import { commentsXml, notesVml, sheetNotes, vmlBlockCount } from "./xlsx/comments";
 import { createContext, rangeText, type ExportContext, type SheetPlan } from "./xlsx/context";
-import { planFilter } from "./xlsx/filter";
+import { type FilterPlan, planFilter } from "./xlsx/filter";
 import { buildSheetData } from "./xlsx/sheetData";
 import { absoluteRef } from "./xlsx/formulaText";
 import {
@@ -43,12 +43,12 @@ type Counters = { table: number; chart: number; drawing: number; comments: numbe
 
 type SheetResult = { parts: Part[]; filter: FilterDatabase | null };
 
-function tableParts(plan: SheetPlan, specs: NonNullable<Sheet["tables"]>, rels: Relationships, counters: Counters): { parts: Part[]; relIds: string[] } {
+function tableParts(plan: SheetPlan, specs: NonNullable<Sheet["tables"]>, filter: FilterPlan | null, rels: Relationships, counters: Counters): { parts: Part[]; relIds: string[] } {
   const parts: Part[] = [];
   const relIds = plan.tables.map((table, index) => {
     counters.table += 1;
     const name = `xl/tables/table${counters.table}.xml`;
-    parts.push({ name, xml: tableXml(plan.sheet, table, specs[index], counters.table), contentType: CONTENT_TYPES.table });
+    parts.push({ name, xml: tableXml(plan.sheet, table, specs[index], counters.table, filter?.table === table.name ? filter.body : null), contentType: CONTENT_TYPES.table });
     return rels.add("table", `../tables/table${counters.table}.xml`);
   });
   return { parts, relIds };
@@ -99,12 +99,12 @@ function exportSheet(ctx: ExportContext, sheet: Sheet, index: number, active: bo
   const rels = new Relationships();
   const charts = chartParts(ctx, sheet, rels, counters);
   const notes = noteParts(sheet, rels, counters);
-  const tables = tableParts(plan, specs, rels, counters);
+  const tables = tableParts(plan, specs, filter, rels, counters);
   const xml = worksheetXml(ctx, { plan, grid, filter, active, drawingRel: charts.relId, legacyDrawingRel: notes.relId, tableRels: tables.relIds });
   const parts: Part[] = [{ name: `xl/worksheets/sheet${index + 1}.xml`, xml, contentType: CONTENT_TYPES.worksheet }];
   if (rels.size) parts.push({ name: `xl/worksheets/_rels/sheet${index + 1}.xml.rels`, xml: rels.xml() });
   parts.push(...charts.parts, ...notes.parts, ...tables.parts);
-  return { parts, filter: filter ? { sheetIndex: index, ref: absoluteRef(sheet.name, rangeText(filter.range)) } : null };
+  return { parts, filter: filter?.table === null ? { sheetIndex: index, ref: absoluteRef(sheet.name, rangeText(filter.range)) } : null };
 }
 
 /** Builds a genuine .xlsx for the workbook. */

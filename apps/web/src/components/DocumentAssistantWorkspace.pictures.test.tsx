@@ -158,7 +158,7 @@ describe("Insert › Web image asks what the picture should show", () => {
     expect(documentBody().querySelector("figure.document-picture figcaption")?.textContent).toContain(PHOTO.credit);
   });
 
-  test("the field starts from the highlighted text, and the picture lands after it", async () => {
+  test("the field starts from the highlighted text, and the picture lands after its paragraph", async () => {
     install();
     renderTitledDocument();
     selectText("harbor light");
@@ -171,16 +171,18 @@ describe("Insert › Web image asks what the picture should show", () => {
 
     await waitFor(() => expect(documentBody().querySelector("figure.document-picture")).not.toBeNull());
     const html = documentBody().innerHTML;
-    expect(html.indexOf("harbor light")).toBeLessThan(html.indexOf("<figure"));
-    expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("is described below"));
+    // The sentence stays whole.
+    expect(html.indexOf("harbor light is described below.")).toBeLessThan(html.indexOf("<figure"));
+    expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("Second paragraph."));
   });
 
-  test("the picture lands at the caret even after the page redraws its words while the form is open", async () => {
+  test("the picture lands after the caret's paragraph even when the page redraws its words while the form is open", async () => {
     install();
     const editor = renderTitledDocument();
     const second = editor.querySelectorAll("p")[1].firstChild as Text;
     const caret = document.createRange();
     caret.setStart(second, "Second".length);
+    editor.insertAdjacentHTML("beforeend", "<p>Third paragraph.</p>");
     caret.collapse(true);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(caret);
@@ -195,8 +197,8 @@ describe("Insert › Web image asks what the picture should show", () => {
     await waitFor(() => expect(documentBody().querySelector("figure.document-picture")).not.toBeNull());
     const html = documentBody().innerHTML;
     expect(html.indexOf("The harbor light is described below.")).toBeLessThan(html.indexOf("<figure"));
-    expect(html.indexOf("Second")).toBeLessThan(html.indexOf("<figure"));
-    expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("paragraph."));
+    expect(html.indexOf("Second paragraph.")).toBeLessThan(html.indexOf("<figure"));
+    expect(html.indexOf("<figure")).toBeLessThan(html.indexOf("Third paragraph."));
   });
 
   test("a place that is gone by the time the picture arrives falls back to the editor's own position", async () => {
@@ -254,7 +256,7 @@ describe("Insert › Web image asks what the picture should show", () => {
     typeCommand("/image");
     expect(
       within(screen.getByRole("listbox", { name: "Insert block" })).getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Image from the web"]);
+    ).toEqual(["Image from the web", "Picture from a file"]);
     fireEvent.keyDown(documentBody(), { key: "Enter" });
 
     const form = screen.getByRole("dialog", { name: "Web image" });
@@ -724,7 +726,7 @@ describe("the deck picture panel", () => {
     install(() => json({ pictures: [HARBOR_PHOTO] }));
     renderDeck();
     const blade = openPictureBlade();
-    fireEvent.change(speakerNotes(), { target: { value: "n".repeat(3990) } });
+    fireEvent.change(speakerNotes(), { target: { value: "n".repeat(19_990) } });
     const results = await searchFor(blade, "harbor at dawn");
 
     fireEvent.click(within(results).getByRole("button", { name: "Use Boston Harbor" }));
@@ -733,7 +735,7 @@ describe("the deck picture panel", () => {
     expect(within(blade).getByRole("alert")).toHaveTextContent(reason);
     expect(within(blade).getByRole("alert")).toHaveClass("deck-blade-error");
     expect(screen.queryByAltText("harbor at dawn")).not.toBeInTheDocument();
-    expect(speakerNotes().value).toBe("n".repeat(3990));
+    expect(speakerNotes().value).toBe("n".repeat(19_990));
   });
 
   test("with Web off nothing is sent and the panel says why", () => {

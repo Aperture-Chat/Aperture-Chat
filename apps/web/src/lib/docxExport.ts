@@ -14,7 +14,10 @@
 import { buildZip, type ZipEntry } from "./ooxmlZip";
 import { withChartPictures } from "./documentChart";
 import { mediaAlign, mediaSizeRatio, type MediaAlign } from "./documentMedia";
+import { isListElement, numberedItems, tidyLists } from "./documentLists";
+import { DOCX_LIST_STYLE, docxNumbering, listLevel, listMarker, listTextIndentTwips, type DocxList } from "./docxNumbering";
 import { pictureDimensions, pictureFormat } from "./pictureBytes";
+import { tableGrid } from "./tableGrid";
 
 /** Preview canvas geometry the exports mirror (styles.css .document-canvas):
  * 860px page, ~66px side padding, so 728px of content. Media-block images
@@ -340,7 +343,7 @@ export function chartsLeftOutWarning(count: number, file: string): string[] {
 export const DOCX_SIGNATURE_LINE_CLASS = "document-signature-line";
 const DOCX_SIGNATURE_LINE_FILL = "\u00a0".repeat(24);
 
-type DocRun = {
+export type DocRun = {
   text: string;
   rule?: boolean;
   bold: boolean;
@@ -360,7 +363,7 @@ type DocRun = {
   picture?: DocPicture;
 };
 /** One picture in the draft. `index` numbers pictures in document order. */
-type DocPicture = {
+export type DocPicture = {
   index: number;
   src: string;
   alt: string;
@@ -371,22 +374,31 @@ type DocPicture = {
   fitRatio?: number;
 };
 type DocBlockAlignment = "center" | "right" | "justify";
-type DocBlock =
-  | { kind: "heading"; level: 1 | 2 | 3; runs: DocRun[]; align?: DocBlockAlignment }
+type DocHeadingLevel = 1 | 2 | 3 | 4 | 5 | 6;
+/** One cell of a table row, as wide and as deep as the page shows it. */
+export type DocCell = {
+  runs: DocRun[];
+  header: boolean;
+  align?: DocBlockAlignment;
+  colSpan: number;
+  /** Merged down: where the merge starts, or carries on from the row above. */
+  merge?: "restart" | "continue";
+};
+export type DocBlock =
+  | { kind: "heading"; level: DocHeadingLevel; runs: DocRun[]; align?: DocBlockAlignment }
   | { kind: "paragraph"; runs: DocRun[]; align?: DocBlockAlignment; mla?: "heading" | "body" | "reference" }
-  | { kind: "list-item"; marker: string; runs: DocRun[]; align?: DocBlockAlignment }
+  /** `list` is null for a further paragraph of an item: indented, no marker. */
+  | { kind: "list-item"; list: DocxList | null; level: number; runs: DocRun[]; align?: DocBlockAlignment }
   | { kind: "quote"; runs: DocRun[]; align?: DocBlockAlignment }
-  | { kind: "code"; text: string }
+  | { kind: "code"; text: string; language?: string }
   | { kind: "caption"; runs: DocRun[] }
   | ({ kind: "image"; caption: string; align?: MediaAlign } & DocPicture)
-  | {
-      kind: "table";
-      rows: { header: boolean; cells: DocRun[][]; aligns?: (DocBlockAlignment | undefined)[] }[];
-    }
+  | { kind: "table"; columns: number; rows: DocCell[][] }
   | { kind: "divider" }
-  | { kind: "page-break" };
+  /** `authored` marks a break the writer put in, not the edge of a sheet. */
+  | { kind: "page-break"; authored?: boolean };
 
-const BLOCK_CONTAINER_SELECTOR = "p,h1,h2,h3,ul,ol,table,figure,blockquote,pre,div,section,hr,img";
+const BLOCK_CONTAINER_SELECTOR = "p,h1,h2,h3,h4,h5,h6,ul,ol,table,figure,blockquote,pre,div,section,hr,img";
 
 /** Re-joins text blocks the preview paginator split across sheet boundaries
  * (marked data-split-continuation) so exports and model snapshots carry the
@@ -432,11 +444,13 @@ export function mergeSplitContinuationBlocks(root: ParentNode) {
   });
 }
 
-function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] {
+/** The document as the blocks a file is written from (Word, Markdown). */
+export function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] {
   const template = document.createElement("template");
   template.innerHTML = contentHtml;
   template.content.querySelectorAll(".document-page-label").forEach((node) => node.remove());
   mergeSplitContinuationBlocks(template.content);
+  tidyLists(template.content);
   const blocks: DocBlock[] = [];
   const hasPages = Boolean(template.content.querySelector("section.document-page"));
   if (hasPages) {
@@ -460,10 +474,9 @@ function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] 
   // explicit break marker); duplicate breaks would render as blank pages.
   const collapsed: DocBlock[] = [];
   blocks.forEach((block) => {
-    if (
-      block.kind === "page-break" &&
-      (!collapsed.length || collapsed[collapsed.length - 1].kind === "page-break")
-    ) {
+    const last = collapsed.at(-1);
+    if (block.kind === "page-break" && (!last || last.kind === "page-break")) {
+      if (last && block.authored) last.authored = true;
       return;
     }
     collapsed.push(block);
@@ -473,7 +486,7 @@ function parseDocBlocks(contentHtml: string, documentTitle: string): DocBlock[] 
     collapsed.unshift({
       kind: "heading",
       level: 1,
-      runs: [{ text: documentTitle, bold: true, italic: false }],
+      runs: [{ text: documentTitle, bold: false, italic: false }],
     });
   }
   docPictures(collapsed).forEach((picture, position) => {
@@ -496,7 +509,7 @@ function collectDocBlocks(node: Node, blocks: DocBlock[]) {
     // A marker named document-page-break is an authored hard break even when
     // it reaches the exporter outside a paginated section. Treating it as a
     // decorative rule made the preview and Word disagree for manual breaks.
-    blocks.push({ kind: node.classList.contains("document-page-break") ? "page-break" : "divider" });
+    blocks.push(node.classList.contains("document-page-break") ? { kind: "page-break", authored: true } : { kind: "divider" });
     return;
   }
   if (node.classList.contains("document-mla-text") && /^(p|h[1-3]|li|blockquote)$/.test(tag)) {
@@ -504,12 +517,12 @@ function collectDocBlocks(node: Node, blocks: DocBlock[]) {
       mla: node.classList.contains("document-mla-reference") ? "reference" : node.classList.contains("document-mla-body") ? "body" : "heading" });
     return;
   }
-  if (tag === "h1" || tag === "h2" || tag === "h3") {
+  if (/^h[1-6]$/.test(tag)) {
     const runs = collectDocRuns(node);
     if (docRunsHaveText(runs)) {
       blocks.push({
         kind: "heading",
-        level: tag === "h1" ? 1 : tag === "h2" ? 2 : 3,
+        level: Number(tag[1]) as DocHeadingLevel,
         runs,
         align: blockAlignment(node),
       });
@@ -538,21 +551,8 @@ function collectDocBlocks(node: Node, blocks: DocBlock[]) {
     }
     return;
   }
-  if (tag === "ul" || tag === "ol") {
-    let itemNumber = 0;
-    Array.from(node.children).forEach((child) => {
-      if (!(child instanceof HTMLElement) || child.tagName !== "LI") return;
-      itemNumber += 1;
-      const runs = collectDocRuns(child);
-      if (docRunsHaveText(runs)) {
-        blocks.push({
-          kind: "list-item",
-          marker: tag === "ol" ? `${itemNumber}.` : "•",
-          runs,
-          align: blockAlignment(child),
-        });
-      }
-    });
+  if (isListElement(node)) {
+    collectListBlocks(node, blocks, 0, 0);
     return;
   }
   if (tag === "blockquote") {
@@ -562,23 +562,12 @@ function collectDocBlocks(node: Node, blocks: DocBlock[]) {
   }
   if (tag === "pre") {
     const text = (node.textContent ?? "").replace(/\s+$/, "");
-    if (text.trim()) blocks.push({ kind: "code", text });
+    if (text.trim()) blocks.push({ kind: "code", text, language: node.dataset.language });
     return;
   }
   if (tag === "table") {
-    // This table's own rows and cells only: a table inside a cell belongs
-    // to that cell (see nestedTableRuns), never to this table a second time.
-    const rows = Array.from((node as HTMLTableElement).rows)
-      .map((row) => ({
-        header: Array.from(row.cells).some((cell) => cell.tagName === "TH") || row.parentElement?.tagName === "THEAD",
-        cells: Array.from(row.cells).map((cell) => collectDocRuns(cell)),
-        // Numeric columns carry their alignment from the markdown separator
-        // row through to Word, where a right-aligned total still reads as one.
-        aligns: Array.from(row.cells).map((cell) => blockAlignment(cell)),
-      }))
-      .filter((row) => row.cells.length > 0);
-    fitPicturesToColumns(rows);
-    if (rows.length) blocks.push({ kind: "table", rows });
+    const block = tableBlock(node as HTMLTableElement);
+    if (block.rows.length) blocks.push(block);
     return;
   }
   if (tag === "p" || !node.querySelector(BLOCK_CONTAINER_SELECTOR)) {
@@ -592,21 +581,131 @@ function collectDocBlocks(node: Node, blocks: DocBlock[]) {
 }
 
 type DocRunFormat = Omit<DocRun, "text">;
+const PLAIN_FORMAT: DocRunFormat = { bold: false, italic: false };
+
+/** A list as Word list paragraphs. `level` is how deep the list sits, and
+ * `numbered` how many numbered lists it sits inside. */
+function collectListBlocks(list: HTMLElement, blocks: DocBlock[], level: number, numbered: number) {
+  const marker = listMarker(list, numbered);
+  const inner = numbered + (list.tagName === "OL" ? 1 : 0);
+  let counting: DocxList | null = null;
+  numberedItems(list).forEach(({ item, number, renumbered }) => {
+    // A number set by hand starts a count of its own, as on the page.
+    if (!counting || (renumbered && marker !== "bullet")) counting = { marker, start: number };
+    collectItemBlocks(item, blocks, { list: counting, level, numbered: inner });
+  });
+}
+
+type ListPosition = { list: DocxList; level: number; numbered: number };
+
+/** One item: its first line carries the marker (even an empty one, so the
+ * items below keep their numbers); its other paragraphs sit under it. */
+function collectItemBlocks(item: HTMLElement, blocks: DocBlock[], { list, level, numbered }: ListPosition) {
+  let marked = false;
+  const add = (nodes: Node[], format = runFormatForElement(item, PLAIN_FORMAT), align = blockAlignment(item)) => {
+    const runs = collectNodeRuns(nodes, format, []);
+    if (marked && !docRunsHaveText(runs)) return;
+    blocks.push({ kind: "list-item", list: marked ? null : list, level: listLevel(level), runs, align });
+    marked = true;
+  };
+  itemParts(item).forEach((part) => {
+    if (part.kind === "inline") {
+      add(part.nodes);
+    } else if (part.kind === "paragraph") {
+      const inherited = runFormatForElement(item, PLAIN_FORMAT);
+      add(Array.from(part.element.childNodes), runFormatForElement(part.element, inherited), blockAlignment(part.element) ?? blockAlignment(item));
+    } else {
+      if (!marked) add([]);
+      collectListBlocks(part.element, blocks, level + 1, numbered);
+    }
+  });
+  if (!marked) add([]);
+}
+
+type ItemPart =
+  | { kind: "inline"; nodes: Node[] }
+  | { kind: "paragraph"; element: HTMLElement }
+  | { kind: "list"; element: HTMLElement };
+
+/** What a block inside an item adds of its own; null for part of a line. */
+function blockParts(node: Node): ItemPart[] | null {
+  if (isListElement(node)) return [{ kind: "list", element: node }];
+  if (!(node instanceof HTMLElement)) return null;
+  if (node.tagName === "DIV" && node.querySelector("ul, ol")) return itemParts(node);
+  return /^(P|DIV|H[1-6])$/.test(node.tagName) ? [{ kind: "paragraph", element: node }] : null;
+}
+
+/** An item's content in reading order: lines of text, whole paragraphs, and
+ * the lists inside it. */
+function itemParts(item: HTMLElement): ItemPart[] {
+  const parts: ItemPart[] = [];
+  item.childNodes.forEach((node) => {
+    const own = blockParts(node);
+    const last = parts.at(-1);
+    if (own) parts.push(...own);
+    else if (last?.kind === "inline") last.nodes.push(node);
+    else if (node.nodeType !== Node.TEXT_NODE || node.textContent?.trim()) parts.push({ kind: "inline", nodes: [node] });
+  });
+  return parts;
+}
+
+/** This table's own rows and cells only: a table inside a cell belongs to
+ * that cell (see nestedTableRuns), never to this table a second time. */
+function tableBlock(table: HTMLTableElement): Extract<DocBlock, { kind: "table" }> {
+  const { columns, rows } = tableGrid(table);
+  return {
+    kind: "table",
+    columns,
+    rows: rows.map((row) =>
+      row.map(({ cell, colSpan, rowSpan, continued }) => ({
+        runs: cell && !continued ? fitPictures(collectDocRuns(cell), colSpan / columns) : [],
+        header: Boolean(cell && (cell.tagName === "TH" || cell.closest("thead"))),
+        // Numeric columns carry their alignment from the markdown separator
+        // row through to Word, where a right-aligned total still reads as one.
+        align: cell ? blockAlignment(cell) : undefined,
+        colSpan,
+        merge: continued ? "continue" : rowSpan > 1 ? "restart" : undefined,
+      })),
+    ),
+  };
+}
+
+const LINE_BLOCK_TAGS = /^(P|DIV|UL|OL|LI|H[1-6]|BLOCKQUOTE|PRE|SECTION|ARTICLE|FIGURE|TABLE)$/;
 
 function collectDocRuns(
   root: Node,
-  inherited: DocRunFormat = { bold: false, italic: false },
+  inherited: DocRunFormat = PLAIN_FORMAT,
   runs: DocRun[] = [],
 ): DocRun[] {
   const format = root instanceof HTMLElement ? runFormatForElement(root, inherited) : inherited;
-  root.childNodes.forEach((child) => {
-    if (child.nodeType === Node.TEXT_NODE) {
-      const text = (child.textContent ?? "").replace(/\s+/g, " ");
-      if (text) runs.push({ text, ...format });
-      return;
-    }
-    if (!(child instanceof HTMLElement) || child.matches(".document-page-label")) return;
-    if (!collectSpecialRuns(child, format, runs)) collectDocRuns(child, format, runs);
+  return collectNodeRuns(Array.from(root.childNodes), format, runs);
+}
+
+/** A text node's words as the page draws them; null for anything else. Space
+ * between blocks, or before a line's first word, is not drawn. */
+function drawnText(node: Node, startsLine: boolean): string | null {
+  if (node.nodeType !== Node.TEXT_NODE) return null;
+  const text = (node.textContent ?? "").replace(/\s+/g, " ");
+  return startsLine ? text.trimStart() : text;
+}
+
+function collectElementRuns(child: Node, format: DocRunFormat, runs: DocRun[]) {
+  if (!(child instanceof HTMLElement) || child.matches(".document-page-label")) return;
+  if (!collectSpecialRuns(child, format, runs)) collectDocRuns(child, format, runs);
+}
+
+/** The runs of a line of text. A block among them (a paragraph in a table
+ * cell, say) starts a new line, and so do the words after it. */
+function collectNodeRuns(nodes: Node[], format: DocRunFormat, runs: DocRun[]): DocRun[] {
+  let afterBlock = false;
+  nodes.forEach((child) => {
+    const block = child instanceof HTMLElement && LINE_BLOCK_TAGS.test(child.tagName);
+    const text = drawnText(child, afterBlock || !lineHasContent(runs));
+    if (text === "") return;
+    if ((block || afterBlock) && lineHasContent(runs)) runs.push({ text: "\n", ...format });
+    afterBlock = block;
+    if (text === null) collectElementRuns(child, format, runs);
+    else runs.push({ text, ...format });
   });
   return runs;
 }
@@ -624,7 +723,11 @@ function collectSpecialRuns(child: HTMLElement, format: DocRunFormat, runs: DocR
   } else if (tag === "TABLE") {
     nestedTableRuns(child as HTMLTableElement, format, runs);
   } else if (tag === "IMG" || tag === "FIGURE") {
-    runs.push(...pictureRuns(child, format, runs));
+    runs.push(...pictureRuns(child, format));
+  } else if (isListElement(child)) {
+    listLineRuns(child, format, runs, 0);
+  } else if (tag === "PRE") {
+    runs.push({ text: (child.textContent ?? "").replace(/\s+$/, ""), ...format, font: "Consolas" });
   } else {
     return false;
   }
@@ -773,27 +876,38 @@ function docRunsHaveText(runs: DocRun[]) {
   return runs.some((run) => run.rule || run.picture || run.text.trim().length > 0);
 }
 
-/** Word lays a table out in equal columns; a picture in a cell fits its
- * column, less the cell's padding. */
-function fitPicturesToColumns(rows: { cells: DocRun[][] }[]) {
-  const columns = Math.max(1, ...rows.map((row) => row.cells.length));
-  rows.forEach((row) =>
-    row.cells.flat().forEach((run) => {
-      if (run.picture) run.picture.fitRatio = 0.95 / columns;
-    }),
-  );
+/** A picture in a cell fits the share of the table the cell spans, less the
+ * cell's padding. */
+function fitPictures(runs: DocRun[], share: number): DocRun[] {
+  runs.forEach((run) => {
+    if (run.picture) run.picture.fitRatio = 0.95 * share;
+  });
+  return runs;
+}
+
+/** A list inside a table cell or a quote, one line an item with its marker
+ * written out: Word numbering belongs to paragraphs, and these are lines. */
+function listLineRuns(list: HTMLElement, format: DocRunFormat, runs: DocRun[], depth: number) {
+  const inherited = runFormatForElement(list, format);
+  numberedItems(list).forEach(({ item, number }) => {
+    if (lineHasContent(runs)) runs.push({ text: "\n", ...format });
+    runs.push({ text: `${"\u2003".repeat(depth)}${list.tagName === "OL" ? `${number}.` : "\u2022"} `, ...format });
+    const itemFormat = runFormatForElement(item, inherited);
+    itemParts(item).forEach((part) => {
+      if (part.kind === "list") listLineRuns(part.element, itemFormat, runs, depth + 1);
+      else collectNodeRuns(part.kind === "inline" ? part.nodes : [part.element], itemFormat, runs);
+    });
+  });
 }
 
 /** Pictures inside a line of text: an image, or every image of a figure
- * followed by the figure's caption on its own line. A figure is a block, so
- * it starts a new line unless the line (`before`) is still empty. */
-function pictureRuns(element: HTMLElement, format: DocRunFormat, before: readonly DocRun[]): DocRun[] {
+ * followed by the figure's caption on its own line. */
+function pictureRuns(element: HTMLElement, format: DocRunFormat): DocRun[] {
   const images = element.tagName === "IMG" ? [element] : Array.from(element.querySelectorAll("img"));
   const runs: DocRun[] = images.map((image) => ({ text: "", bold: false, italic: false, picture: docPicture(image, "inline") }));
   if (element.tagName !== "FIGURE") return runs;
   const caption = figureCaption(element);
   const lines = [runs, caption ? [{ text: caption, ...format }] : []].filter((line) => line.length);
-  if (lineHasContent(before)) lines.unshift([]);
   return lines.flatMap((line, index) => (index ? [{ text: "\n", ...format }, ...line] : line));
 }
 
@@ -811,7 +925,7 @@ function figureCaption(figure: Element) {
  * table's words and pictures must reach the file once. */
 function nestedTableRuns(table: HTMLTableElement, format: DocRunFormat, runs: DocRun[]) {
   Array.from(table.rows).forEach((row) => {
-    if (runs.length) runs.push({ text: "\n", ...format });
+    if (lineHasContent(runs)) runs.push({ text: "\n", ...format });
     Array.from(row.cells).forEach((cell, index) => {
       if (index) runs.push({ text: " ", ...format });
       collectDocRuns(cell, format, runs);
@@ -827,7 +941,7 @@ function docPicture(image: Element, layout: ExportImageLayout): DocPicture {
 /** Every run of text the document draws, in document order. */
 function docRunsOf(blocks: DocBlock[]): DocRun[] {
   return blocks.flatMap((block) => {
-    if (block.kind === "table") return block.rows.flatMap((row) => row.cells.flat());
+    if (block.kind === "table") return block.rows.flatMap((row) => row.flatMap((cell) => cell.runs));
     return "runs" in block ? block.runs : [];
   });
 }
@@ -923,6 +1037,9 @@ type RunStyle = {
   bold?: boolean;
   italic?: boolean;
   font?: string;
+  /** The paragraph's Word style sets size, weight, and color: a run states
+   * only what the writer changed, so restyling in Word reaches it. */
+  fromStyle?: boolean;
 };
 
 function runsXml(
@@ -951,8 +1068,8 @@ function runsXml(
       if (run.strike) props.push("<w:strike/>");
       const color = run.color ?? (isHyperlink ? "0563C1" : style.color);
       if (color) props.push(`<w:color w:val="${escapeXml(color)}"/>`);
-      const size = run.sizeHalfPt ?? style.sizeHalfPt ?? BODY_SIZE_HALF_PT;
-      props.push(`<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>`);
+      const size = run.sizeHalfPt ?? style.sizeHalfPt ?? (style.fromStyle ? undefined : BODY_SIZE_HALF_PT);
+      if (size) props.push(`<w:sz w:val="${size}"/><w:szCs w:val="${size}"/>`);
       // Keep run properties in the schema order Word emits: color and size
       // precede underline, shading, and vertical alignment.
       if (run.underline || isHyperlink) props.push('<w:u w:val="single"/>');
@@ -984,6 +1101,9 @@ function runsXml(
 }
 
 type ParagraphOptions = {
+  /** A named Word style, which also sets the paragraph's spacing. */
+  styleId?: string;
+  numbering?: { id: number; level: number };
   spacingAfterTwips?: number;
   spacingBeforeTwips?: number;
   lineTwips?: number;
@@ -998,22 +1118,24 @@ type ParagraphOptions = {
   pageBreakBefore?: boolean;
 };
 
+function spacingXml(options: Pick<ParagraphOptions, "spacingAfterTwips" | "spacingBeforeTwips" | "lineTwips">) {
+  const before = options.spacingBeforeTwips ? ` w:before="${options.spacingBeforeTwips}"` : "";
+  return `<w:spacing w:after="${options.spacingAfterTwips ?? 0}"${before} w:line="${options.lineTwips ?? BODY_LINE_TWIPS}" w:lineRule="auto"/>`;
+}
+
 function paragraphXml(content: string, options: ParagraphOptions = {}) {
   const props: string[] = [];
+  if (options.styleId) props.push(`<w:pStyle w:val="${options.styleId}"/>`);
   if (options.keepNext) props.push("<w:keepNext/>");
   if (options.pageBreakBefore) props.push("<w:pageBreakBefore/>");
+  if (options.numbering) {
+    props.push(`<w:numPr><w:ilvl w:val="${options.numbering.level}"/><w:numId w:val="${options.numbering.id}"/></w:numPr>`);
+  }
   if (options.borders) props.push(`<w:pBdr>${options.borders}</w:pBdr>`);
   if (options.shadingFill) {
     props.push(`<w:shd w:val="clear" w:color="auto" w:fill="${options.shadingFill}"/>`);
   }
-  const spacingParts = [
-    `w:after="${options.spacingAfterTwips ?? 0}"`,
-    options.spacingBeforeTwips ? `w:before="${options.spacingBeforeTwips}"` : "",
-    `w:line="${options.lineTwips ?? BODY_LINE_TWIPS}" w:lineRule="auto"`,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  props.push(`<w:spacing ${spacingParts}/>`);
+  if (!options.styleId) props.push(spacingXml(options));
   if (options.indentLeftTwips) {
     const hanging = options.hangingTwips ? ` w:hanging="${options.hangingTwips}"` : "";
     props.push(`<w:ind w:left="${options.indentLeftTwips}"${hanging}/>`);
@@ -1055,41 +1177,15 @@ function imageDrawingXml(resource: DocxImageResource, index: number, alt: string
 }
 
 function tableXml(
-  rows: { header: boolean; cells: DocRun[][]; aligns?: (DocBlockAlignment | undefined)[] }[],
+  { rows, columns }: Extract<DocBlock, { kind: "table" }>,
   hyperlinks: Map<string, string>,
   images: Map<number, DocxImageResource>,
 ) {
-  const columnCount = Math.max(1, ...rows.map((row) => row.cells.length));
-  const columnWidth = Math.floor(CONTENT_WIDTH_TWIPS / columnCount);
+  const columnWidth = Math.floor(CONTENT_WIDTH_TWIPS / Math.max(1, columns));
   const border = `<w:top w:val="single" w:sz="4" w:color="D9E3EA"/><w:left w:val="single" w:sz="4" w:color="D9E3EA"/><w:bottom w:val="single" w:sz="4" w:color="D9E3EA"/><w:right w:val="single" w:sz="4" w:color="D9E3EA"/><w:insideH w:val="single" w:sz="4" w:color="D9E3EA"/><w:insideV w:val="single" w:sz="4" w:color="D9E3EA"/>`;
-  const grid = Array.from({ length: columnCount }, () => `<w:gridCol w:w="${columnWidth}"/>`).join("");
-  const cellSize = halfPoints(14);
+  const grid = Array.from({ length: columns }, () => `<w:gridCol w:w="${columnWidth}"/>`).join("");
   const body = rows
-    .map((row) => {
-      const cells = Array.from({ length: columnCount }, (_, column) => {
-        const cellRuns = row.cells[column] ?? [];
-        const shading = row.header
-          ? `<w:shd w:val="clear" w:color="auto" w:fill="EEF6F7"/>`
-          : "";
-        const runs = runsXml(
-          cellRuns,
-          {
-            sizeHalfPt: cellSize,
-            bold: row.header,
-            color: row.header ? "173247" : "242424",
-          },
-          hyperlinks,
-          images,
-        );
-        const align = row.aligns?.[column];
-        const jc = align ? `<w:jc w:val="${align === "justify" ? "both" : align}"/>` : "";
-        return (
-          `<w:tc><w:tcPr><w:tcW w:w="${columnWidth}" w:type="dxa"/>${shading}</w:tcPr>` +
-          `<w:p><w:pPr><w:spacing w:after="60" w:line="276" w:lineRule="auto"/>${jc}</w:pPr>${runs}</w:p></w:tc>`
-        );
-      }).join("");
-      return `<w:tr>${cells}</w:tr>`;
-    })
+    .map((row) => `<w:tr>${row.map((cell) => tableCellXml(cell, columnWidth, hyperlinks, images)).join("")}</w:tr>`)
     .join("");
   return (
     `<w:tbl><w:tblPr><w:tblW w:w="${CONTENT_WIDTH_TWIPS}" w:type="dxa"/>` +
@@ -1099,10 +1195,31 @@ function tableXml(
   );
 }
 
+function tableCellXml(
+  cell: DocCell,
+  columnWidth: number,
+  hyperlinks: Map<string, string>,
+  images: Map<number, DocxImageResource>,
+) {
+  const props = [
+    `<w:tcW w:w="${columnWidth * cell.colSpan}" w:type="dxa"/>`,
+    cell.colSpan > 1 ? `<w:gridSpan w:val="${cell.colSpan}"/>` : "",
+    cell.merge ? `<w:vMerge w:val="${cell.merge}"/>` : "",
+    cell.header ? `<w:shd w:val="clear" w:color="auto" w:fill="EEF6F7"/>` : "",
+  ].join("");
+  const style = { sizeHalfPt: halfPoints(14), bold: cell.header, color: cell.header ? "173247" : "242424" };
+  const jc = cell.align ? `<w:jc w:val="${cell.align === "justify" ? "both" : cell.align}"/>` : "";
+  return (
+    `<w:tc><w:tcPr>${props}</w:tcPr>` +
+    `<w:p><w:pPr><w:spacing w:after="60" w:line="276" w:lineRule="auto"/>${jc}</w:pPr>${runsXml(cell.runs, style, hyperlinks, images)}</w:p></w:tc>`
+  );
+}
+
 function renderDocBlocks(
   blocks: DocBlock[],
   images: Map<number, DocxImageResource>,
   hyperlinks: Map<string, string>,
+  listIds: Map<DocxList, number>,
 ) {
   const parts: string[] = [];
   let pageBreakPending = false;
@@ -1118,30 +1235,10 @@ function renderDocBlocks(
         break;
       }
       case "heading": {
-        // Preview heading scale: h1 28px, h2 30px, h3 23px.
-        const size = block.level === 1 ? halfPoints(28) : block.level === 2 ? halfPoints(30) : halfPoints(23);
-        const after = block.level === 1 ? twips(32) : block.level === 2 ? twips(22) : twips(12);
-        const before = block.level === 3 ? twips(12) : 0;
-        paragraph(
-          runsXml(
-            block.runs,
-            {
-              sizeHalfPt: size,
-              bold: true,
-              color:
-                block.level === 3 ? "242424" : block.level === 2 ? "222222" : "151F28",
-            },
-            hyperlinks,
-            images,
-          ),
-          {
-            spacingAfterTwips: after,
-            spacingBeforeTwips: before,
-            lineTwips: 276,
-            keepNext: true,
-            align: block.align,
-          },
-        );
+        paragraph(runsXml(block.runs, { bold: true, fromStyle: true }, hyperlinks, images), {
+          styleId: `Heading${block.level}`,
+          align: block.align,
+        });
         break;
       }
       case "paragraph": {
@@ -1156,19 +1253,13 @@ function renderDocBlocks(
         break;
       }
       case "list-item": {
-        paragraph(
-          `${runsXml(
-            [{ text: `${block.marker} `, bold: false, italic: false }],
-            {},
-            hyperlinks,
-          )}${runsXml(block.runs, {}, hyperlinks, images)}`,
-          {
-            spacingAfterTwips: twips(5),
-            indentLeftTwips: twips(28),
-            hangingTwips: twips(14),
-            align: block.align,
-          },
-        );
+        paragraph(runsXml(block.runs, {}, hyperlinks, images), {
+          styleId: DOCX_LIST_STYLE,
+          ...(block.list
+            ? { numbering: { id: listIds.get(block.list)!, level: block.level } }
+            : { indentLeftTwips: listTextIndentTwips(block.level) }),
+          align: block.align,
+        });
         break;
       }
       case "quote": {
@@ -1264,7 +1355,7 @@ function renderDocBlocks(
         if (pageBreakPending) {
           paragraph("", { spacingAfterTwips: 0 });
         }
-        parts.push(tableXml(block.rows, hyperlinks, images));
+        parts.push(tableXml(block, hyperlinks, images));
         break;
       }
     }
@@ -1275,14 +1366,38 @@ function renderDocBlocks(
 
 /* ------------------------------ OOXML package ------------------------------ */
 
-const CONTENT_TYPES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`;
+const contentTypesXml = (numbered: boolean) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${numbered ? '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>' : ""}</Types>`;
 
 const ROOT_RELS_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
 
-const STYLES_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:color w:val="242424"/><w:sz w:val="${BODY_SIZE_HALF_PT}"/><w:szCs w:val="${BODY_SIZE_HALF_PT}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="${BODY_LINE_TWIPS}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style></w:styles>`;
+/** How the page draws each heading level (draft-editor.css .document-canvas
+ * h1 to h3; the browser's own scale below that), in preview pixels. */
+const HEADING_LOOKS = [
+  { size: 34, before: 0, after: 22, color: "151F28" },
+  { size: 25, before: 30, after: 12, color: "222222" },
+  { size: 20, before: 24, after: 10, color: "242424" },
+  { size: 17, before: 18, after: 8, color: "242424" },
+  { size: 15, before: 16, after: 6, color: "242424" },
+  { size: 14, before: 14, after: 6, color: "242424" },
+];
+
+/** Word's own Heading 1 to 6, so its table of contents, navigation pane, and
+ * Styles gallery all know the draft's headings. */
+const headingStylesXml = () =>
+  HEADING_LOOKS.map(({ size, before, after, color }, index) => {
+    const level = index + 1;
+    const spacing = spacingXml({ spacingBeforeTwips: twips(before), spacingAfterTwips: twips(after), lineTwips: 276 });
+    return (
+      `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>` +
+      `<w:pPr><w:keepNext/><w:keepLines/>${spacing}<w:outlineLvl w:val="${index}"/></w:pPr>` +
+      `<w:rPr><w:b/><w:color w:val="${color}"/><w:sz w:val="${halfPoints(size)}"/><w:szCs w:val="${halfPoints(size)}"/></w:rPr></w:style>`
+    );
+  }).join("");
+
+const stylesXml = () => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:eastAsia="Arial" w:cs="Arial"/><w:color w:val="242424"/><w:sz w:val="${BODY_SIZE_HALF_PT}"/><w:szCs w:val="${BODY_SIZE_HALF_PT}"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="0" w:line="${BODY_LINE_TWIPS}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${headingStylesXml()}<w:style w:type="paragraph" w:styleId="${DOCX_LIST_STYLE}"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="34"/><w:qFormat/><w:pPr>${spacingXml({ spacingAfterTwips: twips(5) })}</w:pPr></w:style></w:styles>`;
 
 function documentXml(bodyXml: string, mla = false) {
   return (
@@ -1310,6 +1425,7 @@ function collectHyperlinkRelationships(blocks: DocBlock[]) {
 function documentRelsXml(
   images: Map<number, DocxImageResource>,
   hyperlinks: Map<string, string>,
+  numbered: boolean,
 ) {
   const imageRels = Array.from(images.values())
     .map(
@@ -1327,6 +1443,9 @@ function documentRelsXml(
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
     `<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
+    (numbered
+      ? `<Relationship Id="rIdNumbering" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>`
+      : "") +
     `${imageRels}${hyperlinkRels}</Relationships>`
   );
 }
@@ -1368,17 +1487,20 @@ export async function buildDocxExportDocument(
 function assembleDocx(blocks: DocBlock[], images: Map<number, DocxImageResource>) {
   const encoder = new TextEncoder();
   const hyperlinks = collectHyperlinkRelationships(blocks);
-  const bodyXml = renderDocBlocks(blocks, images, hyperlinks);
+  const numbering = docxNumbering(blocks.flatMap((block) => (block.kind === "list-item" && block.list ? [block.list] : [])));
+  const numbered = numbering.xml !== null;
+  const bodyXml = renderDocBlocks(blocks, images, hyperlinks, numbering.ids);
   const entries: ZipEntry[] = [
-    { name: "[Content_Types].xml", bytes: encoder.encode(CONTENT_TYPES_XML) },
+    { name: "[Content_Types].xml", bytes: encoder.encode(contentTypesXml(numbered)) },
     { name: "_rels/.rels", bytes: encoder.encode(ROOT_RELS_XML) },
     { name: "word/document.xml", bytes: encoder.encode(documentXml(bodyXml, blocks.some(b => b.kind === "paragraph" && b.mla !== undefined))) },
     {
       name: "word/_rels/document.xml.rels",
-      bytes: encoder.encode(documentRelsXml(images, hyperlinks)),
+      bytes: encoder.encode(documentRelsXml(images, hyperlinks, numbered)),
     },
-    { name: "word/styles.xml", bytes: encoder.encode(STYLES_XML) },
+    { name: "word/styles.xml", bytes: encoder.encode(stylesXml()) },
   ];
+  if (numbering.xml) entries.push({ name: "word/numbering.xml", bytes: encoder.encode(numbering.xml) });
   for (const resource of images.values()) {
     entries.push({ name: `word/${resource.target}`, bytes: resource.bytes });
   }

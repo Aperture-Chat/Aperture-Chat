@@ -367,6 +367,13 @@ function expectRailNotice(message: RegExp) {
   expect(announcements.some((element) => message.test(element.textContent ?? ""))).toBe(true);
 }
 
+/** A failure stays on screen until it is closed, and is read out from there. */
+function expectProblem(message: RegExp) {
+  const said = screen.getByText(message);
+  expect(said).toBeVisible();
+  expect(said).toHaveAttribute("role", "alert");
+}
+
 /** The rail's context chips show each context switch's live state. */
 function expectDraftContext(expected: { sources: string; web: string; templates: string }) {
   expect(screen.getByRole("button", { name: "Sources and files" })).toHaveTextContent(
@@ -2099,6 +2106,95 @@ test("external navigation uses a stable guard that reads current unsaved edits a
   expect(changed).toHaveBeenLastCalledWith(null);
 });
 
+test("session-ended navigation does not call PUT /live on a live shared draft with unsaved edits", async () => {
+  const fetchSpy = vi.mocked(globalThis.fetch);
+  const putLiveCalls = () =>
+    fetchSpy.mock.calls.filter(([url, init]) => String(url).includes("/live") && init?.method === "PUT");
+  const changed = vi.fn<(guard: DraftNavigationGuard | null) => void>();
+  const draftId = "draft-shared-1";
+  fetchSpy.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.includes(`/api/drafts/${draftId}/sharing`)) {
+      return new Response(JSON.stringify({
+        draft_id: draftId,
+        owner: { id: sampleData.me.id, display_name: sampleData.me.display_name, email: sampleData.me.email },
+        role: "owner",
+        can_manage: true,
+        matter_bound: false,
+        groups: [{ id: "g1", name: "Team", member_count: 2 }],
+        people: [],
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes(`/api/drafts/${draftId}/live/events`)) {
+      return new Response("", { status: 200, headers: { "content-type": "text/event-stream" } });
+    }
+    if (url.includes(`/api/drafts/${draftId}/live`) && (!init?.method || init.method === "GET")) {
+      return new Response(JSON.stringify({
+        live: {
+          draft_id: draftId,
+          kind: "document",
+          seq: 1,
+          current_revision: 1,
+          title: "Shared Memo",
+          content: "<p>Server text.</p>",
+          content_sha256: "a".repeat(64),
+          updated_at: "2026-12-21T00:00:00Z",
+          updated_by_user_id: sampleData.me.id,
+          updated_by_client: null,
+        },
+        role: "owner",
+        updated_by_name: sampleData.me.display_name,
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes(`/api/drafts/${draftId}/live`) && init?.method === "PUT") {
+      return new Response(JSON.stringify({ detail: "Session expired." }), { status: 401, headers: { "content-type": "application/json" } });
+    }
+    if (url.includes(`/api/drafts/${draftId}`)) {
+      return new Response(JSON.stringify({
+        document: {
+          id: draftId,
+          tenant_id: "tenant-example",
+          owner_user_id: sampleData.me.id,
+          matter_id: null,
+          kind: "document",
+          title: "Shared Memo",
+          current_revision: 1,
+          created_at: "2026-12-21T00:00:00Z",
+          updated_at: "2026-12-21T00:00:00Z",
+          archived: false,
+        },
+        revision: {
+          draft_id: draftId,
+          tenant_id: "tenant-example",
+          owner_user_id: sampleData.me.id,
+          revision: 1,
+          title: "Shared Memo",
+          content: "<p>Server text.</p>",
+          content_sha256: "a".repeat(64),
+          sanitizer_version: "v1",
+          created_at: "2026-12-21T00:00:00Z",
+        },
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+  });
+
+  render(<DocumentAssistantWorkspace data={sampleData} initialServerDraftId={draftId} onNavigationGuardChange={changed} />);
+  await waitFor(() => expect(documentText()).toContain("Server text."));
+  await waitFor(() => expect(fetchSpy.mock.calls.some(([url]) => String(url).includes(`/api/drafts/${draftId}/live`))).toBe(true));
+
+  documentBody().innerHTML = "<p>Edited while session expired.</p>";
+  fireEvent.input(documentBody());
+  const callsBefore = putLiveCalls().length;
+  const proceed = vi.fn();
+  const guard = changed.mock.calls[0]?.[0];
+  act(() => guard!("sign in again", proceed, { sessionEnded: true }));
+
+  expect(putLiveCalls()).toHaveLength(callsBefore);
+  expect(proceed).not.toHaveBeenCalled();
+  expect(await screen.findByRole("dialog", { name: "Unsaved draft edits" })).toBeInTheDocument();
+});
+
 test("image models stay out of the drafting model picker and settings", () => {
   render(<DocumentAssistantWorkspace data={dataWithImageFirstDraftModels()} />);
 
@@ -2914,9 +3010,7 @@ test("a save location that cannot be written loses its empty file and the export
     );
     expect(downloadSpy.downloads[0].blob.size).toBeGreaterThan(0);
     expect(remove).toHaveBeenCalledTimes(1);
-    expect(
-      screen.getByText(/could not be written to the chosen location, so it was sent to your browser downloads instead/),
-    ).toBeInTheDocument();
+    expectProblem(/could not be written to the chosen location, so it was sent to your browser downloads instead/);
     expect(screen.getByText(/Sent to your browser downloads/)).toBeInTheDocument();
 
     // A chosen file that already holds content is never removed.
@@ -4579,8 +4673,7 @@ test("a PDF opens through the converter with its formatting and import notes", a
   expect(canvas.innerHTML).toContain("text-indent: 53.06px");
   expect(canvas.innerHTML).not.toContain("<script");
   expect(screen.getByLabelText("Document title")).toHaveValue("Engagement Letter");
-  expect(screen.getByText(/Import note: Page 2 is a scanned image/)).toBeInTheDocument();
-  expectRailNotice(/Engagement Letter\.pdf opened in the editor/);
+  expectProblem(/Engagement Letter\.pdf opened in the editor, but not exactly as it was\. Import note: Page 2 is a scanned image/);
 });
 
 test("a PDF the converter cannot read says why and leaves the draft alone", async () => {
@@ -4596,7 +4689,7 @@ test("a PDF the converter cannot read says why and leaves the draft alone", asyn
     target: { files: [new File(["%PDF-1.7"], "Locked.pdf", { type: "application/pdf" })] },
   });
 
-  await waitFor(() => expectRailNotice(/Could not open Locked\.pdf\. This PDF is password-protected/));
+  await waitFor(() => expectProblem(/Could not open Locked\.pdf\. This PDF is password-protected/));
   expect(documentText()).toContain("Existing notes stay put.");
 });
 
@@ -4675,7 +4768,7 @@ function installDeckOpenFetchMock() {
       return new Response(
         JSON.stringify({
           filename: "Q3 Review.pptx",
-          slide_count: 4,
+          slide_count: 5,
           theme: { colors: { accent1: "#aa3300" }, major_font: "Georgia", minor_font: null },
           logo_candidates: [],
           background_candidates: [],
@@ -4684,9 +4777,10 @@ function installDeckOpenFetchMock() {
             { index: 0, title: "Q3 Review", blocks: ["Board update"], layout_name: "Title Slide", design_index: null, is_title_slide: true, subtitle: "Board update", bodies: [], notes: "", picture: null },
             { index: 1, title: "Agenda", blocks: [], layout_name: "Title and Content", design_index: null, is_title_slide: false, subtitle: null, bodies: [agendaBullets], notes: "Mention the hiring freeze.", picture: null },
             { index: 2, title: "Revenue chart", blocks: [], layout_name: "Title Only", design_index: null, is_title_slide: false, subtitle: null, bodies: [[{ text: "Quarterly revenue by region", level: 0 }]], notes: "", picture: { data_url: TINY_PNG_DATA_URL, width_px: 1, height_px: 1, alt: "Bar chart" } },
+            { index: 4, title: "Site", blocks: [], layout_name: "Title Only", design_index: null, is_title_slide: false, subtitle: null, bodies: [agendaBullets], notes: "", picture: { data_url: TINY_PNG_DATA_URL, width_px: 1, height_px: 1, alt: "Site plan" } },
             { index: 3, title: "Compare", blocks: [], layout_name: "Two Content", design_index: null, is_title_slide: false, subtitle: null, bodies: [[{ text: "Left side", level: 0 }], [{ text: "Right side", level: 0 }]], notes: "", picture: null },
           ],
-          warnings: [],
+          warnings: ["The chart on slide 2 could not be brought in."],
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
@@ -4708,10 +4802,9 @@ test("deck mode opens a PowerPoint file into the slide layout area", async () =>
     target: { files: [new File(["PK"], "Q3 Review.pptx", { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" })] },
   });
 
-  await waitFor(() => expect(screen.getByText("Slide 1 of 4")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Slide 1 of 5")).toBeInTheDocument());
   expect(requests.some((url) => url.includes("/api/drafts/deck-template/parse?content=true"))).toBe(true);
   expect(screen.getByLabelText("Document title")).toHaveValue("Q3 Review");
-  expectRailNotice(/Q3 Review\.pptx opened in the deck editor/);
   expect(screen.queryByRole("list", { name: "Attached draft sources" })).not.toBeInTheDocument();
 
   const stored = storedDraftHistory().find((item) => item.title === "Q3 Review");
@@ -4719,18 +4812,21 @@ test("deck mode opens a PowerPoint file into the slide layout area", async () =>
     theme: { fonts: { major: string } };
     slides: Array<{ layout: string; notes: string; bullets?: Array<{ level: number }>; image?: { alt: string }; left?: unknown[]; right?: unknown[] }>;
   };
-  expect(deck.slides.map((slide) => slide.layout)).toEqual(["title", "title-bullets", "image-caption", "two-column"]);
+  expect(deck.slides.map((slide) => slide.layout)).toEqual(["title", "title-bullets", "image-caption", "image-bullets", "two-column"]);
   expect(deck.theme.fonts.major).toBe("Georgia");
-  expect(deck.slides[1].bullets).toHaveLength(8);
+  // Every point stays on its slide, beside a picture too.
+  expect(deck.slides[1].bullets).toHaveLength(10);
+  expect(deck.slides[3].bullets).toHaveLength(10);
+  expect(deck.slides[3].image?.alt).toBe("Site plan");
   expect(deck.slides[1].bullets?.[1].level).toBe(1);
-  expect(deck.slides[1].notes).toContain("Mention the hiring freeze.");
-  expect(deck.slides[1].notes).toContain("- Agenda point 10");
+  expect(deck.slides[1].notes).toBe("Mention the hiring freeze.");
   expect(deck.slides[2].image?.alt).toBe("Bar chart");
-  expect(deck.slides[3].left).toHaveLength(1);
-  expect(deck.slides[3].right).toHaveLength(1);
+  expect(deck.slides[4].left).toHaveLength(1);
+  expect(deck.slides[4].right).toHaveLength(1);
   // The cover's subtitle is not repeated in its notes.
   expect(deck.slides[0].notes).toBe("");
-  expect(screen.getByText(/on 1 slide was moved into the speaker notes/)).toBeInTheDocument();
+  // What could not be opened is said on screen, by slide.
+  expectProblem(/Q3 Review\.pptx opened in the deck editor, but not exactly as it was\. Import note: The chart on slide 2 could not be brought in\./);
 });
 
 test("deck open rejects non-PowerPoint files without touching the deck", async () => {
@@ -4742,7 +4838,7 @@ test("deck open rejects non-PowerPoint files without touching the deck", async (
     target: { files: [new File(["text"], "notes.txt", { type: "text/plain" })] },
   });
 
-  await waitFor(() => expectRailNotice(/Could not open notes\.txt/));
+  await waitFor(() => expectProblem(/Could not open notes\.txt/));
   expect(requests.some((url) => url.includes("deck-template"))).toBe(false);
   expect(screen.getByText("Slide 1 of 1")).toBeInTheDocument();
 });
@@ -4756,7 +4852,7 @@ test("open in editor rejects files it cannot read and leaves the draft alone", a
     target: { files: [new File(["%PDF-1.7"], "scan.pdf", { type: "application/pdf" })] },
   });
 
-  await waitFor(() => expectRailNotice(/Could not open scan\.pdf/));
+  await waitFor(() => expectProblem(/Could not open scan\.pdf/));
   expect(documentText()).toContain("Current draft stays.");
   expect(screen.queryByRole("dialog", { name: "Unsaved draft edits" })).not.toBeInTheDocument();
 });
@@ -4809,7 +4905,7 @@ test("a failed upload is shown on its chip and never sent", async () => {
   });
   const chips = screen.getByRole("list", { name: "Attached draft sources" });
   await waitFor(() => expect(within(chips).getByText("huge.txt").closest("li")).toHaveClass("is-error"));
-  expectRailNotice(/huge.txt could not be attached: Attachment exceeds the 25 MB/);
+  expectProblem(/huge.txt could not be attached: Attachment exceeds the 25 MB/);
   fireEvent.change(screen.getByLabelText("Ask the document assistant"), {
     target: { value: "Write a short memo." },
   });
@@ -7345,7 +7441,7 @@ test.each(['document', 'deck'] as const)('copy %s reports denied clipboard acces
     // workspace status line specifically.
     const statusLine = () =>
       screen.getAllByRole('status').filter((element) => element.getAttribute('aria-label') !== 'Save status')[0];
-    await waitFor(() => expect(statusLine()).toHaveTextContent('Could not access the clipboard.'));
+    await waitFor(() => expectProblem(/Could not access the clipboard\./));
     fireEvent.click(button);
     await waitFor(() => expect(statusLine()).toHaveTextContent(`${mode === 'deck' ? 'Deck outline' : 'Document'} copied to clipboard.`));
     expect(writeText.mock.calls[1][0]).toContain('Preserved passage.');

@@ -65,12 +65,21 @@ export const LIVE_SAVE_DELAY_MS = 700;
 export const LIVE_SAVE_MAX_WAIT_MS = 3000;
 const RETRY_STEPS_MS = [2000, 4000, 8000, 15000, 30000];
 const CONTENT_TOO_LARGE = 413;
+const UNAUTHORIZED = 401;
+const FORBIDDEN = 403;
 
 /** Why the server will refuse this save every time, or null when waiting
  * could help (no connection, a restart, a busy server). */
 function refusalReason(error: unknown): string | null {
-  if (!(error instanceof Error) || (error as Error & { status?: unknown }).status !== CONTENT_TOO_LARGE) return null;
-  return "This draft is too large to save. Pictures take up most of a draft's room: remove or shrink one and it saves again.";
+  if (!(error instanceof Error)) return null;
+  const { status, code } = error as Error & { status?: unknown; code?: unknown };
+  if (status === CONTENT_TOO_LARGE) {
+    return "This draft is too large to save. Pictures take up most of a draft's room: remove or shrink one and it saves again.";
+  }
+  if (status === UNAUTHORIZED || (status === FORBIDDEN && code === "password_change_required")) {
+    return "You have been signed out. Sign in again to save your changes.";
+  }
+  return null;
 }
 const MAX_MERGE_ROUNDS = 6;
 
@@ -231,7 +240,14 @@ export class DraftLiveSession {
     try {
       state = await this.transport.fetch();
     } catch (error) {
-      this.scheduleRetry(error, { pull: true });
+      const refusal = refusalReason(error);
+      if (refusal) {
+        this.wantsPull = false;
+        this.wantsSave = false;
+        this.hooks.status({ kind: "refused", message: refusal });
+      } else {
+        this.scheduleRetry(error, { pull: true });
+      }
       return;
     }
     if (this.stopped || state.seq <= shadow.seq) return;

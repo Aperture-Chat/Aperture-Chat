@@ -140,3 +140,16 @@ test("a colleague's change lands in a shared deck while you type in another box,
   expect(saved.slides[0].subtitle).toEqual([{ text: "Board update, November" }]);
   expect(saved.slides.map((slide) => slide.layout)).toEqual(["title", "title-bullets", "closing"]);
 });
+
+test("a colleague's change this page cannot read is said on screen, and the slides stay as they were", async () => {
+  render(<DocumentAssistantWorkspace data={sampleData} brandName="Aperture Chat" initialServerDraftId={DRAFT_ID} />);
+  await waitFor(() => expect(stream).not.toBeNull());
+  deliver({ event: "hello", data: { client_id: clientId, role: "owner", seq: server.seq, current_revision: 1, participants: [] } });
+  await waitFor(() => expect(box("Title slide subtitle").textContent).toBe("Board update, N"));
+
+  server = { seq: server.seq + 1, content: JSON.stringify({ schema: "a-newer-kind-of-deck" }), byUserId: "user-bea" };
+  deliver({ event: "live", data: { seq: server.seq, current_revision: 1, updated_by_user_id: "user-bea", updated_by_client: "bea-client" } });
+
+  expect(await screen.findByText(/^A colleague's change could not be shown here\./)).toHaveAttribute("role", "alert");
+  expect(box("Title slide subtitle").textContent).toBe("Board update, N");
+});

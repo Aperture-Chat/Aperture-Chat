@@ -3,7 +3,7 @@
  * names (or the transpose with seriesBy "rows"). A numeric first column on a
  * scatter chart is the x axis. */
 
-import { type CellRange, parseRangeRef, splitSheetQualifiedRef } from "./address";
+import { type CellRange, columnLabel, parseRangeRef, splitSheetQualifiedRef } from "./address";
 import { type Scalar, isError } from "./formula/values";
 import { formatCellValue, isDateFormat } from "./numberFormat";
 import { seriesColor } from "./palette";
@@ -38,6 +38,21 @@ function asLabel(value: Scalar, format: string | undefined): string {
   return formatCellValue(value, format).text;
 }
 
+/** The rows and columns a chart draws: those in view, as Excel does. A heading
+ * row or label column hidden by hand still names what is drawn. */
+function linesInView(range: CellRange, sheet: Sheet, engine: WorkbookEngine): { rows: number[]; cols: number[] } {
+  const count = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  const isText = (row: number, col: number) => typeof engine.value(sheet.id, row, col) === "string";
+  const filtered = engine.filteredRows(sheet.id);
+  const allRows = count(range.r1, range.r2).filter((row) => !filtered.has(row));
+  const allCols = count(range.c1, range.c2);
+  const names = { row: allCols.some((col) => isText(range.r1, col)) ? range.r1 : null, col: allRows.some((row) => isText(row, range.c1)) ? range.c1 : null };
+  return {
+    rows: allRows.filter((row) => row === names.row || !sheet.rows?.[String(row + 1)]?.hidden),
+    cols: allCols.filter((col) => col === names.col || !sheet.cols?.[columnLabel(col)]?.hidden),
+  };
+}
+
 export function readChartData(chart: SheetChart, host: Sheet, workbook: Workbook, engine: WorkbookEngine): ChartData | null {
   const source = chartSourceRange(chart, host, workbook);
   if (!source) return null;
@@ -45,10 +60,12 @@ export function readChartData(chart: SheetChart, host: Sheet, workbook: Workbook
   const range = used ? { ...source.range, r2: Math.min(source.range.r2, Math.max(used.r2, source.range.r1)), c2: Math.min(source.range.c2, Math.max(used.c2, source.range.c1)) } : source.range;
   const grid: Scalar[][] = [];
   const formats: (string | undefined)[][] = [];
-  for (let row = range.r1; row <= range.r2; row += 1) {
+  const { rows, cols } = linesInView(range, source.sheet, engine);
+  if (!rows.length || !cols.length) return null;
+  for (const row of rows) {
     const line: Scalar[] = [];
     const formatLine: (string | undefined)[] = [];
-    for (let col = range.c1; col <= range.c2; col += 1) {
+    for (const col of cols) {
       line.push(engine.value(source.sheet.id, row, col));
       formatLine.push(effectiveStyle(source.sheet, row, col)?.format);
     }
@@ -58,7 +75,6 @@ export function readChartData(chart: SheetChart, host: Sheet, workbook: Workbook
   const byRows = chart.seriesBy === "rows";
   const matrix = byRows ? grid[0].map((_, c) => grid.map((line) => line[c])) : grid;
   const fmt = byRows ? formats[0].map((_, c) => formats.map((line) => line[c])) : formats;
-  if (!matrix.length || !matrix[0].length) return null;
   const width = matrix[0].length;
   const headerRow = matrix[0].slice(1).some((value) => typeof value === "string") || (width === 1 && typeof matrix[0][0] === "string");
   const body = headerRow ? matrix.slice(1) : matrix;

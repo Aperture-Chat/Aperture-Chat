@@ -142,3 +142,21 @@ describe("filter menu values, sorting, and clearing", () => {
     expect(onApply).toHaveBeenLastCalledWith({ ref: "A1:B4", criteria: {} }, "Filtered 0");
   });
 });
+
+describe("filter menu values", () => {
+  const DATED = { A1: { v: "Matter" }, B1: { v: "Due" }, A2: { v: "Will" }, B2: { v: 46023, s: { format: "m/d/yyyy" } }, A3: { v: "Deed" }, B3: { v: 46054, s: { format: "m/d/yyyy" } }, A4: { v: "Lease" } };
+  const box = (name: RegExp) => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+
+  it("lists dates and amounts the way the cells show them", () => {
+    const { onApply } = openMenu(undefined, false, DATED);
+    expect([box(/^1\/1\/2026/).checked, box(/^2\/1\/2026/).checked, box(/^\(Blanks\)/).checked]).toEqual([true, true, true]);
+    fireEvent.click(box(/^2\/1\/2026/));
+    apply();
+    expect(onApply).toHaveBeenCalledWith({ ref: "A1:B4", criteria: { B: { values: ["1/1/2026", "(Blanks)"] } } }, "Filtered Due");
+  });
+
+  it("ticks what the filter lets through, however the values were saved", () => {
+    openMenu({ ref: "A1:B4", criteria: { B: { values: ["46023", ""] } } }, false, DATED);
+    expect([box(/^1\/1\/2026/).checked, box(/^2\/1\/2026/).checked, box(/^\(Blanks\)/).checked]).toEqual([true, false, true]);
+  });
+});

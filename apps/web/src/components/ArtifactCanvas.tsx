@@ -37,7 +37,9 @@ import {
 } from "../lib/codeArtifacts";
 import { pythonInterpreterUrl } from "../lib/pythonPreview";
 import type { ChatMessage } from "../lib/types";
+import { isPreviewEscape, withPreviewEscape } from "../lib/previewEscape";
 import { useCopyFeedback } from "../lib/useCopyFeedback";
+import { useEventCallback } from "../lib/useEventCallback";
 import { useModalFocus } from "../lib/useModalFocus";
 import { isDarkTheme } from "../lib/workspaceTheme";
 import { CodeLines } from "./CodeLines";
@@ -440,28 +442,42 @@ function ArtifactActions({
   );
 }
 
-/** The running preview (focused on every open, switch, and reload so
- * keyboard games respond at once), or the source: numbered, or in the editor. */
+/** The running preview, or the source: numbered, or in the editor. The preview
+ * takes the focus on every open, switch, and reload, so keyboard games respond
+ * at once; it does so only when its page has loaded and can pass Escape on. */
 function ArtifactBody({
   codeRef,
   codeView,
   filename,
   frameDoc,
   frameKey,
+  onEscape,
 }: {
   codeRef: RefObject<HTMLDivElement | null>;
   codeView: ReactNode;
   filename: string;
   frameDoc: string | null;
   frameKey: string;
+  onEscape: () => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const live = frameDoc !== null;
+  const focusedFrame = useRef<HTMLIFrameElement | null>(null);
+  const escapePressed = useEventCallback(onEscape);
   useEffect(() => {
-    if (!live) return undefined;
-    const frame = window.requestAnimationFrame(() => frameRef.current?.focus({ preventScroll: true }));
-    return () => window.cancelAnimationFrame(frame);
-  }, [live, frameKey]);
+    const onMessage = (event: MessageEvent) => {
+      if (isPreviewEscape(event, frameRef.current?.contentWindow ?? null)) escapePressed();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [escapePressed]);
+
+  /** A frame's page loads again as its reply streams; only the first load may
+   * take the focus from where the reader has put it since. */
+  function focusOnFirstLoad(frame: HTMLIFrameElement) {
+    if (focusedFrame.current === frame) return;
+    focusedFrame.current = frame;
+    frame.focus({ preventScroll: true });
+  }
 
   if (frameDoc === null) {
     return (
@@ -477,8 +493,9 @@ function ArtifactBody({
         ref={frameRef}
         className="artifact-canvas-frame"
         sandbox="allow-scripts"
-        srcDoc={frameDoc}
+        srcDoc={withPreviewEscape(frameDoc)}
         title={`${filename} preview`}
+        onLoad={(event) => focusOnFirstLoad(event.currentTarget)}
       />
     </div>
   );
@@ -669,6 +686,7 @@ export function ArtifactCanvasBlade({
           filename={artifact.filename}
           frameDoc={work.frameDoc}
           frameKey={`${work.identity}:${reloads}`}
+          onEscape={onClose}
         />
         <div className="artifact-canvas-ai">{work.ai.layer}</div>
       </section>

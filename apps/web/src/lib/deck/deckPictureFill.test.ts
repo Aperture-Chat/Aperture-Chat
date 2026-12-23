@@ -177,12 +177,12 @@ describe("filling described slide pictures from Wikimedia Commons", () => {
   });
 
   test("a slide whose notes cannot hold the credit keeps its placeholder, and the others are filled", async () => {
-    const deck = deckOf(pictureSlide("full", "Harbor seals", { notes: "n".repeat(3990) }), pictureSlide("b", "Rocks"));
+    const deck = deckOf(pictureSlide("full", "Harbor seals", { notes: "n".repeat(19_990) }), pictureSlide("b", "Rocks"));
 
     const { deck: filled, report } = await fill(deck, async (description) => [photo(description.split(" ")[0])]);
 
     expect(filled.slides.map((slide) => deckSlidePicture(slide)?.src)).toEqual(["", "data:image/jpeg;base64,Rocks"]);
-    expect(filled.slides[0].notes).toBe("n".repeat(3990));
+    expect(filled.slides[0].notes).toBe("n".repeat(19_990));
     expect(report).toMatchObject({ wanted: 2, filled: 1, skipped: 1 });
     expect(deckPictureFillReply(report)).toBe(
       "Filled 1 of 2 described slide pictures with freely licensed photos from Wikimedia Commons. Each photo's credit is in its slide's notes. 1 photo was left out because its credit would not fit the slide's notes or the deck is at its size limit.",

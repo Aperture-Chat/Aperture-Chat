@@ -6,6 +6,7 @@ import type { WorkbookEngine } from "../../lib/sheet/recalc";
 import { selectionStats } from "../../lib/sheet/selectionStats";
 import type { Sheet, Workbook } from "../../lib/sheet/sheetModel";
 import { effectiveStyle } from "../../lib/sheet/sheetOps";
+import type { SkippedRows } from "../../lib/sheet/visibleRows";
 import { DOCUMENT_ZOOM_STEPS } from "../DocumentStatusBar";
 
 type Props = {
@@ -13,6 +14,8 @@ type Props = {
   workbook: Workbook;
   sheet: Sheet;
   range: CellRange;
+  /** Rows hidden by a filter, which the figures leave out. */
+  skip?: SkippedRows;
   zoom: number;
   onZoom: (value: number) => void;
   onOpenFind: () => void;
@@ -21,8 +24,8 @@ type Props = {
 
 /** The document status bar, read for a workbook: which sheet, Excel's Sum,
  * Average, and Count of the selection, then find, shortcuts, and zoom. */
-export function SheetStatusBar({ engine, workbook, sheet, range, zoom, onZoom, onOpenFind, onShowShortcuts }: Props) {
-  const stats = useMemo(() => selectionStats(engine, sheet.id, range), [engine, sheet.id, range]);
+export function SheetStatusBar({ engine, workbook, sheet, range, skip, zoom, onZoom, onOpenFind, onShowShortcuts }: Props) {
+  const stats = useMemo(() => selectionStats(engine, sheet.id, range, skip), [engine, sheet.id, range, skip]);
   const format = effectiveStyle(sheet, range.r1, range.c1)?.format;
   const show = (value: number) => formatCellValue(Number(value.toPrecision(15)), format).text;
   const single = range.r1 === range.r2 && range.c1 === range.c2;

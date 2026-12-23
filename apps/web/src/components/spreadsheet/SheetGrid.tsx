@@ -18,7 +18,7 @@ import { type CellPoint, type CellRange, MAX_SHEET_COLS, MAX_SHEET_ROWS, cellKey
 import { readChartData } from "../../lib/sheet/chartData";
 import { type CellDecoration, decorationAt } from "../../lib/sheet/decorations";
 import { isError } from "../../lib/sheet/formula/values";
-import { type GridGeometry, HEADER_HEIGHT, HEADER_WIDTH, indexAt, type PaneKey, panesForRect, rangeRect } from "../../lib/sheet/geometry";
+import { type GridGeometry, HEADER_HEIGHT, HEADER_WIDTH, editorBox, indexAt, type PaneKey, panesForRect, rangeRect } from "../../lib/sheet/geometry";
 import { formatCellValue } from "../../lib/sheet/numberFormat";
 import type { WorkbookEngine } from "../../lib/sheet/recalc";
 import type { CellBorder, CellStyle, Sheet, SheetChart, Workbook } from "../../lib/sheet/sheetModel";
@@ -64,7 +64,7 @@ type Props = {
   /** Double-click on a column or row edge: fit the column to its text, or the row to its lines. */
   onAutofit: (axis: "cols" | "rows", index: number) => void;
   onContextMenu: (target: GridPointerTarget, clientX: number, clientY: number) => void;
-  onFilterButton: (col: number, anchor: DOMRect) => void;
+  onFilterButton: (point: CellPoint, anchor: DOMRect) => void;
   onValidationButton: (point: CellPoint, anchor: DOMRect) => void;
   validationCells: Set<string>;
   onChartSelect: (id: string | null) => void;
@@ -559,6 +559,7 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
   const activePaneKey = active.row < geometry.freezeRows
     ? (active.col < geometry.freezeCols ? "corner" : "top")
     : active.col < geometry.freezeCols ? "left" : "main";
+  const editorSpot = editorBox(panes.find((pane) => pane.key === activePaneKey) ?? panes[0], activeRect, viewport);
 
   const charts = sheet.charts ?? [];
   const chartViews = useMemo(() => charts.map((chart) => ({ chart, data: readChartData(chart, sheet, workbook, engine) })), [charts, sheet, workbook, engine]);
@@ -624,7 +625,7 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
                   aria-label={`Filter ${columnLabel(view.col)}`}
                   data-tooltip={view.filter.active ? "Filtered — change or clear this filter" : "Sort and filter this column"}
                   onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => props.onFilterButton(view.col, event.currentTarget.getBoundingClientRect())}
+                  onClick={(event) => props.onFilterButton({ row: view.row, col: view.col }, event.currentTarget.getBoundingClientRect())}
                 >
                   {view.filter.active ? <Filter size={11} /> : <ChevronDown size={12} />}
                 </button>
@@ -665,9 +666,6 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
               data-tooltip="Drag to fill a series; double-click to fill down"
               role="presentation"
             />
-          )}
-          {editor && pane.key === activePaneKey && (
-            <div className="sheet-editor-slot" style={{ left: activeRect.x, top: activeRect.y, minWidth: activeRect.w, minHeight: activeRect.h }}>{editor}</div>
           )}
           {inPaneCharts.map(({ chart, data }) => {
             const box = chartBox(chart)!;
@@ -738,6 +736,8 @@ export const SheetGrid = memo(forwardRef<GridHandle, Props>(function SheetGrid(p
       <div className="sheet-spacer" style={{ width: HEADER_WIDTH + totalW, height: HEADER_HEIGHT + totalH }} aria-hidden="true" />
       <div className="sheet-viewport" style={{ "--sheet-zoom": zoom } as CSSProperties}>
         {panes.map(renderPane)}
+        {/* Over the panes, not in one: a pane clips what it holds, and a frozen heading row is only a line high. */}
+        {editor && <div className="sheet-editor-slot" style={{ ...editorSpot, "--sheet-editor-height": `${editorSpot.maxHeight}px` } as CSSProperties}>{editor}</div>}
         {colHeaderRanges.map((band, index) => (
           <div key={`ch-${index}`} className="sheet-col-headers" style={{ left: band.x, width: band.w, height: HEADER_HEIGHT }}>
             <div className="sheet-pane-content" style={{ transform: `translate(${band.offset}px, 0)` }}>

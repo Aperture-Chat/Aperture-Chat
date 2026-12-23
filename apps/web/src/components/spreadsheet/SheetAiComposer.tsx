@@ -5,6 +5,8 @@ import type { Workbook } from "../../lib/sheet/sheetModel";
 import { type AiComposerAnchor, type AiComposerPhase, AiEditComposer } from "../AiEditComposer";
 
 export type SheetAiPreview = {
+  /** The workbook the proposal was made for; a colleague may change it before the proposal is applied. */
+  base: Workbook;
   workbook: Workbook;
   changed: Map<string, Set<string>>;
   summary: string;

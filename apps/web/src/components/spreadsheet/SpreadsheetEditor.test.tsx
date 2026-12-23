@@ -86,6 +86,7 @@ describe("SpreadsheetEditor", () => {
     expect(cellText("A1")).toBe("$1,200.50");
     fireEvent.keyDown(grid(), { key: "ArrowUp" });
     expect((screen.getByLabelText("Contents of A1") as HTMLTextAreaElement).value).toBe("1200.5");
+    expect(screen.getByLabelText("Contents of A1")).toHaveAttribute("data-tooltip", "What the chosen cell holds. Type here to change it, then press Enter.");
   });
 
   it("rejects entries that break a strict list rule", () => {

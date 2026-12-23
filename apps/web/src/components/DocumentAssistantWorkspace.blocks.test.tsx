@@ -230,6 +230,9 @@ describe("the # menu in Drafts", () => {
     fireEvent.keyDown(textarea, { key: "ArrowDown" });
     expect(options()[1]).toHaveAttribute("aria-selected", "true");
     expect(textarea.getAttribute("aria-activedescendant")).toBe(options()[1].id);
+    // The file whose name was typed leads the list; back up to it.
+    fireEvent.keyDown(textarea, { key: "ArrowUp" });
+    expect(options()[0]).toHaveAttribute("aria-selected", "true");
     fireEvent.keyDown(textarea, { key: "Enter" });
 
     await screen.findByRole("button", { name: `Open ${FILE}` });

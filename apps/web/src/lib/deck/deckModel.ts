@@ -15,9 +15,14 @@ export const MAX_DECK_SLIDES = 100;
  * the budget has to fit a real brand template: ~30 flattened designs plus
  * text. Storage failures at this size are reported, never silently swallowed. */
 export const MAX_DECK_CONTENT_BYTES = 8_000_000;
-export const MAX_DECK_BULLETS_PER_SLIDE = 8;
-const MAX_RUN_TEXT_CHARS = 2000;
-export const MAX_NOTES_CHARS = 4000;
+/** How many bullets go on one slide when the app divides words between slides.
+ * An author may put as many as they like on a slide. */
+export const DECK_BULLETS_PER_SLIDE = 8;
+/** What the account stores in one list, and in one text box, bullet, or
+ * slide's notes: far above any real slide. The account refuses more by name;
+ * nothing here cuts it. */
+export const MAX_DECK_LIST_ITEMS = 500;
+export const MAX_DECK_TEXT_CHARS = 20_000;
 const MAX_TITLE_CHARS = 300;
 
 export type DeckTextRun = {
@@ -51,6 +56,13 @@ export type DeckRichText = DeckTextRun[];
 
 export function deckRichText(text: string): DeckRichText {
   return text ? [{ text }] : [];
+}
+
+/** A line break carries no formatting, which is how the slide's text box
+ * reads back, so opening a deck never looks like editing it. */
+function withPlainBreaks(run: DeckTextRun): DeckTextRun[] {
+  if (Object.keys(run).length === 1) return run.text ? [run] : [];
+  return run.text.split(/(\n+)/).flatMap((text) => (text.startsWith("\n") ? [{ text }] : text ? [{ ...run, text }] : []));
 }
 
 export type DeckImageRef = { src: string; alt: string };
@@ -115,6 +127,16 @@ export type DeckAddedBlock = { id: string; box: DeckSlideBox } & (
 export const MAX_DECK_ADDED_BLOCKS = 12;
 const ADDED_BLOCK_ID = /^(text|list|picture)-[a-z0-9]{1,12}$/;
 
+/** Words and a picture the slide's present layout has no box for, and the
+ * layout they came from (deckLayoutChange.ts). Saved with the slide, neither
+ * drawn nor exported, and put back when a layout has room for them. */
+export type DeckSetAside = {
+  layout: DeckSlideLayout;
+  left?: DeckBullet[];
+  right?: DeckBullet[];
+  image?: DeckImageRef;
+};
+
 type DeckSlideBase = {
   id: string;
   notes: string;
@@ -138,6 +160,7 @@ type DeckSlideBase = {
    * on top). They belong to the slide, not its layout, and survive a layout
    * change. */
   added?: DeckAddedBlock[];
+  setAside?: DeckSetAside;
 };
 
 export type DeckSlide = DeckSlideBase &
@@ -400,12 +423,22 @@ function cleanText(value: unknown, maxChars: number, label: string, errors: stri
   return value;
 }
 
+/** Warns about words over what the account stores. They are kept: a deck on
+ * this device must open whole whatever is in it. */
+function warnTooLong(size: number, label: string, warnings: string[]) {
+  if (size > MAX_DECK_TEXT_CHARS) warnings.push(`${label} is longer than ${MAX_DECK_TEXT_CHARS} characters`);
+}
+
+function runsLength(runs: DeckTextRun[]): number {
+  return runs.reduce((total, run) => total + run.text.length, 0);
+}
+
 function parseRun(value: unknown, label: string, errors: string[]): DeckTextRun | null {
   if (!isRecord(value)) {
     errors.push(`${label} must be an object`);
     return null;
   }
-  const run: DeckTextRun = { text: cleanText(value.text, MAX_RUN_TEXT_CHARS, `${label}.text`, errors) };
+  const run: DeckTextRun = { text: cleanText(value.text, Infinity, `${label}.text`, errors) };
   for (const flag of ["bold", "italic", "underline", "strike"] as const) {
     const flagValue = value[flag];
     if (flagValue === true) run[flag] = true;
@@ -441,13 +474,9 @@ function parseBullets(value: unknown, label: string, errors: string[], warnings:
     errors.push(`${label} must be an array`);
     return [];
   }
-  let items = value;
-  if (items.length > MAX_DECK_BULLETS_PER_SLIDE) {
-    warnings.push(`${label} truncated to ${MAX_DECK_BULLETS_PER_SLIDE} bullets`);
-    items = items.slice(0, MAX_DECK_BULLETS_PER_SLIDE);
-  }
+  if (value.length > MAX_DECK_LIST_ITEMS) warnings.push(`${label} holds more than ${MAX_DECK_LIST_ITEMS} bullets`);
   const bullets: DeckBullet[] = [];
-  items.forEach((item, index) => {
+  value.forEach((item, index) => {
     if (!isRecord(item)) {
       errors.push(`${label}[${index}] must be an object`);
       return;
@@ -466,6 +495,7 @@ function parseBullets(value: unknown, label: string, errors: string[], warnings:
     const runs = runsRaw
       .map((run, runIndex) => parseRun(run, `${label}[${index}].runs[${runIndex}]`, errors))
       .filter((run): run is DeckTextRun => run !== null);
+    warnTooLong(runsLength(runs), `${label}[${index}]`, warnings);
     bullets.push({ runs, level });
   });
   return bullets;
@@ -616,12 +646,15 @@ function parseTheme(value: unknown, errors: string[], warnings: string[]): DeckT
  * before rich regions shipped) and returns validated runs. */
 function parseRichText(
   value: unknown,
-  maxChars: number,
   label: string,
   errors: string[],
+  warnings: string[],
 ): DeckRichText {
   if (value === undefined || value === null) return [];
-  if (typeof value === "string") return deckRichText(cleanText(value, maxChars, label, errors));
+  if (typeof value === "string") {
+    warnTooLong(value.length, label, warnings);
+    return deckRichText(value);
+  }
   if (!Array.isArray(value)) {
     errors.push(`${label} must be text or a list of text runs`);
     return [];
@@ -629,12 +662,8 @@ function parseRichText(
   const runs = value
     .map((run, runIndex) => parseRun(run, `${label}[${runIndex}]`, errors))
     .filter((run): run is DeckTextRun => run !== null)
-    .filter((run) => run.text.length > 0);
-  const total = runs.reduce((sum, run) => sum + run.text.length, 0);
-  if (total > maxChars) {
-    errors.push(`${label} exceeds ${maxChars} characters`);
-    return runs.slice(0, 1);
-  }
+    .flatMap(withPlainBreaks);
+  warnTooLong(runsLength(runs), label, warnings);
   return runs;
 }
 
@@ -658,8 +687,9 @@ function parseSlide(
   let id = typeof value.id === "string" && /^[\w-]{1,60}$/.test(value.id) ? value.id : `slide-r${index + 1}`;
   while (usedIds.has(id)) id = `${id}-x`;
   usedIds.add(id);
-  const notes = cleanText(value.notes ?? "", MAX_NOTES_CHARS, `${label}.notes`, errors);
-  const title = () => parseRichText(value.title, MAX_TITLE_CHARS, `${label}.title`, errors);
+  const notes = cleanText(value.notes ?? "", Infinity, `${label}.notes`, errors);
+  warnTooLong(notes.length, `${label}.notes`, warnings);
+  const title = () => parseRichText(value.title, `${label}.title`, errors, warnings);
   switch (layout) {
     case "title":
     case "section":
@@ -668,7 +698,7 @@ function parseSlide(
         notes,
         layout,
         title: title(),
-        subtitle: parseRichText(value.subtitle, MAX_TITLE_CHARS, `${label}.subtitle`, errors),
+        subtitle: parseRichText(value.subtitle, `${label}.subtitle`, errors, warnings),
       };
     case "title-bullets":
       return { id, notes, layout, title: title(), bullets: parseBullets(value.bullets, `${label}.bullets`, errors, warnings) };
@@ -688,15 +718,15 @@ function parseSlide(
         layout,
         title: title(),
         image: parseImageRef(value.image, `${label}.image`, errors),
-        caption: parseRichText(value.caption, 500, `${label}.caption`, errors),
+        caption: parseRichText(value.caption, `${label}.caption`, errors, warnings),
       };
     case "quote":
       return {
         id,
         notes,
         layout,
-        quote: parseRichText(value.quote, MAX_RUN_TEXT_CHARS, `${label}.quote`, errors),
-        attribution: parseRichText(value.attribution, MAX_TITLE_CHARS, `${label}.attribution`, errors),
+        quote: parseRichText(value.quote, `${label}.quote`, errors, warnings),
+        attribution: parseRichText(value.attribution, `${label}.attribution`, errors, warnings),
       };
     case "chart":
       return {
@@ -713,7 +743,7 @@ function parseSlide(
         notes,
         layout,
         title: title(),
-        body: parseRichText(value.body, MAX_RUN_TEXT_CHARS, `${label}.body`, errors),
+        body: parseRichText(value.body, `${label}.body`, errors, warnings),
       };
     case "big-number":
       return {
@@ -721,7 +751,7 @@ function parseSlide(
         notes,
         layout,
         title: title(),
-        subtitle: parseRichText(value.subtitle, MAX_TITLE_CHARS, `${label}.subtitle`, errors),
+        subtitle: parseRichText(value.subtitle, `${label}.subtitle`, errors, warnings),
       };
     case "image-bullets":
       return {
@@ -782,14 +812,17 @@ export function parseSlideDeck(value: unknown): ParseSlideDeckResult {
       // User-resized block boxes: unknown regions and broken geometry drop
       // with a warning; usable values clamp to the 960×540 slide canvas
       // (deckGeometry's preview dimensions) so a box can never leave it.
-      const withBoxes = (slide: DeckSlide): DeckSlide =>
-        withAddedBlocks(
+      const withBoxes = (slide: DeckSlide): DeckSlide => {
+        const setAside = parseSetAside(raw.setAside, `slides[${index}].setAside`, errors, warnings);
+        const blocks = withAddedBlocks(
           withRemovedBlocks(withBoxOverrides(slide), raw.removed, `slides[${index}].removed`, warnings),
           raw.added,
           `slides[${index}].added`,
           errors,
           warnings,
         );
+        return setAside ? { ...blocks, setAside } : blocks;
+      };
       const withBoxOverrides = (slide: DeckSlide): DeckSlide => {
         if (raw.boxes === undefined || raw.boxes === null) return slide;
         if (!isRecord(raw.boxes)) {
@@ -860,6 +893,26 @@ function parseSlideBox(value: unknown): DeckSlideBox | null {
   };
 }
 
+function asidePicture(value: unknown, label: string, errors: string[]): Pick<DeckSetAside, "image"> {
+  const image = value === undefined ? null : parseImageRef(value, label, errors);
+  return image?.src ? { image } : {};
+}
+
+/** Reads what a slide set aside; null when it holds nothing usable. */
+function parseSetAside(value: unknown, label: string, errors: string[], warnings: string[]): DeckSetAside | null {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !Object.hasOwn(DECK_LAYOUT_LABELS, String(value.layout))) {
+    warnings.push(`${label} was not usable and was dropped`);
+    return null;
+  }
+  const column = (side: "left" | "right") => {
+    const bullets = value[side];
+    return Array.isArray(bullets) && bullets.length ? { [side]: parseBullets(bullets, `${label}.${side}`, errors, warnings) } : {};
+  };
+  const held = { ...column("left"), ...column("right"), ...asidePicture(value.image, `${label}.image`, errors) };
+  return Object.keys(held).length ? { layout: value.layout as DeckSlideLayout, ...held } : null;
+}
+
 /** Reads the blocks an author added to a slide. A block with a bad name, a
  * repeated name, or no usable box is dropped with a warning; its words and
  * picture are checked as strictly as a layout block's. */
@@ -905,7 +958,7 @@ function addedBlockFrame(entry: unknown, taken: DeckAddedBlock[]): AddedBlockFra
 /** The block with its words or picture read from the entry, by its kind. */
 function addedBlockContent(frame: AddedBlockFrame, at: string, errors: string[], warnings: string[]): DeckAddedBlock {
   const { id, kind, box, entry } = frame;
-  if (kind === "text") return { id, box, text: parseRichText(entry.text, MAX_RUN_TEXT_CHARS, `${at}.text`, errors) };
+  if (kind === "text") return { id, box, text: parseRichText(entry.text, `${at}.text`, errors, warnings) };
   if (kind === "list") return { id, box, bullets: parseBullets(entry.bullets ?? [], `${at}.bullets`, errors, warnings) };
   return { id, box, image: parseImageRef(entry.image ?? {}, `${at}.image`, errors) };
 }
@@ -1136,7 +1189,8 @@ export function deckRichTextParagraphs(runs: DeckRichText): DeckRichText[] {
       if (piece) paragraphs[paragraphs.length - 1].push({ ...run, text: piece });
     });
   });
-  return paragraphs.filter((paragraph) => paragraph.length > 0);
+  // An empty line between others is one the author left there.
+  return paragraphs.some((paragraph) => paragraph.length > 0) ? paragraphs : [];
 }
 
 export function deckRunsText(runs: DeckTextRun[]): string {

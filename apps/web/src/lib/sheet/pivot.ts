@@ -3,6 +3,7 @@
  * plain grid of values that the recalculation engine places at the pivot's
  * anchor cell; the editor and the .xlsx export read layout hints from it. */
 
+import { atFifteenDigits, total } from "./formula/numbers";
 import { type Matrix, type Scalar, compareScalars, isError, sheetError, type SheetError } from "./formula/values";
 import type { PivotAggregate, PivotValueField, SheetPivot } from "./sheetModel";
 
@@ -48,7 +49,7 @@ function newBucket(): Bucket {
 function addToBucket(bucket: Bucket, value: Scalar): void {
   if (value === null || value === "" || isError(value)) return;
   bucket.count += 1;
-  bucket.distinct.add(typeof value === "string" ? value.toLowerCase() : String(value));
+  bucket.distinct.add(label(value).toLowerCase());
   if (typeof value === "number") bucket.numbers.push(value);
 }
 
@@ -74,10 +75,6 @@ function nonZeroOrNull(count: number): number | null {
   return count || null;
 }
 
-function total(numbers: number[]): number {
-  return numbers.reduce((sum, item) => sum + item, 0);
-}
-
 /** Numbers add up; a bucket of only text sums to 0, and an empty one is blank. */
 function sumOrZero(bucket: Bucket): number | null {
   if (bucket.numbers.length) return total(bucket.numbers);
@@ -91,7 +88,8 @@ function extreme(numbers: number[], pick: (...items: number[]) => number): numbe
 function label(value: Scalar): string {
   if (value === null || value === "") return PIVOT_BLANK_LABEL;
   if (isError(value)) return value.code;
-  return typeof value === "boolean" ? (value ? "TRUE" : "FALSE") : String(value);
+  if (typeof value === "number") return String(atFifteenDigits(value));
+  return typeof value === "boolean" ? (value ? "TRUE" : "FALSE") : value;
 }
 
 /** Group keys keep the first raw value seen so numbers sort numerically. */

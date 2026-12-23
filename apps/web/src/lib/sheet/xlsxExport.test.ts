@@ -736,7 +736,7 @@ describe("sheet filter matching", () => {
   it("leaves out a sort on a header-only filter and a filter that overlaps a table", async () => {
     const headerOnly = await exportPackage(book({ sheets: [{ name: "S", cells: LEAGUE, filter: { ref: "B1:C1", criteria: {}, sort: { col: "B", desc: false } } }] }));
     expect(pkg_has(headerOnly, "sortState")).toBe(false);
-    const overTable = await exportPackage(book({ sheets: [{ name: "S", cells: LEAGUE, filter: { ref: "A1:C6", criteria: {} }, tables: [{ id: "t", name: "T", ref: "A1:C6" }] }] }));
+    const overTable = await exportPackage(book({ sheets: [{ name: "S", cells: LEAGUE, filter: { ref: "A1:B6", criteria: {} }, tables: [{ id: "t", name: "T", ref: "A1:C6" }] }] }));
     expect(pkg_has(overTable, "autoFilter", "xl/worksheets/sheet1.xml")).toBe(false);
     expect(overTable.warnings).toContain("The filter on S overlaps a table, which has its own filter, so it was left out.");
   });

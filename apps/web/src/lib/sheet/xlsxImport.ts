@@ -33,6 +33,7 @@ import {
 import { needsFilePrefix } from "./formula/excelNames";
 import { parseFormula } from "./formula/parser";
 import { shiftFormula } from "./formula/references";
+import { callsUnknownFunction } from "./xlsx/formulaText";
 import { BUILTIN_NUMBER_FORMATS, isDateFormat } from "./numberFormat";
 import { excelWidthToPx, pointsToPx } from "./palette";
 import {
@@ -83,6 +84,8 @@ const ENCRYPTED = "This workbook is password-protected. Remove the password in E
 const BINARY_XLSB = "Binary Excel workbooks (.xlsb) can't be imported. Save it as .xlsx in Excel and import that file.";
 const TOO_LARGE = "This workbook is too large to import. Split it into smaller workbooks and import those.";
 
+/** Cells a warning lists before it says how many more there are. */
+const MAX_CELLS_NAMED = 8;
 const EMU_PER_PX = 9525;
 const MS_PER_DAY = 86_400_000;
 const EXCEL_EPOCH_MS = Date.UTC(1899, 11, 30);
@@ -601,7 +604,8 @@ export async function importXlsxWorkbook(bytes: Uint8Array): Promise<XlsxImportR
 /* ------------------------------------------------------------------ cell values */
 
 type FormulaInfo = { kind: string; text: string; si: string | null; ref: string | null };
-type RawCell = { row: number; col: number; style?: CellStyle; value?: CellLiteral; formula?: FormulaInfo };
+/** `saved` says the file holds a result for the cell, even an empty one. */
+type RawCell = { row: number; col: number; style?: CellStyle; value?: CellLiteral; saved: boolean; formula?: FormulaInfo };
 
 const CELL_REF = /^\$?([A-Za-z]{1,3})\$?([0-9]{1,7})$/;
 
@@ -643,6 +647,7 @@ function readCell(cell: Element, point: { row: number; col: number }, context: B
     ...point,
     style: context.styles.cell(num(cell, "s")),
     value: cellLiteral(cell, parts.get("v"), context),
+    saved: parts.has("v") || parts.has("is"),
     formula: formula ? { kind: attr(formula, "t") ?? "normal", text: textOf(formula), si: attr(formula, "si"), ref: attr(formula, "ref") } : undefined,
   };
 }
@@ -734,14 +739,31 @@ function inSpill(cell: RawCell, areas: CellRange[]): boolean {
   return areas.some((area) => rangeContains(area, cell.row, cell.col) && !(area.r1 === cell.row && area.c1 === cell.col));
 }
 
+/** A cell's formula in Aperture's spelling, or null when Aperture cannot read it. */
+type ReadFormula = { text: string | null; computes: boolean };
+
+function readFormula(cell: RawCell, masters: Map<string, RawCell>): ReadFormula | null {
+  const source = formulaSource(cell, masters);
+  if (source === undefined) return null;
+  const text = cleanFormula(source);
+  const parsed = text.length <= MAX_FORMULA_CHARS ? parseFormula(text) : null;
+  return parsed?.ok ? { text, computes: !callsUnknownFunction(parsed.ast) } : { text: null, computes: false };
+}
+
 type CellContent = { v?: CellLiteral; f?: string };
 
-function cellContent(cell: RawCell, masters: Map<string, RawCell>, unreadable: string[]): CellContent {
-  const source = formulaSource(cell, masters);
-  if (source === undefined) return { v: cell.value };
-  const formula = cleanFormula(source);
-  if (formula.length <= MAX_FORMULA_CHARS && parseFormula(formula).ok) return { f: formula };
-  unreadable.push(cellKey(cell.row, cell.col));
+/** Cells whose formula Aperture cannot work out: those showing the file's saved result, and those that hold none. */
+type Uncomputed = { kept: RawCell[]; empty: RawCell[] };
+
+/** The formula, or the result saved in the file when Aperture could not work it out again. */
+function cellContent(cell: RawCell, formula: ReadFormula | null, uncomputed: Uncomputed): CellContent {
+  if (!formula) return { v: cell.value };
+  if (formula.computes) return { f: formula.text! };
+  if (formula.text !== null && !cell.saved) {
+    uncomputed.empty.push(cell);
+    return { f: formula.text };
+  }
+  uncomputed.kept.push(cell);
   return { v: cell.value };
 }
 
@@ -771,22 +793,35 @@ function takeCell(context: BookContext): boolean {
 
 function buildCells(raw: RawCell[], context: SheetContext, inherited: Inherited): Record<string, SheetCell> {
   const masters = sharedMasters(raw);
-  const spills = spillAreas(raw);
-  const unreadable: string[] = [];
+  const formulas = new Map(raw.map((cell) => [cell, readFormula(cell, masters)]));
+  // An array formula that stays a saved result leaves the results below and beside it in place too.
+  const spills = spillAreas(raw.filter((cell) => formulas.get(cell)?.computes));
+  const uncomputed: Uncomputed = { kept: [], empty: [] };
   const cells: Record<string, SheetCell> = {};
   for (const cell of raw) {
-    const content = inSpill(cell, spills) ? {} : cellContent(cell, masters, unreadable);
+    const content = inSpill(cell, spills) ? {} : cellContent(cell, formulas.get(cell)!, uncomputed);
     const style = withoutInherited(cell.style, [inherited.cols[columnLabel(cell.col)]?.s, inherited.rows[String(cell.row + 1)]?.s]);
     const entry = compact<SheetCell>({ f: content.f, v: shiftDate(content.v, style, context.date1904), s: style });
     if (entry && takeCell(context)) cells[cellKey(cell.row, cell.col)] = entry;
   }
-  warnFormulas(raw, unreadable, context);
+  warnFormulas(raw, uncomputed, context);
   return cells;
 }
 
-function warnFormulas(raw: RawCell[], unreadable: string[], context: SheetContext): void {
-  if (unreadable.length) {
-    context.log.add(`Kept the last calculated values of ${plural(unreadable.length, "formula")} on "${context.name}" that Aperture can't read (first at ${quoteSheetName(context.name)}!${unreadable[0]}).`);
+/** "Fees!B4, B9 and C2", or the first of them and how many more there are. */
+function cellList(cells: RawCell[], context: SheetContext): string {
+  const names = cells.slice(0, MAX_CELLS_NAMED).map((cell) => cellKey(cell.row, cell.col));
+  const rest = cells.length - names.length;
+  const last = rest ? `${rest.toLocaleString("en-US")} more` : names.length > 1 ? names.pop()! : "";
+  return `${quoteSheetName(context.name)}!${names.join(", ")}${last && ` and ${last}`}`;
+}
+
+function warnFormulas(raw: RawCell[], { kept, empty }: Uncomputed, context: SheetContext): void {
+  if (kept.length) {
+    context.log.add(`Aperture can't recalculate ${plural(kept.length, "formula")} on "${context.name}", so ${kept.length === 1 ? "it was" : "they were"} brought in as the last saved result and won't change when other cells do. Check ${cellList(kept, context)}.`);
+  }
+  if (empty.length) {
+    context.log.add(`Aperture can't calculate ${plural(empty.length, "formula")} on "${context.name}", and the file has no saved result to show instead. Check ${cellList(empty, context)}.`);
   }
   if (raw.some((cell) => cell.formula?.kind === "dataTable")) {
     context.log.add(`What-if data tables on "${context.name}" were imported as their current values.`);
@@ -902,7 +937,10 @@ function filterSort(sortState: Element | null): SheetFilter["sort"] {
   return range ? { col: columnLabel(range.c1), desc: flag(condition, "descending") === true } : undefined;
 }
 
-function readFilter(root: Element, context: SheetContext): SheetFilter | undefined {
+type ReadFilter = { filter: SheetFilter; range: CellRange; complete: boolean };
+
+/** The filter of a sheet or of a table; `complete` when every condition came over. */
+function readFilter(root: Element, context: SheetContext): ReadFilter | undefined {
   const filter = kid(root, "autoFilter");
   const range = parseRangeRef(attr(filter, "ref") ?? "");
   if (!filter || !range) return undefined;
@@ -914,7 +952,36 @@ function readFilter(root: Element, context: SheetContext): SheetFilter | undefin
     else skipped += 1;
   }
   if (skipped) context.log.add(`Some filter conditions on "${context.name}" were left out; only value lists and simple comparisons are imported.`);
-  return compact<SheetFilter>({ ref: formatRangeRef(range), criteria, sort: filterSort(kid(filter, "sortState") ?? kid(root, "sortState")) });
+  return {
+    filter: compact<SheetFilter>({ ref: formatRangeRef(range), criteria, sort: filterSort(kid(filter, "sortState") ?? kid(root, "sortState")) })!,
+    range,
+    complete: skipped === 0,
+  };
+}
+
+const isFiltering = (item: ReadFilter) => Object.keys(item.filter.criteria).length > 0;
+
+/** The sheet's own filter, or else the first table being filtered: a sheet here has one filter. */
+function sheetFilter(root: Element, context: SheetContext): ReadFilter | undefined {
+  const own = readFilter(root, context);
+  const filtered = tableRoots(context).flatMap((table) => readFilter(table, context) ?? []).filter(isFiltering);
+  const chosen = own && (isFiltering(own) || !filtered.length) ? own : filtered[0];
+  if (filtered.some((item) => item !== chosen)) {
+    context.log.add(`"${context.name}" filters more than one list. Only the filter on ${chosen?.filter.ref} was kept; the rows the others hid are still hidden.`);
+  }
+  return chosen;
+}
+
+/** The file marks filtered rows as hidden; here the filter itself hides them, so clearing it shows them again. */
+function rowsHiddenByHand(rows: Record<string, SheetRow>, read: ReadFilter | undefined): Record<string, SheetRow> {
+  if (!read?.complete || !isFiltering(read)) return rows;
+  const { r1, r2 } = read.range;
+  return Object.fromEntries(Object.entries(rows).flatMap(([label, row]) => {
+    const index = Number(label) - 1;
+    const { hidden, ...rest } = row;
+    if (!hidden || index <= r1 || index > r2) return [[label, row]];
+    return Object.keys(rest).length ? [[label, rest]] : [];
+  }));
 }
 
 /* ------------------------------------------------------------------ rule operands */
@@ -1111,10 +1178,13 @@ function tableFrom(root: Element, context: SheetContext): SheetTable | undefined
   };
 }
 
+function tableRoots(context: SheetContext): Element[] {
+  return relsOfType(context.rels, "table").flatMap((rel) => parseXml(context.parts.get(rel.target)) ?? []);
+}
+
 function readTables(context: SheetContext): SheetTable[] {
-  const tables = relsOfType(context.rels, "table")
-    .map((rel) => parseXml(context.parts.get(rel.target)))
-    .flatMap((root) => (root ? [tableFrom(root, context)] : []))
+  const tables = tableRoots(context)
+    .map((root) => tableFrom(root, context))
     .filter((table): table is SheetTable => Boolean(table));
   return capped(tables, MAX_OBJECTS_PER_SHEET, context.log, `Only the first ${MAX_OBJECTS_PER_SHEET} tables on "${context.name}" were imported.`);
 }
@@ -1358,7 +1428,9 @@ function readSheet(entry: SheetEntry, index: number, book: BookContext): Sheet {
   }
   const cols = readCols(root, context);
   const data = readSheetData(kid(root, "sheetData"), context, num(kid(root, "sheetFormatPr"), "defaultRowHeight") ?? 15);
-  const cells = buildCells(data.raw, context, { cols, rows: data.rows });
+  const filter = sheetFilter(root, context);
+  const rows = rowsHiddenByHand(data.rows, filter);
+  const cells = buildCells(data.raw, context, { cols, rows });
   addNotes(cells, readNotes(context), context);
   warnSheetLimits(data, context);
   return compact<Sheet>({
@@ -1366,10 +1438,10 @@ function readSheet(entry: SheetEntry, index: number, book: BookContext): Sheet {
     color: resolveColor(kid(kid(root, "sheetPr"), "tabColor"), book.styles.palette),
     cells,
     cols: nonEmptyRecord(cols),
-    rows: nonEmptyRecord(data.rows),
+    rows: nonEmptyRecord(rows),
     merges: nonEmpty(readMerges(root, context)),
     ...readView(root),
-    filter: readFilter(root, context),
+    filter: filter?.filter,
     tables: nonEmpty(readTables(context)),
     charts: nonEmpty(readDrawings(context, sheetGeometry(root, cols, data.rows))),
     conditional: nonEmpty(readConditional(root, context)),

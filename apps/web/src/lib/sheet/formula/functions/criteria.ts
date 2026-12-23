@@ -7,6 +7,7 @@
  *  - "=" and "<>" with text use wildcards (* any run, ? one char, ~ escapes);
  *  - "" or "=" matches blank cells, "<>" matches non-blank cells. */
 
+import { compareNumbers } from "../numbers";
 import { type Scalar, compareScalars, isError, parseDateText, parseNumericText } from "../values";
 
 export function wildcardToRegExp(pattern: string): RegExp {
@@ -62,7 +63,7 @@ export function makeCriterion(criteria: Scalar): Criterion {
 }
 
 function equalsNumber(target: number): Criterion {
-  return (value) => (typeof value === "number" ? value === target : typeof value === "string" && numericOperand(value) === target);
+  return (value) => (typeof value === "number" ? compareNumbers(value, target) === 0 : typeof value === "string" && numericOperand(value) === target);
 }
 
 function textCriterion(criteria: string): Criterion {
@@ -90,10 +91,10 @@ function numericCriterion(op: Operator, number: number): Criterion {
 }
 
 function numericDifference(value: Scalar, number: number, equality: boolean): number | null {
-  if (typeof value === "number") return value - number;
+  if (typeof value === "number") return compareNumbers(value, number);
   if (!equality || typeof value !== "string") return null;
   const parsed = numericOperand(value);
-  return parsed === null ? null : parsed - number;
+  return parsed === null ? null : compareNumbers(parsed, number);
 }
 
 function booleanCriterion(op: Operator, truth: boolean): Criterion {

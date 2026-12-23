@@ -578,4 +578,35 @@ describe("DraftLiveSession timing and recovery", () => {
     await settle();
     expect(doc).toEqual({ title: "Memo (Ana)", content: "<p>One.</p><p>Two, Ben.</p>" });
   });
+
+  it("stops retrying a save or pull when the session ends (401 or password_change_required)", async () => {
+    for (const failure of [
+      Object.assign(new Error("Session expired."), { status: 401 }),
+      Object.assign(new Error("Choose your own password."), { status: 403, code: "password_change_required" }),
+    ]) {
+      const server = new FakeServer(start);
+      const ana = editor(server, "ana");
+      await ana.session.start(start);
+      server.offline = true;
+      server.failWith = failure;
+
+      ana.type("<p>Typed while expired.</p><p>Two.</p>");
+      await ana.timers.advance(LIVE_SAVE_DELAY_MS);
+      expect(ana.view.statuses.at(-1)).toEqual({
+        kind: "refused",
+        message: "You have been signed out. Sign in again to save your changes.",
+      });
+      expect(ana.timers.pendingCount).toBe(0);
+      await ana.timers.advance(60_000);
+      expect(server.attempts).toBe(1);
+
+      ana.session.remoteSaved(5);
+      await settle();
+      expect(ana.timers.pendingCount).toBe(0);
+      expect(ana.view.statuses.at(-1)).toEqual({
+        kind: "refused",
+        message: "You have been signed out. Sign in again to save your changes.",
+      });
+    }
+  });
 });

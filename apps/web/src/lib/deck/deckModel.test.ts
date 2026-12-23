@@ -1,6 +1,16 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { expect, test } from "vitest";
 import {
+  DECK_DESIGNS,
+  DECK_LAYOUT_LABELS,
+  DECK_SANITIZER_VERSION,
   DECK_SCHEMA_VERSION,
+  MAX_BACKGROUND_LIBRARY_ENTRIES,
+  MAX_DECK_CONTENT_BYTES,
+  MAX_DECK_LIST_ITEMS,
+  MAX_DECK_SLIDES,
+  MAX_DECK_TEXT_CHARS,
   MAX_SLIDE_BACKGROUND_CHARS,
   SUPPORTED_DECK_LAYOUTS,
   blankSlideDeck,
@@ -92,23 +102,54 @@ test("rejects invalid decks with actionable errors", () => {
   expect(unsafeImage.ok).toBe(false);
 });
 
-test("truncates oversized bullet lists with a warning instead of failing", () => {
-  const bullets = Array.from({ length: 12 }, (_, index) => ({
-    runs: [{ text: `Point ${index + 1}` }],
-    level: 0,
-  }));
+test("every word on a slide comes back whole, however long the list or the text", () => {
+  const long = (count: number) => Array.from({ length: count }, (_, index) => ({ runs: [{ text: `Point ${index + 1}` }], level: index % 3 }));
+  const slides = [
+    { id: "s1", notes: "n".repeat(9_000), layout: "title-bullets", title: [{ text: "t".repeat(1_200) }], bullets: long(60) },
+    { id: "s2", notes: "", layout: "two-column", title: [{ text: "x" }], left: long(20), right: long(30) },
+    { id: "s3", notes: "", layout: "closing", title: [{ text: "x" }], body: [{ text: "y".repeat(6_000) }] },
+    { id: "s4", notes: "", layout: "image-caption", title: [], image: { src: "", alt: "" }, caption: [{ text: "c".repeat(900) }] },
+  ];
+  const result = parseSlideDeck({ schema: DECK_SCHEMA_VERSION, title: "T", theme: {}, slides });
+  expect(result.ok && result.deck.slides).toEqual(slides);
+  expect(result.ok && result.warnings).toEqual([]);
+});
+
+test("a deck over what the account can store still opens whole, and says which part is over", () => {
+  const over = "y".repeat(MAX_DECK_TEXT_CHARS + 1);
+  const bullets = Array.from({ length: MAX_DECK_LIST_ITEMS + 1 }, () => ({ runs: [{ text: "a" }], level: 0 }));
   const result = parseSlideDeck({
     schema: DECK_SCHEMA_VERSION,
     title: "T",
     theme: {},
-    slides: [{ id: "s1", notes: "", layout: "title-bullets", title: "List", bullets }],
+    slides: [{ id: "s1", notes: over, layout: "title-bullets", title: over, bullets }],
   });
   expect(result.ok).toBe(true);
-  if (!result.ok) return;
-  const slide = result.deck.slides[0];
-  expect(slide.layout).toBe("title-bullets");
-  if (slide.layout === "title-bullets") expect(slide.bullets).toHaveLength(8);
-  expect(result.warnings.join(" ")).toContain("truncated");
+  if (!result.ok || result.deck.slides[0]!.layout !== "title-bullets") return;
+  expect(result.deck.slides[0]!.notes).toBe(over);
+  expect(result.deck.slides[0]!.title).toEqual([{ text: over }]);
+  expect(result.deck.slides[0]!.bullets).toHaveLength(bullets.length);
+  expect(result.warnings).toHaveLength(3);
+});
+
+test("the web app and the account agree on what a deck may hold", () => {
+  // The API's own tests pin the same file (test_deck_document.py), so a limit
+  // changed on one side alone fails here or there.
+  const fixture = resolve(__dirname, "../../../../../services/api/tests/fixtures/deck-v1/limits.json");
+  const accountLimits = JSON.parse(readFileSync(fixture, "utf8")) as { layouts: string[] };
+  expect({
+    schema: DECK_SCHEMA_VERSION,
+    sanitizer_version: DECK_SANITIZER_VERSION,
+    max_content_bytes: MAX_DECK_CONTENT_BYTES,
+    max_slides: MAX_DECK_SLIDES,
+    max_list_items: MAX_DECK_LIST_ITEMS,
+    max_text_chars: MAX_DECK_TEXT_CHARS,
+    max_added_blocks: MAX_DECK_ADDED_BLOCKS,
+    max_slide_background_chars: MAX_SLIDE_BACKGROUND_CHARS,
+    max_background_library_entries: MAX_BACKGROUND_LIBRARY_ENTRIES,
+    layouts: Object.keys(DECK_LAYOUT_LABELS).sort(),
+    designs: [...DECK_DESIGNS],
+  }).toEqual({ ...accountLimits, layouts: [...accountLimits.layouts].sort() });
 });
 
 test("per-slide backgrounds live in a shared library and reject unsafe or oversized data", () => {

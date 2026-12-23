@@ -1,126 +1,104 @@
 /** The sheet-level filter as an `<autoFilter>`. Excel does not re-run a
  * filter when it opens a file; it trusts the hidden flags on the rows, so the
- * rows this filter hides are worked out here, with Excel's matching rules,
- * and hidden in sheetData. */
+ * rows the filter hides on screen (../filter.ts) are hidden in sheetData. A
+ * filter on a table belongs inside the table's own part. */
 
 import { columnIndex, parseRangeRef, type CellRange } from "../address";
-import type { Scalar } from "../formula/values";
-import { formatCellValue } from "../numberFormat";
+import { BLANKS, conditionTest, filterValueLabel, listTest, operandNumber, shownText } from "../filter";
+import { tableRanges } from "../recalc";
 import type { CellOperator, SheetFilter, SheetFilterCriteria, TextOperator } from "../sheetModel";
-import { effectiveStyle } from "../sheetOps";
 import { overlapsAny, rangeText, type ExportContext, type SheetPlan } from "./context";
 import { attrs } from "./xml";
 
-export type FilterPlan = { range: CellRange; xml: string; hiddenRows: Set<number> };
+export type FilterPlan = {
+  range: CellRange;
+  /** What goes inside the <autoFilter>. */
+  body: string;
+  hiddenRows: ReadonlySet<number>;
+  /** The name of the table the filter belongs to, if any. */
+  table: string | null;
+};
 
 type Condition = { op: CellOperator | TextOperator; value: string; value2?: string };
 
-/** One column's filter: its XML body and whether a cell (value and shown text) passes. */
-type Criterion = { body: string; passes: (value: Scalar, shown: string) => boolean };
-
-type Comparison = { operator: string; holds: (order: number) => boolean };
-
-/** Single comparisons; between and notBetween are pairs of them (RANGES). */
-const COMPARISONS: Partial<Record<CellOperator, Comparison>> = {
-  gt: { operator: "greaterThan", holds: (order) => order > 0 },
-  gte: { operator: "greaterThanOrEqual", holds: (order) => order >= 0 },
-  lt: { operator: "lessThan", holds: (order) => order < 0 },
-  lte: { operator: "lessThanOrEqual", holds: (order) => order <= 0 },
-  eq: { operator: "equal", holds: (order) => order === 0 },
-  neq: { operator: "notEqual", holds: (order) => order !== 0 },
-};
-
-type Range = { both: boolean; low: Comparison; high: Comparison };
-
 /** Excel writes between as two inclusive bounds that must both hold, and
  * notBetween as two exclusive ones either of which may. */
-const RANGES: Partial<Record<CellOperator, Range>> = {
-  between: { both: true, low: COMPARISONS.gte as Comparison, high: COMPARISONS.lte as Comparison },
-  notBetween: { both: false, low: COMPARISONS.lt as Comparison, high: COMPARISONS.gt as Comparison },
+const OPERATORS: Partial<Record<CellOperator, string[]>> = {
+  gt: ["greaterThan"],
+  gte: ["greaterThanOrEqual"],
+  lt: ["lessThan"],
+  lte: ["lessThanOrEqual"],
+  eq: ["equal"],
+  neq: ["notEqual"],
+  between: ["greaterThanOrEqual", "lessThanOrEqual"],
+  notBetween: ["lessThan", "greaterThan"],
 };
 
-type TextMatch = { operator: string; pattern: (text: string) => string; holds: (shown: string, needle: string) => boolean };
-
-const TEXT_MATCHES: Record<TextOperator, TextMatch> = {
-  contains: { operator: "equal", pattern: (text) => `*${text}*`, holds: (shown, needle) => shown.includes(needle) },
-  notContains: { operator: "notEqual", pattern: (text) => `*${text}*`, holds: (shown, needle) => !shown.includes(needle) },
-  begins: { operator: "equal", pattern: (text) => `${text}*`, holds: (shown, needle) => shown.startsWith(needle) },
-  ends: { operator: "equal", pattern: (text) => `*${text}`, holds: (shown, needle) => shown.endsWith(needle) },
+const WILDCARDS: Record<TextOperator, { operator: string; pattern: (text: string) => string }> = {
+  contains: { operator: "equal", pattern: (text) => `*${text}*` },
+  notContains: { operator: "notEqual", pattern: (text) => `*${text}*` },
+  begins: { operator: "equal", pattern: (text) => `${text}*` },
+  ends: { operator: "equal", pattern: (text) => `*${text}` },
 };
 
 const escapeWildcards = (text: string) => text.replace(/[*?~]/g, "~$&");
 
-function customFilterXml(operator: string, val: string): string {
-  return `<customFilters><customFilter${attrs({ operator, val })}/></customFilters>`;
+function customFiltersXml(filters: { operator: string; val: string }[], and = false): string {
+  return `<customFilters${attrs({ and })}>${filters.map((filter) => `<customFilter${attrs(filter)}/>`).join("")}</customFilters>`;
 }
 
-/** Excel compares a numeric operand with numbers only (text passes only "not
- * equal"); a text operand compares with the shown text, ignoring case. */
-function compares(comparison: Comparison, operand: string, value: Scalar, shown: string): boolean {
-  const number = Number(operand);
-  if (operand.trim() !== "" && Number.isFinite(number)) {
-    return typeof value === "number" ? comparison.holds(Math.sign(value - number)) : comparison.operator === "notEqual";
+function conditionXml(condition: Condition): string | null {
+  if (!conditionTest(condition)) return null;
+  const text = WILDCARDS[condition.op as TextOperator];
+  if (text) return customFiltersXml([{ operator: text.operator, val: text.pattern(escapeWildcards(condition.value)) }]);
+  const operands = [condition.value, condition.value2 ?? ""];
+  const operators = OPERATORS[condition.op as CellOperator] ?? [];
+  return customFiltersXml(operators.map((operator, index) => ({ operator, val: operandText(operands[index]) })), condition.op === "between");
+}
+
+/** "$1,200" is compared as 1200, which is how the file has to spell it. */
+function operandText(operand: string): string {
+  return String(operandNumber(operand) ?? operand);
+}
+
+const isBlank = (value: string) => value === "" || value === BLANKS;
+
+/** A list of values, spelled the way the column's cells show them: Excel
+ * matches a listed value against the shown text. A value no cell holds stays
+ * in the list as it is. */
+function valuesXml(ctx: ExportContext, plan: SheetPlan, range: CellRange, col: number, values: string[]): string {
+  const passes = listTest(values);
+  const texts = new Set<string>();
+  const held = new Set<string>();
+  const lastRow = Math.min(range.r2, ctx.engine.usedRange(plan.sheet.id)?.r2 ?? range.r1);
+  for (let row = range.r1 + 1; row <= lastRow; row += 1) {
+    const value = ctx.engine.value(plan.sheet.id, row, col);
+    const shown = shownText(plan.sheet, row, col, value);
+    if (!passes(value, shown)) continue;
+    texts.add(shown);
+    held.add(shown.toLowerCase()).add(filterValueLabel(value).toLowerCase());
   }
-  return comparison.holds(shown.toLowerCase().localeCompare(operand.toLowerCase()));
+  for (const value of values) if (!held.has(value.toLowerCase())) texts.add(value);
+  const blank = values.some(isBlank) ? ` blank="1"` : "";
+  return `<filters${blank}>${Array.from(texts).filter((text) => !isBlank(text)).map((val) => `<filter${attrs({ val })}/>`).join("")}</filters>`;
 }
 
-function rangeCriterion(condition: Condition): Criterion | null {
-  const range = RANGES[condition.op as CellOperator];
-  const { value: lower, value2: upper } = condition;
-  if (!range || upper === undefined) return null;
-  const filters = [[range.low, lower], [range.high, upper]] as const;
-  const body = `<customFilters${attrs({ and: range.both })}>${filters.map(([comparison, val]) => `<customFilter${attrs({ operator: comparison.operator, val })}/>`).join("")}</customFilters>`;
-  return {
-    body,
-    passes: (value, shown) => {
-      const holds = filters.map(([comparison, val]) => compares(comparison, val, value, shown));
-      return range.both ? holds.every(Boolean) : holds.some(Boolean);
-    },
-  };
+/** One filterColumn holds one filter: a value list wins over a condition. */
+function criteriaXml(ctx: ExportContext, plan: SheetPlan, range: CellRange, col: number, criteria: SheetFilterCriteria): string | null {
+  if (criteria.values) return valuesXml(ctx, plan, range, col, criteria.values);
+  return criteria.condition ? conditionXml(criteria.condition) : null;
 }
 
-function conditionCriterion(condition: Condition): Criterion | null {
-  const text = TEXT_MATCHES[condition.op as TextOperator];
-  if (text) {
-    const needle = condition.value.toLowerCase();
-    return { body: customFilterXml(text.operator, text.pattern(escapeWildcards(condition.value))), passes: (_, shown) => text.holds(shown.toLowerCase(), needle) };
-  }
-  const comparison = COMPARISONS[condition.op as CellOperator];
-  if (!comparison) return rangeCriterion(condition);
-  return { body: customFilterXml(comparison.operator, condition.value), passes: (value, shown) => compares(comparison, condition.value, value, shown) };
-}
-
-function valuesCriterion(values: string[]): Criterion {
-  const allowed = new Set(values.map((value) => value.toLowerCase()));
-  const blank = values.includes("") ? ` blank="1"` : "";
-  const body = `<filters${blank}>${values.filter(Boolean).map((value) => `<filter${attrs({ val: value })}/>`).join("")}</filters>`;
-  return { body, passes: (_, shown) => allowed.has(shown.toLowerCase()) };
-}
-
-/** A value list wins over a condition: one filterColumn holds one filter. */
-function criterionFor(criteria: SheetFilterCriteria): Criterion | null {
-  if (criteria.values) return valuesCriterion(criteria.values);
-  return criteria.condition ? conditionCriterion(criteria.condition) : null;
-}
-
-type ColumnTest = Criterion & { col: number; xml: string };
-
-function columnTests(ctx: ExportContext, sheetName: string, filter: SheetFilter, range: CellRange): ColumnTest[] {
-  const tests: ColumnTest[] = [];
+function columnsXml(ctx: ExportContext, plan: SheetPlan, filter: SheetFilter, range: CellRange): string {
+  const columns: { col: number; xml: string }[] = [];
   for (const [letter, criteria] of Object.entries(filter.criteria)) {
     const col = columnIndex(letter);
     if (col < range.c1 || col > range.c2) continue;
-    const criterion = criterionFor(criteria);
-    if (criterion) tests.push({ ...criterion, col, xml: `<filterColumn colId="${col - range.c1}">${criterion.body}</filterColumn>` });
-    else ctx.log.add(`The filter on column ${letter} of ${sheetName} could not be exported.`);
+    const body = criteriaXml(ctx, plan, range, col, criteria);
+    if (body) columns.push({ col, xml: `<filterColumn colId="${col - range.c1}">${body}</filterColumn>` });
+    else ctx.log.add(`The filter on column ${letter} of ${plan.sheet.name} could not be exported.`);
   }
-  return tests.sort((a, b) => a.col - b.col);
-}
-
-function rowPasses(ctx: ExportContext, plan: SheetPlan, row: number, test: ColumnTest): boolean {
-  const value = ctx.engine.value(plan.sheet.id, row, test.col);
-  const shown = value === null ? "" : formatCellValue(value, effectiveStyle(plan.sheet, row, test.col)?.format).text;
-  return test.passes(value, shown);
+  return columns.sort((a, b) => a.col - b.col).map((column) => column.xml).join("");
 }
 
 function sortStateXml(filter: SheetFilter, range: CellRange): string {
@@ -132,20 +110,34 @@ function sortStateXml(filter: SheetFilter, range: CellRange): string {
   return `<sortState ref="${rangeText(data)}"><sortCondition${attrs({ descending: sort.desc, ref: rangeText({ ...data, c1: col, c2: col }) })}/></sortState>`;
 }
 
+/** The table a filter was set on (the one with the same header cells), and its rows without the totals. */
+function filteredTable(range: CellRange, plan: SheetPlan): { name: string; range: CellRange } | null {
+  const found = plan.tables.find(({ range: table }) => table.r1 === range.r1 && table.c1 === range.c1 && table.c2 === range.c2);
+  const spec = found && plan.sheet.tables?.find((table) => table.name === found.name);
+  const ranges = spec && tableRanges(spec);
+  return ranges ? { name: spec.name, range: { ...ranges.all, r2: ranges.data.r2 } } : null;
+}
+
 export function planFilter(ctx: ExportContext, plan: SheetPlan): FilterPlan | null {
   const { filter } = plan.sheet;
   if (!filter) return null;
-  const range = parseRangeRef(filter.ref);
-  if (!range) return null;
-  if (overlapsAny(range, plan.tables)) {
+  const ref = parseRangeRef(filter.ref);
+  if (!ref) return null;
+  const table = filteredTable(ref, plan);
+  const range = table?.range ?? ref;
+  if (!table && overlapsAny(range, plan.tables)) {
     ctx.log.add(`The filter on ${plan.sheet.name} overlaps a table, which has its own filter, so it was left out.`);
     return null;
   }
-  const tests = columnTests(ctx, plan.sheet.name, filter, range);
-  const hiddenRows = new Set<number>();
-  for (let row = range.r1 + 1; row <= range.r2; row += 1) {
-    if (!tests.every((test) => rowPasses(ctx, plan, row, test))) hiddenRows.add(row);
-  }
-  const xml = `<autoFilter ref="${rangeText(range)}">${tests.map((test) => test.xml).join("")}${sortStateXml(filter, range)}</autoFilter>`;
-  return { range, xml, hiddenRows };
+  return {
+    range,
+    body: columnsXml(ctx, plan, filter, range) + sortStateXml(filter, range),
+    hiddenRows: ctx.engine.filteredRows(plan.sheet.id),
+    table: table?.name ?? null,
+  };
+}
+
+export function autoFilterXml(range: CellRange, body: string): string {
+  const ref = attrs({ ref: rangeText(range) });
+  return body ? `<autoFilter${ref}>${body}</autoFilter>` : `<autoFilter${ref}/>`;
 }

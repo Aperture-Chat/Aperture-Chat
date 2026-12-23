@@ -570,5 +570,6 @@ test("a chart in a table cell or a list item keeps its caption on its own line a
   const cell = /<w:tc>[\s\S]*?<\/w:tc>/.exec(documentXml)![0];
   const item = /<w:p>(?:(?!<w:p>)[\s\S])*?Overview item[\s\S]*?<\/w:p>/.exec(documentXml)![0];
   expect(paragraphLines(cell)).toEqual(["Inserted chart", "[picture]"]);
-  expect(paragraphLines(item)).toEqual(["• Overview item", "Inserted chart", "[picture]"]);
+  // The bullet is Word's own, not a character in the text.
+  expect(paragraphLines(item)).toEqual(["Overview item", "Inserted chart", "[picture]"]);
 });

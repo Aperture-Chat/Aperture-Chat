@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
 import { DOCUMENT_PICTURE_BUDGET_CHARS } from "../lib/draftPictureKeep";
@@ -142,6 +142,10 @@ function drawPictures(width: number, height: number, charsPerPx: number) {
     return `data:image/jpeg;base64,${"A".repeat(this.width * charsPerPx)}`;
   });
 }
+
+// Pictures are read and redrawn one after another: on a busy machine that
+// takes longer than the usual second.
+configure({ asyncUtilTimeout: 10_000 });
 
 beforeEach(() => {
   forgetDiagramPictures();

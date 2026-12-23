@@ -5,6 +5,7 @@ import { buildZip } from "../ooxmlZip";
 import { BUILTIN_NUMBER_FORMATS } from "./numberFormat";
 import { excelWidthToPx, pointsToPx } from "./palette";
 import { MAX_FORMULA_CHARS, MAX_SHEETS, MAX_SHEET_ROWS, MAX_WORKBOOK_CELLS, type Sheet, parseWorkbook, workbookCellCount } from "./sheetModel";
+import { computeWorkbook } from "./recalc";
 import { buildXlsxWorkbook } from "./xlsxExport";
 import { importXlsxWorkbook } from "./xlsxImport";
 
@@ -321,6 +322,29 @@ describe("importXlsxWorkbook: formulas", () => {
     const { workbook, warnings } = await importXlsxWorkbook(oneSheet(rows));
     expect(workbook.sheets[0].cells).toEqual({ A1: { v: 18 }, B1: { v: "x" } });
     expect(warnings.join(" ")).toMatch(/2 formulas.*Data!A1/);
+  });
+
+  it("keeps the saved result of a formula whose function Aperture does not have, and names the cells", async () => {
+    const rows = `<row r="1"><c r="A1"><v>4</v></c><c r="B1"><f>CUBEVALUE("x",A1)+1</f><v>41.5</v></c><c r="C1" t="str"><f>IF(A1&gt;0,_xlfn.LAMBDA(_xlpm.x,_xlpm.x)(A1),"")</f><v>open</v></c><c r="D1"><f>B1*2</f><v>83</v></c></row>
+      <row r="2"><c r="B2"><f t="shared" si="1" ref="B2:B3">RTD("feed",,A1)</f><v>7</v></c></row><row r="3"><c r="B3"><f t="shared" si="1"/><v>8</v></c></row>`;
+    const { workbook, warnings } = await importXlsxWorkbook(oneSheet(rows));
+    expect(workbook.sheets[0].cells).toEqual({ A1: { v: 4 }, B1: { v: 41.5 }, C1: { v: "open" }, D1: { f: "B1*2" }, B2: { v: 7 }, B3: { v: 8 } });
+    const engine = computeWorkbook(workbook);
+    expect(engine.value(workbook.sheets[0].id, 0, 3)).toBe(83);
+    expect(warnings.join(" ")).toMatch(/4 formulas on "Data".*Data!B1, C1, B2 and B3/);
+  });
+
+  it("keeps every saved result of an array formula it cannot work out", async () => {
+    const rows = `<row r="1"><c r="C1"><f t="array" ref="C1:C2">CUBESET("x",A1:A2)</f><v>2</v></c></row><row r="2"><c r="C2"><v>4</v></c></row>`;
+    const { workbook } = await importXlsxWorkbook(oneSheet(rows));
+    expect(workbook.sheets[0].cells).toEqual({ C1: { v: 2 }, C2: { v: 4 } });
+  });
+
+  it("keeps a formula it cannot work out when the file holds no result to show instead", async () => {
+    const { workbook, warnings } = await importXlsxWorkbook(oneSheet(`<row r="1"><c r="B1"><f>CUBEVALUE("x",A1)</f></c><c r="C1" t="str"><f>CUBEMEMBER("x")</f><v></v></c></row>`));
+    expect(workbook.sheets[0].cells).toEqual({ B1: { f: 'CUBEVALUE("x",A1)' } });
+    expect(warnings.join(" ")).toMatch(/1 formula on "Data".*no saved result.*Data!B1/);
+    expect(warnings.join(" ")).toMatch(/last saved result.*Data!C1/);
   });
 
   it("drops the file prefixes Excel adds to newer functions and spells this-row references with @", async () => {

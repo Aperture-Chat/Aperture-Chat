@@ -1,8 +1,10 @@
+import { atFifteenDigits, compareNumbers } from "../numbers";
 import type { CallContext, FunctionSpec } from "../types";
 import { ERR, type Scalar, type SheetError, type Value, asMatrix, isError, isMatrix, mapValue, toNumber } from "../values";
 import { areaOf, averageOf, countOf, maxOf, minOf, multiCondition, singleCondition } from "./conditional";
 import { normalCdf, normalInverse, normalPdf } from "./distributions";
 import { collectNumbers, collectNumbersA, define, finite, largest, numbersFn, smallest, total } from "./helpers";
+import { trend } from "./regression";
 import { bool, num, opt, scalar } from "./scalar";
 
 const stat = define("Statistical");
@@ -47,7 +49,7 @@ function median(numbers: number[]): number | SheetError {
 /** The most frequent number; ties go to the one seen first. */
 function mode(numbers: number[]): number | SheetError {
   const counts = new Map<number, number>();
-  for (const item of numbers) counts.set(item, (counts.get(item) ?? 0) + 1);
+  for (const item of numbers.map(atFifteenDigits)) counts.set(item, (counts.get(item) ?? 0) + 1);
   let best: number | null = null;
   let bestCount = 1;
   for (const [item, count] of counts) {
@@ -184,8 +186,9 @@ function rank(average: boolean) {
     return mapValue(args[0], (item) => {
       const x = toNumber(item);
       if (isError(x)) return x;
-      const ahead = numbers.filter((other) => (ascending ? other < x : other > x)).length;
-      const ties = numbers.filter((other) => other === x).length;
+      const orders = numbers.map((other) => compareNumbers(other, x));
+      const ahead = orders.filter((order) => (ascending ? order < 0 : order > 0)).length;
+      const ties = orders.filter((order) => order === 0).length;
       if (!ties) return ERR.na;
       return average ? ahead + (ties + 1) / 2 : ahead + 1;
     });
@@ -202,17 +205,27 @@ function percentRank(order: number[], x: number): number {
   return (below - 1 + fraction) / (order.length - 1);
 }
 
-function percentRankInc(args: Value[], ctx: CallContext): Value {
-  const numbers = numbersAt(args, ctx, 0);
-  if (isError(numbers)) return numbers;
-  const order = sorted(numbers);
-  return scalar([num, opt(num, 3)], (x, significance) => {
-    const digits = Math.trunc(significance);
-    if (digits < 1) return ERR.num;
-    if (!order.length || x < order[0] || x > order[order.length - 1]) return ERR.na;
-    const scale = 10 ** digits;
-    return Math.floor(Number((percentRank(order, x) * scale).toPrecision(15))) / scale;
-  })(args.slice(1));
+/** The exclusive rank sets the data on a scale from 0 to 1 that its ends do not reach. */
+function percentRankExc(order: number[], x: number): number {
+  return (percentRank(order, x) * (order.length - 1) + 1) / (order.length + 1);
+}
+
+/** (array, x, [significance]): the rank, cut off after 3 digits unless told otherwise. */
+function percentRankSpec(rankOf: (order: number[], x: number) => number): Pick<FunctionSpec, "fn"> {
+  return {
+    fn: (args, ctx) => {
+      const numbers = numbersAt(args, ctx, 0);
+      if (isError(numbers)) return numbers;
+      const order = sorted(numbers);
+      return scalar([num, opt(num, 3)], (x, significance) => {
+        const digits = Math.trunc(significance);
+        if (digits < 1) return ERR.num;
+        if (!order.length || x < order[0] || x > order[order.length - 1]) return ERR.na;
+        const scale = 10 ** digits;
+        return Math.floor(atFifteenDigits(rankOf(order, x) * scale)) / scale;
+      })(args.slice(1));
+    },
+  };
 }
 
 /* ------------------------------------------------------------------ pairs */
@@ -318,6 +331,7 @@ const population = { fn: numbersFn(variance(false)) };
 const sampleDeviation = { fn: numbersFn(deviation(true)) };
 const populationDeviation = { fn: numbersFn(deviation(false)) };
 const percentileIncSpec = { fn: withK(percentileInc) };
+const percentRankIncSpec = percentRankSpec(percentRank);
 const quartileIncSpec = { fn: withK(quartile(percentileInc)) };
 const rankEq = { fn: rank(false) };
 const forecastSpec = { fn: forecast };
@@ -361,7 +375,9 @@ export const STATISTICAL_FUNCTIONS: Record<string, FunctionSpec> = {
   QUARTILE: stat("array, quart", "Returns a quartile (0 to 4) of the data.", quartileIncSpec),
   "QUARTILE.INC": stat("array, quart", "Returns a quartile (0 to 4) of the data.", quartileIncSpec),
   "QUARTILE.EXC": stat("array, quart", "Returns a quartile (1 to 3) of the data, excluding the ends.", { fn: withK(quartile(percentileExc)) }),
-  "PERCENTRANK.INC": stat("array, x, [significance]", "Returns the rank of a value as a fraction of the data, from 0 to 1.", { fn: percentRankInc }),
+  PERCENTRANK: stat("array, x, [significance]", "Returns the rank of a value as a fraction of the data, from 0 to 1.", percentRankIncSpec),
+  "PERCENTRANK.INC": stat("array, x, [significance]", "Returns the rank of a value as a fraction of the data, from 0 to 1.", percentRankIncSpec),
+  "PERCENTRANK.EXC": stat("array, x, [significance]", "Returns the rank of a value as a fraction of the data, between 0 and 1.", percentRankSpec(percentRankExc)),
   CORREL: stat("array1, array2", "Returns the correlation coefficient of two data sets.", { fn: paired(correl) }),
   PEARSON: stat("array1, array2", "Returns the Pearson correlation coefficient of two data sets.", { fn: paired(correl) }),
   "COVARIANCE.S": stat("array1, array2", "Returns the sample covariance of two data sets.", { fn: paired((m) => (m.n < 2 ? ERR.div0 : m.sxy / (m.n - 1))) }),
@@ -369,6 +385,7 @@ export const STATISTICAL_FUNCTIONS: Record<string, FunctionSpec> = {
   SLOPE: stat("known_ys, known_xs", "Returns the slope of the linear regression line.", { fn: paired(slope, false) }),
   INTERCEPT: stat("known_ys, known_xs", "Returns where the linear regression line crosses the y-axis.", { fn: paired(intercept, false) }),
   RSQ: stat("known_ys, known_xs", "Returns the square of the correlation coefficient.", { fn: paired(rsq, false) }),
+  TREND: stat("known_ys, [known_xs], [new_xs], [const]", "Predicts values along the linear trend of one or more columns.", { array: true, fn: trend }),
   FORECAST: stat("x, known_ys, known_xs", "Predicts a value along the linear trend.", forecastSpec),
   "FORECAST.LINEAR": stat("x, known_ys, known_xs", "Predicts a value along the linear trend.", forecastSpec),
   GEOMEAN: stat("number1, [number2], ...", "Returns the geometric mean of positive numbers.", { fn: numbersFn(geomean) }),
