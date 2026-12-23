@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from app.core.config import get_settings
 from app.core.model_discovery import DiscoveredModel, ModelDiscoveryError, discover_provider_models
+from app.core.model_removal import assert_model_can_move, remove_models
 from app.core.model_gateway import (
     OPENAI_COMPATIBLE_KINDS,
     UNSUPPORTED_PROVIDER_KINDS,
@@ -45,6 +46,7 @@ from app.core.provider_credential_expiry import parse_provider_credential_expiry
 from app.core.search_index import backfill_tenant
 from app.core.security import redact_metadata
 from app.repositories.search_index import SearchIndexUnavailable
+from app.core.sso_enforcement import ADMINS_TOO_EARLY, working_configs
 from app.core.usage_analytics import build_usage_summary
 from app.core.usage_budget import UsageBudgetError, UsageBudgetUnavailable, utc_usage_date
 from app.core.usage_budget_runtime import (
@@ -102,6 +104,7 @@ from app.models.schemas import (
     now_utc,
 )
 from app.repositories.deps import get_store, get_usage_budget_repository
+from app.repositories.record_paging import OlderThan
 from app.repositories.seed import (
     THREAD_TITLE_LOOKUP_LIMIT,
     FinalTenantDeletionError,
@@ -111,6 +114,7 @@ from app.repositories.seed import (
 )
 from app.repositories.usage_budgets import TenantUsageBudgetRepository
 from app.routes.dependencies import current_user
+from app.routes.record_paging import older_than
 
 router = APIRouter(prefix="/api/platform", tags=["platform-owner"])
 
@@ -241,7 +245,7 @@ def delete_provider(
             ),
         )
 
-    removed_models = [model.id for model in store.models.values() if model.provider_id == provider_id]
+    removed_models = [model for model in store.models.values() if model.provider_id == provider_id]
     removed_keys = [key.id for key in store.provider_keys.values() if key.provider_id == provider_id]
     # Custom agent profiles are models too, so a provider delete silently took
     # them with it. They are hand-authored and unrecoverable, so they block the
@@ -260,8 +264,7 @@ def delete_provider(
                 "agent profiles cannot be rebuilt from a provider sync."
             ),
         )
-    for model_id in removed_models:
-        store.models.pop(model_id, None)
+    remove_models(store, removed_models, actor, because="was deleted with its provider")
     for key_id in removed_keys:
         # Drops the ciphertext with the record, so no orphaned secret survives.
         store.delete_provider_key(key_id)
@@ -374,7 +377,9 @@ def create_model(
         group_ids=group_ids,
         notes=payload.notes,
         is_custom=payload.is_custom,
-        created_by=payload.created_by,
+        # A creator marks an agent apart from a catalog model. Which account
+        # it was comes from the session, never from the request.
+        created_by=actor.id if payload.created_by else None,
         context_window=payload.context_window
         or _inherited_context_window(store, provider.id, payload.upstream_model_id),
         visibility=payload.visibility,
@@ -402,7 +407,12 @@ def update_model(
 ) -> ModelConfig:
     require_platform_owner(actor)
     model = _get_model(model_id, store)
-    updates = payload.model_dump(exclude_unset=True) if payload is not None else {}
+    # Who created an agent is recorded once, by the server.
+    updates = (
+        payload.model_dump(exclude_unset=True, exclude={"created_by"})
+        if payload is not None
+        else {}
+    )
     _assert_platform_hermes_permitted(actor, store, updates.get("agentic_companion"))
     if platform_enabled is not None:
         updates["platform_enabled"] = platform_enabled
@@ -429,6 +439,7 @@ def update_model(
         effective_tenant_id,
         store,
     )
+    assert_model_can_move(store, model, effective_tenant_id)
     if "provider_id" in updates and updates["provider_id"] is not None:
         provider = _get_provider(str(updates["provider_id"]), store)
         model.provider_id = provider.id
@@ -467,12 +478,7 @@ def delete_model(
             status_code=status.HTTP_409_CONFLICT,
             detail="Only agent profiles can be deleted from this surface.",
         )
-    store.models.pop(model.id, None)
-    provider = store.providers.get(model.provider_id)
-    if provider is not None:
-        provider.model_count = max(0, provider.model_count - 1)
-        if model.platform_enabled:
-            provider.enabled_model_count = max(0, provider.enabled_model_count - 1)
+    remove_models(store, [model], actor, because="was deleted")
     store.record_audit(
         actor,
         "platform.model_deleted",
@@ -502,7 +508,7 @@ def sync_provider_models(
         )
     except ModelDiscoveryError as exc:
         provider.status_message = str(exc)
-        provider.connected = False
+        provider.connected = provider.connected and exc.temporary
         if exc.status_code in {401, 403}:
             _mark_provider_keys_invalid(store, provider.id)
         store.record_audit(
@@ -514,7 +520,7 @@ def sync_provider_models(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
     imported_count, updated_count, removed_count = _reconcile_provider_models(
-        store, provider, discovered_models
+        store, provider, discovered_models, actor
     )
     provider.connected = True
     _record_provider_sync(provider)
@@ -661,7 +667,7 @@ def create_provider_key(
             )
         else:
             imported_count, updated_count, removed_count = _reconcile_provider_models(
-                store, provider, discovered_models
+                store, provider, discovered_models, actor
             )
             provider.connected = True
             _record_provider_sync(provider)
@@ -1433,9 +1439,10 @@ def audit_events(
     limit: int = Query(default=200, ge=1, le=1000),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[AuditEvent]:
     require_platform_owner(actor)
-    return decorate_audit_events(store.audit_events_newest_first(limit))
+    return decorate_audit_events(store.audit_events_newest_first(limit, older_than=place))
 
 
 @router.get("/usage-summary")
@@ -1463,12 +1470,14 @@ def platform_usage_records(
     limit: int = Query(default=200, ge=1, le=2000),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[UsageRecord]:
     require_platform_owner(actor)
     return store.usage_records_filtered(
         visible_user_ids=set(user_id) if user_id else None,
         newest_first=True,
         limit=limit,
+        older_than=place,
     )
 
 
@@ -1659,9 +1668,10 @@ def platform_alert_notifications(
     limit: int = Query(default=100, ge=1, le=500),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[AlertNotification]:
     require_platform_owner(actor)
-    return store.alert_notifications_newest_first(limit=limit)
+    return store.alert_notifications_newest_first(limit=limit, older_than=place)
 
 
 @router.patch("/alert-notifications/{notification_id}")
@@ -1822,6 +1832,7 @@ def prompt_activity(
     limit: int = Query(default=100, ge=1, le=500),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[UserPromptRecord]:
     require_platform_owner(actor)
     # Platform owners audit each other too: every owner sees every user's
@@ -1832,10 +1843,14 @@ def prompt_activity(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user.")
     # thread_id narrows to one conversation so the audit preview can show
     # every exchange in the clicked thread.
-    records = store.user_prompt_records(
-        None, user_id=user_id, thread_id=thread_id, limit=None
+    return store.user_prompt_records(
+        None,
+        user_id=user_id,
+        thread_id=thread_id,
+        visible_user_ids=visible_user_ids,
+        limit=limit,
+        older_than=place,
     )
-    return [record for record in records if record.user_id in visible_user_ids][:limit]
 
 
 @router.get("/thread-titles")
@@ -1906,6 +1921,12 @@ def update_platform_settings(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="No platform setting updates provided."
         )
+    if (
+        updates.get("require_sso_for_admins")
+        and not store.platform_settings.require_sso_for_admins
+        and not any(working_configs(store, tenant_id) for tenant_id in store.tenants)
+    ):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ADMINS_TOO_EARLY)
     previous = store.platform_settings.model_dump()
     for field, value in updates.items():
         if value is not None:
@@ -2399,6 +2420,7 @@ def _reconcile_provider_models(
     store: SeedStore,
     provider: Provider,
     discovered_models: list[DiscoveredModel],
+    actor: User,
 ) -> tuple[int, int, int]:
     existing_models = _provider_models(store, provider.id)
     # Custom models (agent profiles) often share an upstream id with a
@@ -2467,19 +2489,18 @@ def _reconcile_provider_models(
         if discovered is not None and discovered.context_window is not None:
             model.context_window = discovered.context_window
 
-    stale_ids = [
-        model.id
+    stale_models = [
+        model
         for model in existing_models
         if not model.is_custom
         and (model.upstream_model_id or model.name) not in discovered_upstreams
     ]
-    for model_id in stale_ids:
-        store.models.pop(model_id, None)
+    remove_models(store, stale_models, actor, because=f"is no longer offered by {provider.name}")
 
     provider_models = _provider_models(store, provider.id)
     provider.model_count = len(provider_models)
     provider.enabled_model_count = sum(1 for model in provider_models if model.platform_enabled)
-    return imported_count, updated_count, len(stale_ids)
+    return imported_count, updated_count, len(stale_models)
 
 
 def _with_default_user_group(

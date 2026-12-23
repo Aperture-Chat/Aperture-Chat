@@ -20,11 +20,48 @@ class AuthenticatedSession:
     claims: SessionClaims
 
 
+def password_change_required(user: User, store: SeedStore) -> bool:
+    """Whether the person is signed in with a password someone else chose.
+
+    Only while a password is how they sign in: single sign-on never uses it,
+    and an SSO account could not change it.
+    """
+    return user.auth_method == "local" and store.password_is_temporary(user.id)
+
+
+def _refuse_temporary_password(user: User, store: SeedStore) -> None:
+    if not password_change_required(user, store):
+        return
+    # 403, not 401: the session is good, and the page must not end it. The
+    # code tells the page to show the change-password screen.
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "password_change_required",
+            "message": "Choose your own password to continue. You are signed in with a temporary one.",
+        },
+    )
+
+
 def current_signed_session(
     x_aperture_session: str | None = Header(default=None),
     store: SeedStore = Depends(get_store),
 ) -> AuthenticatedSession:
     """Require a current signed browser session; dev headers are not sessions."""
+
+    authenticated = session_before_password_change(x_aperture_session, store)
+    _refuse_temporary_password(authenticated.user, store)
+    return authenticated
+
+
+def session_before_password_change(
+    x_aperture_session: str | None = Header(default=None),
+    store: SeedStore = Depends(get_store),
+) -> AuthenticatedSession:
+    """A signed session that may still be on a temporary password.
+
+    Only for resuming the change-password screen and for signing out.
+    """
 
     if not x_aperture_session:
         raise HTTPException(
@@ -40,7 +77,26 @@ def optional_signed_session(
 ) -> AuthenticatedSession | None:
     if not x_aperture_session:
         return None
+    return current_signed_session(x_aperture_session, store)
+
+
+def optional_session_before_password_change(
+    x_aperture_session: str | None = Header(default=None),
+    store: SeedStore = Depends(get_store),
+) -> AuthenticatedSession | None:
+    """The session that is changing its temporary password. Only for that request."""
+    if not x_aperture_session:
+        return None
     return _authenticated_signed_session(x_aperture_session, store)
+
+
+def user_before_password_change(
+    x_aperture_session: str | None = Header(default=None),
+    x_aperture_user: str | None = Header(default=None),
+    store: SeedStore = Depends(get_store),
+) -> User:
+    """The signed-in person, even on a temporary password. Only for changing it."""
+    return _signed_in_user(x_aperture_session, x_aperture_user, store)
 
 
 def current_user(
@@ -91,6 +147,16 @@ def current_user_or_api_key(
 
 
 def _current_session_user(
+    x_aperture_session: str | None,
+    x_aperture_user: str | None,
+    store: SeedStore,
+) -> User:
+    user = _signed_in_user(x_aperture_session, x_aperture_user, store)
+    _refuse_temporary_password(user, store)
+    return user
+
+
+def _signed_in_user(
     x_aperture_session: str | None,
     x_aperture_user: str | None,
     store: SeedStore,

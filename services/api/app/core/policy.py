@@ -10,6 +10,7 @@ from app.models.schemas import (
     Group,
     KnowledgeChunk,
     KnowledgeConfig,
+    KnowledgeDocument,
     ModelConfig,
     PlatformSettings,
     PromptTemplate,
@@ -380,7 +381,7 @@ def agent_profile_access_allowed(user: User, model: ModelConfig) -> bool:
     if visibility in {"organization", "tenant"}:
         return user.tenant_id is not None
     if visibility == "private":
-        return _agent_profile_created_by_user(user, model)
+        return agent_profile_authored_by(user, model)
     return bool(set(user.group_ids).intersection(model.group_ids))
 
 
@@ -395,21 +396,15 @@ def assert_agent_profile_access(
     assert_model_access(user, model, groups=groups)
 
 
-def _agent_profile_created_by_user(user: User, model: ModelConfig) -> bool:
-    created_by = (model.created_by or "").strip().casefold()
-    if not created_by:
-        return False
-    owner_tokens = {user.id, user.email, user.display_name}
-    return created_by in {token.strip().casefold() for token in owner_tokens if token}
-
-
 def agent_profile_authored_by(user: User, model: ModelConfig) -> bool:
     """Whether `user` is the recorded creator of `model`.
 
-    Authoring routes use this to keep a granted user inside their own profiles;
-    it is the same creator match that private visibility already relies on.
+    Only the account id counts. People choose their own display name, so a
+    name could be taken by someone else to open a private agent. Authoring
+    routes use this to keep a granted user inside their own profiles, and
+    private visibility relies on the same match.
     """
-    return _agent_profile_created_by_user(user, model)
+    return bool(model.created_by) and model.created_by == user.id
 
 
 def knowledge_config_visible_to_user(user: User, config: KnowledgeConfig) -> bool:
@@ -448,21 +443,60 @@ def knowledge_wall_allows(user: User, wall_group_ids: list[str] | None) -> bool:
     return bool(set(user.group_ids).intersection(wall_group_ids))
 
 
-def knowledge_chunk_visible_to_user(user: User, chunk: KnowledgeChunk) -> bool:
-    """Per-passage retrieval check: the document's wall, then its sharing."""
-    if not knowledge_wall_allows(user, chunk.wall_group_ids):
+def _knowledge_source_visible_to_user(
+    user: User,
+    *,
+    tenant_id: str,
+    acl_group_ids: list[str],
+    wall_group_ids: list[str] | None,
+) -> bool:
+    """One source's own rules: its ethical wall, then its sharing."""
+    if not knowledge_wall_allows(user, wall_group_ids):
         return False
     if is_platform_owner(user):
         return True
-    if user.tenant_id != chunk.tenant_id:
+    if user.tenant_id != tenant_id:
         return False
     # Tenant admins may read every knowledge base in their tenant (see
-    # knowledge_config_visible_to_user); chunk sharing must agree.
+    # knowledge_config_visible_to_user); a source's sharing must agree.
     if is_tenant_admin(user):
         return True
-    if chunk.acl_group_ids and not set(user.group_ids).intersection(chunk.acl_group_ids):
+    return not acl_group_ids or bool(set(user.group_ids).intersection(acl_group_ids))
+
+
+def knowledge_chunk_visible_to_user(user: User, chunk: KnowledgeChunk) -> bool:
+    """Per-passage retrieval check: the document's wall, then its sharing."""
+    return _knowledge_source_visible_to_user(
+        user,
+        tenant_id=chunk.tenant_id,
+        acl_group_ids=chunk.acl_group_ids,
+        wall_group_ids=chunk.wall_group_ids,
+    )
+
+
+def knowledge_document_visible_to_user(user: User, document: KnowledgeDocument) -> bool:
+    """Whether the user may read a document whose knowledge base they can open."""
+    return _knowledge_source_visible_to_user(
+        user,
+        tenant_id=document.tenant_id,
+        acl_group_ids=document.acl_group_ids,
+        wall_group_ids=None if document.wall is None else document.wall.group_ids,
+    )
+
+
+def knowledge_managed_by(user: User, config: KnowledgeConfig, groups: Mapping[str, Group]) -> bool:
+    """Whether ``user`` manages the base's content and settings, not only reads it.
+
+    Administrators manage every base in their workspace. An author manages
+    their own while a group of theirs grants knowledge authoring.
+    """
+    if is_platform_owner(user):
+        return True
+    if user.tenant_id != config.tenant_id:
         return False
-    return True
+    return is_tenant_admin(user) or (
+        config.owner_user_id == user.id and knowledge_authoring_allowed(user, groups)
+    )
 
 
 def assert_knowledge_access(user: User, config: KnowledgeConfig) -> None:
@@ -780,6 +814,20 @@ def _tool_shared_with(user: User, config: ToolConfig) -> bool:
         # here for anyone but its owner: tool_config_visible_to hides it.)
         return user.id == config.owner_user_id or is_tenant_admin(user)
     return True
+
+
+def tool_listed_for(user: User, config: ToolConfig) -> bool:
+    """Whether ``config`` and how it is set up are sent to ``user`` at all.
+
+    Administrators and a tool's author manage it. Everyone else gets only the
+    tools shared with them, including one that is turned off, so an agent that
+    uses it can say why it answers without it.
+    """
+    if not tool_config_visible_to(user, config):
+        return False
+    if is_platform_owner(user) or is_tenant_admin(user) or user.id == config.owner_user_id:
+        return True
+    return not is_pending_platform_user(user) and _tool_shared_with(user, config)
 
 
 TOOL_ACCESS_DENIED = "Tool access is restricted by tenant, group, or tool policy."

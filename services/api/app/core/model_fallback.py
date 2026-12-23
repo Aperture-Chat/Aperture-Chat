@@ -30,6 +30,7 @@ from app.core.fallback_audit import (
 )
 from app.core.model_gateway import (
     ModelGatewayAuthError,
+    ModelContentFiltered,
     ModelGatewayConfigurationError,
     ModelGatewayError,
     ModelUpstreamUnavailable,
@@ -52,7 +53,7 @@ def reason_to_switch(failure: ModelGatewayError) -> str | None:
     A rejected key or a broken route is left for an admin: it is not the
     model's failure, and it is said plainly instead of worked around.
     """
-    if isinstance(failure, (ModelGatewayAuthError, ModelGatewayConfigurationError)):
+    if isinstance(failure, (ModelGatewayAuthError, ModelGatewayConfigurationError, ModelContentFiltered)):
         return None
     if isinstance(failure, ModelUpstreamUnavailable):
         return FALLBACK_FOR_UNAVAILABLE

@@ -17,7 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import TYPE_CHECKING, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Sequence
 
 from app.core.personal_data import VALIDATORS, original_span, shadow_text, validated_subspan
 from app.models.schemas import ContentFilter, ContentFilterRule, ModelConfig
@@ -338,6 +338,77 @@ def evaluate_content_filters(
                 shadowed = shadow_text(evaluation.text)
                 evaluation.redactions.append(match)
     return evaluation
+
+
+def screen_messages(
+    filters: Sequence[ContentFilter], messages: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], ContentRuleMatch | None]:
+    """A request as its model may see it, and the first rule that refuses it.
+
+    Every message is redacted. System instructions are never refused, so an
+    instruction such as "never mention Falcon" does not stop every request;
+    any other role is refused when a block rule matches.
+    """
+    refused: list[ContentRuleMatch] = []
+
+    def screened(message: dict[str, Any]) -> dict[str, Any]:
+        def words(text: str) -> str:
+            evaluation = evaluate_content_filters(filters, text, "input")
+            if message.get("role") != "system":
+                refused.extend(evaluation.blocked)
+            return evaluation.text
+
+        return {**message, "content": _with_words(message.get("content"), words)} if "content" in message else message
+
+    if not filters:
+        return messages, None
+    shown = [screened(message) for message in messages]
+    return shown, next(iter(refused), None)
+
+
+def screen_answer(filters: Sequence[ContentFilter], payload: Any) -> Any:
+    """A model's whole reply with its own filters applied to the words in it."""
+
+    def screened(choice: Any) -> Any:
+        message = choice.get("message") if isinstance(choice, dict) else None
+        if not isinstance(message, dict):
+            return choice
+        blocked: list[ContentRuleMatch] = []
+
+        def words(text: str) -> str:
+            evaluation = evaluate_content_filters(filters, text, "output")
+            blocked.extend(evaluation.blocked)
+            return evaluation.text
+
+        shown = _with_words(message.get("content"), words)
+        if not blocked:
+            return {**choice, "message": {**message, "content": shown}}
+        notice = {**message, "content": withheld_notice(blocked[0])}
+        return {**choice, "message": notice, "finish_reason": "content_filter"}
+
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    if not filters or not isinstance(choices, list):
+        return payload
+    return {**payload, "choices": [screened(choice) for choice in choices]}
+
+
+def withheld_notice(match: ContentRuleMatch) -> str:
+    return (
+        f"[Response withheld by content filter '{match.filter_name}': "
+        f"{match.label} detected in the model output.]"
+    )
+
+
+def _with_words(content: Any, words: Callable[[str], str]) -> Any:
+    """``content`` with ``words`` applied to its text, sent whole or in parts."""
+    if isinstance(content, str):
+        return words(content)
+    if not isinstance(content, list):
+        return content
+    return [
+        {**part, "text": words(part["text"])} if isinstance(part, dict) and isinstance(part.get("text"), str) else part
+        for part in content
+    ]
 
 
 def _redacted(text: str, spans: list[tuple[int, int]], marker: str) -> str:

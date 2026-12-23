@@ -20,9 +20,14 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 
 from app.core.config import get_settings
+from app.core.content_filters import (
+    resolve_model_content_filters,
+    screen_answer,
+    screen_messages,
+)
 from app.core.http_pool import outbound_client
 from app.core.openrouter import map_model
-from app.models.schemas import ModelConfig, Provider
+from app.models.schemas import ContentFilter, ModelConfig, Provider
 from app.repositories.seed import SeedStore
 
 logger = logging.getLogger("aperture.model_gateway")
@@ -324,6 +329,17 @@ class ModelGatewayAuthError(ModelGatewayError):
         return False
 
 
+class ModelContentFiltered(ModelGatewayError):
+    """Raised when one of the model's content filters refuses what was asked.
+
+    Asking again, or asking another model, would only get around the filter.
+    """
+
+    @property
+    def retryable(self) -> bool:
+        return False
+
+
 class ModelUpstreamUnavailable(ModelGatewayError):
     """Raised when a router reports that the upstream behind a model would
     not serve it.
@@ -357,6 +373,12 @@ class ModelGatewayRoute:
     # captured at model sync. Empty means "not reported", so gates fall back
     # to family heuristics rather than treating it as "supports nothing".
     supported_parameters: frozenset[str] = field(default_factory=frozenset, repr=False)
+    # The model's own filters travel with the route, so no feature that asks a
+    # model can forget them.
+    content_filters: tuple[ContentFilter, ...] = field(default=(), repr=False)
+    # False for a caller that screens answers itself, to record what it hid. A
+    # streamed answer is always the caller's to screen.
+    screens_answers: bool = True
 
     def audit_metadata(self) -> dict[str, object]:
         return {
@@ -367,6 +389,16 @@ class ModelGatewayRoute:
             "provider_configured": self.configured,
             "provider_status": self.status_message,
         }
+
+
+def _screened_messages(route: ModelGatewayRoute, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    screened, blocked = screen_messages(route.content_filters, messages)
+    if blocked:
+        raise ModelContentFiltered(
+            f"The content filter '{blocked.filter_name}' stopped this request: {blocked.label} detected. "
+            "Nothing was sent to the model."
+        )
+    return screened
 
 
 class ModelGatewayClient:
@@ -397,6 +429,28 @@ class ModelGatewayClient:
         return httpx.Timeout(self._timeout, read=None)
 
     def complete(
+        self,
+        *,
+        route: ModelGatewayRoute,
+        messages: list[dict[str, Any]],
+        max_tokens: int | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
+        plugins: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        answer = self._complete_as_sent(
+            route=route,
+            messages=_screened_messages(route, messages),
+            max_tokens=max_tokens,
+            tools=tools,
+            tool_choice=tool_choice,
+            options=options,
+            plugins=plugins,
+        )
+        return screen_answer(route.content_filters, answer) if route.screens_answers else answer
+
+    def _complete_as_sent(
         self,
         *,
         route: ModelGatewayRoute,
@@ -464,6 +518,7 @@ class ModelGatewayClient:
     ) -> Iterator[str]:
         if not route.configured:
             raise ModelGatewayConfigurationError(route.status_message)
+        messages = _screened_messages(route, messages)
         dialect = _route_dialect(route)
         if dialect in {"azure-openai", "azure-foundry"}:
             yield from self._stream_openai_compatible(
@@ -561,6 +616,7 @@ class ModelGatewayClient:
         """Yield full OpenAI SSE chunks, including tool-call deltas."""
         if not route.configured:
             raise ModelGatewayConfigurationError(route.status_message)
+        messages = _screened_messages(route, messages)
         if _route_dialect(route) == "anthropic":
             # Anthropic SSE events are translated into OpenAI-shape chunks so
             # every consumer (chat SSE, agent workflows, /v1 proxy) works the
@@ -619,6 +675,7 @@ class ModelGatewayClient:
         """
         if not route.configured:
             raise ModelGatewayConfigurationError(route.status_message)
+        messages = _screened_messages(route, messages)
         if _route_dialect(route) != "openai":
             raise ModelGatewayError(
                 f"Image generation is not supported for provider kind '{route.provider_kind}'."
@@ -1424,6 +1481,7 @@ def resolve_model_route(
         supported_parameters=frozenset(model.capabilities.supported_parameters)
         if model.capabilities
         else frozenset(),
+        content_filters=tuple(resolve_model_content_filters(store, model)),
     )
 
 
