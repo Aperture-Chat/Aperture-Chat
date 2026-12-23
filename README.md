@@ -67,8 +67,9 @@ policies appropriate for your organization's data.
 > **Current release [v0.5.36](https://github.com/Aperture-Chat/Aperture-Chat/releases/tag/v0.5.36)**
 > Adds Review tables, workspace-wide Search, folders with standing notes and
 > knowledge, live MCP tool steps, Drafts local pictures and persisted versions,
-> gateway content filters across every route, and auth, SSO, SCIM, and
-> legal-hold hardening.
+> gateway content filters across every route, plain-language copy polish across
+> the interface, Help Center, and guides, and auth, SSO, SCIM, and legal-hold
+> hardening.
 > v0.5.35 refreshed all three training libraries and guides and aligned
 > automation scheduling with personal data protection.
 > See the [release notes](docs/DOCKER_RELEASE.md#new-since-v0535) and

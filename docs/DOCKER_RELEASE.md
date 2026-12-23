@@ -281,6 +281,15 @@ broad authentication, sync, PDF, and interface hardening.
   saved memories — and screen all caller message roles (not just `user`).
   Blocked filter refusals do not fail over to another model, retry as transient
   errors, or get swallowed as continuations.
+- **Plain-language copy and guides.** Rewrote user-facing text across the
+  interface, tooltips, placeholders, error messages, Help Center screens,
+  API responses, and all three regenerated PDF guides (`User`, `Administrator`,
+  and `Platform Owner`) so non-technical readers get clear, natural guidance.
+  Unifies Admin and Platform Owner console feedback labels (`Rated helpful` /
+  `Rated unhelpful`) while preserving labels spoken in existing walkthrough
+  audio (`Runtime Clock Metadata`, `Runtime Route`, `Completion tokens`). Fixes grammar and accuracy issues in support ticket
+  timelines, security-report sharing notes, tenant-admin empty states, profile
+  tooltips, group-removal confirmations, and paragraph alignment tooltips.
 - **PDF ligatures and visual fixes.** PDF text extraction resolves common
   ligatures so words search and cite cleanly; PDFs uploaded before this release
   must be re-uploaded or re-synced to refresh extracted text. Contrast fixes,
@@ -307,11 +316,12 @@ migration downgrade.
 - One-time automations can start up to an hour late, and never after that.
 - No new Compose service or dependency is required.
 
-**Coverage.** All three downloadable guide PDFs are regenerated. The README
-screenshots, product tour, and some lesson narrations and frames come from
-earlier releases. Automated checks used scripted stand-in models and do not
-cover live SSO providers, PostgreSQL, live cloud connectors, or real model
-providers.
+**Coverage.** All three downloadable guide PDFs are regenerated with the
+plain-language copy pass. Existing walkthrough narration MP3s and labels spoken
+in them were kept as-is. The README screenshots, product tour, and some lesson
+narrations and frames come from earlier releases. Automated checks used
+scripted stand-in models and do not cover live SSO providers, PostgreSQL, live
+cloud connectors, or real model providers.
 
 ## New Since v0.5.34
 
