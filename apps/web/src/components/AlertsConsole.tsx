@@ -14,7 +14,9 @@ import {
   ShieldX,
   Trash2,
 } from "lucide-react";
+import { EXPORT_LIMITS, loadEveryRow, type RecordPage } from "../lib/exportRows";
 import type { ExportColumn } from "../lib/tabularExport";
+import { useConfirmDialog } from "./ConfirmDialog";
 import { DataExportControl } from "./DataExportControl";
 import { Panel, Pill } from "./Primitives";
 import { SelectControl } from "./SelectControl";
@@ -46,7 +48,7 @@ export type AlertsConsoleApi = {
     patch: AlertRuleUpdateRequest,
   ) => Promise<AlertRule | void> | AlertRule | void;
   deleteRule: (ruleId: string) => Promise<void> | void;
-  listNotifications: () => Promise<AlertNotification[] | void> | AlertNotification[] | void;
+  listNotifications: (page?: RecordPage) => Promise<AlertNotification[] | void> | AlertNotification[] | void;
   setNotificationArchived?: (
     notificationId: string,
     archived: boolean,
@@ -281,6 +283,7 @@ export function AlertsConsole({
   const [refreshToken, setRefreshToken] = useState(0);
   const [rules, setRules] = useState<AlertRule[] | null>(null);
   const [rulesError, setRulesError] = useState<string | null>(null);
+  const { ask, confirmDialog } = useConfirmDialog();
   const [notifications, setNotifications] = useState<AlertNotification[] | null>(null);
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [emailStatus, setEmailStatus] = useState<AlertEmailStatus | null>(null);
@@ -486,17 +489,27 @@ export function AlertsConsole({
     }
   };
 
-  const removeRule = async (rule: AlertRule) => {
+  const askRemoveRule = (rule: AlertRule) => {
     if (!api) return;
-    setPendingAction(`rule:${rule.id}:delete`);
-    try {
-      await api.deleteRule(rule.id);
-      refresh();
-    } catch (error: unknown) {
-      setRulesError(errorText(error));
-    } finally {
-      setPendingAction(null);
-    }
+    ask({
+      kicker: "Permanent deletion",
+      title: `Delete the rule ${rule.name}?`,
+      children: (
+        <>
+          <p>
+            It stops watching{rule.recipients.length ? ` and stops emailing ${rule.recipients.join(", ")}` : ""}. This
+            cannot be undone. Alerts it already sent stay in the list.
+          </p>
+          {rule.enabled && <p>To pause it and keep its settings, cancel and choose Disable.</p>}
+        </>
+      ),
+      confirmLabel: "Delete rule",
+      busyLabel: "Deleting...",
+      onConfirm: async () => {
+        await api.deleteRule(rule.id);
+        refresh();
+      },
+    });
   };
 
   const saveEmailSettings = async () => {
@@ -563,6 +576,7 @@ export function AlertsConsole({
 
   return (
     <div className="audit-console-grid">
+      {confirmDialog}
       <Panel
         title={
           <>
@@ -1021,6 +1035,7 @@ export function AlertsConsole({
                     className="secondary-button compact"
                     type="button"
                     disabled={pendingAction === `rule:${rule.id}:toggle`}
+                    aria-label={`${rule.enabled ? "Disable" : "Enable"} ${rule.name}`}
                     data-tooltip={rule.enabled ? "Disable this rule" : "Enable this rule"}
                     onClick={() => void toggleRule(rule)}
                   >
@@ -1029,6 +1044,7 @@ export function AlertsConsole({
                   <button
                     className="secondary-button compact"
                     type="button"
+                    aria-label={`Edit ${rule.name}`}
                     data-tooltip="Edit this rule"
                     onClick={() => openEditForm(rule)}
                   >
@@ -1037,9 +1053,9 @@ export function AlertsConsole({
                   <button
                     className="secondary-button compact danger"
                     type="button"
-                    disabled={pendingAction === `rule:${rule.id}:delete`}
+                    aria-label={`Delete ${rule.name}`}
                     data-tooltip="Delete this rule"
-                    onClick={() => void removeRule(rule)}
+                    onClick={() => askRemoveRule(rule)}
                   >
                     <Trash2 size={14} />
                   </button>
@@ -1079,6 +1095,18 @@ export function AlertsConsole({
               label="alert deliveries"
               filenameBase={`aperture-${variant}-alert-deliveries`}
               items={notificationRows}
+              loadRows={
+                api?.listNotifications &&
+                ((progress) =>
+                  loadEveryRow(
+                    {
+                      limit: EXPORT_LIMITS.alertDeliveries,
+                      at: (item) => item.created_at,
+                      requests: [api.listNotifications],
+                    },
+                    progress,
+                  ))
+              }
               getTimestamp={(item) => item.created_at}
               columns={NOTIFICATION_EXPORT_COLUMNS}
             />

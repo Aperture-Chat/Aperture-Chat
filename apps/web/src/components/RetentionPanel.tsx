@@ -19,6 +19,7 @@ import type {
   UserPromptRecord,
 } from "../lib/types";
 import { countNoun, RetentionGovernance, RetentionTagActions } from "./RetentionGovernance";
+import { useModalFocus } from "../lib/useModalFocus";
 import { Markdown } from "./Markdown";
 import { Panel, Toggle } from "./Primitives";
 import { SelectControl } from "./SelectControl";
@@ -212,16 +213,8 @@ export function RetentionTagsView({
     window.setTimeout(() => lastTriggerRef.current?.focus(), 0);
   };
 
-  useEffect(() => {
-    if (!preview) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      closePreview();
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [preview]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, preview !== null, closePreview);
 
   useEffect(() => {
     if (!preview || !loadThreadRecords) return;
@@ -474,6 +467,8 @@ export function RetentionTagsView({
             onClick={closePreview}
           >
             <section
+              ref={dialogRef}
+              tabIndex={-1}
               className="modal prompt-output-modal"
               role="dialog"
               aria-modal="true"
@@ -489,7 +484,6 @@ export function RetentionTagsView({
                   <p>{preview.title ?? preview.thread_id}</p>
                 </div>
                 <button
-                  autoFocus
                   className="icon-button"
                   type="button"
                   aria-label="Close conversation preview"

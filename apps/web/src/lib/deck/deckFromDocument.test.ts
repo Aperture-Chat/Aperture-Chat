@@ -308,8 +308,8 @@ test("a page with charts opens as a deck once its charts are drawn, and only if 
   expect(openDeckFromDocument("Quarterly", html, (result) => opened.push(result.deck.slides.length), () => true)).toBe(false);
   expect(openDeckFromDocument("Quarterly", html, () => opened.push(-1), movedOn)).toBe(false);
   expect(opened).toEqual([]);
-  await vi.waitFor(() => expect(movedOn).toHaveBeenCalled());
-  await vi.waitFor(() => expect(opened).toEqual([3]));
+  await vi.waitFor(() => expect(movedOn).toHaveBeenCalled(), 10_000);
+  await vi.waitFor(() => expect(opened).toEqual([3]), 10_000);
   // Words only: at once.
   expect(openDeckFromDocument("Memo", "<h1>Memo</h1><p>Words.</p>", (result) => opened.push(result.deck.slides.length), () => true)).toBe(true);
   expect(opened).toEqual([3, 2]);

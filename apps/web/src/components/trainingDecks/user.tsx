@@ -968,8 +968,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "With Organization SSO, the identity provider's page handled your password and you returned signed in.",
     ],
     troubleshooting: [
-      { symptom: "\"Invalid local credentials.\"", fix: "The password is wrong. Retype it (Show password helps), or ask your administrator for a new temporary password." },
-      { symptom: "\"Unknown local account.\"", fix: "There is no active password account for that email yet: the request may still be pending, or your account signs in with Organization SSO. Choose Organization SSO, or ask your administrator." },
+      { symptom: "\"That email and password did not match.\"", fix: "Check the email, then retype the password (Show password helps). If your request may still be waiting, or your organization uses single sign-on, choose Organization SSO. Otherwise ask your administrator for a new temporary password." },
       { symptom: "\"SSO is enforced for this email domain; local sign-in is disabled. Use the configured identity provider.\"", fix: "Your organization requires single sign-on for your domain. Choose Organization SSO and Continue with SSO." },
       { symptom: "\"Use a password with at least 12 characters.\" or \"The passwords do not match.\"", fix: "On Set a new password, use 12 or more characters and type the same password in both fields." },
       { symptom: "\"Choose a new password.\"", fix: "The new password matches the temporary one. Pick a different password." },
@@ -1263,8 +1262,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Choose the star beside a model to make it your default for new chats in this browser.",
       "Choose Why isn't a model listed? at the bottom of the selector. Models in your organization lists Usable now and Not available to you, with the server's reason for each.",
       "Beside a Locked model, choose Request access. The row changes to Request pending since and the date.",
-      "Wait for your administrator to approve. Approval adds you to a group that carries the model and signs you out of your current sessions.",
-      "Sign in again. The model is listed under Usable now and in the selector. Choose it and send a message."
+      "Wait for your administrator to approve. Approval adds you to a group that carries the model. You stay signed in.",
+      "Choose Refresh model access, or reload the page. The model is listed under Usable now and in the selector. Choose it and send a message."
     ],
     paths: [
       {
@@ -1286,7 +1285,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         label: "After approval",
         steps: [
-          "If the dialog or a chat says Session is invalid or expired. Sign in again., sign in again.",
+          "Choose Refresh model access, or reload the page. You stay signed in.",
           "Open the selector: the new model is listed. Choose it for this chat, or star it to make it your default.",
           "Send a message; the reply comes from the newly granted model.",
         ],
@@ -1295,13 +1294,12 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     verify: [
       "The selector shows Model: and your chosen model's name, and the reply comes from that model.",
       "The starred model is filled in, and new chats start with it.",
-      "After approval and a fresh sign-in, the model is listed under Usable now with Available.",
+      "After approval, the model is listed under Usable now with Available.",
     ],
     troubleshooting: [
       { symptom: "\"Not granted to any of your groups. An administrator can add you to a group that has this model.\"", fix: "Choose Request access, or ask your administrator to add you to a group that has the model." },
       { symptom: "\"The provider behind this model is not connected right now.\" (Provider offline)", fix: "A request cannot fix this. The platform owner must reconnect the provider. Use another model meanwhile." },
       { symptom: "\"Disabled by the platform owner for the whole organization.\"", fix: "The model is switched off for everyone. Ask your administrator whether it will be enabled." },
-      { symptom: "\"Session is invalid or expired. Sign in again.\" right after a request", fix: "Your administrator approved the request, which signs you out. Sign in again; the model is then listed." },
       { symptom: "\"Model access requests are disabled by organization policy.\"", fix: "Your organization does not take requests here. Contact your administrator directly." },
       { symptom: "\"Too many access requests. Try again shortly.\"", fix: "Wait a minute. A pending request stays pending; you do not need to resend it." },
       { symptom: "The selector reads No models available", fix: "No model is usable for your account yet. Choose it to open Models in your organization, request access, or contact your administrator." },
@@ -1359,7 +1357,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         title: "Confirm access after approval",
         focus: "modelAccessApproved",
-        caption: "Sign in again and check for Available under Usable now.",
+        caption: "Reload the page and check for Available under Usable now.",
         narration: "Ask your administrator to approve the request through a group with access. A change in group membership can end your session. Sign in again, reopen the model menu and choose Why isn't a model listed? Check for Available under Usable now.",
         durationSeconds: 17,
       },
@@ -1819,8 +1817,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "The work trace shows a flag: \"Could not search the web\"", fix: "The search did not succeed, so the reply was written with no web results behind it. Send the message again later, or tell an administrator if it keeps happening." },
       { symptom: "A knowledge reply has no View N citations button", fix: "Only sources the reply cited are listed, and this reply wrote no markers such as [K1]. Ask again and add \"cite the source after each sentence\". The trace still says what was found." },
       { symptom: "Knowledge cannot be chosen", fix: "No knowledge base is shared with you. Ask your administrator, or create one if your account can (see Knowledge bases)." },
-      { symptom: "\"Create an agent profile in Agents to enable this mode.\"", fix: "No agent profile is available to you. Build one under Agents, or ask your administrator to share one." },
-      { symptom: "An agent is listed as \"(needs Hermes approval)\" and cannot be chosen", fix: "It is a Hermes agent. Ask your administrator to turn on Can use Hermes companion for one of your groups." },
+      { symptom: "Send options shows Tools where this lesson says Agent", fix: "No agent is available to you yet, so the switch lets the assistant use your tools without one. Build an agent under Agents, or ask your administrator to share one." },
+      { symptom: "Send options says an agent \"needs Hermes approval first\", or lists it as \"(needs Hermes approval)\"", fix: "It is a Hermes agent. Ask your administrator to turn on Can use Hermes companion for one of your groups." },
       { symptom: "\"… does not support reasoning levels\"", fix: "The selected model has no reasoning control, so Reasoning stays on Balanced." },
     ],
     scenes: [
@@ -4310,8 +4308,8 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"No freely licensed photos were found for … Try other words.\"", fix: "Try other words, or upload your own picture. The search looks on Wikimedia Commons for photos that are free to use, and it needs Web turned on." },
       { symptom: "Generate AI picture is off: \"You have no image model you can use.\"", fix: "Upload your own picture. Or ask your administrator to turn on an image model or to share one with your group." },
       { symptom: "\"Text overflows this box · shorten it, size it down, or drag a corner\"", fix: "Shorten the text, choose a smaller size, drag a corner of the box, or use Edit slide with AI and Cut the text in half." },
-      { symptom: "Bullets after the eighth disappear when you leave the slide", fix: "A bullet box keeps up to eight bullets; extra lines are not saved. Shorten the list, or use Edit slide with AI and Split into two slides." },
-      { symptom: "\"… had no slot in this layout — undo restores them.\"", fix: "The new layout has fewer text boxes. Undo, or pick a layout with more boxes." },
+      { symptom: "\"This slide holds more words than people can read on it. Every word is kept.\"", fix: "Choose Continue on a new slide to move the words that do not fit, shorten the list, or use Edit slide with AI and Split into two slides." },
+      { symptom: "\"… from this slide are kept, but the … layout has no place for them.\"", fix: "Nothing is lost. Choose Go back to and the earlier layout to see them again, or Delete them." },
       { symptom: "Edit slide with AI is off", fix: "No model is available to you. Ask your administrator for model access; layouts, pictures, and formatting still work." },
     ],
     scenes: [
@@ -4755,7 +4753,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "Open Format and choose Freeze top row.",
       "Choose Export. If the panel says Save your edits first, choose Save version. Then choose Excel workbook or CSV (current sheet).",
       "Read any Export note in Draft chat, then open the file to check it.",
-      "After more edits, choose Save version again, then Compare versions, and check the cells that changed. Do this before you leave the draft, because a reopened draft starts a new version list. In a narrow window these two buttons read Save and Compare.",
+      "After more edits, choose Save version again, then Compare versions, and check the cells that changed. A draft you open again still lists its earlier versions. In a narrow window these two buttons read Save and Compare.",
     ],
     paths: [
       {
@@ -4780,7 +4778,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         steps: [
           "Choose the paperclip, then Open in editor, and pick an .xlsx or .xlsm file.",
           "Every sheet opens, and Draft chat says how many.",
-          "Read any line that starts with Import note. It names something the editor changed or could not keep.",
+          "If a notice above the page says Import note, read it. It names what the editor changed or could not keep.",
         ],
       },
       {
@@ -5187,14 +5185,14 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       },
       {
         title: "Return to an earlier version",
-        caption: "Versions of this draft lists what was made since you opened it. Choose one to restore it.",
+        caption: "Versions of this draft lists what was made, newest first. Choose one to restore it.",
         narration: "Versions of this draft lists the versions made since you opened it, with their times. Choose one to return to it. If you have unsaved edits, you are asked to keep, save, or discard them first.",
         durationSeconds: 13,
         focus: "historyVersions",
       },
       {
-        title: "The list lasts while the draft is open",
-        caption: "Reopening a draft clears its version list.",
+        title: "Earlier versions stay with the draft",
+        caption: "Reopening a draft keeps its earlier versions.",
         narration: "The list lasts only while the draft stays open. Leave Drafts, reload the page, or reopen the draft, and it clears: the draft starts again at Version 1, with your latest saved work, and this message shows until you save again.",
         durationSeconds: 16,
         focus: "historyVersionsCleared",
@@ -5636,7 +5634,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
         steps: [
           "On: available under policy. Off: turned off. Needs setup: missing an address, token, or sign-in.",
           "Last test failed: the latest connection test did not succeed.",
-          "Asks before each use: you approve each run in chat (Approve MCP tool run?).",
+          "Asks before each use: you approve each message that uses it in chat (Allow, then the connection's name, for this message?).",
           "Locked, with Needs Hermes approval from your administrator: a Hermes connection your groups cannot use yet.",
         ],
       },
@@ -5652,7 +5650,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       { symptom: "\"Shared prompts are managed by administrators.\" or \"Skills are managed by administrators.\"", fix: "Ask your administrator to add or change a prompt or skill file." },
       { symptom: "\"Use a full address starting with https://\"", fix: "Enter the complete server address." },
       { symptom: "\"Not signed in to the provider\" or \"No access token saved\"", fix: "Open the connection's Sign-in tab and finish signing in, or ask your administrator." },
-      { symptom: "\"MCP tool run denied. No message was sent.\"", fix: "You chose Deny when asked to approve a tool run. Send again and choose Approve if you trust it." },
+      { symptom: "\"Not allowed. Your message was not sent.\"", fix: "You chose Deny when asked to allow a connection for this message. Send again and choose Approve if you trust it." },
     ],
     scenes: [
       {
@@ -5936,7 +5934,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     outcomes: ["Folder created and a chat filed", "Chat pinned", "Chat archived and restored", "Chat renamed and list hidden"],
     prerequisites: [
       "A few chats in your sidebar.",
-      "Folders are kept in this browser: they do not follow you to another browser or device.",
+      "Folders are kept in your account, so they are there in every browser you sign in to.",
     ],
     setupSteps: [
       "Choose Create chat folder (the folder button beside CHATS), type a Folder name, and choose Create.",
@@ -5951,9 +5949,11 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       {
         label: "Folders",
         steps: [
-          "Folders can hold subfolders, up to four levels: choose Create subfolder in … on a folder.",
+          "Folders can hold subfolders, up to four levels: choose the folder's ⋯ button, then Create subfolder.",
+          "The folder's ⋯ › Folder settings holds notes and knowledge bases that every chat in the folder uses from its next message.",
+          "The folder's ⋯ › New chat in this folder starts a chat there.",
           "… › Move to folder › Remove from folder takes a chat out again.",
-          "Delete … folder asks first; chats in it stay in Recent.",
+          "The folder's ⋯ › Delete folder asks first. Its notes are deleted; the chats in it stay in Recent.",
         ],
       },
       {
@@ -5985,7 +5985,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
       "With the list hidden, CHATS shows how many chats are tucked away.",
     ],
     troubleshooting: [
-      { symptom: "My folders are missing in another browser", fix: "Folders are stored in the browser where you made them. Create them again there; the chats themselves are in your account." },
+      { symptom: "My folders are missing in another browser", fix: "Folders belong to your account. Check that you signed in there with the same account, then reload the page." },
       { symptom: "\"Chat title cannot be blank.\"", fix: "Type a name before choosing Save chat name, or choose Cancel renaming chat." },
       { symptom: "\"The AI could not rename this chat. Try again.\"", fix: "Try again, or type a name yourself with Rename chat." },
       { symptom: "A chat disappeared from the sidebar", fix: "It may be archived (account card › Archived chats), inside a folder, or hidden with the CHATS heading. Search finds it either way." },
@@ -6386,7 +6386,7 @@ export const USER_TRAINING_VIDEOS: UserTrainingVideo[] = [
     ],
     troubleshooting: [
       { symptom: "\"Enter a display name.\"", fix: "Display name cannot be empty. Type the name people should see." },
-      { symptom: "\"Use a complete http(s) website URL.\"", fix: "Enter the full website address, including https://." },
+      { symptom: "\"Enter a web address, such as example.com.\"", fix: "Type the site's address, such as example.com. Aperture adds https:// for you." },
       { symptom: "\"Unsaved changes. Choose Cancel to discard them.\"", fix: "Escape keeps what you typed. Choose Save profile to keep it, or Cancel to discard it." },
       { symptom: "Account does not list API access", fix: "Ask your administrator. Downstream API access must be on for the platform, and standard users also need Can use API on one of their groups." },
       { symptom: "\"Clipboard access is unavailable. Select and copy the value manually.\"", fix: "Your browser blocked Copy. Select the value in the box and copy it by hand before you close Account." },

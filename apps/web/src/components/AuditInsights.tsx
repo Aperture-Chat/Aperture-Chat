@@ -1,6 +1,7 @@
 import { BarChart3, Clock3, Layers, LineChart, ShieldAlert, Users } from "lucide-react";
 import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AuditEvent, SecurityAlert } from "../lib/types";
+import { flaggedIn } from "../lib/securityAlerts";
 import {
   AuditInvestigationDialog,
   type AuditInvestigationSection,
@@ -75,7 +76,7 @@ export function AuditInsights({
   const describeEvent = (event: AuditEvent) =>
     `${event.actor_name || event.actor_id} · ${event.target_name || event.target || "No target"} · ${formatTimestamp(event.created_at)}${event.detail ? ` · ${event.detail}` : ""}`;
   const describeAlert = (alert: SecurityAlert) =>
-    `${alert.user_name || alert.user_id} · ${modelName(alert.model_id) || "unknown model"} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`;
+    `${alert.user_name || alert.user_id} · ${flaggedIn(alert, modelName)} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`;
 
   const eventSections = (rows: AuditEvent[]): AuditInvestigationSection[] =>
     SEVERITY_ORDER.map((severity) => ({

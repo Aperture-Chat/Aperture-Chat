@@ -19,14 +19,24 @@ export type LayeredPiece = { text: string; level: MarkLevel };
 const MIN_RUN = 20;
 /** Total evidence required before a partial match may be highlighted. */
 const MIN_MATCHED = 60;
+/** A PDF can misspell a joined letter ("ti", "tt") or leave it out. A match steps
+ * over this many letters when the words go on agreeing after them. */
+const MAX_SLIP = 3;
+/** Letters that must agree again after such a slip. */
+const SLIP_PROOF = 3;
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const COMBINING_MARK = /\p{M}/u;
 
 type Origin = { part: number; start: number; end: number };
 type Fingerprint = { text: string; origins: Origin[] };
-/** A stretch of the page, and where the same words begin in what was sought. */
-type Run = { start: number; end: number; wantedAt: number };
+/** A stretch of the page, and where the same words begin in what was sought. One
+ * that follows on has only a slip between it and the stretch before. */
+type Run = { start: number; end: number; wantedAt: number; followsOn?: boolean };
+
+function wantedEnd(run: Run): number {
+  return run.wantedAt + run.end - run.start;
+}
 
 /** Compatibility decomposition splits ligatures and pulls accents off as marks,
  * which the filter drops, so "é" and "e" plus a combining accent agree. */
@@ -76,6 +86,59 @@ function longestRunAt(page: string, wanted: string, wantedAt: number, candidates
     .reduce((best, run) => (run.end - run.start > best.end - best.start ? run : best));
 }
 
+/** Every slip worth trying, the smallest first: letters to pass on the page, and
+ * in what was sought. A page adds at most one of its own, so a short word that
+ * the excerpt does not have is never taken for a slip. */
+const SLIPS = Array.from({ length: (MAX_SLIP + 1) ** 2 }, (_, index) => ({
+  page: Math.floor(index / (MAX_SLIP + 1)),
+  wanted: index % (MAX_SLIP + 1),
+}))
+  .filter(({ page, wanted }) => page <= wanted + 1)
+  .sort((a, b) => a.page + a.wanted - b.page - b.wanted);
+
+const DIGIT = /\p{N}/u;
+
+/** Where the words agree again after a slip. Digits are never stepped over: a
+ * clause that differs in its number is a different clause. */
+function afterSlip(page: string, pageAt: number, wanted: string, wantedAt: number): Run | null {
+  for (const slip of SLIPS) {
+    const start = pageAt + slip.page;
+    const from = wantedAt + slip.wanted;
+    if (DIGIT.test(page.slice(pageAt, start) + wanted.slice(wantedAt, from))) continue;
+    const length = sharedLength(page, start, wanted, from);
+    if (length > 0 && length >= Math.min(SLIP_PROOF, wanted.length - from)) return { start, end: start + length, wantedAt: from };
+  }
+  return null;
+}
+
+/** The stretches that follow on from one place, one small slip after another. */
+function runsOnward(page: string, pageAt: number, wanted: string, wantedAt: number): Run[] {
+  const runs: Run[] = [];
+  let next = afterSlip(page, pageAt, wanted, wantedAt);
+  while (next) {
+    runs.push(next);
+    next = afterSlip(page, next.end, wanted, wantedEnd(next));
+  }
+  return runs;
+}
+
+function reversed(text: string): string {
+  return Array.from(text).reverse().join("");
+}
+
+/** The stretches that lead up to a run, found by reading both sides backwards. */
+function runsLeadingTo(page: string, wanted: string, run: Run, wantedFrom: number): Run[] {
+  const before = page.slice(0, run.start);
+  const sought = wanted.slice(wantedFrom, run.wantedAt);
+  return runsOnward(reversed(before), 0, reversed(sought), 0)
+    .map(({ start, end, wantedAt }) => ({
+      start: before.length - end,
+      end: before.length - start,
+      wantedAt: run.wantedAt - wantedAt - (end - start),
+    }))
+    .reverse();
+}
+
 /** Evidence runs of the excerpt on this page, or nothing when too little of it
  * is here to be sure. The excerpt may spill onto another page, or a running
  * header may split it. */
@@ -90,8 +153,9 @@ function partialRuns(page: string, wanted: string): Run[] {
       continue;
     }
     const run = longestRunAt(page, wanted, at, candidates);
-    runs.push(run);
-    at += run.end - run.start;
+    const found = [...runsLeadingTo(page, wanted, run, at), run, ...runsOnward(page, run.end, wanted, wantedEnd(run))];
+    runs.push(...found.map((stretch, index) => ({ ...stretch, followsOn: index > 0 })));
+    at = wantedEnd(found[found.length - 1]);
   }
   const matched = runs.reduce((total, run) => total + run.end - run.start, 0);
   return matched >= MIN_MATCHED ? runs : [];
@@ -176,10 +240,10 @@ function runsFor(page: string, wanted: string): Run[] {
 function clipRuns(chunk: Run[], from: number, to: number): Run[] {
   return chunk.flatMap((run) => {
     const first = Math.max(run.wantedAt, from);
-    const last = Math.min(run.wantedAt + run.end - run.start, to);
+    const last = Math.min(wantedEnd(run), to);
     if (first >= last) return [];
     const start = run.start + first - run.wantedAt;
-    return [{ start, end: start + last - first, wantedAt: first }];
+    return [{ ...run, start, end: start + last - first, wantedAt: first }];
   });
 }
 
@@ -192,8 +256,20 @@ function sentenceRuns(page: string, excerpt: string, sentence: string, chunk: Ru
   return at >= 0 ? clipRuns(chunk, at, at + sentence.length) : runsFor(page, sentence);
 }
 
+/** Stretches that follow on read as one, so the misspelt letters are marked along
+ * with the words around them. */
+function joinSlips(runs: Run[]): Run[] {
+  const joined: Run[] = [];
+  for (const run of runs) {
+    const last = joined[joined.length - 1];
+    if (last && run.followsOn) last.end = run.end;
+    else joined.push({ ...run });
+  }
+  return joined;
+}
+
 function rangesFor(parts: readonly string[], page: Fingerprint, runs: Run[]): PassageRange[] {
-  return mergeRanges(runs.flatMap((run) => rangesForRun(parts, page.origins, run)));
+  return mergeRanges(joinSlips(runs).flatMap((run) => rangesForRun(parts, page.origins, run)));
 }
 
 /** Where `excerpt` sits in `parts`, in reading order. Empty means not found. */

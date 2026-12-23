@@ -24,6 +24,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from app.core import requested_output
 from app.core.citation_use import marker_spans
 
 TARGET_WORDS_PER_REQUESTED_PAGE = 350
@@ -52,7 +53,7 @@ class Directive:
 def _length_directive(text: str) -> Directive | None:
     """How long the answer must be, when the request says: a page count, a
     word ceiling, a word floor, or simply a complete long-form piece."""
-    requested_pages = _requested_page_count(text)
+    requested_pages = requested_output.page_count(text)
     if requested_pages:
         return Directive(
             id=f"pages:{requested_pages}",
@@ -63,7 +64,7 @@ def _length_directive(text: str) -> Directive | None:
             ),
             amount=requested_pages,
         )
-    word_ceiling = _requested_word_ceiling(text)
+    word_ceiling = requested_output.word_ceiling(text)
     if word_ceiling:
         return Directive(
             id=f"maxwords:{word_ceiling}",
@@ -71,7 +72,7 @@ def _length_directive(text: str) -> Directive | None:
             instruction=f"Use no more than {word_ceiling} words in the whole answer.",
             amount=word_ceiling,
         )
-    requested_words = _requested_word_count(text)
+    requested_words = requested_output.word_floor(text)
     if requested_words:
         return Directive(
             id=f"words:{requested_words}",
@@ -79,7 +80,7 @@ def _length_directive(text: str) -> Directive | None:
             instruction=f"Write at least {requested_words} words of drafted body content.",
             amount=requested_words,
         )
-    if _long_form_requested(text):
+    if requested_output.long_piece(text):
         return Directive(
             id="longform",
             label="Deliver the complete long-form piece",
@@ -91,108 +92,87 @@ def _length_directive(text: str) -> Directive | None:
     return None
 
 
+# The forms an answer can be asked to take, in the order of the checklist.
+_FORMS: tuple[tuple[Callable[[str], bool], Directive], ...] = (
+    (
+        requested_output.images,
+        Directive(
+            id="images",
+            label="Include images or diagrams",
+            instruction=(
+                "Include real markdown image blocks in the form ![caption](https://...) "
+                "placed next to the section each one illustrates. If no suitable image "
+                "exists, include a labelled diagram instead of silently omitting it."
+            ),
+        ),
+    ),
+    (
+        requested_output.table,
+        Directive(
+            id="table",
+            label="Include a markdown table",
+            instruction="Present the comparison as a real markdown table with a header row.",
+        ),
+    ),
+    (
+        requested_output.code,
+        Directive(
+            id="code",
+            label="Include a code block",
+            instruction="Include the code inside a fenced code block with a language tag.",
+        ),
+    ),
+    (
+        requested_output.citations,
+        Directive(
+            id="citations",
+            label="Cite sources",
+            instruction="Cite each claim with a source link or the bracketed source label it came from.",
+        ),
+    ),
+    (
+        requested_output.json_only,
+        Directive(
+            id="json",
+            label="Return JSON only",
+            instruction="Return only valid JSON. No prose before or after it.",
+        ),
+    ),
+    (
+        # JSON holds no bullets.
+        lambda text: requested_output.bullets(text) and not requested_output.json_only(text),
+        Directive(id="bullets", label="Use bullet points", instruction="Structure the answer as bullet points."),
+    ),
+    (
+        requested_output.numbered,
+        Directive(id="numbered", label="Use a numbered list", instruction="Structure the answer as a numbered list."),
+    ),
+)
+
+
+def _count_directive(text: str) -> Directive | None:
+    items = requested_output.item_count(text)
+    if not items:
+        return None
+    return Directive(
+        id=f"count:{items}",
+        label=f"Provide {items} items",
+        instruction=f"Provide exactly {items} distinct items, each on its own list line.",
+        amount=items,
+    )
+
+
 def extract_directives(prompt: str, standing_instructions: list[str] | None = None) -> list[Directive]:
     """Build this turn's requirement checklist."""
-    text = str(prompt or "")
-    directives: list[Directive] = []
-    seen: set[str] = set()
-
-    def add(directive: Directive) -> None:
-        if directive.id in seen:
-            return
-        seen.add(directive.id)
-        directives.append(directive)
-
-    if _image_requested(text):
-        add(
-            Directive(
-                id="images",
-                label="Include images or diagrams",
-                instruction=(
-                    "Include real markdown image blocks in the form ![caption](https://...) "
-                    "placed next to the section each one illustrates. If no suitable image "
-                    "exists, include a labelled diagram instead of silently omitting it."
-                ),
-            )
+    text = requested_output.own_words(str(prompt or ""))
+    asked = [directive for is_asked, directive in _FORMS if is_asked(text)]
+    asked += [directive for directive in (_count_directive(text), _length_directive(text)) if directive is not None]
+    standing = [" ".join(str(instruction or "").split()) for instruction in standing_instructions or []]
+    for instruction in filter(None, standing):
+        asked.append(
+            Directive(id=f"standing:{len(asked)}", label=instruction, instruction=instruction, standing=True)
         )
-    if _table_requested(text):
-        add(
-            Directive(
-                id="table",
-                label="Include a markdown table",
-                instruction="Present the comparison as a real markdown table with a header row.",
-            )
-        )
-    if _code_requested(text):
-        add(
-            Directive(
-                id="code",
-                label="Include a code block",
-                instruction="Include the code inside a fenced code block with a language tag.",
-            )
-        )
-    if _citations_requested(text):
-        add(
-            Directive(
-                id="citations",
-                label="Cite sources",
-                instruction="Cite each claim with a source link or the bracketed source label it came from.",
-            )
-        )
-    if _json_only_requested(text):
-        add(
-            Directive(
-                id="json",
-                label="Return JSON only",
-                instruction="Return only valid JSON. No prose before or after it.",
-            )
-        )
-    elif _bullets_requested(text):
-        add(
-            Directive(
-                id="bullets",
-                label="Use bullet points",
-                instruction="Structure the answer as bullet points.",
-            )
-        )
-    if _numbered_requested(text):
-        add(
-            Directive(
-                id="numbered",
-                label="Use a numbered list",
-                instruction="Structure the answer as a numbered list.",
-            )
-        )
-
-    requested_items = _requested_item_count(text)
-    if requested_items:
-        add(
-            Directive(
-                id=f"count:{requested_items}",
-                label=f"Provide {requested_items} items",
-                instruction=f"Provide exactly {requested_items} distinct items, each on its own list line.",
-                amount=requested_items,
-            )
-        )
-
-    length = _length_directive(text)
-    if length is not None:
-        add(length)
-
-    for instruction in standing_instructions or []:
-        cleaned = " ".join(str(instruction or "").split())
-        if not cleaned:
-            continue
-        add(
-            Directive(
-                id=f"standing:{len(directives)}",
-                label=cleaned,
-                instruction=cleaned,
-                standing=True,
-            )
-        )
-
-    return directives[:MAX_DIRECTIVES]
+    return asked[:MAX_DIRECTIVES]
 
 
 # Every prompt the Drafts deck editor sends opens with one of these: whole-deck
@@ -234,7 +214,7 @@ def extract_chat_directives(prompt: str, standing_instructions: list[str] | None
 
 
 def _with_picture_spots(request: str, directives: list[Directive]) -> list[Directive]:
-    photos = bool(_PHOTO_REQUEST.search(request))
+    photos = bool(_PHOTO_REQUEST.search(requested_output.own_words(request)))
     return [_PICTURE_SPOTS if directive.id == "images" and photos else directive for directive in directives]
 
 
@@ -439,115 +419,6 @@ _VERIFIERS = {
     "maxwords": _verify_max_words,
     "longform": _verify_longform,
 }
-
-
-# --- request detection -----------------------------------------------------
-
-
-def _image_requested(prompt: str) -> bool:
-    return bool(
-        re.search(
-            r"\b(images?|pictures?|photos?|graphics?|visuals?|charts?|diagrams?)\b",
-            prompt,
-            flags=re.IGNORECASE,
-        )
-    )
-
-
-def _table_requested(prompt: str) -> bool:
-    return bool(re.search(r"\b(tables?|tabular|side[-\s]by[-\s]side|matrix)\b", prompt, flags=re.IGNORECASE))
-
-
-def _code_requested(prompt: str) -> bool:
-    return bool(
-        re.search(
-            r"\b(code|snippet|script|function|implementation|pseudo[-\s]?code)\b",
-            prompt,
-            flags=re.IGNORECASE,
-        )
-    )
-
-
-def _citations_requested(prompt: str) -> bool:
-    prompt = re.sub(r"\b(?:do not|don't|never)\s+(?:invent|fabricate|make up)\s+(?:citations?|sources?|references?)\b", "", prompt, flags=re.IGNORECASE)
-    return bool(
-        re.search(r"\b(cite|citations?|sources?|references?|footnotes?)\b", prompt, flags=re.IGNORECASE)
-    )
-
-
-def _json_only_requested(prompt: str) -> bool:
-    return bool(re.search(r"\b(json\s+only|only\s+json|as\s+raw\s+json|valid\s+json)\b", prompt, flags=re.IGNORECASE))
-
-
-def _bullets_requested(prompt: str) -> bool:
-    return bool(re.search(r"\b(bullets?|bullet\s+points?|bulleted)\b", prompt, flags=re.IGNORECASE))
-
-
-def _numbered_requested(prompt: str) -> bool:
-    return bool(re.search(r"\b(numbered\s+list|numbered|enumerate)\b", prompt, flags=re.IGNORECASE))
-
-
-def _requested_item_count(prompt: str) -> int | None:
-    match = re.search(
-        r"\b(\d{1,2})\s+(?:distinct\s+|different\s+|separate\s+)?"
-        r"(examples?|ideas?|options?|bullets?|items?|points?|reasons?|steps?|questions?|recommendations?|strategies?|ways?)\b",
-        prompt,
-        flags=re.IGNORECASE,
-    )
-    if not match:
-        return None
-    count = int(match.group(1))
-    return count if 2 <= count <= 50 else None
-
-
-def _requested_page_count(prompt: str) -> int | None:
-    numeric = re.search(r"\b(\d{1,3})\s*[- ]?\s*pages?\b", prompt, flags=re.IGNORECASE)
-    if numeric:
-        return int(numeric.group(1))
-    if re.search(r"\btwenty[- ]five\s+pages?\b", prompt, flags=re.IGNORECASE):
-        return 25
-    return None
-
-
-# "under 50 words", "50 words or less": the count is a ceiling. "No fewer than"
-# and "not less than" set a floor, so they are ruled out before the ceiling
-# phrases they contain.
-_WORD_FLOOR_PHRASE = re.compile(r"\b(?:no|not)\s+(?:fewer|less)\s+than\s+\d", re.IGNORECASE)
-_WORD_CEILING_BEFORE = re.compile(
-    r"\b(?:under|below|fewer\s+than|less\s+than|no\s+more\s+than|not\s+more\s+than|at\s+most|"
-    r"max(?:imum)?(?:\s+of)?|up\s+to|within|limit(?:ed)?[^.\n\d]{0,30}?\bto|keep[^.\n\d]{0,30}?\bto)\s+"
-    r"(\d{2,6})\s*[- ]?\s*words?\b",
-    re.IGNORECASE,
-)
-_WORD_CEILING_AFTER = re.compile(
-    r"\b(\d{2,6})\s*[- ]?\s*words?\s+(?:or\s+(?:less|fewer|under)|max(?:imum)?|at\s+most|tops)\b",
-    re.IGNORECASE,
-)
-
-
-def _requested_word_ceiling(prompt: str) -> int | None:
-    if _WORD_FLOOR_PHRASE.search(prompt):
-        return None
-    match = _WORD_CEILING_BEFORE.search(prompt) or _WORD_CEILING_AFTER.search(prompt)
-    return int(match.group(1)) if match else None
-
-
-def _requested_word_count(prompt: str) -> int | None:
-    match = re.search(r"\b(?:at\s+least\s+)?(\d{2,6})\s*[- ]?\s*words?\b", prompt, flags=re.IGNORECASE)
-    if not match:
-        return None
-    count = int(match.group(1))
-    return count if count >= 50 else None
-
-
-def _long_form_requested(prompt: str) -> bool:
-    return bool(
-        re.search(
-            r"\b(long[-\s]?form|paper|report|memo|brief|draft|pages?|comprehensive|complete)\b",
-            prompt,
-            flags=re.IGNORECASE,
-        )
-    )
 
 
 # --- response inspection ---------------------------------------------------

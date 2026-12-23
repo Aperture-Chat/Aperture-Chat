@@ -2052,7 +2052,8 @@ def test_platform_owner_can_create_provider_and_model_then_update_model(
     assert created_model["knowledge_config_ids"] == ["knowledge-box-matters"]
     assert created_model["tool_config_ids"] == ["tool-hermes-example"]
     assert created_model["is_custom"] is True
-    assert created_model["created_by"] == "Aperture Platform Owner"
+    # The account that made it, not the name the request carried.
+    assert created_model["created_by"] == "user-owner"
     assert created_model["context_window"] == 200000
     assert created_model["visibility"] == "group"
     assert DEFAULT_USER_GROUP_ID in created_model["group_ids"]
@@ -2283,6 +2284,7 @@ def test_a_sync_that_reports_no_context_window_keeps_the_one_already_set(who: st
             DiscoveredModel(id="Kimi-K3.1-Pro", name="Kimi-K3.1-Pro"),
             DiscoveredModel(id="gpt-5.5", name="gpt-5.5", context_window=1_050_000),
         ],
+        store.users["user-owner"],
     )
 
     assert store.models[entered.id].context_window == 1_000_000

@@ -29,9 +29,9 @@ describe("selectionStats", () => {
 
   it("stops after the cell cap so a whole-sheet selection stays fast", () => {
     const engine = engineFor({ A1: { v: 1 }, B1: { v: 2 }, A2: { v: 4 } });
-    expect(selectionStats(engine, "s", A1_TO_B3, 2)).toEqual({ count: 2, numbers: 2, sum: 3, min: 1, max: 2 });
-    expect(selectionStats(engine, "s", A1_TO_B3, 3).sum).toBe(7);
-    expect(selectionStats(engine, "s", A1_TO_B3, 1).sum).toBe(1);
+    expect(selectionStats(engine, "s", A1_TO_B3, undefined, 2)).toEqual({ count: 2, numbers: 2, sum: 3, min: 1, max: 2 });
+    expect(selectionStats(engine, "s", A1_TO_B3, undefined, 3).sum).toBe(7);
+    expect(selectionStats(engine, "s", A1_TO_B3, undefined, 1).sum).toBe(1);
   });
 
   it("reports no numbers for text only", () => {

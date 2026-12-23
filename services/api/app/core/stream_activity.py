@@ -50,6 +50,22 @@ def _agent(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
     return {"kind": "agent", "name": name} if isinstance(name, str) and name else None
 
 
+def folder_activity(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
+    """What the chat's folder gave this reply, and the knowledge in it the
+    person could not use: named when it is only turned off, else counted."""
+    folder = runtime_context.get("chat_folder")
+    if not isinstance(folder, dict):
+        return None
+    return {
+        "kind": "folder",
+        "name": folder["name"],
+        "notes": bool(folder["notes"]),
+        "knowledge": len(folder["knowledge_config_ids"]),
+        "turned_off": folder["turned_off"],
+        "unavailable": folder["unavailable"],
+    }
+
+
 def _privacy(runtime_context: Mapping[str, object]) -> dict[str, Any] | None:
     """Personal data was concealed in the saved chat; ``hidden_from_model``
     says whether the model, too, was given only the concealed text."""
@@ -128,6 +144,7 @@ def context_activity(
     """What was gathered for this reply before the model started, in order."""
     facts = [
         _agent(runtime_context),
+        folder_activity(runtime_context),
         _privacy(runtime_context),
         _knowledge(runtime_context),
         _web(runtime_context, provider_web_search),

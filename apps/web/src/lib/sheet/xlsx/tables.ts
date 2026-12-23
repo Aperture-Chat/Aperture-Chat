@@ -8,6 +8,7 @@ import { isError } from "../formula/values";
 import { tableRanges } from "../recalc";
 import type { Sheet, SheetTable, TableTone } from "../sheetModel";
 import { overlapsAny, rangeText, type ExportContext, type TablePlan } from "./context";
+import { autoFilterXml } from "./filter";
 import { prepareFormula } from "./formulaText";
 import { attrs, escapeXml, NS, plainText, XML_HEADER } from "./xml";
 
@@ -108,7 +109,8 @@ function columnXml(sheet: Sheet, plan: TablePlan, spec: SheetTable, index: numbe
   return totals.body ? `<tableColumn${name}${totals.attributes}>${totals.body}</tableColumn>` : `<tableColumn${name}${totals.attributes}/>`;
 }
 
-export function tableXml(sheet: Sheet, plan: TablePlan, spec: SheetTable, id: number): string {
+/** `filter` is what the table's filter keeps, or null when nothing is filtered. */
+export function tableXml(sheet: Sheet, plan: TablePlan, spec: SheetTable, id: number, filter: string | null): string {
   const { range } = plan;
   const ranges = tableRanges(spec)!;
   const head = attrs({
@@ -119,7 +121,7 @@ export function tableXml(sheet: Sheet, plan: TablePlan, spec: SheetTable, id: nu
     totalsRowCount: spec.totals ? 1 : undefined,
     totalsRowShown: spec.totals ? undefined : 0,
   });
-  const filter = spec.filterButtons ? `<autoFilter ref="${rangeText({ ...range, r2: ranges.data.r2 })}"/>` : "";
+  const autoFilter = spec.filterButtons || filter ? autoFilterXml({ ...range, r2: ranges.data.r2 }, filter ?? "") : "";
   const columns = plan.columns.map((_, index) => columnXml(sheet, plan, spec, index)).join("");
   const style = attrs({
     name: tableStyleName(spec),
@@ -130,7 +132,7 @@ export function tableXml(sheet: Sheet, plan: TablePlan, spec: SheetTable, id: nu
   });
   return (
     XML_HEADER +
-    `<table xmlns="${NS.main}"${head}>${filter}` +
+    `<table xmlns="${NS.main}"${head}>${autoFilter}` +
     `<tableColumns count="${plan.columns.length}">${columns}</tableColumns>` +
     `<tableStyleInfo${style}/></table>`
   );

@@ -735,7 +735,17 @@ def test_local_login_requires_matching_password() -> None:
 
 def test_local_login_is_allowed_until_sso_is_fully_configured() -> None:
     store = get_store()
-    store.set_password_credential("user-owner", "owner-password-123")
+    store.users["user-local"] = User(
+        id="user-local",
+        tenant_id="tenant-example",
+        email="person@aperture.local",
+        display_name="Local Person",
+        role=Role.USER,
+        group_ids=["group-litigation"],
+        auth_method="local",
+    )
+    for user_id in ("user-owner", "user-local"):
+        store.set_password_credential(user_id, "local-password-123")
     store.sso_configs.clear()
     # Removing the seeded SSO config must also remove its vaulted client
     # secret; identity validation rejects secrets that reference no resource.
@@ -761,19 +771,21 @@ def test_local_login_is_allowed_until_sso_is_fully_configured() -> None:
     assert options.status_code == 200
     assert options.json()["providers"] == []
 
-    local = client.post(
-        "/api/auth/login",
-        json={"email": "owner@aperture.local", "auth_method": "local", "password": "owner-password-123"},
-    )
-    assert local.status_code == 200
+    def sign_in(email: str):
+        return client.post(
+            "/api/auth/login",
+            json={"email": email, "auth_method": "local", "password": "local-password-123"},
+        )
+
+    assert sign_in("person@aperture.local").status_code == 200
 
     store.sso_configs["sso-unconfigured"].secret_set = True
     store.sso_configs["sso-unconfigured"].masked_secret = "cl********et"
+    store.sso_configs["sso-unconfigured"].sign_in_proven = True
 
-    enforced = client.post(
-        "/api/auth/login",
-        json={"email": "owner@aperture.local", "auth_method": "local", "password": "owner-password-123"},
-    )
+    # A platform owner can always get back in with a password.
+    assert sign_in("owner@aperture.local").status_code == 200
+    enforced = sign_in("person@aperture.local")
     assert enforced.status_code == 403
     assert enforced.json()["detail"] == "SSO is enforced for this email domain; local sign-in is disabled. Use the configured identity provider."
 

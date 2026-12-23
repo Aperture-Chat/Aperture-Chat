@@ -28,6 +28,10 @@ export interface EvalHost {
   resolveName(name: string): RangeRef | null;
   /** A structured table reference (Table[Column], Table[#All]...). */
   resolveTable(table: string, spec: string, here: { row: number; col: number }): RangeRef | SheetError;
+  /** A cell's formula without its "=", or null when it holds none. */
+  formula(sheet: string | null, row: number, col: number): string | null;
+  /** Whether a filter hides the row or, when `byHand` is asked for, the author hid it. */
+  rowHidden(sheet: string | null, row: number, byHand: boolean): boolean;
   /** The cell being calculated (sheet name and 0-based position). */
   readonly current: { sheet: string; row: number; col: number };
   /** Excel serial for "now", fixed for one recalculation. */

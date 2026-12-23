@@ -56,6 +56,7 @@ async function sharedDraft() {
     current: {
       showing: () => ({ id: DRAFT_ID, kind: "document" as const }),
       read: () => ({ title: "Lease", content: "<p>Text</p>" }),
+      openedFrom: async () => ({ title: "Lease", content: "<p>Text</p>" }),
       normalize: (value: string) => value,
       apply: () => undefined,
     },

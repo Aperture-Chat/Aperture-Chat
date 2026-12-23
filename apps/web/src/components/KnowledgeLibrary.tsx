@@ -38,11 +38,13 @@ import {
 import { OverflowMenu } from "./AgentWorkspaceConsole";
 import { KnowledgeDocumentDetails, WallBadge } from "./KnowledgeDocumentDetails";
 import { useKnowledgeDocumentViewer } from "./KnowledgeDocumentViewerHost";
+import { KnowledgeQuestionTest } from "./KnowledgeQuestionTest";
 import { RailSwitch, type RailSwitchOption } from "./RailSwitch";
 import { StableLabel, Toggle } from "./Primitives";
 import { SelectControl } from "./SelectControl";
 import { MatterField } from "./MatterPicker";
 import { useKnowledgeMatterFiling, useMatterDraft } from "./useKnowledgeMatter";
+import type { DocumentRequest } from "../lib/citationTargets";
 import { cleanMatterLabel } from "../lib/matters";
 import type { SavedMatters } from "../lib/useSavedMatters";
 import {
@@ -54,6 +56,7 @@ import {
 } from "./KnowledgeFolders";
 import type { FolderSource } from "../lib/folderAccess";
 import { knowledgeFileSkipReason } from "../lib/knowledgeFiles";
+import { knowledgeGroupIds } from "../lib/knowledgeGroups";
 import { startVisibleInterval } from "../lib/visibleInterval";
 import {
   addKnowledgeApiSource,
@@ -88,7 +91,7 @@ import type {
 
 type Notice = { tone: "success" | "warning" | "danger"; message: string };
 type Filter = "all" | "ready" | "attention" | "off";
-type DetailTab = "files" | "web" | "api" | "settings";
+type DetailTab = "files" | "web" | "api" | "question" | "settings";
 type StartWith = "files" | "web" | "api";
 type UploadState = "queued" | "uploading" | "processing" | "done" | "error" | "cancelled";
 type UploadItem = {
@@ -98,6 +101,8 @@ type UploadItem = {
   state: UploadState;
   progress: number;
   message?: string;
+  /** The knowledge base already held this file, so nothing was added. */
+  alreadyHere?: boolean;
 };
 type Health = { label: string; tone: "ok" | "warn" | "danger" | "muted" };
 /** Settings the form changed; unchanged options are left out of the save. */
@@ -129,9 +134,15 @@ const OpenDocumentContext = createContext<(document: KnowledgeDocument) => void>
 export function KnowledgeLibrary({
   data,
   onDataChange,
+  openConfigId,
+  onOpenConfigChange,
 }: {
   data: BootstrapData;
   onDataChange: (updater: (current: BootstrapData) => BootstrapData) => void;
+  /** The knowledge base the page address names. */
+  openConfigId?: string;
+  /** The person opened a knowledge base, or left it (null), so the address can follow. */
+  onOpenConfigChange?: (configId: string | null) => void;
 }) {
   const userId = data.me.id;
   const { openDocument, documentViewerLayer } = useKnowledgeDocumentViewer(userId);
@@ -272,13 +283,34 @@ export function KnowledgeLibrary({
     [userId],
   );
 
-  function openDetail(item: KnowledgeBase, tab?: DetailTab) {
+  function showBase(item: KnowledgeBase) {
     setOpenId(item.id);
-    setDetailTab(tab ?? defaultTab(item));
+    setDetailTab(defaultTab(item));
     setOpenMenu(null);
     void loadDocuments(item.id);
     void refreshIndexStatus(item.id);
   }
+
+  function openDetail(item: KnowledgeBase) {
+    showBase(item);
+    onOpenConfigChange?.(item.id);
+  }
+
+  function leaveDetail() {
+    setOpenId(null);
+    onOpenConfigChange?.(null);
+  }
+
+  // Follow the page address when it changes. Between changes the person moves
+  // around freely, and each move is reported so the address can catch up.
+  const addressedBase = knowledgeBases.find((item) => item.id === openConfigId) ?? null;
+  const addressedId = addressedBase?.id ?? null;
+  useEffect(() => {
+    if (addressedId === openId) return;
+    if (addressedBase) showBase(addressedBase);
+    else setOpenId(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new address moves the view
+  }, [addressedId]);
 
   // Poll semantic indexing while the open knowledge base still has pending
   // passages; stop as soon as it is complete or the view closes. A hidden
@@ -321,6 +353,7 @@ export function KnowledgeLibrary({
           state: "done",
           progress: 1,
           message: singleUploadSummary(result.provider_message),
+          alreadyHere: result.provider_status === "unchanged",
         });
         void refreshIndexStatus(item.knowledgeId);
       } catch (error) {
@@ -453,7 +486,7 @@ export function KnowledgeLibrary({
       removeBasesFromData(onDataChange, new Set([item.id]));
       setDocuments((current) => omitKey(current, item.id));
       setUploads((current) => current.filter((upload) => upload.knowledgeId !== item.id));
-      if (openId === item.id) setOpenId(null);
+      if (openId === item.id) leaveDetail();
       setNotice({ tone: "success", message: `${item.name} was deleted.` });
     } catch (error) {
       setNotice({ tone: "danger", message: `${item.name} was not deleted: ${errorText(error)}` });
@@ -561,6 +594,7 @@ export function KnowledgeLibrary({
       setDocuments((current) => ({ ...current, [saved.id]: [] }));
       setCreating(null);
       setOpenId(saved.id);
+      onOpenConfigChange?.(saved.id);
       setDetailTab(draft.startWith);
       void refreshIndexStatus(saved.id);
       setNotice(createdNotice(saved, START_OPTIONS[draft.startWith].next, draft.matterLabel, filed.refusal));
@@ -755,7 +789,7 @@ export function KnowledgeLibrary({
           pending={pending}
           openMenu={openMenu}
           setOpenMenu={setOpenMenu}
-          onBack={() => setOpenId(null)}
+          onBack={leaveDetail}
           onEnable={(enabled) => void setEnabled(openBase, enabled)}
           onSync={() => void syncBase(openBase)}
           onDelete={() => void deleteBase(openBase)}
@@ -772,6 +806,7 @@ export function KnowledgeLibrary({
           onAddApi={(payload) => addApi(openBase, payload)}
           onAuthorize={() => void authorizeApi(openBase)}
           onSaveSettings={(patch) => void saveSettings(openBase, patch)}
+          onOpenPassage={openDocument}
           savedMatters={savedMatters}
         />
         </OpenDocumentContext.Provider>
@@ -801,6 +836,12 @@ export function KnowledgeLibrary({
   return (
     <>
       {noticeView}
+      {openConfigId && !addressedBase && (
+        <div className="ws-notice is-warning" role="status">
+          <AlertTriangle size={15} />
+          <span>That knowledge base is not available. It may have been deleted, or it is not shared with you.</span>
+        </div>
+      )}
       {!canCreate && (
         <div className="ws-notice">
           <BookOpen size={15} />
@@ -1116,6 +1157,7 @@ function KnowledgeDetail({
   onAddApi,
   onAuthorize,
   onSaveSettings,
+  onOpenPassage,
   savedMatters,
 }: {
   item: KnowledgeBase;
@@ -1154,6 +1196,7 @@ function KnowledgeDetail({
   onAddApi: (payload: KnowledgeApiSourcePayload) => Promise<boolean>;
   onAuthorize: () => void;
   onSaveSettings: (patch: SettingsPatch) => void;
+  onOpenPassage: (request: DocumentRequest) => void;
   savedMatters: SavedMatters;
 }) {
   const health = baseHealth(item);
@@ -1297,6 +1340,9 @@ function KnowledgeDetail({
                 <KeyRound size={15} /> API <span className="agent-tab-count">{byKind.api.length + waitingApi.length}</span>
               </Tabs.Trigger>
             )}
+            <Tabs.Trigger className="tab-trigger" value="question">
+              <Search size={15} /> Test a question
+            </Tabs.Trigger>
             {canManage && (
               <Tabs.Trigger className="tab-trigger" value="settings">
                 <Settings2 size={15} /> Settings
@@ -1422,6 +1468,10 @@ function KnowledgeDetail({
               />
             </Tabs.Content>
           )}
+
+          <Tabs.Content className="tab-content knowledge-tab" value="question">
+            <KnowledgeQuestionTest key={item.id} userId={viewerId} base={item} onOpen={onOpenPassage} />
+          </Tabs.Content>
 
           {canManage && (
             <Tabs.Content className="tab-content knowledge-tab" value="settings">
@@ -2228,7 +2278,7 @@ function SettingsForm({
   onSave: (patch: SettingsPatch) => void;
   onDelete: () => void;
 }) {
-  const initialGroups = useMemo(() => groupIdsFromBase(item, data), [item, data]);
+  const initialGroups = useMemo(() => knowledgeGroupIds(item), [item]);
   const initialWallFields = (item.wall_fields ?? []).join(", ");
   const initialVision = item.vision_ocr !== false;
   const [name, setName] = useState(item.name);
@@ -2673,13 +2723,6 @@ function baseHealth(item: KnowledgeBase): Health {
   return { label: "Ready", tone: "ok" };
 }
 
-function groupIdsFromBase(item: KnowledgeBase, data: BootstrapData): string[] {
-  const acl = item.acl ?? "";
-  if (!acl.startsWith("Groups: ")) return [];
-  const names = acl.slice("Groups: ".length).split(",").map((value) => value.trim());
-  return names.map((name) => data.groups.find((group) => group.name === name)?.id ?? name).filter(Boolean);
-}
-
 function removeBasesFromData(
   onDataChange: (updater: (current: BootstrapData) => BootstrapData) => void,
   ids: Set<string>,
@@ -2723,7 +2766,7 @@ function uploadStateLabel(item: UploadItem): string {
   if (item.state === "queued") return "Waiting";
   if (item.state === "uploading") return `Uploading ${Math.round(item.progress * 100)}%`;
   if (item.state === "processing") return "Reading and indexing";
-  if (item.state === "done") return "Added";
+  if (item.state === "done") return item.alreadyHere ? "Not added" : "Added";
   if (item.state === "cancelled") return "Cancelled";
   return "Failed";
 }

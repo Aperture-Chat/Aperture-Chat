@@ -41,6 +41,7 @@ import { findTextRanges, replaceRangeText } from "../lib/documentFind";
 import { clampBoxToCanvas, snapMovedBox, type SnapGuides } from "../lib/deck/deckSnapping";
 import { isDividerMarker, matchBlockAutoformat, matchInlineAutoformat } from "../lib/editorAutoformat";
 import { cleanPastedHtml, plainTextToParagraphHtml } from "../lib/pasteCleanup";
+import { lostPictures, lostPicturesText, withWordLists } from "../lib/wordPaste";
 import {
   DOCUMENT_SELECTION_ACTIONS,
   DOCUMENT_SELECTION_CHIP_GROUPS,
@@ -68,6 +69,7 @@ import {
   endOfEditorRange,
   paintRanges,
   placeCaretAtTextOffset,
+  placeForPicture,
   rangeViewportRect,
   rememberEditorPlace,
   restoreEditorPlace,
@@ -77,9 +79,11 @@ import {
 import { DraftHistoryCard } from "./DraftHistoryCard";
 import { DraftShareDialog } from "./DraftShareDialog";
 import { DraftPresence } from "./DraftPresence";
-import { useDraftCollaboration, type CollabAdapter, type CollabTarget } from "../lib/useDraftCollaboration";
+import { isLiveSharing, useDraftCollaboration, type CollabAdapter, type CollabTarget } from "../lib/useDraftCollaboration";
+import { asItsDraftsCopy, unsentCopyOf, type TypedInto } from "../lib/draftUnsentCopy";
 import {
   getDraftLive,
+  getDraftSharing,
   getDraftVersion,
   listDraftVersions,
   listSharedWithMe,
@@ -93,6 +97,12 @@ import { formatMlaDocument } from "../lib/draftMla";
 import { DictationControl } from "./DictationControl";
 import { DraftModelMenu } from "./DraftModelMenu";
 import { DraftSaveStatus } from "./DraftSaveStatus";
+import { DraftNotice } from "./DraftNotice";
+import { leftOutText, useDraftProblems } from "../lib/draftProblems";
+import { openedVersionNumber, withAccountVersions } from "../lib/draftAccountVersions";
+import { DeckSlideNotices } from "./DeckSlideNotices";
+import { continueOnNewSlide } from "../lib/deck/deckContinue";
+import { setAsideSummary, withDeckSlideLayout, withoutSetAside } from "../lib/deck/deckLayoutChange";
 import { draftAccessLostMessage, draftSaveStatus, type DraftServerSaveState } from "../lib/draftSaveStatus";
 import type { DraftNavigationGuard } from "../lib/draftNavigation";
 import { OPEN_IN_EDITOR_EXTENSIONS, type DraftHandoffRequest } from "../lib/draftHandoff";
@@ -223,6 +233,7 @@ import {
   type CSSProperties,
   type FormEvent,
   type ClipboardEvent as ReactClipboardEvent,
+  type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -363,7 +374,6 @@ import {
   DECK_LAYOUT_LABELS,
   DECK_SCHEMA_VERSION,
   MAX_DECK_ADDED_BLOCKS,
-  MAX_DECK_BULLETS_PER_SLIDE,
   MAX_DECK_CONTENT_BYTES,
   MAX_DECK_SLIDES,
   MAX_SLIDE_BACKGROUND_CHARS,
@@ -498,6 +508,9 @@ import { parseDeckTemplate, type DeckTemplateParseResponse } from "../lib/api/de
 import { markdownOutlineFromDeck } from "../lib/deck/deckToDocument";
 import { PPTX_MIME_TYPE } from "../lib/pptxMime";
 import { markdownToDocumentHtml } from "../lib/markdown";
+import { asOneLine, documentMarkdown, listMarkdown } from "../lib/documentMarkdown";
+import { tidyLists, withItemNumbers, withTidyLists } from "../lib/documentLists";
+import { tableGrid } from "../lib/tableGrid";
 import {
   fillPictureSpots,
   hasPictureMarkers,
@@ -546,7 +559,6 @@ import {
 import { deckArtworkPlan, deckPictureFillReply, fillDescribedPictures } from "../lib/deck/deckPictureFill";
 import { CLOSED_WEB_IMAGE_FORM, WebImageForm, type WebImageFormState } from "./WebImageForm";
 import {
-  diagramsAsFencedText,
   diagramsLeftOutWarning,
   drawDiagramsForFile,
   withoutUndrawnDiagrams,
@@ -618,6 +630,9 @@ type DraftVersion = {
    * versions canonical workbook JSON; absent means a document (HTML)
    * version, keeping older stored versions valid. */
   format?: DraftFormat;
+  /** Set while the version's words are only on the account: its `content` is
+   * empty until readVersion fetches it. */
+  onAccount?: { revision: number; contentSha: string };
 };
 
 /** The three things a draft can be edited as, in toggle order. */
@@ -657,7 +672,12 @@ type DraftDocumentHistoryItem = DraftSyncFields & {
   completedAt?: string;
   request?: string;
   events?: AssistantEvent[];
+  /** On a copy kept while leaving an account draft: the draft it is of. */
+  typedInto?: TypedInto;
 };
+
+/** What this browser holds of a draft being opened (unsentWordsOf). */
+type UnsentWords = { toOpen?: DraftDocumentHistoryItem; held?: DraftDocumentHistoryItem; notice?: string };
 
 /** Snapshot handed to the server-sync queue; retained for explicit retries. */
 type DraftServerSyncSnapshot = {
@@ -688,6 +708,8 @@ type DraftServerBinding = {
   firstSaves?: DraftFirstSave[];
   /** Saves queued on this binding that have not settled. */
   inFlight?: number;
+  /** The account's own words the editor was opened with, and their version. */
+  openedFrom?: { revision: number; title: string; content: string };
 };
 
 /** What a save sends: worked out once per save (accountPayload), so the size
@@ -1172,6 +1194,7 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   { id: "divider", label: "Divider", group: "Insert", icon: SeparatorHorizontal, hint: "---", keywords: "rule line hr horizontal separator" },
   { id: "page-break", label: "Page break", group: "Insert", icon: ScissorsLineDashed, keywords: "new page" },
   { id: "image", label: "Image from the web", group: "Insert", icon: ImagePlus, keywords: "picture photo" },
+  { id: "own-picture", label: "Picture from a file", group: "Insert", icon: ImagePlus, keywords: "image photo upload computer" },
   { id: "date", label: "Today's date", group: "Insert", icon: CalendarDays, keywords: "date today time" },
 ];
 
@@ -1191,6 +1214,9 @@ const DECK_TEXT_COMMAND_LABELS: Record<DeckTextCommand, string> = {
   strikeThrough: "Strikethrough toggled",
 };
 const FIND_PAINT = "aperture-find";
+/** The most characters one pasted or chosen picture may add to a document. */
+const MAX_DOCUMENT_PICTURE_CHARS = 900_000;
+const carriesFiles = (event: ReactDragEvent<HTMLElement>) => Array.from(event.dataTransfer.types).includes("Files");
 const FIND_CURRENT_PAINT = "aperture-find-current";
 
 /** View preferences (zoom, outline) belong to this browser, not the draft. */
@@ -2486,7 +2512,6 @@ function DraftsWorkspaceForScope({
   const [compareBaseId, setCompareBaseId] = useState<string | null>(null);
   const [compareComparisonId, setCompareComparisonId] = useState<string | null>(null);
   const [redlineChangeCursor, setRedlineChangeCursor] = useState(-1);
-  const compareReturnFocusRef = useRef<HTMLElement | null>(null);
   const redlineChangeRefs = useRef(new Map<number, HTMLElement>());
   const [insertMenuOpen, setInsertMenuOpen] = useState(false);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -2619,6 +2644,9 @@ function DraftsWorkspaceForScope({
   docAiOpenRef.current = docAi !== null;
   const [linkEditState, setLinkEditState] = useState<LinkEditState>(EMPTY_LINK_EDIT_STATE);
   const [webImageForm, setWebImageForm] = useState<WebImageFormState>(CLOSED_WEB_IMAGE_FORM);
+  const ownPictureInputRef = useRef<HTMLInputElement | null>(null);
+  /** Where the caret was when the file window opened: the picture's place. */
+  const ownPicturePlaceRef = useRef<EditorPlace | null>(null);
   /** Where the caret was when the Web image form opened: the picture's place. */
   const webImagePlaceRef = useRef<EditorPlace | null>(null);
   /** Counts form openings, closings and searches, so a late answer to a
@@ -2767,6 +2795,9 @@ function DraftsWorkspaceForScope({
   // visible notice; `status` alone is screen-reader only.
   const [railNotice, setRailNotice] = useState<{ id: number; text: string } | null>(null);
   const railNoticeTimerRef = useRef<number | null>(null);
+  // What went wrong or was left out: shown under the toolbar until it is
+  // read, or until the same thing works.
+  const { problems: draftProblems, report: showDraftProblem, clear: clearDraftProblem } = useDraftProblems();
   const composerDockRef = useRef<HTMLDivElement | null>(null);
   const [indentLeft, setIndentLeft] = useState(0);
   const [indentRight, setIndentRight] = useState(0);
@@ -2900,6 +2931,7 @@ function DraftsWorkspaceForScope({
   const collabAdapterRef = useRef<CollabAdapter>({
     showing: () => null,
     read: () => ({ title: "", content: "" }),
+    openedFrom: () => Promise.reject(new Error("No draft is open.")),
     normalize: (value) => value,
     apply: () => {},
   });
@@ -3238,6 +3270,7 @@ function DraftsWorkspaceForScope({
       return id ? { id, kind: draftKind } : null;
     },
     read: () => liveDocFromEditor(),
+    openedFrom: () => liveDocOpenedFrom(activeServerBinding()),
     normalize: (value) => liveNormalize(value),
     apply: (doc) => applyLiveDoc(doc),
   };
@@ -3294,17 +3327,21 @@ function DraftsWorkspaceForScope({
     [versions],
   );
   const canCompareVersions = useMemo(
-    () => new Set((draftKind === "spreadsheet" ? spreadsheetVersions : versions).map((version) => version.content)).size >= 2,
+    () => new Set((draftKind === "spreadsheet" ? spreadsheetVersions : versions).map((version) => version.onAccount?.contentSha ?? version.content)).size >= 2,
     [versions, spreadsheetVersions, draftKind],
   );
   const [sheetCompareOpen, setSheetCompareOpen] = useState(false);
   const compareBaseVersion = versions.find((version) => version.id === compareBaseId) ?? null;
   const compareComparisonVersion =
     versions.find((version) => version.id === compareComparisonId) ?? null;
+  const compareDialogRef = useRef<HTMLElement | null>(null);
+  useModalFocus(compareDialogRef, compareOpen, closeVersionCompare);
   const redlineDiff = useMemo(() => {
     if (!compareOpen || !compareBaseVersion || !compareComparisonVersion) return null;
     return computeDraftRedline(compareBaseVersion.content, compareComparisonVersion.content);
   }, [compareOpen, compareBaseVersion, compareComparisonVersion]);
+  // Said in the comparison too, which covers the notices on the page.
+  const versionProblem = draftProblems.find((problem) => problem.topic === "version")?.text;
   const redlineChangeCount = redlineDiff
     ? redlineDiff.rows.filter((row) => row.type !== "unchanged").length
     : 0;
@@ -3515,7 +3552,7 @@ function DraftsWorkspaceForScope({
       if (current()) putKeptPictures(new Map([[src, dataUrl]]), binding);
     });
     const untold = current() ? keeper.takeUnreported(pass.tooLarge) : 0;
-    if (untold > 0) setStatus(picturesNotStoredText(untold));
+    if (untold > 0) reportProblem("pictures", picturesNotStoredText(untold));
   }
 
   /** Puts kept pictures in place on the page's own elements, so typing, the
@@ -3951,7 +3988,7 @@ function DraftsWorkspaceForScope({
   async function openHandoffDocument(request: DraftHandoffRequest) {
     const target = request.editTarget;
     if (!target) {
-      notifyRail("That file is no longer attached. Attach it again in chat and try once more.");
+      reportProblem("open", "That file is no longer attached. Attach it again in chat and try once more.");
       return;
     }
     setStatus(`Opening ${target.name} in the editor...`);
@@ -3965,7 +4002,7 @@ function DraftsWorkspaceForScope({
         setHandoffToRun(request);
       });
     } catch (error) {
-      notifyRail(`Could not open ${target.name}. ${handoffOpenFailure(error)}`);
+      reportProblem("open", `Could not open ${target.name}. ${handoffOpenFailure(target.name, error)}`);
     }
   }
 
@@ -4067,6 +4104,24 @@ function DraftsWorkspaceForScope({
     setStatus(`${nextAgent.name} is now your default drafting model.`);
   }
 
+  /** Says that something failed or was left out, in the one place that is both
+   * seen and heard. `topic` names what was being done; doing it again clears
+   * it. */
+  function reportProblem(topic: string, message: string) {
+    setStatus("");
+    showDraftProblem(topic, message);
+  }
+
+  /** Says what a file or a conversion changed or could not bring in. A long
+   * list goes on in the draft chat. False when there is nothing to say. */
+  function reportLeftOut(topic: string, lead: string, notes: readonly string[]) {
+    const said = leftOutText(lead, notes);
+    if (!said) return false;
+    reportProblem(topic, said.text);
+    if (said.rest.length) setEvents((current) => [...current, ...said.rest.map((note) => draftEvent("system", "left-out", note))]);
+    return true;
+  }
+
   function notifyRail(message: string) {
     setStatus(message);
     setRailNotice({ id: Date.now(), text: message });
@@ -4103,7 +4158,7 @@ function DraftsWorkspaceForScope({
 
   function toggleWebSearch() {
     if (!webSearchAvailable) {
-      notifyRail("Web search is turned off for this model by your workspace configuration.");
+      reportProblem("web", "Web search is turned off for this model by your workspace configuration.");
       return;
     }
     const next = !webSearchEnabled;
@@ -4236,11 +4291,17 @@ function DraftsWorkspaceForScope({
   }
 
   function selectVersion(version: DraftVersion) {
+    if (version.onAccount) {
+      // Asked again once it is here: the person may have typed meanwhile.
+      void readVersion(version).then((read) => read && requestDraftNavigation(`restore ${read.label}`, () => selectVersion(read)));
+      return;
+    }
     clearDraftTimers();
+    clearDraftProblem("version");
     if (version.format === "spreadsheet" || contentLooksLikeWorkbook(version.content)) {
       const parsed = parseWorkbook(version.content);
       if (!parsed.ok) {
-        setStatus(`This spreadsheet version could not be restored: ${parsed.error}`);
+        reportProblem("version", `This spreadsheet version could not be restored: ${parsed.error}`);
         return;
       }
       setSelectedVersionId(version.id);
@@ -4254,7 +4315,7 @@ function DraftsWorkspaceForScope({
     if (version.format === "deck" || contentLooksLikeDeck(version.content)) {
       const parsed = parseSlideDeck(version.content);
       if (!parsed.ok) {
-        setStatus(`This deck version could not be restored: ${parsed.error}`);
+        reportProblem("version", `This deck version could not be restored: ${parsed.error}`);
         return;
       }
       setSelectedVersionId(version.id);
@@ -4277,9 +4338,20 @@ function DraftsWorkspaceForScope({
     window.setTimeout(() => editorRef.current?.focus(), 0);
   }
 
-  const requestDraftNavigation = useCallback<DraftNavigationGuard>((label, run) => {
+  const requestDraftNavigation = useCallback<DraftNavigationGuard>((label, run, options) => {
     // A later navigation wins over any history request still loading.
     draftOpenRequestRef.current += 1;
+    if (options?.sessionEnded) {
+      // A dead session cannot flush a live draft; offer a local copy immediately.
+      const dirty = collabRef.current.live ? collabRef.current.hasUnsavedChanges() : hasUnsavedEditsRef.current;
+      if (!dirty) {
+        run();
+        return;
+      }
+      setDraftNavigationError(null);
+      setPendingDraftNavigation({ label, run });
+      return;
+    }
     if (collabRef.current.live) {
       // A shared draft saves itself; finish its last save, then go.
       void collabRef.current.flush().then(run, () => {
@@ -4316,6 +4388,7 @@ function DraftsWorkspaceForScope({
         sourceLabel: activeSourceLabel,
         serverId: null,
         serverRevision: null,
+        typedInto: typedIntoAccountDraft(activeServerBinding(), documentTitle.trim() || EMPTY_DOCUMENT_TITLE),
       });
       setDocumentHistory(nextHistory);
       if (!lastDraftHistoryWriteSucceededRef.current) {
@@ -4462,6 +4535,7 @@ function DraftsWorkspaceForScope({
     if (snapshot) recordDeckUndo(snapshot);
     setDeckState(next);
     setStatus(label);
+    clearDraftProblem("format", "slide", "picture");
   }
 
   /** Reads any in-progress text edit out of the focused block so operations
@@ -4584,7 +4658,7 @@ function DraftsWorkspaceForScope({
 
   function addDeckSlide(layout: DeckSlideLayout) {
     const deck = flushDeckTextEdits();
-    if (!deck) return;
+    if (!deck || deckIsFull(deck)) return;
     const slide = createDeckSlide(layout, nextDeckSlideId(deck));
     const insertAt = selectedSlide
       ? deck.slides.findIndex((item) => item.id === selectedSlide.id) + 1
@@ -4604,7 +4678,7 @@ function DraftsWorkspaceForScope({
     const deck = flushDeckTextEdits();
     if (!deck) return;
     const index = deck.slides.findIndex((item) => item.id === slideId);
-    if (index === -1) return;
+    if (index === -1 || deckIsFull(deck)) return;
     const copy = { ...deck.slides[index], id: nextDeckSlideId(deck) } as DeckSlide;
     const slides = [...deck.slides];
     slides.splice(index + 1, 0, copy);
@@ -4618,7 +4692,7 @@ function DraftsWorkspaceForScope({
     const index = deck.slides.findIndex((item) => item.id === slideId);
     if (index === -1) return;
     if (deck.slides.length === 1) {
-      setStatus("A deck keeps at least one slide. Change its layout instead.");
+      reportProblem("slide", "A deck keeps at least one slide. Change its layout instead.");
       return;
     }
     const slides = deck.slides.filter((item) => item.id !== slideId);
@@ -4654,21 +4728,46 @@ function DraftsWorkspaceForScope({
     if (!deck || !selectedSlide) return;
     const current = deck.slides.find((item) => item.id === selectedSlide.id);
     if (!current) return;
-    const { slide: remapped, hiddenCount } = remapDeckSlideLayout(current, layout);
+    const remapped = withoutStalePictureCredits(withDeckSlideLayout(current, layout));
+    const aside = setAsideSummary(remapped);
     commitDeck(
-      {
-        ...deck,
-        // A layout with no picture drops the photo, and its credit with it.
-        slides: deck.slides.map((item) => (item.id === current.id ? withoutStalePictureCredits(remapped) : item)),
-      },
-      hiddenCount > 0
-        ? `${DECK_LAYOUT_LABELS[layout]} layout applied. ${hiddenCount} item${
-            hiddenCount === 1 ? "" : "s"
-          } had no slot in this layout — undo restores them.`
-        : `${DECK_LAYOUT_LABELS[layout]} layout applied.`,
+      { ...deck, slides: deck.slides.map((item) => (item.id === current.id ? remapped : item)) },
+      `${DECK_LAYOUT_LABELS[layout]} layout applied.${aside ? ` ${aside.held} from the slide ${aside.many ? "are" : "is"} kept but not shown.` : ""}`,
       serializeSlideDeck(deck),
     );
     setDeckLayoutMenuOpen(null);
+  }
+
+  /** Deletes the words and picture a layout change set aside. */
+  function deleteSetAside(slideId: string) {
+    const deck = flushDeckTextEdits();
+    if (!deck) return;
+    commitDeck(
+      { ...deck, slides: deck.slides.map((item) => (item.id === slideId ? withoutStalePictureCredits(withoutSetAside(item)) : item)) },
+      "The items that were not shown are deleted. Undo brings them back.",
+      serializeSlideDeck(deck),
+    );
+  }
+
+  /** Moves the words that do not fit on a slide to a new slide after it. */
+  function continueDeckSlide(slideId: string) {
+    const deck = flushDeckTextEdits();
+    const index = deck?.slides.findIndex((item) => item.id === slideId) ?? -1;
+    if (!deck || index === -1 || deckIsFull(deck)) return;
+    const continued = continueOnNewSlide(deck.slides[index], deck.theme, nextDeckSlideId(deck));
+    if (!continued) return;
+    const slides = [...deck.slides];
+    slides.splice(index, 1, continued.slide, continued.next);
+    commitDeck({ ...deck, slides }, `The rest of slide ${index + 1} is now on slide ${index + 2}.`, serializeSlideDeck(deck));
+    setSelectedSlideId(continued.next.id);
+  }
+
+  /** True, and said, when the deck cannot take another slide. */
+  function deckIsFull(deck: SlideDeck): boolean {
+    if (deck.slides.length < MAX_DECK_SLIDES) return false;
+    setDeckLayoutMenuOpen(null);
+    reportProblem("slide", `A deck holds up to ${MAX_DECK_SLIDES} slides. Delete one to add another.`);
+    return true;
   }
 
   function updateDeckSlideNotes(slideId: string, notes: string) {
@@ -4693,7 +4792,7 @@ function DraftsWorkspaceForScope({
       ? Array.from(deckBlockRefs.current.values()).find((item) => item.element === blockElement)
       : null;
     if (!entry || !deckState) {
-      setStatus("Click into slide text before formatting.");
+      reportProblem("format", "Click into slide text before formatting.");
       return;
     }
     const slide = deckState.slides.find((item) => item.id === entry.slideId);
@@ -4815,12 +4914,12 @@ function DraftsWorkspaceForScope({
     const slide = entry ? deckState?.slides.find((item) => item.id === entry.slideId) : null;
     const selection = window.getSelection?.();
     if (!entry || !slide || !deckState || !selection) {
-      setStatus("Click into slide text before formatting.");
+      reportProblem("format", "Click into slide text before formatting.");
       return;
     }
     const block = entry.element;
     if (!block.textContent?.trim()) {
-      setStatus("Type some text in this box first, then format it.");
+      reportProblem("format", "Type some text in this box first, then format it.");
       return;
     }
     const live =
@@ -4837,7 +4936,7 @@ function DraftsWorkspaceForScope({
     selection.addRange(range);
     const undoSnapshot = deckEditSessionUndoRef.current ?? serializedDeck;
     if (!apply(block, range)) {
-      setStatus("Highlight slide text first, then change its formatting.");
+      reportProblem("format", "Highlight slide text first, then change its formatting.");
       return;
     }
     const updated = deckSlideWithRegionFromElement(slide, entry.region, block, deckState.theme);
@@ -4983,7 +5082,7 @@ function DraftsWorkspaceForScope({
    * one, otherwise with the layouts that do (region null). */
   function openDeckImageDialog(slideId: string, region: string | null, trigger?: HTMLElement | null) {
     if (deckImageDialog.open && deckImageDialog.working) {
-      setStatus("A picture is still on its way. Wait for it, then choose another slide.");
+      reportProblem("picture", "A picture is still on its way. Wait for it, then choose another slide.");
       return;
     }
     deckPictureRequestRef.current += 1;
@@ -5124,7 +5223,7 @@ function DraftsWorkspaceForScope({
     if (!deck) return false;
     const target = deck.slides.find((slide) => slide.id === slideId);
     if (!target || !deckSlidePicture(target, region)) {
-      setStatus("That slide no longer holds a picture.");
+      reportProblem("picture", "That slide no longer holds a picture.");
       return false;
     }
     const pictured = credit
@@ -5177,24 +5276,26 @@ function DraftsWorkspaceForScope({
     if (!file) return;
     const slideId = selectedSlide?.id;
     if (!slideId) {
-      setStatus("Select a slide before uploading a background.");
+      reportProblem("background", "Select a slide before uploading a background.");
       return;
     }
     if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
-      setStatus("Slide backgrounds accept PNG, JPEG, or WebP images.");
+      reportProblem("background", "Slide backgrounds accept PNG, JPEG, or WebP images.");
       return;
     }
+    clearDraftProblem("background");
     setDeckBackgroundWorking(true);
     setDeckBackgroundMenuOpen(false);
     try {
       const original = await readFileAsDataUrl(file);
       if (!original) {
-        setStatus(`${file.name} could not be read from your device.`);
+        reportProblem("background", `${file.name} could not be read from your device.`);
         return;
       }
       const dataUrl = await boundedSlideBackgroundDataUrl(original);
       if (!dataUrl) {
-        setStatus(
+        reportProblem(
+          "background",
           `${file.name} is too large for a slide background. Try a smaller image or a lower resolution.`,
         );
         return;
@@ -5217,7 +5318,8 @@ function DraftsWorkspaceForScope({
       ),
     });
     if (utf8ByteLength(serializeSlideDeck(next)) > MAX_DECK_CONTENT_BYTES) {
-      setStatus(
+      reportProblem(
+        "background",
         `That background would push the deck past its ${Math.round(
           MAX_DECK_CONTENT_BYTES / 1_000_000,
         )} MB limit. Use “Use on every slide” for a shared background, or upload a smaller image.`,
@@ -5235,7 +5337,7 @@ function DraftsWorkspaceForScope({
     const current = deck.slides.find((slide) => slide.id === selectedSlide.id);
     const source = current ? deckSlideBackgroundSource(current, deck.theme) : null;
     if (!source) {
-      setStatus("Upload a background for this slide first.");
+      reportProblem("background", "Upload a background for this slide first.");
       return;
     }
     // One deck-wide picture replaces every per-slide reference, so the stored
@@ -5258,7 +5360,7 @@ function DraftsWorkspaceForScope({
     if (!deck || !selectedSlide) return;
     const slide = deck.slides.find((item) => item.id === selectedSlide.id);
     if (!slide?.backgroundId && !slide?.background) {
-      setStatus("This slide has no background picture of its own.");
+      reportProblem("background", "This slide has no background picture of its own.");
       return;
     }
     const next: SlideDeck = pruneDeckBackgroundLibrary({
@@ -5282,7 +5384,7 @@ function DraftsWorkspaceForScope({
     if (!deck) return;
     const hasSlideBackground = deck.slides.some((slide) => slide.backgroundId || slide.background);
     if (!deck.theme.backgroundImage && !hasSlideBackground) {
-      setStatus("This deck has no background images.");
+      reportProblem("background", "This deck has no background images.");
       return;
     }
     const next: SlideDeck = {
@@ -5362,7 +5464,8 @@ function DraftsWorkspaceForScope({
           : documentHtmlToText(content);
     const excerpt = body.replace(/\s+/g, " ").trim().slice(0, AI_DRAFT_TITLE_EXCERPT_CHARS);
     if (!excerpt) {
-      setStatus(
+      reportProblem(
+        "name",
         draftKind === "deck"
           ? "AI naming needs some slide content first."
           : draftKind === "spreadsheet"
@@ -5371,6 +5474,7 @@ function DraftsWorkspaceForScope({
       );
       return;
     }
+    clearDraftProblem("name");
     setDraftTitleGenerating(true);
     try {
       const reply = await sendChat(completionUserId, {
@@ -5399,7 +5503,8 @@ function DraftsWorkspaceForScope({
       setDocumentTitle(title);
       setStatus(`AI named this ${draftKind === "deck" ? "deck" : draftKind === "spreadsheet" ? "workbook" : "draft"} "${title}".`);
     } catch (error) {
-      setStatus(
+      reportProblem(
+        "name",
         error instanceof ChatRequestError && error.message
           ? error.message
           : "The AI could not name this draft. Try again.",
@@ -5452,7 +5557,8 @@ function DraftsWorkspaceForScope({
             ? error.message
             : "Image generation failed before an image was returned.";
       settle((current) => ({ ...current, working: false, error: message }));
-      setStatus(`Slide image generation failed: ${message}`);
+      if (deckPictureRequestRef.current === ticket) setStatus(`Slide image generation failed: ${message}`);
+      else reportProblem("picture", `The picture "${request.slice(0, 60)}" could not be made. ${message}`);
     }
   }
 
@@ -5999,7 +6105,8 @@ function DraftsWorkspaceForScope({
       }),
     });
     if (utf8ByteLength(serializeSlideDeck(next)) > MAX_DECK_CONTENT_BYTES) {
-      setStatus(
+      reportProblem(
+        "background",
         `That image would push the deck past its ${Math.round(
           MAX_DECK_CONTENT_BYTES / 1_000_000,
         )} MB limit. Remove other backgrounds first.`,
@@ -6312,7 +6419,6 @@ function DraftsWorkspaceForScope({
       ? documentTitle
       : brand.name;
     const templateSlides = brand.slides.slice(0, MAX_DECK_SLIDES);
-    let hiddenBlocks = 0;
     // Each slide keeps its own layout's artwork; identical designs share one
     // stored picture through the library key.
     const library: Record<string, string> = {};
@@ -6329,11 +6435,9 @@ function DraftsWorkspaceForScope({
       return { backgroundId: key, ...(design.isDark ? { textColor: "#ffffff" } : {}) };
     };
     const slides: DeckSlide[] = templateSlides.map((slide, index) => {
-      const blocks = slide.blocks.filter((block) => block.trim());
-      hiddenBlocks += Math.max(0, blocks.length - MAX_DECK_BULLETS_PER_SLIDE);
-      const bulletsFromBlocks = blocks
-        .slice(0, MAX_DECK_BULLETS_PER_SLIDE)
-        .map((block) => ({ runs: [{ text: block.slice(0, 300) }], level: 0 as const }));
+      const bulletsFromBlocks = slide.blocks
+        .filter((block) => block.trim())
+        .map((block) => ({ runs: [{ text: block }], level: 0 as const }));
       const base = {
         id: `brand-${index + 1}`,
         notes: slide.layoutName ? `Template layout: ${slide.layoutName}` : "",
@@ -6344,9 +6448,7 @@ function DraftsWorkspaceForScope({
           ...base,
           layout: "title" as const,
           title: deckRichText(slide.title?.trim() || title),
-          subtitle: deckRichText(
-            bulletsFromBlocks[0] ? deckRunsText(bulletsFromBlocks[0].runs) : "",
-          ),
+          subtitle: deckRichText(bulletsFromBlocks.map((bullet) => deckRunsText(bullet.runs)).join("\n")),
         };
       }
       // A template slide with a heading and no body text is a divider.
@@ -6382,17 +6484,10 @@ function DraftsWorkspaceForScope({
     const version = appendDeckVersion(deck, `Started from ${brand.name} template slides`);
     rememberDeckSnapshot(title, version.content, version.summary);
     const skipped = brand.slides.length - templateSlides.length;
-    setStatus(
-      [
-        `${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} loaded from ${brand.name}, with its brand applied.`,
-        skipped > 0 ? `${skipped} slides past the ${MAX_DECK_SLIDES}-slide limit were left out.` : "",
-        hiddenBlocks > 0
-          ? `${hiddenBlocks} text block${hiddenBlocks === 1 ? "" : "s"} had no bullet slot and were left out.`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" "),
-    );
+    setStatus(`${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} loaded from ${brand.name}, with its brand applied.`);
+    if (skipped > 0) {
+      reportProblem("open", `A deck holds up to ${MAX_DECK_SLIDES} slides, so the last ${skipped} of ${brand.name} were left out.`);
+    }
   }
 
   /** Composer entry point for deck mode: generate a new deck or revise the
@@ -6560,6 +6655,7 @@ function DraftsWorkspaceForScope({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
+    clearDraftProblem("open");
     try {
       setStatus(`Opening ${file.name}…`);
       const { workbook, warnings } = await workbookFromFile(file);
@@ -6570,10 +6666,10 @@ function DraftsWorkspaceForScope({
       setEvents((list) => [
         ...list,
         draftEvent("system", "sheet-opened", `Opened ${file.name} (${workbook.sheets.length} sheet${workbook.sheets.length === 1 ? "" : "s"}).`),
-        ...warnings.slice(0, 8).map((warning) => draftEvent("system", "sheet-import-warning", `Import note: ${warning}`)),
       ]);
+      reportLeftOut("open", `${file.name} opened in the spreadsheet editor, but not exactly as it was. Import note:`, warnings);
     } catch (error) {
-      setStatus(`${file.name} could not be opened: ${draftErrorText(error)}`);
+      reportProblem("open", `${file.name} could not be opened: ${draftErrorText(error)}`);
     }
   }
 
@@ -7035,11 +7131,9 @@ function DraftsWorkspaceForScope({
     replaceVersions([version]);
     setSelectedVersionId(version.id);
     rememberDeckSnapshot(title, version.content, summary);
-    setEvents([
-      transferEvent(draft, "slide deck", executedAt),
-      ...warnings.map((warning) => draftEvent("system", "deck-conversion-warning", `Deck conversion note: ${warning}`)),
-    ]);
+    setEvents([transferEvent(draft, "slide deck", executedAt)]);
     setStatus(`${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} built from the chat response.`);
+    reportLeftOut("convert", "The slides are made, but not everything came with them.", warnings);
   }
 
   /** A chat reply the reader sent to Drafts as a spreadsheet: each table in
@@ -7173,7 +7267,7 @@ function DraftsWorkspaceForScope({
 
   function reportDeckConversionFailed(error: unknown) {
     console.warn("Convert into slides failed", error);
-    setStatus("The slides could not be made. Your document is unchanged; please try again.");
+    reportProblem("convert", "The slides could not be made. Your document is unchanged; please try again.");
   }
 
   /** The page becomes slides as the person sees it: a diagram it has not
@@ -7222,21 +7316,8 @@ function DraftsWorkspaceForScope({
     // The title as it is now: it may have been changed while the slides
     // were drawn.
     rememberDeckSnapshot(documentTitleRef.current, version.content, version.summary);
-    if (warnings.length) {
-      setEvents((current) => [
-        ...current,
-        ...warnings.map((warning) =>
-          draftEvent("system", "deck-conversion-warning", `Deck conversion note: ${warning}`),
-        ),
-      ]);
-    }
-    setStatus(
-      `${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} created from ${sourceLabel}.${
-        warnings.length
-          ? ` ${warnings.length === 1 ? "1 item needs" : `${warnings.length} items need`} attention — see the assistant events.`
-          : ""
-      }`,
-    );
+    setStatus(`${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"} created from ${sourceLabel}.`);
+    reportLeftOut("convert", "The slides are made, but not everything came with them.", warnings);
   }
 
   function handleDeckThumbPointerDown(
@@ -7679,7 +7760,7 @@ function DraftsWorkspaceForScope({
     if (!deck || !slide) return;
     const result = withDeckBlockAdded(slide, kind, deckNewBlockBox(kind, menu.place));
     if (!result) {
-      setStatus(`A slide holds up to ${MAX_DECK_ADDED_BLOCKS} added blocks. Delete one to add another.`);
+      reportProblem("slide", `A slide holds up to ${MAX_DECK_ADDED_BLOCKS} added blocks. Delete one to add another.`);
       return;
     }
     commitDeck(
@@ -8042,11 +8123,16 @@ function DraftsWorkspaceForScope({
       serverContentStale: !itsOwn,
       serverSavePending: true,
     });
-    // The account's list may already show that draft: its card goes, unless
-    // it holds something the account lacks, or is open.
-    const tidy = withoutSpareCopies(bound, openDraftIds());
-    if (tidy.length === bound.length) {
-      setDocumentHistory(bound);
+    showOneCardPerDraft(bound);
+  }
+
+  /** A copy was just bound to an account draft whose own card may already be
+   * listed: that card goes, unless it holds something the account lacks, or
+   * is open. */
+  function showOneCardPerDraft(history: DraftDocumentHistoryItem[]) {
+    const tidy = withoutSpareCopies(history, openDraftIds());
+    if (tidy.length === history.length) {
+      setDocumentHistory(history);
       return;
     }
     const stored = saveDraftDocumentHistory(draftScope, tidy);
@@ -8097,6 +8183,16 @@ function DraftsWorkspaceForScope({
     return { title, content: sanitizeDocumentHtml(draftHtmlForAccount(editorRef.current?.innerHTML ?? content)) };
   }
 
+  /** The account's version the page was written into, as the live session
+   * compares it. It is read again when a save has moved on since the draft
+   * opened, or when the page opened with words the account never received. */
+  async function liveDocOpenedFrom(binding: DraftServerBinding): Promise<LiveDoc> {
+    const opened = binding.openedFrom?.revision === binding.revision ? binding.openedFrom : null;
+    const { title, content: words } =
+      opened ?? (await getDraftVersion(completionUserId, binding.id ?? "", binding.revision ?? 0, { tenantSlug: draftTenantSlug })).revision;
+    return { title: draftTitleForAccount(title) || EMPTY_DOCUMENT_TITLE, content: liveNormalize(words) };
+  }
+
   /** Server content into the same form `liveDocFromEditor` reads, so page
    * layout and serializer differences never look like someone's edit. */
   function liveNormalize(value: string): string {
@@ -8118,7 +8214,7 @@ function DraftsWorkspaceForScope({
   function applyLiveDoc(doc: LiveDoc) {
     if (draftKind === "deck") {
       const parsed = parseSlideDeck(doc.content);
-      if (!parsed.ok) return;
+      if (!parsed.ok) return reportProblem("live", UNREAD_LIVE_CHANGE);
       // Text boxes are filled once and then owned by the DOM, so a change to
       // the slide on screen is written into them first, before the state
       // commits. Effects in that commit read the boxes back (the live
@@ -8149,7 +8245,7 @@ function DraftsWorkspaceForScope({
     }
     if (draftKind === "spreadsheet") {
       const parsed = parseWorkbook(doc.content);
-      if (!parsed.ok) return;
+      if (!parsed.ok) return reportProblem("live", UNREAD_LIVE_CHANGE);
       latestWorkbookRef.current = parsed.workbook;
       flushSync(() => {
         setWorkbookState(parsed.workbook);
@@ -8192,6 +8288,42 @@ function DraftsWorkspaceForScope({
     );
   }
 
+  /** The versions the account kept from before the ones in this window. */
+  const [earlierVersionsMissing, setEarlierVersionsMissing] = useState(false);
+  function loadEarlierVersions(signal?: AbortSignal) {
+    const target = collabTargetRef.current;
+    setEarlierVersionsMissing(false);
+    if (!target || nextVersionNumber(versionsRef.current.slice(0, 1)) <= 2) return;
+    const current = () => !signal?.aborted && collabTargetRef.current?.id === target.id;
+    listDraftVersions(completionUserId, target.id, { tenantSlug: draftTenantSlug }).then(
+      (saved) => {
+        if (current()) replaceVersions(withAccountVersions(versionsRef.current, saved, target.kind, formatHistoryTimestamp));
+      },
+      () => {
+        if (current()) setEarlierVersionsMissing(true);
+      },
+    );
+  }
+
+  /** A version with its words, reading them from the account when they are
+   * only there; null, and said, when they cannot be read. */
+  async function readVersion(version: DraftVersion): Promise<DraftVersion | null> {
+    const target = collabTargetRef.current;
+    if (!version.onAccount || !target) return version;
+    clearDraftProblem("version");
+    setStatus(`Loading ${version.label}…`);
+    try {
+      const { revision } = await getDraftVersion(completionUserId, target.id, version.onAccount.revision, { tenantSlug: draftTenantSlug });
+      if (collabTargetRef.current?.id !== target.id) return null;
+      const read: DraftVersion = { ...version, content: savedVersionContent(revision.content, target.kind), onAccount: undefined };
+      replaceVersions(versionsRef.current.map((item) => (item.id === read.id ? read : item)));
+      return read;
+    } catch (error) {
+      reportProblem("version", `${version.label} could not be loaded (${draftErrorText(error)}). Your draft is unchanged. Try again in a moment.`);
+      return null;
+    }
+  }
+
   /** Makes this draft an account draft first if it is not one yet, so the
    * Share dialog has something to share. */
   function saveDraftForSharing() {
@@ -8220,6 +8352,7 @@ function DraftsWorkspaceForScope({
     setServerVersionToRestore(null);
     const target = collabTargetRef.current;
     if (!target) return;
+    clearDraftProblem("version");
     try {
       await collabRef.current.saveVersion();
       const fetched = await getDraftVersion(completionUserId, target.id, version.revision, { tenantSlug: draftTenantSlug });
@@ -8237,7 +8370,7 @@ function DraftsWorkspaceForScope({
       selectVersion(restored);
       setStatus(`Version ${version.revision} is back for everyone. The draft as it was is saved as a version.`);
     } catch (error) {
-      setStatus(`Version ${version.revision} could not be brought back (${draftErrorText(error)}). Nothing was changed.`);
+      reportProblem("version", `Version ${version.revision} could not be brought back (${draftErrorText(error)}). Nothing was changed.`);
     }
   }
 
@@ -8355,32 +8488,73 @@ function DraftsWorkspaceForScope({
       const snapshot = await getDraft(completionUserId, serverId, { tenantSlug: draftTenantSlug });
       if (requestId !== draftOpenRequestRef.current) return;
       if (snapshot.document.owner_user_id !== completionUserId) sharedWithMeServerIds.add(snapshot.document.id);
-      const kept = cachedCopyOf([...loadDraftDocumentHistory(draftScope), ...documentHistoryRef.current], snapshot.document.id);
-      const opened: DraftDocumentHistoryItem = {
-        // A copy holding work the account lacks stays as it is, beside this one.
-        id: kept && mayLetGoOfCopy(kept) ? kept.id : `server-${snapshot.document.id}`,
-        title: snapshot.document.title,
-        summary: "Opened from search",
-        sourceLabel: "Account draft",
-        content: snapshot.revision.content,
-        updatedAt: snapshot.document.updated_at,
-        status: "complete",
-        kind: snapshot.document.kind ?? "document",
-        serverId: snapshot.document.id,
-        serverRevision: snapshot.document.current_revision,
-        serverContentStale: false,
-        serverContentDigest: draftContentDigest(snapshot.revision.content),
-      };
-      const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, opened);
-      setDocumentHistory(nextHistory);
-      requestDraftNavigation(`open ${opened.title}`, () => {
-        hydrateDocumentHistoryItem(opened);
-        window.setTimeout(() => editorRef.current?.focus(), 0);
-      });
+      const mine = await unsentWordsOf(snapshot.document);
+      if (requestId !== draftOpenRequestRef.current) return;
+      if (mine.toOpen) openUnsentCopy(mine.toOpen);
+      else openAccountCopy(snapshot, mine);
     } catch (error) {
-      setStatus(
+      reportProblem(
+        "open",
         `This draft could not be loaded from your account (${draftErrorText(error)}). Try again once the connection recovers.`,
       );
+    }
+  }
+
+  /** Every copy this browser keeps for this person and workspace. */
+  const keptCopies = () => [...loadDraftDocumentHistory(draftScope), ...documentHistoryRef.current];
+
+  /** What this browser holds of a draft that was waiting for the account:
+   * the words to open; or, for the account's copy to open instead, a copy the
+   * account turns out to hold (its answer was lost), or what to say about the
+   * words that stay in Document history. */
+  async function unsentWordsOf(doc: ServerDraftDocument): Promise<UnsentWords> {
+    if (unsentCopyOf(keptCopies(), doc)) {
+      if (await othersMayWorkOn(doc)) return { notice: UNSENT_BESIDE_SHARED_DRAFT };
+      // Read again: a save on its way may have finished meanwhile.
+      const toOpen = unsentCopyOf(keptCopies(), doc);
+      if (toOpen) return { toOpen };
+    }
+    const waiting = cachedCopyOf(keptCopies(), doc.id);
+    if (!waiting?.serverSavePending) return {};
+    const held = await accountHoldsOlderCopy({ ...waiting, serverRevision: doc.current_revision }, doc.kind ?? "document");
+    return held ? { held: waiting } : { notice: UNSENT_BESIDE_CHANGED_DRAFT };
+  }
+
+  function openAccountCopy(snapshot: Awaited<ReturnType<typeof getDraft>>, { held, notice }: UnsentWords) {
+    const kept = cachedCopyOf(keptCopies(), snapshot.document.id);
+    // A copy holding work the account lacks stays as it is, beside this one.
+    const replaces = kept && (kept.id === held?.id || mayLetGoOfCopy(kept));
+    const opened = accountDraftEntry(replaces ? kept.id : `server-${snapshot.document.id}`, "Saved draft", snapshot);
+    setDocumentHistory(persistDraftDocumentHistorySnapshot(draftScope, opened, held));
+    requestDraftNavigation(`open ${opened.title}`, () => {
+      hydrateDocumentHistoryItem(opened);
+      window.setTimeout(() => editorRef.current?.focus(), 0);
+      if (notice) reportProblem("open", notice);
+    });
+  }
+
+  /** Opens the words this browser holds and the account has not received
+   * (someone signed in again after their session ended while writing). They
+   * are still marked as not saved, and Save version or Retry sends them. */
+  function openUnsentCopy(copy: DraftDocumentHistoryItem) {
+    const opened = asItsDraftsCopy(copy);
+    // The draft's own copy is left as stored: another tab may be writing it.
+    if (copy.typedInto) showOneCardPerDraft(persistDraftDocumentHistorySnapshot(draftScope, opened));
+    requestDraftNavigation(`open ${opened.title}`, () => {
+      hydrateDocumentHistoryItem(opened);
+      window.setTimeout(() => editorRef.current?.focus(), 0);
+    });
+  }
+
+  /** Whether anyone else can write in this draft. Their work merges into the
+   * page as it opens, so words this browser kept are not put there first.
+   * Without an answer, it is taken to be shared. */
+  async function othersMayWorkOn(doc: ServerDraftDocument): Promise<boolean> {
+    if (doc.owner_user_id !== completionUserId) return true;
+    try {
+      return isLiveSharing(await getDraftSharing(completionUserId, doc.id, { tenantSlug: draftTenantSlug }), doc.id);
+    } catch {
+      return true;
     }
   }
 
@@ -8467,20 +8641,7 @@ function DraftsWorkspaceForScope({
       });
       if (!lastDraftHistoryWriteSucceededRef.current) return false;
     }
-    const restoredItem: DraftDocumentHistoryItem = {
-      id: binding.historyId,
-      title: snapshot.document.title,
-      summary: "Reloaded from your account",
-      sourceLabel: "Account draft",
-      content: snapshot.revision.content,
-      updatedAt: snapshot.document.updated_at,
-      status: "complete",
-      kind: snapshot.document.kind ?? "document",
-      serverId: snapshot.document.id,
-      serverRevision: snapshot.document.current_revision,
-      serverContentStale: false,
-      serverContentDigest: draftContentDigest(snapshot.revision.content),
-    };
+    const restoredItem = accountDraftEntry(binding.historyId, "Reloaded from your account", snapshot);
     const before = documentHistoryRef.current;
     const nextHistory = persistDraftDocumentHistorySnapshot(draftScope, restoredItem, held ? { title, content: local, kind: draftKind } : undefined);
     if (!lastDraftHistoryWriteSucceededRef.current) {
@@ -8510,10 +8671,7 @@ function DraftsWorkspaceForScope({
     if (historyBusyId || item.status === "running" || (item.serverSavePending && (remove || item.serverId)) || assistantWorking) return;
     setHistoryBusyId(item.id);
     setHistoryChangeError(null);
-    const fail = (reason: string) => {
-      setStatus(reason);
-      setHistoryChangeError(reason);
-    };
+    const fail = setHistoryChangeError;
     try {
       if (item.serverId) {
         const revision = item.serverRevision ?? item.serverListedRevision;
@@ -8579,7 +8737,8 @@ function DraftsWorkspaceForScope({
       setLegacyDraftHistory(loadLegacyDraftHistory(isDraftDocumentHistoryItem));
       setStatus(`${imported.title} imported into your account drafts.`);
     } catch (error) {
-      setStatus(
+      reportProblem(
+        "open",
         `Legacy import failed (${draftErrorText(error)}). The draft stays on this device only.`,
       );
     } finally {
@@ -8607,6 +8766,9 @@ function DraftsWorkspaceForScope({
         storedLocally: true,
       };
     }
+    if (!item.serverSavePending && binding.revision !== null) {
+      binding.openedFrom = { revision: binding.revision, title: item.title, content: item.content };
+    }
     setServerSaveState(openedSaveState(item));
     return binding;
   }
@@ -8618,15 +8780,17 @@ function DraftsWorkspaceForScope({
     // Its content is on the account only: opening it fetches it first. Shown
     // as it is, the editor would hold an empty document bound to the draft.
     if (contentOnlyOnAccount(item)) return;
+    clearDraftProblem("open", "version", "convert");
     clearDraftTimers();
     bumpCollabBinding();
     const status = item.status ?? "complete";
+    const versionNumber = openedVersionNumber(item);
     const executedAt = item.completedAt || item.updatedAt || draftNowIso();
     // Workbooks restore through the workbook validator, never innerHTML.
     if (item.kind === "spreadsheet" || contentLooksLikeWorkbook(item.content)) {
       const parsed = parseWorkbook(item.content);
       if (!parsed.ok) {
-        setStatus(`This saved spreadsheet could not be restored: ${parsed.error}`);
+        reportProblem("open", `This saved spreadsheet could not be restored: ${parsed.error}`);
         return;
       }
       serverDraftRef.current = { id: null, revision: null, historyId: createDraftHistoryId() };
@@ -8634,8 +8798,8 @@ function DraftsWorkspaceForScope({
       spreadsheetServerRef.current = bindOpenedEntry(item, "spreadsheet");
       const canonical = serializeWorkbook(parsed.workbook);
       const restoredVersion: DraftVersion = {
-        id: "version-1",
-        label: "Version 1",
+        id: `version-${versionNumber}`,
+        label: `Version ${versionNumber}`,
         time: draftTimeLabel(executedAt),
         executedAt,
         content: canonical,
@@ -8665,15 +8829,15 @@ function DraftsWorkspaceForScope({
     if (contentLooksLikeDeck(item.content)) {
       const parsed = parseSlideDeck(item.content);
       if (!parsed.ok) {
-        setStatus(`This saved deck could not be restored: ${parsed.error}`);
+        reportProblem("open", `This saved deck could not be restored: ${parsed.error}`);
         return;
       }
       serverDraftRef.current = { id: null, revision: null, historyId: createDraftHistoryId() };
       deckHistoryIdRef.current = item.id;
       deckServerRef.current = bindOpenedEntry(item, "deck");
       const restoredVersion: DraftVersion = {
-        id: "version-1",
-        label: "Version 1",
+        id: `version-${versionNumber}`,
+        label: `Version ${versionNumber}`,
         time: draftTimeLabel(executedAt),
         executedAt,
         content: serializeSlideDeck(parsed.deck),
@@ -8707,8 +8871,8 @@ function DraftsWorkspaceForScope({
     const safeContent = paginateTransferredDocumentHtml(sanitizeDocumentHtml(item.content), "", { forceMarkerPages: true });
     serverDraftRef.current = bindOpenedEntry(item, "document");
     const restoredVersion: DraftVersion = {
-      id: "version-1",
-      label: "Version 1",
+      id: `version-${versionNumber}`,
+      label: `Version ${versionNumber}`,
       time: draftTimeLabel(executedAt),
       executedAt,
       content: safeContent,
@@ -8770,6 +8934,14 @@ function DraftsWorkspaceForScope({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- refetch per shared draft
   }, [collab.live, collabTarget?.id]);
 
+  const firstVersionId = versions[0]?.id;
+  useEffect(() => {
+    const opened = new AbortController();
+    loadEarlierVersions(opened.signal);
+    return () => opened.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once per opened draft
+  }, [collabTarget?.id, firstVersionId]);
+
   async function previewSharedDraft(item: SharedDraftItem) {
     const live = await getDraftLive(completionUserId, item.document.id, { tenantSlug: draftTenantSlug });
     const html = live.live.content;
@@ -8789,11 +8961,11 @@ function DraftsWorkspaceForScope({
   function reportHistoryOpenFailure(item: DraftDocumentHistoryItem, error: unknown) {
     const gone = isDraftNotFoundError(error) ? `“${item.title}” is no longer in your account.` : null;
     if (item.content) {
-      setStatus(gone ? `${gone} Showing the copy stored on this device.` : "Showing the copy stored on this device — the newer server copy could not be loaded.");
+      reportProblem("open", gone ? `${gone} Showing the copy stored on this device.` : "Showing the copy stored on this device — the newer server copy could not be loaded.");
       return false;
     }
+    // Said in the history panel, where the draft was chosen.
     setHistoryOpenNotice(gone ?? `Could not open “${item.title}”. Your saved draft is still listed in your account. Select it again to retry. If this continues, contact your administrator to recover its saved revision.`);
-    setStatus(gone ?? `This draft is stored in your account but could not be loaded (${draftErrorText(error)}). Try again once the connection recovers.`);
     return true;
   }
 
@@ -10161,32 +10333,43 @@ function DraftsWorkspaceForScope({
    * saved versions; the base/comparison choice is the user's, with no legal
    * original/revised implication. */
   function openVersionCompare() {
-    if (draftKind === "spreadsheet") {
-      if (canCompareVersions) setSheetCompareOpen(true);
+    if (!canCompareVersions) return;
+    const compared = draftKind === "spreadsheet" ? spreadsheetVersions.slice(-SHEET_COMPARE_VERSIONS) : versions.slice(-2);
+    if (!compared.some((version) => version.onAccount)) {
+      showVersionCompare(compared);
       return;
     }
-    if (!canCompareVersions || versions.length < 2) return;
-    compareReturnFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setCompareBaseId(versions[versions.length - 2].id);
-    setCompareComparisonId(versions[versions.length - 1].id);
+    void Promise.all(compared.map(readVersion)).then((read) => {
+      const loaded = read.filter((version) => version !== null);
+      if (loaded.length === compared.length) showVersionCompare(loaded);
+    });
+  }
+
+  function showVersionCompare(compared: DraftVersion[]) {
+    if (draftKind === "spreadsheet") {
+      setSheetCompareOpen(true);
+      return;
+    }
+    const [base, comparison] = compared;
+    if (!comparison) return;
+    setCompareBaseId(base.id);
+    setCompareComparisonId(comparison.id);
     setRedlineChangeCursor(-1);
     redlineChangeRefs.current = new Map();
     setCompareOpen(true);
   }
 
-  /** Closing the comparison changes nothing in the draft and returns focus to
-   * the control that opened it. */
+  /** Closing the comparison changes nothing in the draft; useModalFocus gives
+   * the focus back to the control that opened it. */
   function closeVersionCompare() {
     setCompareOpen(false);
     setRedlineChangeCursor(-1);
     redlineChangeRefs.current = new Map();
-    const returnTarget = compareReturnFocusRef.current;
-    compareReturnFocusRef.current = null;
-    if (returnTarget && document.contains(returnTarget)) returnTarget.focus();
   }
 
-  function selectCompareVersion(kind: "base" | "comparison", versionId: string) {
+  async function selectCompareVersion(kind: "base" | "comparison", versionId: string) {
+    const chosen = versions.find((version) => version.id === versionId);
+    if (chosen?.onAccount && !(await readVersion(chosen))) return;
     if (kind === "base") setCompareBaseId(versionId);
     else setCompareComparisonId(versionId);
     setRedlineChangeCursor(-1);
@@ -10213,25 +10396,21 @@ function DraftsWorkspaceForScope({
     if (exportInFlightRef.current) return;
     const exportDeck = draftKind === "deck" ? flushDeckTextEdits() : null;
     if (draftKind === "deck" && !exportDeck) {
-      setStatus("There is no deck to export yet.");
+      reportProblem("export", "There is no deck to export yet.");
       return;
     }
     const exportWorkbook = draftKind === "spreadsheet" ? workbookState : null;
     if (draftKind === "spreadsheet" && !exportWorkbook) {
-      setStatus("There is no workbook to export yet.");
+      reportProblem("export", "There is no workbook to export yet.");
       return;
     }
-    const plainText = exportDeck
-      ? markdownOutlineFromDeck(exportDeck)
-      : exportWorkbook
-        ? workbookPlainText(exportWorkbook, computeWorkbook(exportWorkbook), 200_000)
-        : exportDocumentBody(content.includes("document-mla-text") ? "" : documentTitle, documentHtmlToText(diagramsAsFencedText(content)));
     const normalizedTitle = documentTitle.trim() || "Draft";
     const descriptor = exportFileDescriptor(format, { codeArtifact, normalizedTitle });
     if (!descriptor) {
-      setStatus("No generated code file is available to export.");
+      reportProblem("export", "No generated code file is available to export.");
       return;
     }
+    clearDraftProblem("export");
     const preferredDelivery = delivery ?? (canUseFileSavePicker() ? exportDelivery : "download");
     const noteExportWarnings = (exportWarnings: string[]) => {
       if (!exportWarnings.length) return;
@@ -10258,7 +10437,6 @@ function DraftsWorkspaceForScope({
         codeArtifact,
         contentHtml: exportHtml,
         normalizedTitle,
-        plainText,
         deck: exportDeck,
         workbook: exportWorkbook,
         activeSheetId: spreadsheetActiveSheetRef.current,
@@ -10312,7 +10490,7 @@ function DraftsWorkspaceForScope({
           }
           if (!blob) {
             await discardEmptyExportFile(handle);
-            setStatus("No generated code file is available to export.");
+            reportProblem("export", "No generated code file is available to export.");
             return;
           }
           let writable: FileSystemWritableFileStreamLike | null = null;
@@ -10329,7 +10507,8 @@ function DraftsWorkspaceForScope({
             const exportFile: ExportFile = { ...descriptor, blob };
             const retainedHref = downloadBlob(exportFile, setStatus);
             rememberExportReceipt(exportFile, "download", retainedHref, undefined, exportDetail);
-            setStatus(
+            reportProblem(
+              "export",
               `${descriptor.filename} could not be written to the chosen location, so it was sent to your browser downloads instead.`,
             );
             return;
@@ -10343,7 +10522,7 @@ function DraftsWorkspaceForScope({
       setStatus(`Preparing ${descriptor.filename}...`);
       const blob = await buildCurrentExport();
       if (!blob) {
-        setStatus("No generated code file is available to export.");
+        reportProblem("export", "No generated code file is available to export.");
         return;
       }
       const exportFile: ExportFile = { ...descriptor, blob };
@@ -10356,11 +10535,12 @@ function DraftsWorkspaceForScope({
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {
         setStatus("PDF export canceled.");
-      } else if (format === "pdf" && error instanceof Error && error.message) {
-        setStatus(`Could not export ${descriptor.filename}: ${error.message}`);
-      } else {
-        setStatus(`Could not export ${descriptor.filename}. Try again from the export menu.`);
+        return;
       }
+      // The export panel lies over the notices.
+      setExportMenuOpen(false);
+      const reason = format === "pdf" && error instanceof Error && error.message ? `: ${error.message}` : ". Try again from the export menu.";
+      reportProblem("export", `Could not export ${descriptor.filename}${reason}`);
     } finally {
       exportInFlightRef.current = false;
       setExportingFormat(null);
@@ -10454,9 +10634,10 @@ function DraftsWorkspaceForScope({
     try {
       if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await navigator.clipboard.writeText(text);
+      clearDraftProblem("copy");
       setStatus(`${label} copied to clipboard.`);
     } catch {
-      setStatus("Could not access the clipboard. Allow clipboard access or export the content instead.");
+      reportProblem("copy", "Could not access the clipboard. Allow clipboard access or export the content instead.");
     }
   }
 
@@ -10514,6 +10695,7 @@ function DraftsWorkspaceForScope({
       },
     }));
     setAttachedFiles((current) => [...current, ...pending.map((item) => item.entry)]);
+    clearDraftProblem("attach");
     notifyRail(`Attached ${files.length} draft source${files.length === 1 ? "" : "s"}; uploading for the assistant…`);
     for (const { file, entry } of pending) {
       if (isTabularFile(file.name)) {
@@ -10547,7 +10729,7 @@ function DraftsWorkspaceForScope({
               item.id === entry.id ? { ...item, status: "error", error: message } : item,
             ),
           );
-          notifyRail(`${entry.name} could not be attached: ${message}`);
+          reportProblem("attach", `${entry.name} could not be attached: ${message}`);
         });
     }
   }
@@ -10603,7 +10785,7 @@ function DraftsWorkspaceForScope({
     } catch (error) {
       setAttachedFiles((current) => current.filter((file) => file.id !== id));
       const message = error instanceof Error && error.message ? error.message : "The file could not be reached.";
-      notifyRail(`${item.name} could not be attached: ${message}`);
+      reportProblem("attach", `${item.name} could not be attached: ${message}`);
     }
   }
 
@@ -10625,12 +10807,13 @@ function DraftsWorkspaceForScope({
     if (!file) return;
     setActiveAssistantTool("templates");
     setTemplateContextEnabled(true);
+    clearDraftProblem("open");
     setStatus(`Reading ${file.name} as a Word template...`);
     try {
       const uploadedTemplate = await readUploadedWordTemplate(file);
       applyUploadedWordTemplate(uploadedTemplate);
     } catch {
-      setStatus(`Could not read ${file.name}. Upload a .docx, .doc, .html, or .txt template.`);
+      reportProblem("open", `Could not read ${file.name}. Upload a .docx, .doc, .html, or .txt template.`);
     } finally {
       event.target.value = "";
     }
@@ -10643,18 +10826,16 @@ function DraftsWorkspaceForScope({
     event.target.value = "";
     if (!file) return;
     if (assistantWorking) {
-      notifyRail("Wait for the assistant to finish before opening another document.");
+      reportProblem("open", "Wait for the assistant to finish before opening another document.");
       return;
     }
+    clearDraftProblem("open");
     setStatus(`Opening ${file.name} in the editor...`);
     let opened: UploadedWordTemplate;
     try {
       opened = await readDocumentFileForEditor(file, completionUserId);
     } catch (error) {
-      // The PDF converter explains its own failures (password protection,
-      // unreadable files, size limit); other files get the supported types.
-      const reason = error instanceof ChatRequestError ? ` ${error.message}` : ` Choose a ${OPEN_IN_EDITOR_TYPES_LABEL} file.`;
-      notifyRail(`Could not open ${file.name}.${reason}`);
+      reportProblem("open", `Could not open ${file.name}. ${unopenedReason(file.name, error)}`);
       return;
     }
     const nextContentHtml = await paginatedOpenedDocument(opened);
@@ -10697,8 +10878,6 @@ function DraftsWorkspaceForScope({
     setActiveHistoryItemId(null);
     setRequireCitations(false);
     setDraftTrace(null);
-    const warnings = opened.warnings.slice(0, 3).join(" | ");
-    const extraWarningCount = opened.warnings.length - 3;
     setEvents([
       draftEvent(
         "assistant",
@@ -10706,20 +10885,10 @@ function DraftsWorkspaceForScope({
         `Opened ${opened.filename} in the editor. Edit it directly, or select text and use Ask AI.`,
         { createdAt: executedAt, executedAt },
       ),
-      ...(warnings
-        ? [
-            draftEvent(
-              "system",
-              "document-open-warning",
-              `Import note${opened.warnings.length === 1 ? "" : "s"}: ${warnings}${
-                extraWarningCount > 0 ? ` (+${extraWarningCount} more)` : ""
-              }`,
-            ),
-          ]
-        : []),
     ]);
     rememberDocumentSnapshot(title, nextContentHtml, summary);
-    notifyRail(`${opened.filename} opened in the editor.`);
+    const partly = reportLeftOut("open", `${opened.filename} opened in the editor, but not exactly as it was. Import note:`, opened.warnings);
+    if (!partly) notifyRail(`${opened.filename} opened in the editor.`);
     // On narrow screens the drawer rail would cover the document just opened.
     setRailOpen(false);
     setRailPeek(false);
@@ -10737,13 +10906,14 @@ function DraftsWorkspaceForScope({
     event.target.value = "";
     if (!file) return;
     if (assistantWorking) {
-      notifyRail("Wait for the assistant to finish before opening another deck.");
+      reportProblem("open", "Wait for the assistant to finish before opening another deck.");
       return;
     }
     if (!/\.(pptx|potx)$/i.test(file.name)) {
-      notifyRail(`Could not open ${file.name}. Choose a PowerPoint .pptx file.`);
+      reportProblem("open", `Could not open ${file.name}. Choose a PowerPoint .pptx file.`);
       return;
     }
+    clearDraftProblem("open");
     setStatus(`Opening ${file.name} in the deck editor...`);
     let opened: OpenedPresentation;
     try {
@@ -10754,7 +10924,7 @@ function DraftsWorkspaceForScope({
       opened = openedPresentationDeck(parsed, brand.theme, title);
     } catch (error) {
       const message = error instanceof Error ? error.message : "the presentation could not be read.";
-      notifyRail(`Could not open ${file.name}: ${message}`);
+      reportProblem("open", `Could not open ${file.name}: ${message}`);
       return;
     }
     requestDraftNavigation(`open ${file.name}`, () => openDeckInEditor(opened, file.name));
@@ -10788,9 +10958,9 @@ function DraftsWorkspaceForScope({
         `Opened ${filename} in the deck editor: ${deck.slides.length} slide${deck.slides.length === 1 ? "" : "s"}. Edit the slides directly, or select text and use Ask AI.`,
         { createdAt: executedAt, executedAt },
       ),
-      ...opened.notes.map((note) => draftEvent("system", "deck-open-note", `Import note: ${note}`)),
     ]);
-    notifyRail(`${filename} opened in the deck editor.`);
+    const partly = reportLeftOut("open", `${filename} opened in the deck editor, but not exactly as it was. Import note:`, opened.notes);
+    if (!partly) notifyRail(`${filename} opened in the deck editor.`);
     setRailOpen(false);
     setRailPeek(false);
   }
@@ -10802,7 +10972,8 @@ function DraftsWorkspaceForScope({
       if (!savePersistedWordTemplates(nextTemplates)) {
         // The template still works for this session; say so rather than let the
         // user discover on reload that it was never kept.
-        setStatus(
+        reportProblem(
+          "template",
           `${persistedTemplate.name} is available for this session, but browser storage is full so it will not be remembered after a reload.`,
         );
       }
@@ -10862,15 +11033,10 @@ function DraftsWorkspaceForScope({
     setRequireCitations(false);
     setCodeArtifact(null);
     setShowEdits(hasCurrentDraft);
-    setStatus(
-      hasCurrentDraft
-        ? `${uploadedTemplate.filename}${
-            shouldPersistTemplate ? " saved to templates and" : ""
-          } applied to the current draft.`
-        : `${uploadedTemplate.filename}${
-            shouldPersistTemplate ? " saved to templates and" : ""
-          } added to the canvas.`,
-    );
+    const applied = `${uploadedTemplate.filename}${shouldPersistTemplate ? " saved to templates and" : ""} ${
+      hasCurrentDraft ? "applied to the current draft" : "added to the canvas"
+    }`;
+    setStatus(`${applied}.`);
     rememberDocumentSnapshot(nextTitle, nextContentHtml, nextSummary);
     setEvents((current) => [
       ...current,
@@ -10883,20 +11049,7 @@ function DraftsWorkspaceForScope({
         { createdAt: executedAt, executedAt },
       ),
     ]);
-    if (uploadedTemplate.warnings.length > 0) {
-      const notedWarnings = uploadedTemplate.warnings.slice(0, 3).join(" | ");
-      const extraWarningCount = uploadedTemplate.warnings.length - 3;
-      setEvents((current) => [
-        ...current,
-        draftEvent(
-          "system",
-          "word-template-warning",
-          `Template import note${uploadedTemplate.warnings.length === 1 ? "" : "s"}: ${notedWarnings}${
-            extraWarningCount > 0 ? ` (+${extraWarningCount} more)` : ""
-          }`,
-        ),
-      ]);
-    }
+    reportLeftOut("open", `${applied}, but not exactly as it was. Import note:`, uploadedTemplate.warnings);
     window.setTimeout(() => editorRef.current?.focus(), 0);
   }
 
@@ -11020,6 +11173,7 @@ function DraftsWorkspaceForScope({
   function commitEditorHtml(label: string) {
     const editor = editorRef.current;
     if (!editor) return;
+    clearDraftProblem("format", "picture");
     // Convert legacy execCommand output (font tags, transparent highlight
     // wrappers) into the inline markup the sanitizer and exports preserve.
     normalizeEditorInlineMarkup(editor);
@@ -11132,7 +11286,7 @@ function DraftsWorkspaceForScope({
     focusEditorPreservingSelection(editor);
     recordUndoSnapshot(editor.innerHTML);
     if (!applySelectionInlineStyle(editor, "font-size", size.px || null)) {
-      setStatus("Select text in the document before changing its size.");
+      reportProblem("format", "Select text in the document before changing its size.");
       return;
     }
     commitEditorHtml(
@@ -11158,7 +11312,7 @@ function DraftsWorkspaceForScope({
     focusEditorPreservingSelection(editor);
     recordUndoSnapshot(editor.innerHTML);
     if (!applySelectionInlineStyle(editor, "font-family", family.css || null)) {
-      setStatus("Select text in the document before changing its font.");
+      reportProblem("format", "Select text in the document before changing its font.");
       return;
     }
     commitEditorHtml(
@@ -11188,12 +11342,12 @@ function DraftsWorkspaceForScope({
     const selection = window.getSelection?.();
     const entry = deckBlockEntryForNode(selection?.focusNode ?? selection?.anchorNode ?? null);
     if (!entry || !deckState) {
-      setStatus("Click into slide text before formatting.");
+      reportProblem("format", "Click into slide text before formatting.");
       return;
     }
     const undoSnapshot = deckEditSessionUndoRef.current ?? serializedDeck;
     if (!applySelectionInlineStyle(entry.element, property, cssValue)) {
-      setStatus("Highlight slide text first, then change its formatting.");
+      reportProblem("format", "Highlight slide text first, then change its formatting.");
       return;
     }
     deckEditSessionUndoRef.current = null;
@@ -11284,7 +11438,7 @@ function DraftsWorkspaceForScope({
     }
     if (!restoreLinkSelection()) {
       closeLinkEditor();
-      setStatus("The linked text changed before the link could be applied. Highlight it again.");
+      reportProblem("format", "The linked text changed before the link could be applied. Highlight it again.");
       return;
     }
     runEditorCommand("createLink", "Link applied to the selected text.", url);
@@ -11294,7 +11448,7 @@ function DraftsWorkspaceForScope({
   function removeLinkEdit() {
     if (!restoreLinkSelection()) {
       closeLinkEditor();
-      setStatus("The linked text changed before the link could be removed.");
+      reportProblem("format", "The linked text changed before the link could be removed.");
       return;
     }
     runEditorCommand("unlink", "Link removed from the selected text.");
@@ -11841,6 +11995,11 @@ function DraftsWorkspaceForScope({
       insertPageBreak();
       return;
     }
+    if (item.id === "own-picture") {
+      commitEditorHtml("Slash command removed.");
+      chooseOwnPicture();
+      return;
+    }
     if (item.id === "image") {
       commitEditorHtml("Slash command removed.");
       void insertVisual("web-image");
@@ -12033,11 +12192,21 @@ function DraftsWorkspaceForScope({
     }
     if (!html && !text) return;
     event.preventDefault();
-    const fragment = !plain && html ? cleanPastedHtml(html) : plainTextToParagraphHtml(text);
-    if (!fragment) return;
+    const fragment = !plain && html ? cleanPastedHtml(withWordLists(html)) : plainTextToParagraphHtml(text);
+    const lost = !plain && html ? lostPictures(html, fragment) : 0;
+    // A picture copied by itself from Word: its HTML only names a file on that
+    // computer, and the picture comes beside it.
+    if (lost > 0 && image && !documentHtmlToText(fragment).trim()) {
+      void pasteEditorImage(image);
+      return;
+    }
+    if (!fragment) {
+      if (lost > 0) reportProblem("picture", lostPicturesText(lost, false));
+      return;
+    }
     const selection = window.getSelection?.();
-    const range = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
-    if (!range || !isRangeInsideEditor(editor, range)) return;
+    const caret = selection && selection.rangeCount ? selection.getRangeAt(0) : null;
+    const range = caret && isRangeInsideEditor(editor, caret) ? caret : endOfEditorRange(editor);
     recordUndoSnapshot(editor.innerHTML);
     editorTransformRef.current = true;
     try {
@@ -12054,6 +12223,7 @@ function DraftsWorkspaceForScope({
     }
     setInlineAiSelectionOffer(null);
     commitEditorHtml(plain ? "Pasted as plain text." : "Pasted using the document's formatting.");
+    if (lost > 0) reportProblem("picture", lostPicturesText(lost, true));
   }
 
   async function pasteEditorImage(file: File) {
@@ -12061,14 +12231,14 @@ function DraftsWorkspaceForScope({
     const selection = window.getSelection?.();
     const range = selection && selection.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
     const source = await readFileAsDataUrl(file);
-    if (!editor || !source) return;
-    // A pasted screenshot stays PNG, so a deck made from this page shows it whole.
-    const image =
-      (await losslessPictureWithin(source, [1400], redrawnPictureDataUrl, 900_000)) ??
-      (await imageUrlToJpegDataUrl(source, 1400)) ??
-      source;
-    if (image.length > 900_000) {
-      setStatus("That picture is too large to paste. Use a smaller image or a screenshot of part of it.");
+    if (!editor) return;
+    if (!source) {
+      reportProblem("picture", "That picture could not be read, so it was not pasted. Copy it again, then paste it once more.");
+      return;
+    }
+    const image = await pictureForDocument(source);
+    if (!image) {
+      reportProblem("picture", "That picture is too large to paste. Use a smaller image or a screenshot of part of it.");
       return;
     }
     const target = range && isRangeInsideEditor(editor, range) ? range : endOfEditorRange(editor);
@@ -12076,6 +12246,51 @@ function DraftsWorkspaceForScope({
     const figure = `<figure class="document-media-block" contenteditable="false"><img src="${escapeHtml(image)}" alt="${escapeHtml(file.name || "Pasted image")}"></figure>`;
     insertInlineAiSuggestion(editor, target, figure, null);
     commitEditorHtml("Picture pasted into the document.");
+  }
+
+  /** Insert › Picture from a file: the place in the text is kept, because
+   * the file window takes the caret away. */
+  function chooseOwnPicture() {
+    setInsertMenuOpen(false);
+    const editor = editorRef.current;
+    const place = getEditorSelection(editor)?.range ?? getCollapsedEditorRange(editor);
+    // A picture goes after highlighted text, never in place of it.
+    place?.collapse(false);
+    ownPicturePlaceRef.current = editor && place ? rememberEditorPlace(editor, placeForPicture(editor, place)) : null;
+    ownPictureInputRef.current?.click();
+  }
+
+  /** A picture dropped on the page goes where it was let go. Left to the
+   * browser, a dropped file would open in place of the app. */
+  function handleEditorDrop(event: ReactDragEvent<HTMLElement>) {
+    const editor = editorRef.current;
+    if (!editor || !carriesFiles(event)) return;
+    event.preventDefault();
+    const [file] = Array.from(event.dataTransfer.files);
+    const spot = document.caretRangeFromPoint?.(event.clientX, event.clientY) ?? null;
+    if (file) void placeOwnPicture(file, spot && isRangeInsideEditor(editor, spot) ? rememberEditorPlace(editor, placeForPicture(editor, spot)) : null);
+  }
+
+  /** Puts a picture file in the document, kept inside it like any other. */
+  async function placeOwnPicture(file: File, place: EditorPlace | null) {
+    clearDraftProblem("picture");
+    if (!/^image\/(png|jpe?g|webp|gif)$/i.test(file.type)) {
+      reportProblem("picture", `${file.name} is not a picture this page can show. Pictures can be PNG, JPEG, WebP, or GIF.`);
+      return;
+    }
+    const source = await readFileAsDataUrl(file);
+    const image = source ? await pictureForDocument(source) : null;
+    if (!image) {
+      reportProblem("picture", `${file.name} could not be opened, or is too large. Try a smaller picture.`);
+      return;
+    }
+    if (editorRef.current) restoreEditorPlace(editorRef.current, place);
+    const alt = file.name.replace(/\.[a-z0-9]+$/i, "");
+    runEditorCommand(
+      "insertHTML",
+      `${file.name} placed in the document.`,
+      `<figure class="document-media-block" contenteditable="false"><img src="${escapeHtml(image)}" alt="${escapeHtml(alt)}"></figure>`,
+    );
   }
 
   function handleEditorKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
@@ -12545,7 +12760,7 @@ function DraftsWorkspaceForScope({
     const editor = editorRef.current;
     const run = editor?.querySelectorAll<HTMLElement>("[data-ai-edit-at]")[entry.index];
     if (!run) {
-      setStatus("That AI edit is no longer in the document.");
+      reportProblem("ai-edit", "That AI edit is no longer in the document.");
       return;
     }
     setAiTrailOpen(true);
@@ -12645,7 +12860,7 @@ function DraftsWorkspaceForScope({
     // A picture goes after highlighted text, never in place of it.
     place?.collapse(false);
     // Typing in the form redraws the page, so the place has to outlive its nodes.
-    webImagePlaceRef.current = editor && place ? rememberEditorPlace(editor, place) : null;
+    webImagePlaceRef.current = editor && place ? rememberEditorPlace(editor, placeForPicture(editor, place)) : null;
     webImageTicketRef.current += 1;
     setWebImageForm({
       open: true,
@@ -13056,6 +13271,19 @@ function DraftsWorkspaceForScope({
             accept=".pptx,.potx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
             aria-label="Open a presentation in the deck editor"
             onChange={(event) => void handleOpenDeckInEditor(event)}
+          />
+          <input
+            ref={ownPictureInputRef}
+            type="file"
+            className="sr-only"
+            tabIndex={-1}
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            aria-label="Choose a picture for the document"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void placeOwnPicture(file, ownPicturePlaceRef.current);
+            }}
           />
           <input
             ref={deckBrandInputRef}
@@ -13811,6 +14039,11 @@ function DraftsWorkspaceForScope({
                   )}
                   {!(collab.live && serverVersions && serverVersions.length > 0) && <div className="draft-history-section">
                     <strong className="draft-history-section-title">Versions of this draft</strong>
+                    {earlierVersionsMissing && (
+                      <DraftNotice actions={[{ label: "Try again", run: () => loadEarlierVersions() }]}>
+                        Earlier versions could not be loaded. They are safe in your account.
+                      </DraftNotice>
+                    )}
                     {versions.length === 1 ? (
                       <p className="draft-history-empty">
                         New revisions will appear after you save or ask the assistant to revise.
@@ -15063,6 +15296,15 @@ function DraftsWorkspaceForScope({
                     <button
                       type="button"
                       role="menuitem"
+                      data-tooltip="Choose a picture on this device and place it at your cursor"
+                      onClick={chooseOwnPicture}
+                    >
+                      <ImagePlus size={16} />
+                      Picture from a file
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
                       data-tooltip="Find a web image and place it at your cursor"
                       onClick={() => void insertVisual("web-image")}
                     >
@@ -15072,7 +15314,7 @@ function DraftsWorkspaceForScope({
                     <button
                       type="button"
                       role="menuitem"
-                      data-tooltip="Drop an editable chart into the document at your cursor"
+                      data-tooltip="Insert a sample bar chart. It is a picture of a chart; it cannot take your own numbers"
                       onClick={() => void insertVisual("chart")}
                     >
                       <BarChart3 size={16} />
@@ -15558,6 +15800,23 @@ function DraftsWorkspaceForScope({
           <span className="sr-only" role="status">
             {status}
           </span>
+          <div className="draft-notices">
+            {draftProblems.map((problem) => (
+              <DraftNotice key={problem.topic} announced onDismiss={() => clearDraftProblem(problem.topic)}>
+                {problem.text}
+              </DraftNotice>
+            ))}
+            {/* Up here because the slide's floating format bar covers what is beside the slide. */}
+            {draftKind === "deck" && deckState && selectedSlide && (
+              <DeckSlideNotices
+                slide={selectedSlide}
+                theme={deckState.theme}
+                onContinue={() => continueDeckSlide(selectedSlide.id)}
+                onLayout={switchDeckSlideLayout}
+                onDeleteSetAside={() => deleteSetAside(selectedSlide.id)}
+              />
+            )}
+          </div>
 
           {shouldShowChangeSummary && latestSavedVersion && (
             <div className="document-change-summary">
@@ -16316,7 +16575,7 @@ function DraftsWorkspaceForScope({
           )}
 
           {sheetCompareOpen && draftKind === "spreadsheet" && (
-            <SheetVersionCompare versions={spreadsheetVersions} onClose={() => setSheetCompareOpen(false)} />
+            <SheetVersionCompare versions={spreadsheetVersions.filter((version) => !version.onAccount)} onClose={() => setSheetCompareOpen(false)} />
           )}
 
           {draftKind === "spreadsheet" && workbookState && (
@@ -16644,6 +16903,10 @@ function DraftsWorkspaceForScope({
                 }}
                 onKeyDown={handleEditorKeyDown}
                 onPaste={handleEditorPaste}
+                onDragOver={(event) => {
+                  if (carriesFiles(event)) event.preventDefault();
+                }}
+                onDrop={handleEditorDrop}
                 onMouseDown={(event) => {
                   if (slashMenu) closeSlashMenu();
                   selectEditorFigure(event.target);
@@ -16743,14 +17006,13 @@ function DraftsWorkspaceForScope({
         {compareOpen && redlineDiff && compareBaseVersion && compareComparisonVersion && (
           <div className="modal-backdrop" role="presentation" onClick={closeVersionCompare}>
             <section
+              ref={compareDialogRef}
+              tabIndex={-1}
               className="modal draft-redline-modal"
               role="dialog"
               aria-modal="true"
               aria-label="Visual redline"
               onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") closeVersionCompare();
-              }}
             >
               <header className="modal-head draft-redline-header">
                 <span className="modal-icon" aria-hidden="true">
@@ -16782,7 +17044,7 @@ function DraftsWorkspaceForScope({
                   <SelectControl
                     aria-label="Base version"
                     value={compareBaseVersion.id}
-                    onChange={(event) => selectCompareVersion("base", event.target.value)}
+                    onChange={(event) => void selectCompareVersion("base", event.target.value)}
                   >
                     {versions.map((version) => (
                       <option key={version.id} value={version.id}>
@@ -16799,7 +17061,7 @@ function DraftsWorkspaceForScope({
                   <SelectControl
                     aria-label="Comparison version"
                     value={compareComparisonVersion.id}
-                    onChange={(event) => selectCompareVersion("comparison", event.target.value)}
+                    onChange={(event) => void selectCompareVersion("comparison", event.target.value)}
                   >
                     {versions.map((version) => (
                       <option key={version.id} value={version.id}>
@@ -16809,6 +17071,11 @@ function DraftsWorkspaceForScope({
                   </SelectControl>
                 </label>
               </div>
+              {versionProblem && (
+                <p className="draft-redline-fallback" role="alert">
+                  {versionProblem}
+                </p>
+              )}
               <p className="sr-only">{redlineDiff.summary}</p>
               {redlineDiff.fallbackReason && (
                 <p className="draft-redline-fallback" role="status">
@@ -17543,11 +17810,15 @@ function renderFormattedLine(line: string) {
 
 function documentHtmlToText(value: string) {
   // The page-setup marker holds layout and running headers, not body text.
-  const withBreaks = splitPageSetup(value).bodyHtml
+  const { bodyHtml } = splitPageSetup(value);
+  const withBreaks = (typeof document === "undefined" ? bodyHtml : withItemNumbers(bodyHtml))
     .replace(/<span[^>]*class="[^"]*document-page-label[^"]*"[^>]*>.*?<\/span>/gi, "")
     .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[uo]l[^>]*>/gi, "\n")
+    .replace(/<li[^>]* data-number="(\d+)"[^>]*>/gi, "$1. ")
     .replace(/<li[^>]*>/gi, "- ")
     .replace(/<\/li>/gi, "\n")
+    .replace(/<\/t[dh]>\s*/gi, "\t")
     .replace(/<\/(p|h[1-6]|blockquote|ul|ol|table|tr)>/gi, "\n\n")
     .replace(/<[^>]+>/g, "")
     .replace(/[ \t]+\n/g, "\n")
@@ -17637,6 +17908,7 @@ function documentHtmlToRevisionSnapshot(value: string): RevisionDocumentSnapshot
   template.innerHTML = splitPageSetup(value).bodyHtml;
   template.content.querySelectorAll(".document-page-label").forEach((node) => node.remove());
   mergeSplitContinuationBlocks(template.content);
+  tidyLists(template.content);
   const assets: RevisionAsset[] = [];
   const markdown = Array.from(template.content.childNodes)
     .map((node) => documentNodeToRevisionMarkdown(node, assets))
@@ -17669,12 +17941,7 @@ function documentNodeToRevisionMarkdown(node: Node, assets: RevisionAsset[]): st
   }
   if (tag === "p") return documentInlineChildrenToRevisionMarkdown(node, assets);
   if (tag === "ul" || tag === "ol") {
-    return Array.from(node.children)
-      .map((child, index) => {
-        const text = documentInlineChildrenToRevisionMarkdown(child, assets);
-        return tag === "ol" ? `${index + 1}. ${text}` : `- ${text}`;
-      })
-      .join("\n");
+    return listMarkdown(node, (item) => documentInlineChildrenToRevisionMarkdown(item, assets));
   }
   if (tag === "blockquote") {
     return documentInlineChildrenToRevisionMarkdown(node, assets)
@@ -17717,7 +17984,8 @@ function documentInlineNodeToRevisionMarkdown(node: Node, assets: RevisionAsset[
   const mark = REVISION_INLINE_MARKS[tag];
   if (mark) return `${mark}${content}${mark}`;
   if (tag === "code") return `\`${content.replace(/`/g, "'")}\``;
-  return content;
+  // Paragraphs and items inside a cell or an item are lines of their own.
+  return /^(p|div|li|h[1-6]|blockquote)$/.test(tag) ? `\n${content}\n` : content;
 }
 
 /** An element the model sees as one item rather than as its words, or null. */
@@ -17786,11 +18054,14 @@ function documentImageToRevisionMarkdown(
 }
 
 function documentTableToMarkdown(table: HTMLTableElement, assets: RevisionAsset[]): string {
-  const rows = Array.from(table.querySelectorAll("tr"))
-    .map((row) => Array.from(row.querySelectorAll("th,td")).map((cell) => tableCellMarkdown(
-      documentInlineChildrenToRevisionMarkdown(cell, assets),
-    )))
-    .filter((row) => row.length > 0);
+  // A merged cell's words go in its first place, so every cell after it stays
+  // in its own column.
+  const rows = tableGrid(table).rows.map((row) =>
+    row.flatMap(({ cell, colSpan, continued }) => [
+      cell && !continued ? tableCellMarkdown(documentInlineChildrenToRevisionMarkdown(cell, assets)) : "",
+      ...Array.from({ length: colSpan - 1 }, () => ""),
+    ]),
+  );
   if (rows.length === 0) return normalizeDocumentText(table.textContent ?? "");
 
   const columnCount = Math.max(...rows.map((row) => row.length));
@@ -17816,7 +18087,7 @@ function markdownTableLine(cells: string[]) {
 }
 
 function tableCellMarkdown(value: string) {
-  return normalizeDocumentText(value).replace(/\|/g, "\\|");
+  return normalizeDocumentText(asOneLine(value)).replace(/\|/g, "\\|");
 }
 
 function normalizeDocumentText(value: string) {
@@ -17901,7 +18172,7 @@ type DocumentChangeRun = {
  * the API's stateless converter); HTML keeps its formatting through the
  * template importer, and Markdown keeps its structure. */
 async function readDocumentFileForEditor(file: File, userId: string): Promise<UploadedWordTemplate> {
-  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const extension = fileExtension(file.name);
   if (!OPEN_IN_EDITOR_EXTENSIONS.has(extension)) {
     throw new Error(`${file.name} is not a document the editor can open.`);
   }
@@ -17914,11 +18185,24 @@ async function readDocumentFileForEditor(file: File, userId: string): Promise<Up
 }
 
 /** Why a file from chat would not open, with the one step that can help. */
-function handoffOpenFailure(error: unknown) {
+function handoffOpenFailure(filename: string, error: unknown) {
   if (error instanceof ChatRequestError && error.status === 404) {
     return "Its original file was not kept, which happens with older uploads. Attach it again in chat to edit it here.";
   }
-  return error instanceof ChatRequestError ? error.message : `Choose a ${OPEN_IN_EDITOR_TYPES_LABEL} file.`;
+  return unopenedReason(filename, error);
+}
+
+/** Why a file would not open. The PDF converter explains its own failures
+ * (password protection, unreadable files, size limit). */
+function unopenedReason(filename: string, error: unknown) {
+  if (error instanceof ChatRequestError) return error.message;
+  return OPEN_IN_EDITOR_EXTENSIONS.has(fileExtension(filename))
+    ? "It may be damaged or empty. Open it in the program that made it, save a new copy, then open that copy here."
+    : `Choose a ${OPEN_IN_EDITOR_TYPES_LABEL} file.`;
+}
+
+function fileExtension(filename: string) {
+  return filename.split(".").pop()?.toLowerCase() ?? "";
 }
 
 async function readPdfDocumentForEditor(file: File, userId: string): Promise<UploadedWordTemplate> {
@@ -19218,6 +19502,12 @@ function knownAccountDraftId(binding: DraftServerBinding): string | null {
   return binding.id !== null && binding.revision !== null ? binding.id : null;
 }
 
+/** What a copy kept while leaving the editor says of the account draft it was
+ * typed in, so that draft can open with those words again. */
+function typedIntoAccountDraft(binding: DraftServerBinding, title: string): TypedInto | undefined {
+  return binding.id !== null && binding.revision !== null ? { serverId: binding.id, serverRevision: binding.revision, title } : undefined;
+}
+
 /** What a save of `work` sends: the title as the account takes it (a long
  * title shortened rather than refused), and a document as the page keeps it
  * (draftHtmlForAccount). */
@@ -19294,6 +19584,24 @@ function stillAtFirstRevision(doc: ServerDraftDocument, kind: ServerDraftKind) {
   return doc.current_revision === 1 && (doc.kind ?? "document") === kind;
 }
 
+/** A history entry that is the account's copy of a draft, just fetched. */
+function accountDraftEntry(id: string, summary: string, { document, revision }: Awaited<ReturnType<typeof getDraft>>): DraftDocumentHistoryItem {
+  return {
+    id,
+    title: document.title,
+    summary,
+    sourceLabel: "Account draft",
+    content: revision.content,
+    updatedAt: document.updated_at,
+    status: "complete",
+    kind: document.kind ?? "document",
+    serverId: document.id,
+    serverRevision: document.current_revision,
+    serverContentStale: false,
+    serverContentDigest: draftContentDigest(revision.content),
+  };
+}
+
 /** An account draft's entry as the account's copy just fetched. */
 function refreshedFromAccount(item: DraftDocumentHistoryItem, snapshot: Awaited<ReturnType<typeof getDraft>>): DraftDocumentHistoryItem {
   return {
@@ -19307,6 +19615,28 @@ function refreshedFromAccount(item: DraftDocumentHistoryItem, snapshot: Awaited<
     serverContentStale: false,
     serverContentDigest: draftContentDigest(snapshot.revision.content),
   };
+}
+
+const UNREAD_LIVE_CHANGE = "A colleague's change could not be shown here. Copy anything you just typed, then reload the page to see the latest version.";
+
+const UNSENT_BESIDE_CHANGED_DRAFT = "This draft was changed after you last wrote in it, so it opened as your account has it now. The changes you made here are not in it. They are kept in Document history.";
+const UNSENT_BESIDE_SHARED_DRAFT = "Other people can work on this draft, so it opened as your account has it now. The changes you made here are not in it. They are kept in Document history.";
+
+/** How many of a workbook's versions Compare reads and offers. */
+const SHEET_COMPARE_VERSIONS = 20;
+
+/** An account version's content as the editor holds a version of that kind,
+ * so the same words read as no change. */
+function savedVersionContent(content: string, kind: DraftFormat): string {
+  if (kind === "deck") {
+    const parsed = parseSlideDeck(content);
+    return parsed.ok ? serializeSlideDeck(parsed.deck) : content;
+  }
+  if (kind === "spreadsheet") {
+    const parsed = parseWorkbook(content);
+    return parsed.ok ? serializeWorkbook(parsed.workbook) : content;
+  }
+  return paginateTransferredDocumentHtml(sanitizeDocumentHtml(content), "", { forceMarkerPages: true });
 }
 
 /** How an entry the editor opens stands with the account. */
@@ -19454,6 +19784,7 @@ type DraftHistorySnapshot = DraftSyncFields & {
   completedAt?: string;
   request?: string;
   events?: AssistantEvent[];
+  typedInto?: TypedInto;
 };
 
 function upsertDraftDocumentHistory(
@@ -19475,6 +19806,8 @@ function upsertDraftDocumentHistory(
     completedAt: snapshot.completedAt,
     request: snapshot.request,
     events: snapshot.events,
+    // Said on every write that keeps it: other work in the copy is its own.
+    typedInto: snapshot.typedInto,
     ...carriedSyncFields(snapshot, existing, id),
   };
   return limitDraftCacheEntries([
@@ -21154,13 +21487,6 @@ function exportDocumentBody(documentTitle: string, content: string) {
   return `${title}\n\n${body}`;
 }
 
-function buildMarkdownExport(documentTitle: string, content: string) {
-  const title = documentTitle.trim();
-  const body = content.trim();
-  if (!title || body.toLowerCase().startsWith(title.toLowerCase())) return body;
-  return `# ${title}\n\n${body}`;
-}
-
 function exportFileDescriptor(
   format: ExportFormat,
   { codeArtifact, normalizedTitle }: { codeArtifact: CodeArtifact | null; normalizedTitle: string },
@@ -21257,7 +21583,6 @@ async function buildExportBlob(
     codeArtifact,
     contentHtml,
     normalizedTitle,
-    plainText,
     deck,
     workbook,
     activeSheetId,
@@ -21269,7 +21594,6 @@ async function buildExportBlob(
     codeArtifact: CodeArtifact | null;
     contentHtml: string;
     normalizedTitle: string;
-    plainText: string;
     deck?: SlideDeck | null;
     workbook?: Workbook | null;
     activeSheetId?: string | null;
@@ -21326,7 +21650,7 @@ async function buildExportBlob(
     // setup, headers/footers, and formatting rather than the draft design.
     if (hasPageSetupMarker(contentHtml)) {
       const { buildSourceLayoutDocx } = await import("../lib/docxSourceExport");
-      const sourceDocx = await buildSourceLayoutDocx(contentHtml, imageProxy);
+      const sourceDocx = await buildSourceLayoutDocx(withTidyLists(contentHtml), imageProxy);
       if (sourceDocx.warnings.length) onExportWarnings?.(sourceDocx.warnings);
       return new Blob([sourceDocx.bytes.slice().buffer], { type: DOCX_MIME_TYPE });
     }
@@ -21336,13 +21660,11 @@ async function buildExportBlob(
     if (docx.warnings.length) onExportWarnings?.(docx.warnings);
     return new Blob([docx.bytes.slice().buffer], { type: DOCX_MIME_TYPE });
   }
-  if (deck) {
-    // The deck outline already opens with the deck title.
-    return new Blob([plainText], { type: "text/markdown;charset=utf-8" });
-  }
-  return new Blob([buildMarkdownExport(contentHtml.includes("document-mla-text") ? "" : normalizedTitle, plainText)], {
-    type: "text/markdown;charset=utf-8",
-  });
+  const { markdown, warnings } = deck
+    ? { markdown: markdownOutlineFromDeck(deck), warnings: [] }
+    : documentMarkdown(contentHtml.includes("document-mla-text") ? "" : normalizedTitle, contentHtml);
+  if (warnings.length) onExportWarnings?.(warnings);
+  return new Blob([markdown], { type: "text/markdown;charset=utf-8" });
 }
 
 type ExportSaveHandle = FileSystemFileHandleLike;
@@ -21570,7 +21892,7 @@ function deckEscapeHtml(value: string) {
 function deckRunsToHtml(runs: DeckTextRun[]): string {
   return runs
     .map((run) => {
-      let html = deckEscapeHtml(run.text);
+      let html = deckEscapeHtml(run.text).replace(/\n/g, "<br>");
       const styles: string[] = [];
       if (run.color) styles.push(`color: ${run.color}`);
       if (run.sizePt) styles.push(`font-size: ${run.sizePt}px`);
@@ -21629,7 +21951,8 @@ function deckBulletsFromElement(root: HTMLElement): DeckBullet[] {
       ancestor = ancestor.parentElement;
     }
     const clone = item.cloneNode(true) as HTMLElement;
-    clone.querySelectorAll("ul,ol").forEach((nested) => nested.remove());
+    // Words before and after a nested list stay on lines of their own.
+    clone.querySelectorAll("ul,ol").forEach((nested) => nested.replaceWith(document.createElement("div")));
     const runs = textRunsFromElement(clone);
     if (runs.length) {
       bullets.push({ runs, level: Math.max(0, Math.min(2, level)) as 0 | 1 | 2 });
@@ -21640,45 +21963,7 @@ function deckBulletsFromElement(root: HTMLElement): DeckBullet[] {
     const runs = textRunsFromElement(root);
     if (runs.length) bullets.push({ runs, level: 0 });
   }
-  return bullets.slice(0, 8);
-}
-
-function deckPlainTextToHtml(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => deckEscapeHtml(line))
-    .join("<br>");
-}
-
-function deckPlainTextFromElement(root: HTMLElement): string {
-  const lines: string[] = [];
-  let current = "";
-  const flush = () => {
-    lines.push(current);
-    current = "";
-  };
-  const walk = (node: Node) => {
-    if (node.nodeType === Node.TEXT_NODE) {
-      current += node.textContent ?? "";
-      return;
-    }
-    if (!(node instanceof HTMLElement)) return;
-    if (node.tagName === "BR") {
-      flush();
-      return;
-    }
-    const isBlock = /^(DIV|P|LI)$/.test(node.tagName);
-    if (isBlock && current.trim()) flush();
-    node.childNodes.forEach(walk);
-    if (isBlock && current.trim()) flush();
-  };
-  root.childNodes.forEach(walk);
-  if (current.trim() || !lines.length) lines.push(current);
-  return lines
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter((line, index, all) => line.length > 0 || (index > 0 && index < all.length - 1))
-    .join("\n")
-    .slice(0, 2000);
+  return bullets;
 }
 
 /** Content of one editable region as HTML, from the model. */
@@ -21784,118 +22069,6 @@ function deckSlideWithRegionFromElement(
           ? { ...slide, body: text }
           : slide;
   }
-}
-
-/** Switches a slide's layout, remapping content by role. Content without a
- * slot in the new layout is dropped from the new slide but counted so the
- * caller can tell the user (the old slide stays reachable via undo). A layout
- * always arrives whole: applying one, even the slide's own, puts back any
- * block the author had deleted. */
-function remapDeckSlideLayout(
-  slide: DeckSlide,
-  layout: DeckSlideLayout,
-): { slide: DeckSlide; hiddenCount: number } {
-  if (slide.layout === layout) return { slide: withDeckBlocksRestored(slide), hiddenCount: 0 };
-  // Formatting survives the layout switch: regions move as runs, not strings.
-  const title: DeckRichText =
-    slide.layout === "quote" ? slide.quote : "title" in slide ? slide.title : [];
-  const lines: DeckBullet[] = [];
-  const pushLine = (runs: DeckRichText) => {
-    if (deckRunsText(runs).trim()) lines.push({ runs, level: 0 });
-  };
-  switch (slide.layout) {
-    case "title":
-    case "section":
-    case "big-number":
-      pushLine(slide.subtitle);
-      break;
-    case "title-bullets":
-    case "image-bullets":
-      lines.push(...slide.bullets);
-      break;
-    case "two-column":
-      lines.push(...slide.left, ...slide.right);
-      break;
-    case "image-caption":
-      pushLine(slide.caption);
-      break;
-    case "quote":
-      pushLine(slide.attribution);
-      break;
-    case "chart":
-      break;
-    case "closing":
-    case "statement":
-      pushLine(slide.body);
-      break;
-  }
-  const base = {
-    ...createDeckSlide(layout, slide.id),
-    notes: slide.notes,
-    // The background picture and the blocks the author added belong to the
-    // slide, not to its layout.
-    ...(slide.added ? { added: slide.added } : {}),
-    ...(slide.backgroundId ? { backgroundId: slide.backgroundId } : {}),
-    ...(slide.background ? { background: slide.background } : {}),
-  } as DeckSlide;
-  const lineRuns = (index: number): DeckRichText => lines[index]?.runs ?? [];
-  const hasTitle = deckRunsText(title).trim().length > 0;
-  // The picture belongs to the slide's content: moving between the two
-  // picture layouts keeps it.
-  const picture = deckSlidePicture(slide);
-  let next: DeckSlide = base;
-  let used = 0;
-  switch (layout) {
-    case "title":
-    case "section":
-    case "big-number":
-      next = { ...base, layout, title, subtitle: lineRuns(0) } as DeckSlide;
-      used = lines[0] ? 1 : 0;
-      break;
-    case "title-bullets":
-    case "image-bullets":
-      next = { ...base, layout, title, bullets: lines.slice(0, 8).length ? lines.slice(0, 8) : (base as DeckSlide & { bullets: DeckBullet[] }).bullets } as DeckSlide;
-      used = Math.min(8, lines.length);
-      break;
-    case "two-column": {
-      const midpoint = Math.ceil(Math.min(lines.length, 16) / 2);
-      const left = lines.slice(0, midpoint);
-      const right = lines.slice(midpoint, 16);
-      next = {
-        ...base,
-        layout,
-        title,
-        left: left.length ? left : [{ runs: [{ text: "" }], level: 0 }],
-        right: right.length ? right : [{ runs: [{ text: "" }], level: 0 }],
-      } as DeckSlide;
-      used = Math.min(16, lines.length);
-      break;
-    }
-    case "quote":
-      next = {
-        ...base,
-        layout,
-        quote: hasTitle ? title : lineRuns(0),
-        attribution: hasTitle ? lineRuns(0) : lineRuns(1),
-      } as DeckSlide;
-      used = hasTitle ? (lines[0] ? 1 : 0) : Math.min(2, lines.length);
-      break;
-    case "closing":
-    case "statement":
-      next = { ...base, layout, title, body: lineRuns(0) } as DeckSlide;
-      used = lines[0] ? 1 : 0;
-      break;
-    case "image-caption":
-      next = { ...base, layout, title, caption: lineRuns(0) } as DeckSlide;
-      used = lines[0] ? 1 : 0;
-      break;
-    case "chart":
-      next = { ...base, layout, title } as DeckSlide;
-      used = 0;
-      break;
-  }
-  if (picture) next = withDeckSlidePicture(next, picture);
-  return { slide: next, hiddenCount: Math.max(0, lines.length - used) };
 }
 
 function deckRegionPlaceholder(slide: DeckSlide, region: string): string {
@@ -22916,6 +23089,17 @@ function imageUrlToJpegDataUrl(src: string, maxDimension = 1280): Promise<string
   return redrawnPictureDataUrl(src, maxDimension, "image/jpeg");
 }
 
+/** A picture's data as a document keeps it: no wider than the page needs, and
+ * null when it is still too large. A screenshot stays PNG, so a deck made
+ * from the page shows it whole. */
+async function pictureForDocument(source: string): Promise<string | null> {
+  const image =
+    (await losslessPictureWithin(source, [1400], redrawnPictureDataUrl, MAX_DOCUMENT_PICTURE_CHARS)) ??
+    (await imageUrlToJpegDataUrl(source, 1400)) ??
+    source;
+  return image.length > MAX_DOCUMENT_PICTURE_CHARS ? null : image;
+}
+
 /** Loads an image URL and redraws it no larger than `maxDimension` as a PNG
  * (transparency kept) or a JPEG (on white); null when it cannot be. */
 function redrawnPictureDataUrl(src: string, maxDimension: number, type: "image/png" | "image/jpeg"): Promise<string | null> {
@@ -23062,6 +23246,7 @@ function slideJsonForPrompt(slide: DeckSlide) {
     boxes: _boxes,
     removed: _removed,
     textColor: _textColor,
+    setAside: _setAside,
     ...content
   } = slide as DeckSlide & { background?: unknown };
   const shown = {
@@ -23092,6 +23277,7 @@ function restoreKeptSlideFields(
   // model wrote from scratch has none.
   const restored: Record<string, unknown> = { ...entry, added: revisedAddedBlocks(entry.added, kept, theme, addPlace) };
   if (!kept) return restored;
+  if (kept.setAside) restored.setAside = kept.setAside;
   if (kept.backgroundId && restored.backgroundId === undefined) restored.backgroundId = kept.backgroundId;
   if (kept.textColor && restored.textColor === undefined) restored.textColor = kept.textColor;
   if (kept.boxes && restored.boxes === undefined && restored.layout === kept.layout) restored.boxes = kept.boxes;
@@ -23714,7 +23900,6 @@ function buildOpenedPresentationDeck(
     level: Math.max(0, Math.min(2, Math.trunc(paragraph.level) || 0)) as DeckBullet["level"],
   });
   let slidesWithMovedText = 0;
-  let droppedPictures = 0;
   const sourceSlides = parsed.slides.slice(0, MAX_DECK_SLIDES);
   const slides: DeckSlide[] = sourceSlides.map((slide, index) => {
     // Flattened blocks are only a fallback for a server without content
@@ -23728,10 +23913,6 @@ function buildOpenedPresentationDeck(
     const slideTitle = slide.title?.trim() ?? "";
     const picture = options.pictures ? slide.picture ?? null : null;
     const overflow: OpenedParagraph[] = [];
-    const bullets = (items: OpenedParagraph[]) => {
-      overflow.push(...items.slice(MAX_DECK_BULLETS_PER_SLIDE));
-      return items.slice(0, MAX_DECK_BULLETS_PER_SLIDE).map(toBullet);
-    };
     const base = {
       id: `slide-${index + 1}`,
       ...designFor(typeof slide.design_index === "number" ? slide.design_index : null),
@@ -23756,24 +23937,33 @@ function buildOpenedPresentationDeck(
           layout: "image-caption",
           title: deckRichText(slideTitle),
           image: { src: picture.data_url, alt: picture.alt || slideTitle || "Slide picture" },
-          caption: deckRichText(paragraphs.map((paragraph) => paragraph.text).join(" ")),
+          caption: deckRichText(paragraphs.map((paragraph) => paragraph.text).join("\n")),
         };
       }
-      if (picture) droppedPictures += 1;
+      if (picture) {
+        return {
+          ...base,
+          notes: "",
+          layout: "image-bullets",
+          title: deckRichText(slideTitle),
+          image: { src: picture.data_url, alt: picture.alt || slideTitle || "Slide picture" },
+          bullets: paragraphs.map(toBullet),
+        };
+      }
       if (bodies.length >= 2) {
         return {
           ...base,
           notes: "",
           layout: "two-column",
           title: deckRichText(slideTitle),
-          left: bullets(bodies[0]),
-          right: bullets(bodies.slice(1).flat()),
+          left: bodies[0].map(toBullet),
+          right: bodies.slice(1).flat().map(toBullet),
         };
       }
       if (!paragraphs.length && slideTitle) {
         return { ...base, notes: "", layout: "section", title: deckRichText(slideTitle), subtitle: [] };
       }
-      const kept = bullets(paragraphs);
+      const kept = paragraphs.map(toBullet);
       return {
         ...base,
         notes: "",
@@ -23792,21 +23982,13 @@ function buildOpenedPresentationDeck(
         : "",
     ]
       .filter(Boolean)
-      .join("\n\n")
-      .slice(0, 4000);
+      .join("\n\n");
     return { ...content, notes };
   });
   const notes: string[] = [];
   if (slidesWithMovedText) {
     notes.push(
       `Text that did not fit the slide layout on ${slidesWithMovedText} slide${slidesWithMovedText === 1 ? "" : "s"} was moved into the speaker notes.`,
-    );
-  }
-  if (droppedPictures) {
-    notes.push(
-      droppedPictures === 1
-        ? "1 slide kept its text but not its picture, because it had more text than a picture layout holds."
-        : `${droppedPictures} slides kept their text but not their pictures, because they had more text than a picture layout holds.`,
     );
   }
   const skipped = parsed.slides.length - sourceSlides.length;

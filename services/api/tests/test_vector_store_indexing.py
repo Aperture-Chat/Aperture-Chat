@@ -7,7 +7,7 @@ import time
 
 from app.core.security import SecretVault
 import app.core.vector_store as vector_store_module
-from app.core.vector_store import LocalVectorStore, _lexical_score
+from app.core.vector_store import LocalVectorStore
 from app.models.schemas import KnowledgeChunk, KnowledgeDocument, Role, User
 from app.repositories.seed import SeedStore
 
@@ -195,7 +195,7 @@ def test_search_cache_sees_every_kind_of_write() -> None:
     assert store.search(member, [CONFIG_ID], "retention", limit=5) == []
 
 
-def test_cached_search_matches_streaming_scores() -> None:
+def test_cached_search_matches_uncached_scores(monkeypatch) -> None:
     store = LocalVectorStore(":memory:")
     document = _document()
     texts = [f"Clause {index} covers indemnity and warranty obligations." for index in range(20)]
@@ -203,15 +203,11 @@ def test_cached_search_matches_streaming_scores() -> None:
     store.upsert_sources([document], _chunks(document, texts))
     actor = _actor()
     cached = store.search(actor, [CONFIG_ID], "warranty exact phrase", limit=5)
-    streamed = sorted(
-        store._stream_scores(  # noqa: SLF001
-            actor, CONFIG_ID, "warranty exact phrase", {"warranty", "exact", "phrase"},
-            {"warranty": 1.0, "exact": 1.0, "phrase": 1.0}, None, None,
-        ),
-        key=lambda item: (-item[0], item[1].source_name.lower(), item[1].ordinal),
-    )[:5]
-    assert [hit.id for hit in cached] == [chunk.id for _score, chunk in streamed]
-    assert [round(hit.score, 6) for hit in cached] == [round(score, 6) for score, _chunk in streamed]
+    store._search_cache.clear()  # noqa: SLF001
+    monkeypatch.setattr(vector_store_module, "SEARCH_CACHE_MAX_CHUNKS", 1)
+    uncached = store.search(actor, [CONFIG_ID], "warranty exact phrase", limit=5)
+    assert store._search_cache == {}  # noqa: SLF001
+    assert [(hit.id, hit.score) for hit in cached] == [(hit.id, hit.score) for hit in uncached]
 
 
 def test_a_chunk_naming_every_term_beats_one_that_repeats_a_single_term() -> None:
@@ -228,19 +224,6 @@ def test_a_chunk_naming_every_term_beats_one_that_repeats_a_single_term() -> Non
 
     hits = store.search(actor, [CONFIG_ID], query, limit=1)
     assert [hit.text for hit in hits] == [answer]
-
-    terms = {"happened", "osprey", "landing", "culvert"}
-    streamed = store._stream_scores(  # noqa: SLF001
-        actor, CONFIG_ID, query, terms, dict.fromkeys(terms, 1.0), None, None
-    )
-    assert max(streamed, key=lambda item: item[0])[1].text == answer
-
-
-def test_a_term_stops_adding_after_three_mentions() -> None:
-    assert _lexical_score("culvert culvert", {"culvert"}) == 2
-    assert _lexical_score("culvert culvert culvert", {"culvert"}) == 3
-    assert _lexical_score("culvert " * 9, {"culvert"}) == 3
-    assert _lexical_score("culvert culvert osprey", {"culvert", "osprey"}) == 3
 
 
 def test_tenant_admin_sees_group_restricted_chunks_in_their_tenant() -> None:

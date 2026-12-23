@@ -3890,6 +3890,10 @@ figure.document-media-align-right {
   color: #92400e;
 }
 
+.theme-dark .document-save-state.is-editing {
+  color: var(--amber);
+}
+
 /* A warning carries a button; shrinking it below its content pushed Retry
    out through the border. */
 .document-save-state.is-local-only,
@@ -3963,8 +3967,9 @@ figure.document-media-align-right {
   .document-toolbar .document-save-state {
     display: flex;
     width: fit-content;
-    max-width: 100%;
-    margin-top: 8px;
+    max-width: calc(100% - 16px);
+    /* Clear of the assistant's pull tab on the left edge. */
+    margin: 8px 0 0 16px;
   }
 
   .document-toolbar .document-save-state.is-not-stored {
@@ -4007,4 +4012,117 @@ figure.document-media-align-right {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
+}
+
+/* What went wrong or was left out, in words, until it is read (DraftNotice). */
+.draft-notices {
+  display: grid;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 12;
+  max-height: 45vh;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  padding: 10px clamp(12px, 2vw, 24px);
+}
+
+/* Where the whole page scrolls (documents on a phone), boxes that clip by
+   "hidden" or "auto" would hold the message back; "clip" lets it follow. */
+@media (max-width: 560px) {
+  .document-assistant-page:not(.is-deck-mode, .is-sheet-mode),
+  .document-assistant-page:not(.is-deck-mode, .is-sheet-mode) .document-editor-workspace {
+    overflow: clip;
+  }
+
+  /* The toolbars still roll away with the page. */
+  .document-assistant-page:not(.is-deck-mode, .is-sheet-mode) :is(.document-editor-topbar, .document-page-navigator, .document-ruler) {
+    position: relative;
+    top: auto;
+  }
+}
+
+.draft-notices:empty {
+  display: none;
+}
+
+.draft-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--amber) 34%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--amber) 7%, var(--surface));
+  padding: 8px 8px 8px 12px;
+  color: var(--text-strong);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.draft-notice > svg {
+  flex: none;
+  color: var(--amber);
+}
+
+.draft-notice p {
+  flex: 1 1 220px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.draft-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.document-assistant-page .draft-notice button {
+  width: auto;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 0 12px;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.document-assistant-page .draft-notice button:hover {
+  background: var(--surface-soft);
+}
+
+.document-assistant-page .draft-notice button:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+}
+
+.document-assistant-page .draft-notice .draft-notice-close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  border-color: transparent;
+  background: transparent;
+  padding: 0;
+  color: var(--muted);
+}
+
+@media (pointer: coarse), (max-width: 700px) {
+  .document-assistant-page .draft-notice button {
+    min-height: 44px;
+  }
+
+  .document-assistant-page .draft-notice .draft-notice-close {
+    width: 44px;
+  }
+
+  /* Clear of the assistant's pull tab on the left edge. */
+  .draft-notices {
+    padding-left: 34px;
+  }
 }

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import unquote, urlencode
 from uuid import uuid4
@@ -44,7 +45,27 @@ from app.core.script_tools import (
     validate_custom_script,
 )
 from app.core.model_discovery import DiscoveredModel, ModelDiscoveryError, discover_provider_models
+from app.core.group_removal import (
+    GroupBulkDeletionResponse,
+    GroupDeletionResponse,
+    TurnedOffItem,
+    remove_group_everywhere,
+)
+from app.core.model_delegation import groups_to_restore, may_offer_model, offer_model
+from app.core.model_removal import assert_model_can_move, remove_models
+from app.core.sso_enforcement import (
+    ENFORCED_TOO_EARLY,
+    can_sign_in_through_sso,
+    forget_proof_if_changed,
+    turned_on_too_early,
+)
 from app.core.connector_availability import ATTACHABLE_CONNECTOR_IDS
+from app.core.knowledge_settings import (
+    EMPTY_BASE_SETTINGS,
+    SERVER_OWNED_SETTINGS,
+    changed_settings,
+    for_operator,
+)
 from app.core.knowledge_walls import DOCUMENT_WALLS_SETTING, WALL_FIELDS_SETTING, wall_field_names
 from app.core.net_guard import EgressBlocked, require_web_address, validate_public_url
 from app.core.policy import (
@@ -147,6 +168,9 @@ from app.models.schemas import (
 )
 from app.repositories.deps import get_store, get_usage_budget_repository
 from app.repositories.application_state import MfaStateConflictError
+from app.repositories.legal_holds import LegalHoldError
+from app.repositories.record_paging import OlderThan
+from app.routes.admin_user_views import AdminUserView, ApprovedAccessRequest, admin_user_views
 from app.repositories.seed import (
     THREAD_TITLE_LOOKUP_LIMIT,
     TOOL_CREDENTIALS_REMOVED_AUDIT_ENTRY,
@@ -157,6 +181,7 @@ from app.repositories.seed import (
 from app.repositories.usage_budgets import TenantUsageBudgetRepository
 from app.routes.dependencies import current_user
 from app.routes.knowledge import CONNECTOR_SOURCE_TYPES
+from app.routes.record_paging import older_than
 
 router = APIRouter(prefix="/api/admin", tags=["tenant-admin"])
 
@@ -165,9 +190,9 @@ router = APIRouter(prefix="/api/admin", tags=["tenant-admin"])
 def users(
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
-) -> list[User]:
+) -> list[AdminUserView]:
     require_admin_or_owner(actor)
-    return store.tenant_visible_users_for(actor)
+    return admin_user_views(store, store.tenant_visible_users_for(actor))
 
 
 @router.post("/access-requests/{user_id}/approve")
@@ -176,7 +201,7 @@ def approve_access_request(
     payload: AccessRequestReviewRequest,
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
-) -> User:
+) -> ApprovedAccessRequest:
     require_admin_or_owner(actor)
     target = _get_user(user_id, store)
     if target.access_request_status != "pending" or target.active:
@@ -233,7 +258,14 @@ def approve_access_request(
             target.id,
             {"approved_role": payload.role, "group_ids": group_ids},
         )
-    return target
+    return ApprovedAccessRequest(
+        **target.model_dump(), temporary_password_needed=_has_no_way_in(store, target)
+    )
+
+
+def _has_no_way_in(store: SeedStore, user: User) -> bool:
+    """Approving makes the account; it does not give the person a way to sign in."""
+    return user.id not in store.password_credentials and not can_sign_in_through_sso(store, user)
 
 
 @router.delete("/access-requests/{user_id}")
@@ -254,14 +286,17 @@ def decline_access_request(
         target,
         tenant_admins_can_create_admins=store.platform_settings.tenant_admins_can_create_admins,
     )
-    store.delete_user_account(
-        target.id,
-        updated_by=actor.id,
-        expected_user=target,
-        expected_role=target.role,
-        expected_tenant_id=target.tenant_id,
-        expected_active=False,
-    )
+    try:
+        store.delete_user_account(
+            target.id,
+            updated_by=actor.id,
+            expected_user=target,
+            expected_role=target.role,
+            expected_tenant_id=target.tenant_id,
+            expected_active=False,
+        )
+    except LegalHoldError as exc:
+        raise _held_account_error(exc) from exc
     store.record_audit(
         actor,
         "admin.access_request_declined",
@@ -387,8 +422,11 @@ def update_user(
         _assert_deactivation_allowed(precheck_actor, precheck_target, store)
     updates = payload.model_dump(exclude_unset=True)
     scope_changing = requested_role != expected_role or effective_tenant_id != expected_tenant_id
+    # Groups are not here: every request reads them afresh, so a change already
+    # applies to the person's open sessions and need not end them.
     identity_security_changing = any(
-        field in updates for field in {"email", "entra_object_id", "auth_method", "group_ids"}
+        updates.get(field) not in {None, getattr(precheck_target, field)}
+        for field in ("email", "entra_object_id", "auth_method")
     )
     with store._store_lock:
         _assert_current_admin_actor(
@@ -642,6 +680,8 @@ def delete_user(
                 else "This action is blocked by administrative continuity policy."
             )
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail) from exc
+        except LegalHoldError as exc:
+            raise _held_account_error(exc) from exc
         except SessionUserStateError as exc:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -669,6 +709,16 @@ def delete_user(
         )
         store.save_runtime_state()
         return {"status": "deleted", "user_id": user_id}
+
+
+def _held_account_error(exc: LegalHoldError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=(
+            f"This person's chats are on legal hold ({exc.named}), so the account cannot be "
+            "deleted. Deactivate it instead: that stops them signing in and keeps the chats."
+        ),
+    )
 
 
 # Regular-user-tier roles a tenant admin may act on (reset passwords, delete):
@@ -1017,14 +1067,13 @@ def delete_group(
     group_id: str,
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
-) -> dict[str, str]:
+) -> GroupDeletionResponse:
     require_admin_or_owner(actor)
     group = _get_group(group_id, actor, store)
     _assert_group_deletable(group)
-    with store._store_lock:
-        _delete_group_record(group.id, actor, store)
+    turned_off = _delete_group_record(group.id, actor, store)
     store.save_runtime_state()
-    return {"status": "deleted", "id": group.id}
+    return GroupDeletionResponse(id=group.id, turned_off=turned_off)
 
 
 @router.post("/groups/bulk-delete")
@@ -1032,43 +1081,21 @@ def delete_groups_bulk(
     payload: GroupBulkDeleteRequest,
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
-) -> dict[str, list[str]]:
+) -> GroupBulkDeletionResponse:
     require_admin_or_owner(actor)
-    deleted: list[str] = []
+    turned_off: list[TurnedOffItem] = []
     with store._store_lock:
-        groups_to_delete = [_get_group(group_id, actor, store) for group_id in payload.group_ids]
+        groups_to_delete = [
+            _get_group(group_id, actor, store) for group_id in dict.fromkeys(payload.group_ids)
+        ]
         for group in groups_to_delete:
             _assert_group_deletable(group)
-        deleting_ids = {group.id for group in groups_to_delete}
-        affected_users = sorted(
-            (user for user in store.users.values() if deleting_ids.intersection(user.group_ids)),
-            key=lambda user: user.id,
-        )
-        try:
-            for user in affected_users:
-                store.advance_user_session_watermark(
-                    user.id,
-                    user.tenant_id,
-                    reason="group-membership-removed",
-                    updated_by=actor.id,
-                    expected_user=user,
-                    expected_role=user.role,
-                )
-        except SessionUserStateError as exc:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A group member changed while groups were being deleted.",
-            ) from exc
-        except Exception as exc:  # noqa: BLE001
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Session revocation is temporarily unavailable.",
-            ) from exc
         for group in groups_to_delete:
-            _delete_group_record(group.id, actor, store, revoke_members=False)
-            deleted.append(group.id)
+            turned_off += _delete_group_record(group.id, actor, store)
     store.save_runtime_state()
-    return {"deleted_group_ids": deleted}
+    return GroupBulkDeletionResponse(
+        deleted_group_ids=[group.id for group in groups_to_delete], turned_off=turned_off
+    )
 
 
 @router.get("/model-access")
@@ -1113,17 +1140,16 @@ def update_model_access(
         tenant_id=model.tenant_id or actor.tenant_id,
     )
     previous_group_ids = list(model.group_ids)
-    if actor.role == Role.PLATFORM_OWNER:
-        model.group_ids = list(dict.fromkeys(payload.group_ids))
+    wanted = _groups_asked_for(model, payload, actor, store)
+    if is_platform_owner(actor):
+        offer_model(model, wanted, store.groups, by_tenant_id=None)
     else:
-        own_group_ids = {
+        others = [
             group_id
-            for group_id, group in store.groups.items()
-            if group.tenant_id == actor.tenant_id
-        }
-        retained = [group_id for group_id in model.group_ids if group_id not in own_group_ids]
-        model.group_ids = list(dict.fromkeys([*retained, *payload.group_ids]))
-    model.tenant_restricted = True
+            for group_id in model.group_ids
+            if group_id not in store.groups or store.groups[group_id].tenant_id != actor.tenant_id
+        ]
+        offer_model(model, [*others, *wanted], store.groups, by_tenant_id=actor.tenant_id)
     store.record_audit(
         actor,
         "admin.model_access_updated",
@@ -1136,6 +1162,20 @@ def update_model_access(
     )
     store.save_runtime_state()
     return model
+
+
+def _groups_asked_for(
+    model: ModelConfig, payload: AdminModelAccessUpdateRequest, actor: User, store: SeedStore
+) -> list[str]:
+    if not payload.restore_previous_groups:
+        return list(payload.group_ids)
+    previous = groups_to_restore(
+        model,
+        model.tenant_id or actor.tenant_id,
+        store.groups,
+        every_workspace=is_platform_owner(actor),
+    )
+    return previous or list(payload.group_ids)
 
 
 @router.get("/content-filters")
@@ -1366,12 +1406,10 @@ def create_agent_profile(
     assert_agent_authoring(actor, store.groups, store.platform_settings)
     _assert_hermes_companion_permitted(actor, store, payload.agentic_companion)
     if not _is_agent_profile_admin(actor):
-        # A granted user authors agents for themselves only: no group sharing,
-        # no tenant-wide publication, and the creator is pinned to the actor so
-        # ownership cannot be spoofed through the payload.
+        # A granted user authors agents for themselves only: no group sharing
+        # and no tenant-wide publication.
         payload.group_ids = []
         payload.visibility = "private"
-        payload.created_by = actor.id
     tenant_id = _tenant_id_for_config(actor, payload.tenant_id, store)
     provider = _get_provider(payload.provider_id, store)
     _assert_agent_profile_references(actor, store, payload, tenant_id=tenant_id)
@@ -1402,7 +1440,8 @@ def create_agent_profile(
         group_ids=payload.group_ids,
         notes=payload.notes,
         is_custom=True,
-        created_by=payload.created_by or actor.display_name,
+        # Whatever the request says, the creator is the account that made it.
+        created_by=actor.id,
         context_window=payload.context_window
         or _inherited_context_window(store, provider.id, payload.upstream_model_id),
         visibility=payload.visibility,
@@ -1437,12 +1476,13 @@ def update_agent_profile(
     assert_agent_authoring(actor, store.groups, store.platform_settings)
     model = _get_agent_profile_for_admin(model_id, actor, store)
     _assert_agent_profile_authoring_scope(actor, model)
-    updates = payload.model_dump(exclude_unset=True)
+    # Who created an agent is recorded once, by the server.
+    updates = payload.model_dump(exclude_unset=True, exclude={"created_by"})
     _assert_hermes_companion_permitted(actor, store, updates.get("agentic_companion"))
     if not _is_agent_profile_admin(actor):
-        # Granted users edit the contents of their own agents; sharing and
-        # ownership stay where the create route pinned them.
-        for locked_field in ("group_ids", "visibility", "created_by"):
+        # Granted users edit the contents of their own agents; sharing stays
+        # where the create route pinned it.
+        for locked_field in ("group_ids", "visibility"):
             updates.pop(locked_field, None)
         payload.group_ids = None
     if actor.role != Role.PLATFORM_OWNER:
@@ -1472,6 +1512,7 @@ def update_agent_profile(
         tenant_id=effective_tenant_id,
         existing=model,
     )
+    assert_model_can_move(store, model, effective_tenant_id)
     if actor.role != Role.PLATFORM_OWNER:
         # Non-owners cannot flip platform-enablement or retarget to an unapproved
         # upstream model/provider.
@@ -1501,7 +1542,7 @@ def update_agent_profile(
     model.tenant_id = effective_tenant_id
     model.is_custom = True
     if not model.created_by:
-        model.created_by = actor.display_name
+        model.created_by = actor.id
     _adjust_model_counts(store, old_provider_id, old_platform_enabled, model)
     store.record_audit(
         actor,
@@ -1852,6 +1893,9 @@ def create_sso_config(
     with store._store_lock:
         _revalidate_sso_mutation_actor(actor, store)
         tenant_id = _tenant_id_for_config(actor, payload.tenant_id, store)
+        _assert_group_scope(
+            actor, list(payload.mapped_groups.values()), store, tenant_id=tenant_id
+        )
         config_id = payload.id or f"sso-{uuid4()}"
         _assert_new_config_id(config_id, store.sso_configs)
         # Record who authored the config so JIT provisioning can enforce the
@@ -1870,6 +1914,7 @@ def create_sso_config(
             secret_set=False,
             masked_secret=None,
         )
+        _assert_enforcement_not_too_early(store, None, config)
         store.sso_configs[config.id] = config
         masked_secret = _save_secret_if_present(store, "sso", config_id, payload.client_secret)
         if masked_secret is not None:
@@ -1892,9 +1937,17 @@ def update_sso_config(
         _revalidate_sso_mutation_actor(actor, store)
         config = _get_tenant_record(config_id, store.sso_configs, actor)
         updates = payload.model_dump(exclude_unset=True)
+        _assert_group_scope(
+            actor, list((payload.mapped_groups or {}).values()), store, tenant_id=config.tenant_id
+        )
+        proposed = config.model_copy()
+        _apply_config_updates(proposed, updates)
+        forget_proof_if_changed(config, proposed)
+        _assert_enforcement_not_too_early(store, config, proposed)
         if updates:
             _invalidate_sso_configuration_context_or_503(store, config, actor)
         _apply_config_updates(config, updates)
+        config.sign_in_proven = proposed.sign_in_proven
         if actor.role != Role.PLATFORM_OWNER:
             # A tenant admin editing the config re-stamps authorship so they cannot
             # inherit an owner-authored stamp to smuggle in a TENANT_ADMIN default.
@@ -2005,6 +2058,13 @@ def _invalidate_sso_configuration_context_or_503(
         ) from exc
 
 
+def _assert_enforcement_not_too_early(
+    store: SeedStore, before: SsoConfig | None, after: SsoConfig
+) -> None:
+    if turned_on_too_early(store, before, after):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ENFORCED_TOO_EARLY)
+
+
 def _revalidate_sso_mutation_actor(actor: User, store: SeedStore) -> None:
     if store.users.get(actor.id) is not actor or not actor.active:
         raise HTTPException(
@@ -2113,7 +2173,7 @@ def knowledge_configs(
     store: SeedStore = Depends(get_store),
 ) -> list[KnowledgeConfig]:
     require_admin_or_owner(actor)
-    return _visible_tenant_records(store.knowledge_configs, actor)
+    return [for_operator(config) for config in _visible_tenant_records(store.knowledge_configs, actor)]
 
 
 @router.post("/knowledge-configs", status_code=201)
@@ -2136,6 +2196,7 @@ def create_knowledge_config(
     _assert_connector_config_scope(payload.connector_config_id, tenant_id, store)
     owner_user_id = payload.owner_user_id or actor.id
     _assert_knowledge_owner_scope(owner_user_id, tenant_id, store)
+    _knowledge_settings_changes(actor, payload.settings, EMPTY_BASE_SETTINGS)
     config_id = payload.id or f"knowledge-{uuid4()}"
     _assert_new_config_id(config_id, store.knowledge_configs)
     config = KnowledgeConfig(
@@ -2157,7 +2218,27 @@ def create_knowledge_config(
         config.secret_set = True
         config.masked_secret = masked_secret
     store.record_audit(actor, "admin.knowledge_config_created", config.id, payload.model_dump())
-    return config
+    return for_operator(config)
+
+
+def _knowledge_settings_changes(
+    actor: User, requested: dict[str, Any], stored: Mapping[str, Any]
+) -> dict[str, Any]:
+    """What a request changes in a knowledge base's settings.
+
+    Settings Aperture keeps itself are refused. Among them is where each
+    stored API key is sent, which must never come from a client.
+    """
+    changes = changed_settings(requested, stored)
+    _assert_wall_settings_update(actor, changes)
+    kept = sorted(SERVER_OWNED_SETTINGS.intersection(changes))
+    if kept:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Aperture keeps these details itself, so they can't be changed here: {', '.join(kept)}. "
+            "Add, update, or remove this knowledge base's sources in the Library instead.",
+        )
+    return changes
 
 
 def _assert_wall_settings_update(actor: User, settings: dict[str, Any] | None) -> None:
@@ -2196,6 +2277,25 @@ def _assert_user_knowledge_source(source_type: str | None, connector_config_id: 
         )
 
 
+def _assert_user_knowledge_update(
+    actor: User, store: SeedStore, config: KnowledgeConfig, payload: KnowledgeConfigUpdateRequest
+) -> None:
+    """What a granted standard user may change: their own base, unshared and still theirs."""
+    assert_knowledge_authoring(actor, store.groups)
+    _assert_owned_config_scope(actor, config.owner_user_id, "knowledge base")
+    if payload.acl_group_ids not in (None, []):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sharing a knowledge base with groups is managed by administrators.",
+        )
+    if payload.owner_user_id not in (None, actor.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Knowledge base ownership is managed by administrators.",
+        )
+    _assert_user_knowledge_source(payload.source_type, payload.connector_config_id)
+
+
 @router.patch("/knowledge-configs/{config_id}")
 def update_knowledge_config(
     config_id: str,
@@ -2205,22 +2305,10 @@ def update_knowledge_config(
 ) -> KnowledgeConfig:
     config = _get_tenant_record(config_id, store.knowledge_configs, actor)
     if not _is_agent_profile_admin(actor):
-        assert_knowledge_authoring(actor, store.groups)
-        _assert_owned_config_scope(actor, config.owner_user_id, "knowledge base")
-        # Granted users keep their records private and self-owned.
-        if payload.acl_group_ids not in (None, []):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Sharing a knowledge base with groups is managed by administrators.",
-            )
-        if payload.owner_user_id not in (None, actor.id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Knowledge base ownership is managed by administrators.",
-            )
-        _assert_user_knowledge_source(payload.source_type, payload.connector_config_id)
+        _assert_user_knowledge_update(actor, store, config, payload)
     updates = payload.model_dump(exclude_unset=True)
-    _assert_wall_settings_update(actor, payload.settings)
+    if payload.settings is not None:
+        updates["settings"] = _knowledge_settings_changes(actor, payload.settings, config.settings)
     if payload.acl_group_ids is not None:
         _assert_group_scope(actor, payload.acl_group_ids, store, tenant_id=config.tenant_id)
     if payload.connector_config_id is not None:
@@ -2241,7 +2329,7 @@ def update_knowledge_config(
         config.secret_set = True
         config.masked_secret = masked_secret
     store.record_audit(actor, "admin.knowledge_config_updated", config.id, updates)
-    return config
+    return for_operator(config)
 
 
 @router.delete("/knowledge-configs/{config_id}")
@@ -3201,6 +3289,7 @@ def chat_feedback(
     limit: int = Query(default=200, ge=1, le=1000),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[ChatFeedbackRecord]:
     """Response sentiment with user notes, newest first.
 
@@ -3208,11 +3297,10 @@ def chat_feedback(
     matching the prompt-activity visibility rules.
     """
     tenant_id = _memory_admin_tenant_id(actor, store)
-    records = store.list_chat_feedback(tenant_id=tenant_id, limit=limit)
-    if actor.role == Role.PLATFORM_OWNER:
-        return records
-    visible_user_ids = _admin_visible_user_ids(actor, store)
-    return [record for record in records if record.user_id in visible_user_ids]
+    visible_user_ids = None if is_platform_owner(actor) else _admin_visible_user_ids(actor, store)
+    return store.list_chat_feedback(
+        tenant_id=tenant_id, visible_user_ids=visible_user_ids, limit=limit, older_than=place
+    )
 
 
 @router.post("/retention/batch")
@@ -3255,12 +3343,17 @@ def tenant_audit_events(
     limit: int = Query(default=200, ge=1, le=1000),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[AuditEvent]:
     require_admin_or_owner(actor)
     # Tenant admins only see their tenant's events; platform-owner-only actions
     # (key reveals, provider mutations) are recorded without a tenant and never
     # appear here. Owners previewing this surface see all tenant-scoped events.
     tenant_id = actor.tenant_id if actor.role != Role.PLATFORM_OWNER else None
+    if place is not None:
+        return decorate_audit_events(
+            _older_visible_audit_events(actor, store, tenant_id, limit, place)
+        )
     return decorate_audit_events(_newest_visible_audit_events(actor, store, tenant_id, limit))
 
 
@@ -3268,6 +3361,8 @@ def tenant_audit_events(
 # may not see, as a multiple of the page size. A trail made mostly of hidden
 # events then costs a bounded read and gives a short page.
 AUDIT_LOOK_BACK_PAGES = 25
+# How many events one read takes while a reader walks back through the trail.
+AUDIT_WALK_ROWS = 1000
 
 
 def _newest_visible_audit_events(
@@ -3286,6 +3381,26 @@ def _newest_visible_audit_events(
             visible.extend(event for event in page if _audit_event_visible_to(actor, store, event))
             if len(visible) >= limit or len(page) < limit:
                 break
+    return visible[:limit]
+
+
+def _older_visible_audit_events(
+    actor: User, store: SeedStore, tenant_id: str | None, limit: int, place: OlderThan
+) -> list[AuditEvent]:
+    """The next ``limit`` events before ``place`` that ``actor`` may see.
+
+    Reads on for as long as it takes: whoever walks the trail takes a short
+    page for its end, so hidden events must never make one.
+    """
+    visible: list[AuditEvent] = []
+    while len(visible) < limit:
+        page = store.tenant_audit_events_newest_first(
+            tenant_id, AUDIT_WALK_ROWS, older_than=place
+        )
+        visible.extend(event for event in page if _audit_event_visible_to(actor, store, event))
+        if len(page) < AUDIT_WALK_ROWS:
+            break
+        place = OlderThan(before=page[-1].created_at, before_id=page[-1].id)
     return visible[:limit]
 
 
@@ -3357,6 +3472,7 @@ def tenant_usage_records(
     limit: int = Query(default=200, ge=1, le=2000),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[UsageRecord]:
     require_admin_or_owner(actor)
     tenant_id = _admin_tenant_id(actor)
@@ -3366,6 +3482,7 @@ def tenant_usage_records(
         visible_user_ids=visible_user_ids,
         newest_first=True,
         limit=limit,
+        older_than=place,
     )
     return records
 
@@ -3821,6 +3938,7 @@ def tenant_alert_notifications(
     limit: int = Query(default=100, ge=1, le=500),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[AlertNotification]:
     require_admin_or_owner(actor)
     tenant_id = _admin_tenant_id(actor)
@@ -3828,6 +3946,7 @@ def tenant_alert_notifications(
         scope="tenant",
         tenant_id=tenant_id,
         limit=limit,
+        older_than=place,
     )
 
 
@@ -3884,6 +4003,7 @@ def tenant_prompt_activity(
     limit: int = Query(default=100, ge=1, le=500),
     actor: User = Depends(current_user),
     store: SeedStore = Depends(get_store),
+    place: OlderThan | None = Depends(older_than),
 ) -> list[UserPromptRecord]:
     require_admin_or_owner(actor)
     tenant_id = _admin_tenant_id(actor)
@@ -3893,10 +4013,14 @@ def tenant_prompt_activity(
     # thread_id narrows to one conversation so the audit preview can show
     # every exchange; tenant scope and the visible-user filter below still
     # apply, so an out-of-tenant or owner-owned thread yields nothing.
-    records = store.user_prompt_records(
-        tenant_id, user_id=user_id, thread_id=thread_id, limit=None
+    return store.user_prompt_records(
+        tenant_id,
+        user_id=user_id,
+        thread_id=thread_id,
+        visible_user_ids=visible_user_ids,
+        limit=limit,
+        older_than=place,
     )
-    return [record for record in records if record.user_id in visible_user_ids][:limit]
 
 
 @router.get("/thread-titles")
@@ -4205,11 +4329,6 @@ def _create_group(payload: GroupCreateRequest, actor: User, store: SeedStore) ->
             status_code=status.HTTP_400_BAD_REQUEST, detail=PLATFORM_OWNER_NOT_GROUP_MEMBER
         )
     tenant_id = _tenant_id_for_config(precheck_actor, payload.tenant_id, store)
-    name = payload.name.strip()
-    if not name:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Group name is required."
-        )
     permissions = normalize_group_permissions(payload.permissions)
     with store._store_lock:
         _assert_current_admin_actor(
@@ -4222,7 +4341,7 @@ def _create_group(payload: GroupCreateRequest, actor: User, store: SeedStore) ->
         if group_id in store.groups:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group already exists.")
         _assert_unique_group_identity(
-            store, tenant_id, name=name, entra_object_id=payload.entra_object_id
+            store, tenant_id, name=payload.name, entra_object_id=payload.entra_object_id
         )
         _assert_downstream_api_group_grant_allowed(
             store,
@@ -4232,7 +4351,7 @@ def _create_group(payload: GroupCreateRequest, actor: User, store: SeedStore) ->
         group = Group(
             id=group_id,
             tenant_id=tenant_id,
-            name=name,
+            name=payload.name,
             distinguished_name=payload.distinguished_name or "Platform-managed group",
             entra_object_id=payload.entra_object_id or f"platform-{group_id}",
             synced=payload.synced,
@@ -4513,14 +4632,7 @@ def _is_agent_profile_model(model: ModelConfig) -> bool:
 def _delete_agent_profile_model(
     model: ModelConfig, actor: User, store: SeedStore, action: str
 ) -> None:
-    store.models.pop(model.id, None)
-    provider = store.providers.get(model.provider_id)
-    if provider is not None:
-        provider_models = _provider_models(store, provider.id)
-        provider.model_count = len(provider_models)
-        provider.enabled_model_count = sum(
-            1 for provider_model in provider_models if provider_model.platform_enabled
-        )
+    remove_models(store, [model], actor, because="was deleted")
     store.record_audit(
         actor,
         action,
@@ -4557,84 +4669,27 @@ def _adjust_model_counts(
         new_provider.enabled_model_count = max(0, new_provider.enabled_model_count + delta)
 
 
-def _delete_group_record(
-    group_id: str,
-    actor: User,
-    store: SeedStore,
-    *,
-    revoke_members: bool = True,
-) -> None:
+def _delete_group_record(group_id: str, actor: User, store: SeedStore) -> list[TurnedOffItem]:
+    """Delete one group; returns what it turned off because no other group had it.
+
+    Members stay signed in: every request reads their groups afresh, so what
+    the group gave them is gone at once.
+    """
     with store._store_lock:
         group = _get_group(group_id, actor, store)
-        affected_users = sorted(
-            (user for user in store.users.values() if group.id in user.group_ids),
-            key=lambda user: user.id,
+        turned_off = remove_group_everywhere(store, group, actor)
+        store.record_audit(
+            actor,
+            "admin.group_deleted",
+            group.id,
+            {
+                "tenant_id": group.tenant_id,
+                "name": group.name,
+                "entra_object_id": group.entra_object_id,
+                "turned_off": [item.model_dump() for item in turned_off],
+            },
         )
-        if revoke_members:
-            try:
-                for user in affected_users:
-                    store.advance_user_session_watermark(
-                        user.id,
-                        user.tenant_id,
-                        reason="group-membership-removed",
-                        updated_by=actor.id,
-                        expected_user=user,
-                        expected_role=user.role,
-                    )
-            except SessionUserStateError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="A group member changed while the group was being deleted.",
-                ) from exc
-            except Exception as exc:  # noqa: BLE001
-                raise HTTPException(
-                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                    detail="Session revocation is temporarily unavailable.",
-                ) from exc
-        del store.groups[group.id]
-        for user in affected_users:
-            user.group_ids = [item for item in user.group_ids if item != group.id]
-    for model in store.models.values():
-        if group.id in model.group_ids:
-            model.group_ids = [item for item in model.group_ids if item != group.id]
-    for config in store.knowledge_configs.values():
-        if group.id in config.acl_group_ids:
-            config.acl_group_ids = [item for item in config.acl_group_ids if item != group.id]
-            store.update_knowledge_acl(config)
-    for config in store.tool_configs.values():
-        if group.id in config.allowed_group_ids:
-            config.allowed_group_ids = [
-                item for item in config.allowed_group_ids if item != group.id
-            ]
-    for template in store.prompt_templates.values():
-        if group.id in template.group_ids:
-            template.group_ids = [item for item in template.group_ids if item != group.id]
-    for skill in store.skill_files.values():
-        if group.id in skill.group_ids:
-            skill.group_ids = [item for item in skill.group_ids if item != group.id]
-    for config in store.sso_configs.values():
-        if group.id in config.mapped_groups:
-            config.mapped_groups = {
-                mapped_group_id: name
-                for mapped_group_id, name in config.mapped_groups.items()
-                if mapped_group_id != group.id
-            }
-        default_group_ids = config.settings.get("default_group_ids")
-        if isinstance(default_group_ids, list) and group.id in default_group_ids:
-            config.settings = {
-                **config.settings,
-                "default_group_ids": [item for item in default_group_ids if item != group.id],
-            }
-    store.record_audit(
-        actor,
-        "admin.group_deleted",
-        group.id,
-        {
-            "tenant_id": group.tenant_id,
-            "name": group.name,
-            "entra_object_id": group.entra_object_id,
-        },
-    )
+    return turned_off
 
 
 def _assert_group_deletable(group: Group) -> None:
@@ -4790,7 +4845,7 @@ def _sync_provider_catalog_for_admin(provider: Provider, actor: User, store: See
         return
 
     imported_count, updated_count, removed_count = _reconcile_provider_models(
-        store, provider, discovered_models
+        store, provider, discovered_models, actor
     )
     provider.connected = True
     provider.last_sync = "Just synced"
@@ -4815,6 +4870,7 @@ def _reconcile_provider_models(
     store: SeedStore,
     provider: Provider,
     discovered_models: list[DiscoveredModel],
+    actor: User,
 ) -> tuple[int, int, int]:
     existing_models = _provider_models(store, provider.id)
     # Custom models (agent profiles) often share an upstream id with a
@@ -4883,19 +4939,18 @@ def _reconcile_provider_models(
         if discovered is not None and discovered.context_window is not None:
             model.context_window = discovered.context_window
 
-    stale_ids = [
-        model.id
+    stale_models = [
+        model
         for model in existing_models
         if not model.is_custom
         and (model.upstream_model_id or model.name) not in discovered_upstreams
     ]
-    for model_id in stale_ids:
-        store.models.pop(model_id, None)
+    remove_models(store, stale_models, actor, because=f"is no longer offered by {provider.name}")
 
     provider_models = _provider_models(store, provider.id)
     provider.model_count = len(provider_models)
     provider.enabled_model_count = sum(1 for model in provider_models if model.platform_enabled)
-    return imported_count, updated_count, len(stale_ids)
+    return imported_count, updated_count, len(stale_models)
 
 
 def _provider_models(store: SeedStore, provider_id: str) -> list[ModelConfig]:
@@ -5146,9 +5201,9 @@ def _assert_model_access_delegated(actor: User, model: ModelConfig, store: SeedS
 
     Owners are unrestricted. A tenant admin may scope groups on a model only when
     it is delegable to their tenant: either it is not tenant-restricted yet (an
-    open platform model the owner exposed for tenant group-scoping), or it is
-    already restricted to their own tenant (carries at least one of their tenant's
-    groups). A model restricted solely to another tenant's groups is off-limits.
+    open platform model the owner exposed for tenant group-scoping), it carries at
+    least one of their tenant's groups, or their own tenant turned it off. A model
+    the owner turned off, or restricted to another tenant's groups, is off-limits.
     """
     if actor.role == Role.PLATFORM_OWNER:
         return
@@ -5157,12 +5212,7 @@ def _assert_model_access_delegated(actor: User, model: ModelConfig, store: SeedS
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This model belongs to another tenant.",
         )
-    if not model.tenant_restricted:
-        return
-    tenant_group_ids = {
-        group_id for group_id, group in store.groups.items() if group.tenant_id == actor.tenant_id
-    }
-    if any(group_id in tenant_group_ids for group_id in model.group_ids):
+    if may_offer_model(model, actor.tenant_id, store.groups):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

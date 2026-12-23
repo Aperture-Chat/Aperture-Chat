@@ -113,7 +113,7 @@ describe("recordActivity", () => {
       "continue:filter2",
       "The model provider's safety filter withheld the reply",
     ],
-    [{ kind: "resume", attempt: 1 }, "resume:a1", "Connection dropped — resumed where it left off"],
+    [{ kind: "resume", attempt: 1 }, "resume:a1", "Connection lost — trying to reconnect"],
     [
       { kind: "hermes", memories: 1, skills: ["Citation style"], automations: [] },
       "save:hermes",
@@ -234,12 +234,66 @@ describe("recordActivity", () => {
     expect(twice).toEqual([{ id: "knowledge:hits", label: "Found 3 passages in workspace knowledge", detail: "From 2 sources" }]);
   });
 
-  test("continuation rounds and reconnects always add a new step", () => {
+  test("continuation rounds always add a new step, and so does a reconnect after one that worked", () => {
     let trace = recordActivity([], { kind: "continue", round: 1 });
     trace = recordActivity(trace, { kind: "resume", attempt: 1 });
     trace = recordActivity(trace, { kind: "continue", round: 1 });
     trace = recordActivity(trace, { kind: "continue", round: 1 });
     expect(ids(trace)).toEqual(["continue:r1", "resume:a1", "continue:r1-2", "continue:r1-3"]);
+  });
+});
+
+describe("a dropped connection", () => {
+  const TRYING = "Connection lost — trying to reconnect";
+  const RESUMED = "Connection dropped — resumed where it left off";
+  const wrote = advanceTrace(startTrace({ modelLabel: "Opus", knowledge: 0, tools: 0, web: false, attachments: 0 }), {
+    content: "The first half",
+    startedAtMs: 0,
+    nowMs: 2000,
+    final: false,
+  });
+  const drop = (trace: ChatActivityTraceStep[], attempt: number) => recordActivity(trace, { kind: "resume", attempt });
+  const reconnects = (trace: ChatActivityTraceStep[]) =>
+    trace.filter((item) => item.id.startsWith("resume:")).map((item) => [item.label, item.detail]);
+
+  test("says it is trying for as long as no attempt has worked, on one line", () => {
+    const trace = drop(drop(drop(wrote, 1), 2), 3);
+    expect(reconnects(trace)).toEqual([[TRYING, "Try 3"]]);
+  });
+
+  test("says it resumed once more of the reply arrives", () => {
+    const trace = advanceTrace(drop(drop(wrote, 1), 2), {
+      content: "The first half and the rest",
+      startedAtMs: 0,
+      nowMs: 9000,
+      final: false,
+    });
+    expect(reconnects(trace)).toEqual([[RESUMED, "On try 2"]]);
+  });
+
+  test("says it resumed when the run reports anything else, or delivers its reply", () => {
+    const reported = recordActivity(drop(wrote, 1), { kind: "continue", round: 1 });
+    expect(reconnects(reported)).toEqual([[RESUMED, "On try 1"]]);
+    const finished = finishTrace(drop(wrote, 1), { content: "The first half", citations: [], waitedMs: 2000 });
+    expect(reconnects(finished)).toEqual([[RESUMED, "On try 1"]]);
+  });
+
+  test("does not claim it resumed when the reply ends as a failure", () => {
+    const failed = advanceTrace(drop(wrote, 1), { content: "The first half", startedAtMs: 0, nowMs: 9000, final: true });
+    expect(reconnects(failed)).toEqual([[TRYING, "Try 1"]]);
+  });
+
+  test("a second drop later on is its own step, counting its own tries", () => {
+    const resumed = recordActivity(drop(wrote, 1), { kind: "continue", round: 1 });
+    expect(reconnects(drop(drop(resumed, 2), 3))).toEqual([[RESUMED, "On try 1"], [TRYING, "Try 2"]]);
+  });
+
+  test("while it tries, that is what the running line says", () => {
+    const view = liveTraceView(drop(wrote, 1), { content: "The first half", startedAtMs: 0, nowMs: 9000 });
+    expect(view.current.label).toBe(TRYING);
+    expect(view.upNext).toBe("Carry on where the reply left off");
+    const nothingYet = liveTraceView(drop([], 1), { content: "", startedAtMs: 0, nowMs: 9000 });
+    expect(nothingYet.steps.map((item) => item.label)).toEqual([TRYING]);
   });
 });
 
@@ -919,9 +973,12 @@ describe("formatTraceDuration", () => {
   test.each([
     [0, "0s"],
     [-5, "0s"],
-    [999, "0s"],
+    [499, "0s"],
+    [500, "1s"],
     [48_400, "48s"],
-    [59_999, "59s"],
+    [48_600, "49s"],
+    [59_400, "59s"],
+    [59_999, "1m 00s"],
     [60_000, "1m 00s"],
     [125_000, "2m 05s"],
     [3_599_000, "59m 59s"],
@@ -972,12 +1029,14 @@ describe("research steps", () => {
     trace = recordActivity(trace, step(2, "search_web", true, 1, "prime rate history"));
     trace = recordActivity(trace, step(3, "read_page", true, 1, "https://www.example.com/rates/today?ref=1"));
     trace = recordActivity(trace, step(4, "calculate", true, 1, "1250000 * 0.065 / 12"));
+    trace = recordActivity(trace, step(5, "use_tool", true, 1, "Calendar: find_events"));
 
     expect(readTrace(trace)).toEqual([
       { id: "knowledge:step-1", kind: "knowledge", label: "Looked again in workspace knowledge · 3 passages", detail: "For “seller indemnity cap”" },
       { id: "web:step-2", kind: "web", label: "Searched the web again · 1 result", detail: "For “prime rate history”" },
       { id: "fetch:step-3", kind: "fetch", label: "Read a web page", detail: "example.com/rates/today" },
       { id: "calc:step-4", kind: "calc", label: "Worked out a figure", detail: "1250000 * 0.065 / 12" },
+      { id: "tools:step-5", kind: "tools", label: "Used Calendar: find_events", detail: "The assistant read what it returned." },
     ]);
   });
 
@@ -1004,11 +1063,17 @@ describe("research steps", () => {
     ["search_web", "Could not search the web again"],
     ["read_page", "Could not read a web page"],
     ["calculate", "Could not work out a figure"],
+    ["use_tool", "Could not use anything"],
     ["send_email", "Tried a step that is not available"],
   ])("a %s step that failed is flagged", (kind, label) => {
     expect(readTrace(recordActivity([], step(1, kind, false, 0, "anything")))).toEqual([
       { id: "flag:step-1", kind: "flag", label, detail: "The reply was written without it." },
     ]);
+  });
+
+  test("a tool step that says no name still says what happened", () => {
+    expect(readTrace(recordActivity([], step(1, "use_tool", true, 1)))[0]?.label).toBe("Used a connected tool");
+    expect(readTrace(recordActivity([], step(1, "use_tool", false, 0)))[0]?.label).toBe("Could not use a connected tool");
   });
 
   test("a page address that is not a web address is shown as written", () => {

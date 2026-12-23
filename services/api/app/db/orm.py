@@ -1041,7 +1041,11 @@ class ChatRetentionTombstoneRow(Base):
     thread_id: Mapped[str] = mapped_column(String(255), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
     deleted_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False)
+    # The retention policy that deleted the chat; empty when a person did.
     policy_revision: Mapped[str] = mapped_column(String(100), nullable=False)
+    # The person who deleted the chat; NULL when a retention policy did, and
+    # empty once that person's account is gone.
+    deleted_by_user_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
 
 class ChatThreadRow(Base):
@@ -1134,6 +1138,8 @@ class ChatThreadRow(Base):
     # The owner's read position (newest message id they have seen). Server-
     # merged forward-only by ``upsert_chat_thread`` and ``mark_chat_thread_read``.
     last_read_message_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # The agent chosen for this chat, a model id; NULL when none is.
+    agent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     @classmethod
     def from_model(cls, thread: ChatThread) -> ChatThreadRow:
@@ -1155,6 +1161,7 @@ class ChatThreadRow(Base):
             updated_at=thread.updated_at,
             messages=messages,
             last_read_message_id=thread.last_read_message_id,
+            agent_id=thread.agent_id,
         )
 
     def to_model(self, model_type: type[ChatThread] = ChatThread) -> ChatThread:
@@ -1176,6 +1183,7 @@ class ChatThreadRow(Base):
                 # strict column type on read, and from_model canonicalizes.
                 "messages": self.messages,
                 "last_read_message_id": self.last_read_message_id,
+                "agent_id": self.agent_id,
             }
         )
 
@@ -1220,6 +1228,13 @@ class ChatFolderRow(Base):
         nullable=True,
     )
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    # The folder this one sits inside; NULL at the top. A parent that is gone
+    # leaves its folders at the top.
+    parent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # What its owner wants every chat in it to follow, and the knowledge
+    # bases those chats read.
+    instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    knowledge_config_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False, server_default="[]")
 
     @classmethod
     def from_model(cls, folder: ChatFolder) -> ChatFolderRow:
@@ -1230,6 +1245,9 @@ class ChatFolderRow(Base):
             name=folder.name,
             matter_id=folder.matter_id,
             created_at=folder.created_at,
+            parent_id=folder.parent_id,
+            instructions=folder.instructions,
+            knowledge_config_ids=list(folder.knowledge_config_ids),
         )
 
     def to_model(self) -> ChatFolder:
@@ -1240,6 +1258,9 @@ class ChatFolderRow(Base):
             name=self.name,
             matter_id=self.matter_id,
             created_at=self.created_at,
+            parent_id=self.parent_id,
+            instructions=self.instructions,
+            knowledge_config_ids=self.knowledge_config_ids,
         )
 
 
@@ -1591,7 +1612,7 @@ class SearchIndexEntryRow(Base):
     """Derived, owner/tenant-tagged plain text for global search candidates.
 
     Never an authority: routes re-verify every candidate against the live
-    record. ``search_text`` is the lower-cased ``title + body`` the LIKE query
+    record. ``search_text`` is the words of ``title + body`` the LIKE query
     matches against so no per-row function call is needed.
     """
 

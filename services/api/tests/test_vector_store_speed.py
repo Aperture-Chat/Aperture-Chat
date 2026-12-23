@@ -1,18 +1,16 @@
-"""Faster knowledge retrieval that ranks and scores exactly as before.
+"""Work knowledge retrieval avoids repeating.
 
 - A query's dense embedding is remembered, so a review grid asking the same
   question of many documents embeds it once.
 - A one-document search scores only that document's passages.
 - File databases run in WAL mode with sized caches; in-memory ones are left alone.
 
-``_legacy_search`` is the scoring loop as it was (kept verbatim against the
-store's cached index), so the synthetic corpus below proves identical results.
+What the ranking itself finds is judged in ``test_knowledge_search_quality``.
 """
 
 from __future__ import annotations
 
 import hashlib
-import heapq
 import random
 import sqlite3
 
@@ -21,8 +19,7 @@ import pytest
 from app.core import vector_store as vector_module
 from app.core.policy import knowledge_chunk_visible_to_user
 from app.core.review_store import ReviewStore
-from app.core.sparse_vectors import sparse_text_vector
-from app.core.vector_store import LocalVectorStore, _lexical_score, _norm, _passage_weight, _sparse_cosine
+from app.core.vector_store import LocalVectorStore
 from app.models.schemas import KnowledgeChunk, KnowledgeDocument, Role, User
 
 CONFIG_ID = "knowledge-speed"
@@ -118,86 +115,6 @@ def _store(path: str = ":memory:", *, dense: bool = True) -> tuple[LocalVectorSt
     return store, embedder
 
 
-def _legacy_dense_scores(index, query_vector):
-    np = vector_module.np
-    count = len(index.chunks)
-    if not query_vector:
-        return [0.0] * count
-    dense, norms = index.dense, index.dense_norms
-    if dense is None or norms is None or dense.shape[1] != len(query_vector):
-        return [0.0] * count
-    query = np.asarray(query_vector, dtype=np.float32)
-    query_norm = float(np.linalg.norm(query))
-    if query_norm == 0:
-        return [0.0] * count
-    dots = dense @ query
-    denominators = norms * query_norm
-    with np.errstate(divide="ignore", invalid="ignore"):
-        scores = np.where((dots > 0) & (denominators > 0), dots / denominators, 0.0)
-    return [float(value) for value in scores]
-
-
-def _legacy_search(store, actor, config_ids, query, *, limit, document_id=None, dense_query_vector=None):
-    query_vector = sparse_text_vector(query)
-    query_terms = set(query_vector)
-    normalized_query = " ".join(query.lower().split())
-    query_norm = _norm(query_vector.values())
-    scored = []
-    for config_id in dict.fromkeys(config_ids):
-        index = store._search_index(config_id)
-        dense_scores = _legacy_dense_scores(index, dense_query_vector)
-        for row, chunk in enumerate(index.chunks):
-            if document_id is not None and chunk.document_id != document_id:
-                continue
-            if not knowledge_chunk_visible_to_user(actor, chunk):
-                continue
-            searchable = index.searchable[row]
-            lexical_score = _lexical_score(searchable, query_terms)
-            exact_score = 4.0 if normalized_query and normalized_query in searchable else 0.0
-            sparse_score = _sparse_cosine(query_vector, query_norm, index.sparse[row], index.sparse_norms[row])
-            score = exact_score + lexical_score + sparse_score + 2.0 * dense_scores[row]
-            score *= _passage_weight(chunk)
-            scored.append((score if score > 0 else 0.1, chunk))
-    ranked = [item for item in scored if item[0] > 0.1] or scored
-    best = heapq.nsmallest(
-        max(0, limit), ranked, key=lambda item: (-item[0], item[1].source_name.lower(), item[1].ordinal)
-    )
-    return [(chunk.id, score) for score, chunk in best]
-
-
-_QUERIES = ("renewal deadline", "lease tenant notice", "culvert", "nothing matches xyzzy", "contract", "  ")
-
-
-@pytest.mark.parametrize("dense", [True, False])
-def test_search_and_document_search_rank_and_score_exactly_as_before(dense: bool) -> None:
-    store, embedder = _store(dense=dense)
-    documents, _chunks = _corpus(CONFIG_ID, 1)
-    for actor in (_actor(), _actor(["group-legal"])):
-        for query in _QUERIES:
-            query_vector = HashEmbedder._vector(query) if dense and query.strip() else None
-            for limit in (1, 3, 50):
-                expected = _legacy_search(
-                    store, actor, [CONFIG_ID, OTHER_CONFIG_ID], query, limit=limit, dense_query_vector=query_vector
-                )
-                found = store.search(actor, [CONFIG_ID, OTHER_CONFIG_ID], query, limit=limit)
-                assert [(chunk.id, chunk.score) for chunk in found] == expected
-                for document in [*documents, None]:
-                    document_id = document.id if document else "doc-missing"
-                    expected = _legacy_search(
-                        store,
-                        actor,
-                        [CONFIG_ID, OTHER_CONFIG_ID],
-                        query,
-                        limit=limit,
-                        document_id=document_id,
-                        dense_query_vector=query_vector,
-                    )
-                    found = store.search_document(
-                        actor, [CONFIG_ID, OTHER_CONFIG_ID], query, document_id=document_id, limit=limit
-                    )
-                    assert [(chunk.id, chunk.score) for chunk in found] == expected
-
-
 def test_a_document_search_scores_only_that_documents_passages(monkeypatch: pytest.MonkeyPatch) -> None:
     store, _embedder = _store()
     documents, chunks = _corpus(CONFIG_ID, 1)
@@ -209,27 +126,26 @@ def test_a_document_search_scores_only_that_documents_passages(monkeypatch: pyte
         checked.append(chunk.document_id)
         return knowledge_chunk_visible_to_user(actor, chunk)
 
-    class CountingRows(list):
-        read = 0
+    read: list[str] = []
 
+    class RecordingRows(list):
         def __iter__(self):
             for item in super().__iter__():
-                CountingRows.read += 1
+                read.append(item.document_id)
                 yield item
 
         def __getitem__(self, position):
-            CountingRows.read += 1
-            return super().__getitem__(position)
+            item = super().__getitem__(position)
+            read.append(item.document_id)
+            return item
 
     index = store._search_index(CONFIG_ID)
-    index.chunks = CountingRows(index.chunks)
+    index.chunks = RecordingRows(index.chunks)
     monkeypatch.setattr(vector_module, "knowledge_chunk_visible_to_user", counting)
     store.search_document(_actor(), [CONFIG_ID], "renewal", document_id=target.id, limit=5)
-    in_document = sum(chunk.document_id == target.id for chunk in chunks)
-    assert checked and set(checked) == {target.id}
-    assert len(checked) == in_document
     # Only the document's own passages are even read, not every passage in the base.
-    assert CountingRows.read == in_document < len(index.chunks)
+    assert checked and set(checked) == {target.id}
+    assert read and set(read) == {target.id}
 
 
 def test_a_repeated_query_is_embedded_once_until_the_embedder_changes() -> None:

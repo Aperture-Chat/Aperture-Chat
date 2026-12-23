@@ -28,6 +28,7 @@ import {
 } from "../lib/api";
 import { preferredModel, usableModels } from "../lib/modelAccess";
 import { cleanImprovedPrompt, promptImproverSystemPrompt } from "../lib/promptImprover";
+import { promptBlanks } from "../lib/promptBlanks";
 import type { BootstrapData, PromptTemplate, SkillFile } from "../lib/types";
 import { OverflowMenu } from "./AgentWorkspaceConsole";
 import { AudienceChoice, audienceOf, NO_GROUP_TICKED, type Audience } from "./AudienceChoice";
@@ -181,7 +182,7 @@ export function ToolLibraryManager({
       description: current.draft.description.trim(),
       content,
       category: current.draft.category.trim() || copy.defaultCategory,
-      variables: extractVariables(content),
+      variables: promptBlanks(content),
     };
     if (current.itemId) {
       const saved = await updateAdminPromptTemplate(data.me.id, current.itemId, { ...payload, ...audienceChanges(current) });
@@ -405,7 +406,7 @@ function LibraryCard({
   const updated = formatUpdatedAt(item.updated_at);
   // Counted from the content itself (what the editor shows and a save stores),
   // not from possibly stale stored metadata.
-  const variableCount = mode === "template" ? extractVariables(item.content).length : 0;
+  const variableCount = mode === "template" ? promptBlanks(item.content).length : 0;
   const meta = [
     item.category,
     variableCount ? `${variableCount} ${variableCount === 1 ? "variable" : "variables"}` : null,
@@ -493,7 +494,7 @@ function LibraryItemEditor({
   const contentId = useId();
   const readOnly = !canEdit || pending;
   const { draft } = editor;
-  const variables = mode === "template" ? extractVariables(draft.content) : [];
+  const variables = mode === "template" ? promptBlanks(draft.content) : [];
   const agentLength = agentVisibleLength(draft.content);
   const dirty = editorDirty(editor);
   const canSave = canEdit && !pending && Boolean(draft.name.trim()) && Boolean(draft.content.trim()) && (dirty || !editor.itemId);
@@ -886,11 +887,6 @@ export function formatUpdatedAt(value: string | undefined): string | null {
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return null;
   return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-}
-
-function extractVariables(content: string): string[] {
-  const matches = content.match(/\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}/g) ?? [];
-  return Array.from(new Set(matches.map((match) => match.replace(/[{}\s]/g, ""))));
 }
 
 function excerpt(value: string): string {

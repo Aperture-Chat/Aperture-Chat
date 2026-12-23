@@ -20,6 +20,13 @@ test("citation metadata transfers as written-out sources with names and full URL
   expect(result).toContain("2. Offline memo");
 });
 
+test("a source without a name is written out by its address, or by its place in the list", () => {
+  const nameless = (id: string, source_uri: string) => ({ id, source_name: "", source_type: "web", source_uri, snippet: "" }) as ChatCitation;
+  const moved = appendChatCitationsForDraft("Body.", [nameless("a", "https://courts.example/rules"), nameless("b", "")]);
+  expect(moved).toContain("1. **https://courts.example/rules** — [https://courts.example/rules](https://courts.example/rules)");
+  expect(moved).toContain("2. Source 2");
+});
+
 test("replies that cite inline get their linked sources written out and deduplicated", () => {
   const content = [
     "France reached the semifinal. ([fifa.com](https://fifa.com/a))",
@@ -165,10 +172,8 @@ describe("plainDraftCitations", () => {
     expect(plainDraftCitations("Claim. [K1, K9]", [LEASE])).toBe("Claim. (Harbor lease, p. 3)");
   });
 
-  it("stops a huge range at what could be real", () => {
-    const far = cite(51, "Far.pdf");
-    const beyond = cite(52, "Beyond.pdf");
-    expect(plainDraftCitations("Claim. [K1-K999999]", [LEASE, far, beyond])).toBe(
+  it("reads a huge range as the sources that exist, as the chat does", () => {
+    expect(plainDraftCitations("Claim. [K1-K999999]", [LEASE, cite(51, "Far.pdf")])).toBe(
       "Claim. (Harbor lease, p. 3; Far)",
     );
   });
@@ -198,5 +203,30 @@ describe("plainDraftCitations", () => {
     expect(plainDraftCitations("One [K1]\n[K2] Two", [LEASE, NOTE])).toBe(
       "One (Harbor lease, p. 3)\n(client note-final, p. 1) Two",
     );
+  });
+});
+
+describe("markers for web pages and uploaded files", () => {
+  const RULES = { id: "w", source_name: "Court rules", source_uri: "https://courts.example/rules", w_index: 1 } as unknown as ChatCitation;
+  const PLAN = { id: "u", source_name: "Site plan.pdf", source_uri: "", u_index: 2, page_start: 4, page_end: 4 } as unknown as ChatCitation;
+
+  test("become the page or file they name", () => {
+    expect(plainDraftCitations("Ten days. [W1]", [RULES])).toBe("Ten days. (Court rules)");
+    expect(plainDraftCitations("The gate moved [U2].", [PLAN])).toBe("The gate moved (Site plan, p. 4).");
+    expect(plainDraftCitations("Both. [W1][U2]", [RULES, PLAN])).toBe("Both. (Court rules; Site plan, p. 4)");
+  });
+
+  test("written the other ways the app accepts are read the same way", () => {
+    expect(plainDraftCitations("Ten days. [Source: W1]", [RULES])).toBe("Ten days. (Court rules)");
+    expect(plainDraftCitations("Ten days. 【W1】", [RULES])).toBe("Ten days. (Court rules)");
+  });
+
+  test("a tax form in brackets is not a marker when the reply used no web page", () => {
+    expect(plainDraftCitations("Attach form [W2].", [PLAN])).toBe("Attach form [W2].");
+    expect(plainDraftCitations("Attach form [W2].", [RULES])).toBe("Attach form.");
+  });
+
+  test("a link that happens to look like a marker keeps its address", () => {
+    expect(plainDraftCitations("See [W1](https://courts.example).", [RULES])).toBe("See [W1](https://courts.example).");
   });
 });

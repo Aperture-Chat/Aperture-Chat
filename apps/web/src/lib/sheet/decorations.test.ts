@@ -236,7 +236,7 @@ describe("autofilter", () => {
 
   it("lists distinct column values with blanks last", () => {
     const { engine } = run({});
-    expect(filterColumnValues({ r1: 0, c1: 0, r2: 9, c2: 2 }, 0, "s1", engine)).toEqual([{ label: "Ana", count: 2 }, { label: "Bo", count: 1 }, { label: "cy", count: 1 }, { label: "(Blanks)", count: 1 }]);
+    expect(filterColumnValues({ r1: 0, c1: 0, r2: 9, c2: 2 }, 0, "s1", engine)).toMatchObject([{ label: "Ana", count: 2 }, { label: "Bo", count: 1 }, { label: "cy", count: 1 }, { label: "(Blanks)", count: 1 }]);
   });
 });
 

@@ -11,6 +11,8 @@ import {
   type ConvertedDiagram,
 } from "./textDiagrams";
 import { DIAGRAM_LIMITS, DiagramTooLarge } from "./diagramLimits";
+import { documentInlineHtml } from "./markdownDocumentInline";
+import { indentWidth, listRun, markdownListReader, markdownListsHtml, type ListItemLine, type MarkdownList } from "./markdownLists";
 import { replaceMarkdownTargets } from "./markdownTargets";
 import { replaceSpans, type SpanKind } from "./textRuns";
 import { memoizeByText, memoizeByTextPair } from "./textMemo";
@@ -21,11 +23,10 @@ export type MarkdownBlock =
   | { kind: "heading"; level: number; text: string }
   | { kind: "image"; alt: string; url: string; title?: string }
   | { kind: "paragraph"; lines: string[] }
-  | { kind: "list"; ordered: false; items: string[] }
-  // `start` is the number the first item was written with. A list that a
-  // paragraph interrupts resumes as a new list, so it has to keep counting
-  // from where the writer left off rather than from 1.
-  | { kind: "list"; ordered: true; start: number; items: string[] }
+  // A numbered list's `start` is the number its first item was written with. A
+  // list that a paragraph interrupts resumes as a new list, so it has to keep
+  // counting from where the writer left off rather than from 1.
+  | MarkdownList
   | { kind: "table"; headers: string[]; rows: string[][]; aligns: MarkdownColumnAlign[] }
   | { kind: "rule" }
   | { kind: "code"; language: string; text: string; info?: string }
@@ -58,6 +59,7 @@ function walkMarkdownBlocks(source: string): { blocks: MarkdownBlock[]; tableSpa
   const lines = source.replace(/\r\n/g, "\n").split("\n");
   const blocks: MarkdownBlock[] = [];
   const tableSpans: TableSpan[] = [];
+  const addListItem = markdownListReader(blocks);
   let paragraph: string[] = [];
   let index = 0;
 
@@ -160,7 +162,7 @@ function walkMarkdownBlocks(source: string): { blocks: MarkdownBlock[]; tableSpa
     const listItem = readListItemLine(line);
     if (listItem) {
       flushParagraph();
-      appendListItem(blocks, listItem);
+      addListItem(listItem);
       index += 1;
       continue;
     }
@@ -173,27 +175,14 @@ function walkMarkdownBlocks(source: string): { blocks: MarkdownBlock[]; tableSpa
   return { blocks, tableSpans };
 }
 
-type ListItemLine = { ordered: false; text: string } | { ordered: true; start: number; text: string };
-
 /** A line that opens a list item: `- text`, `* text`, or `3. text`. */
 function readListItemLine(line: string): ListItemLine | null {
+  const indent = indentWidth(line);
   const bullet = /^\s*[-*](?=(\s+))\1(.*)$/.exec(line);
-  if (bullet) return { ordered: false, text: bullet[2].trim() };
+  if (bullet) return { indent, ordered: false, text: bullet[2].trim() };
   // Up to nine digits, as in CommonMark: a longer number is not a marker.
   const ordered = /^\s*(\d{1,9})\.(?=(\s+))\2(.*)$/.exec(line);
-  return ordered ? { ordered: true, start: Number(ordered[1]), text: ordered[3].trim() } : null;
-}
-
-/** Adds the item to the list it continues, or starts a new list with it. */
-function appendListItem(blocks: MarkdownBlock[], item: ListItemLine) {
-  const last = blocks[blocks.length - 1];
-  if (last?.kind === "list" && last.ordered === item.ordered) {
-    last.items.push(item.text);
-  } else if (item.ordered) {
-    blocks.push({ kind: "list", ordered: true, start: item.start, items: [item.text] });
-  } else {
-    blocks.push({ kind: "list", ordered: false, items: [item.text] });
-  }
+  return ordered ? { indent, ordered: true, start: Number(ordered[1]), text: ordered[3].trim() } : null;
 }
 
 function sameTableData(left: MarkdownTable, right: MarkdownTable): boolean {
@@ -634,19 +623,30 @@ export function unwrapFullDocumentFence(source: string): string {
   return inner;
 }
 
+const inline = (text: string) => documentInlineHtml(text, inlineMarkdownToHtml);
+
+/** The lists that start at a block, as one: those that follow each other hold
+ * each other's sub-items, so a later one is already in the first. */
+function listsHtmlFrom(blocks: MarkdownBlock[], index: number): string {
+  return blocks[index - 1]?.kind === "list" ? "" : markdownListsHtml(listRun(blocks, index), inline);
+}
+
+function paragraphHtml(lines: string[]): string {
+  // An empty comment only keeps two lists apart.
+  if (lines.length === 1 && lines[0].trim() === "<!-- -->") return "";
+  return `<p>${lines.map((line) => inline(line)).join("<br>")}</p>`;
+}
+
 export function markdownToDocumentHtml(source: string): string {
   return parseMarkdownBlocks(unwrapFullDocumentFence(source))
-    .map((block, index) => {
+    .map((block, index, blocks) => {
       if (block.kind === "heading") {
         // A leading # or ## is the document title. After it, ## and ###
         // stay distinct levels (an Article and its Sections in a contract).
         const tag = index === 0 && block.level <= 2 ? "h1" : block.level <= 2 ? "h2" : block.level === 3 ? "h3" : "h4";
-        return `<${tag}>${inlineMarkdownToHtml(block.text)}</${tag}>`;
+        return `<${tag}>${inline(block.text)}</${tag}>`;
       }
-      if (block.kind === "list") {
-        const tag = block.ordered ? "ol" : "ul";
-        return `<${tag}>${block.items.map((item) => `<li>${inlineMarkdownToHtml(item)}</li>`).join("")}</${tag}>`;
-      }
+      if (block.kind === "list") return listsHtmlFrom(blocks, index);
       if (block.kind === "image") {
         const alt = escapeHtml(block.alt || block.title || "Document image");
         const caption = escapeHtml(block.title || block.alt || "Source image");
@@ -658,12 +658,12 @@ export function markdownToDocumentHtml(source: string): string {
           return align ? ` style="text-align: ${align}"` : "";
         };
         return `<table class="document-data-table"><thead><tr>${block.headers
-          .map((header, index) => `<th${cellStyle(index)}>${inlineMarkdownToHtml(header)}</th>`)
+          .map((header, index) => `<th${cellStyle(index)}>${inline(header)}</th>`)
           .join("")}</tr></thead><tbody>${block.rows
           .map(
             (row) =>
               `<tr>${block.headers
-                .map((_, cellIndex) => `<td${cellStyle(cellIndex)}>${inlineMarkdownToHtml(row[cellIndex] ?? "")}</td>`)
+                .map((_, cellIndex) => `<td${cellStyle(cellIndex)}>${inline(row[cellIndex] ?? "")}</td>`)
                 .join("")}</tr>`,
           )
           .join("")}</tbody></table>`;
@@ -682,14 +682,14 @@ export function markdownToDocumentHtml(source: string): string {
         return `<pre class="document-code-block"><code>${escapeHtml(block.text)}</code></pre>`;
       }
       if (block.kind === "quote") {
-        return `<blockquote>${block.lines.map((line) => inlineMarkdownToHtml(line)).join("<br>")}</blockquote>`;
+        return `<blockquote>${block.lines.map((line) => inline(line)).join("<br>")}</blockquote>`;
       }
       if (block.kind === "math") {
         // Document HTML feeds DOCX export and editor walkers, so math stays
         // as its honest delimited source rather than KaTeX-generated markup.
         return `<p>${escapeHtml(block.source)}</p>`;
       }
-      return `<p>${block.lines.map((line) => inlineMarkdownToHtml(line)).join("<br>")}</p>`;
+      return paragraphHtml(block.lines);
     })
     .join("");
 }

@@ -1,4 +1,5 @@
 import { recordApiFailure } from "../diagnostics";
+import { refusedFields } from "./refusedFields";
 
 export const apiBase = normalizeApiBase(import.meta.env.VITE_API_BASE_URL);
 export const DEFAULT_CHAT_TIMEOUT_MS = normalizedPositiveNumber(import.meta.env.VITE_CHAT_TIMEOUT_MS, 75 * 60 * 1000);
@@ -49,6 +50,7 @@ export function authHeaders(userId: string): Record<string, string> {
 
 export class ChatRequestError extends Error {
   status?: number;
+  code?: string;
   partialText?: string;
   /**
    * True when retrying or resuming the request could plausibly succeed —
@@ -57,10 +59,11 @@ export class ChatRequestError extends Error {
    * model) stay false so they surface immediately instead of looping.
    */
   resumable: boolean;
-  constructor(message: string, status?: number, partialText?: string, resumable = false) {
+  constructor(message: string, status?: number, partialText?: string, resumable = false, code?: string) {
     super(message);
     this.name = "ChatRequestError";
     this.status = status;
+    this.code = code;
     this.partialText = partialText;
     this.resumable = resumable;
   }
@@ -106,7 +109,8 @@ export async function apiRequest<ResponseBody>(
 
   if (!response.ok) {
     recordApiFailure(method, path, response.status);
-    throw new ChatRequestError(await readApiError(response), response.status);
+    const { message, code } = await readApiErrorDetails(response);
+    throw new ChatRequestError(message, response.status, undefined, false, code);
   }
   if (response.status === 204) return undefined as ResponseBody;
   return (await response.json()) as ResponseBody;
@@ -135,29 +139,69 @@ export async function apiFileRequest(
   }
   if (!response.ok) {
     recordApiFailure("GET", path, response.status);
-    throw new ChatRequestError(await readApiError(response), response.status);
+    const { message, code } = await readApiErrorDetails(response);
+    throw new ChatRequestError(message, response.status, undefined, false, code);
   }
   return response;
 }
 
-export async function readApiError(response: Response): Promise<string> {
+/** Why the server stopped answering a signed-in workspace. A `signed-out` is a
+ * 401, which can also mean a wrong password: confirm it with `sessionHasEnded`. */
+export type SessionTrouble = "signed-out" | "password-change";
+let sessionTroubleListener: ((trouble: SessionTrouble) => void) | null = null;
+
+/** One listener at a time: the signed-in workspace. Returns how to stop. */
+export function onSessionTrouble(listener: (trouble: SessionTrouble) => void): () => void {
+  sessionTroubleListener = listener;
+  return () => {
+    if (sessionTroubleListener === listener) sessionTroubleListener = null;
+  };
+}
+
+/** Whether the server refuses the stored session itself. Offline is not an answer.
+ * `/api/me` is the smallest route that needs a session; `/api/time` needs none. */
+export async function sessionHasEnded(userId: string): Promise<boolean> {
+  try {
+    return (await fetch(`${apiBase}/api/me`, { headers: authHeaders(userId) })).status === 401;
+  } catch {
+    return false;
+  }
+}
+
+const asksForOwnPassword = (detail: unknown) => isRecord(detail) && detail.code === "password_change_required";
+
+/** What the server's `detail` says, or null when it says nothing. */
+function detailWords(detail: unknown): string | null {
+  if (typeof detail === "string") return detail;
+  if (isRecord(detail) && typeof detail.message === "string") return detail.message;
+  return refusedFields(detail) || (detail === undefined ? null : JSON.stringify(detail));
+}
+
+function parsedErrorDetail(payload: unknown): { message: string; code?: string } | null {
+  const detail = isRecord(payload) ? payload.detail : undefined;
+  const code = isRecord(detail) && typeof detail.code === "string" ? detail.code : undefined;
+  if (asksForOwnPassword(detail)) sessionTroubleListener?.("password-change");
+  const message = detailWords(detail);
+  return message !== null ? { message, code } : null;
+}
+
+export async function readApiErrorDetails(response: Response): Promise<{ message: string; code?: string }> {
+  if (response.status === 401) sessionTroubleListener?.("signed-out");
   const fallback = `Request failed with ${response.status}`;
   try {
-    const payload = (await response.clone().json()) as unknown;
-    if (isRecord(payload)) {
-      const detail = payload.detail;
-      if (typeof detail === "string") return detail;
-      if (detail !== undefined) return JSON.stringify(detail);
-    }
+    const parsed = parsedErrorDetail(await response.clone().json());
+    if (parsed !== null) return parsed;
   } catch {
     // Fall through to the text body/fallback.
   }
-  try {
-    const text = await response.text();
-    return text.trim() || fallback;
-  } catch {
-    return fallback;
-  }
+  const text = await response.text().catch(() => "");
+  return { message: text.trim() || fallback };
+}
+
+/** The words of a refusal. Every failed request passes through here, so this is
+ * also where the workspace hears that its session may be over. */
+export async function readApiError(response: Response): Promise<string> {
+  return (await readApiErrorDetails(response)).message;
 }
 
 export function pathId(id: string) {

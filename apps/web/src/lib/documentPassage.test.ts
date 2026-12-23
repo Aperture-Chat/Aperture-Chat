@@ -176,6 +176,38 @@ describe("findPassage", () => {
   });
 });
 
+describe("letters a PDF does not spell out", () => {
+  /** What pdf.js returns for a LibreOffice PDF whose font joins "ti", "tt", and "Th". */
+  const parts = ["3. Renewal", "Thi\u0002", "s Lease renews automat", "\u0002", "cally for success", "\u0002", "ve one-year terms unless e", "\u0002", "ther party g", "\u0002", "ves wr", "\u0002", "ttee", "n no", "\uFFFD", "ce."];
+  const excerpt = "3. Renewal This Lease renews automatically for successive one-year terms unless either party gives written notice.";
+  const spelled = (located: { part: number; start: number; end: number }[]) =>
+    located.map(({ part, start, end }) => parts[part].slice(start, end)).join("|");
+
+  it("marks the whole passage, not the pieces between them", () => {
+    expect(spelled(findPassage(parts, excerpt))).toBe(parts.join("|").slice(0, -1));
+  });
+
+  it("still finds one sentence of it", () => {
+    const { passage } = locatePassage(parts, excerpt, "This Lease renews automatically for successive one-year terms");
+    expect(spelled(passage)).toBe("Thi\u0002|s Lease renews automat|\u0002|cally for success|\u0002|ve one-year terms");
+  });
+
+  it("does not pass over a different number", () => {
+    const clause = ["The Tenant shall give written notice at least ", "60", " days before the end of the term, and shall then leave the Premises."];
+    const sought = "The Tenant shall give written notice at least 30 days before the end of the term, and shall then leave the Premises.";
+    expect(findPassage(clause, sought).map((range) => range.part)).toEqual([0, 2]);
+  });
+
+  it("marks nothing when the words are different", () => {
+    expect(findPassage(parts, "The Tenant shall keep the Premises in good order and repair, and shall pay all the rent when due.")).toEqual([]);
+  });
+
+  it("does not take a decorative bullet for missing letters", () => {
+    const listed = ["\uF0B7", "Pay the rent on the first day of each month", "\uF0B7", "Keep the premises in good order and repair"];
+    expect(findPassage(listed, "Pay the rent on the first day of each month Keep the premises in good order and repair").map((range) => range.part)).toEqual([1, 2, 3]);
+  });
+});
+
 describe("locatePassage", () => {
   const CHUNK = "Clause 9.1 covers fixtures in full. Clause 9.2 covers ordinary wear in full. Clause 9.3 excludes flood damage.";
 

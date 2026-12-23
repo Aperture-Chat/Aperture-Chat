@@ -47,6 +47,7 @@ from app.core.mfa import (
     pending_seed_aad,
     provisioning_uri,
 )
+from app.core.model_delegation import forget_tenant
 from app.core.personal_data import conceal_text
 from app.core.document_rendition import clear_scratch
 from app.core.attachment_documents import ROOT_DIRECTORY as ATTACHMENT_DOCUMENTS_DIRECTORY
@@ -57,7 +58,7 @@ from app.core.knowledge_walls import (
     wall_field_names,
     wall_group_ids,
 )
-from app.core.policy import knowledge_access_allowed, knowledge_chunk_visible_to_user
+from app.core.policy import knowledge_access_allowed
 from app.core.privacy import (
     conceal_alert,
     conceal_feedback,
@@ -98,6 +99,7 @@ from app.db.engine import (
 )
 from app.db.import_identity_config import (
     A7_RUNTIME_FIELDS,
+    MODEL_COLLECTIONS,
     IdentityConfigImportError,
     IdentityConfigImportReceipt,
     ValidatedIdentityConfigState,
@@ -205,6 +207,13 @@ from app.repositories.identity_cleanup import (
     IdentityCleanupJob,
     IdentityCleanupRepository,
 )
+from app.repositories.record_paging import OlderThan, rows_after
+from app.repositories.legal_holds import (
+    LegalHoldError,
+    assert_tenant_not_held,
+    assert_user_not_held,
+)
+from app.repositories.live_records import keep_live_objects, with_saved_contents
 from app.repositories.matters import MatterDraftRepository
 from app.repositories.data_protection import DataProtectionRepository
 from app.repositories.model_access_requests import ModelAccessRequestRepository
@@ -215,19 +224,6 @@ from app.repositories.usage_budgets import TenantUsageBudgetRepository
 
 logger = logging.getLogger("aperture.seed")
 
-_SEARCH_STOPWORDS = {
-    "and",
-    "are",
-    "for",
-    "from",
-    "into",
-    "the",
-    "this",
-    "that",
-    "what",
-    "with",
-    "your",
-}
 
 OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 OPENROUTER_DEFAULT_MODEL = "openai/gpt-5.5"
@@ -256,6 +252,9 @@ USAGE_RECORDS_MAX = 20_000
 # Keeps one lookup inside the URL length proxies allow; the consoles send batches.
 THREAD_TITLE_LOOKUP_LIMIT = 100
 RUNTIME_STATE_FLUSH_DEBOUNCE_SECONDS = 2.0
+# Stands in for a deleted account as an agent's creator. An agent with no
+# creator at all could stop counting as an agent, and lose its access rules.
+FORMER_AGENT_CREATOR = "Former user"
 
 
 class TenantStoreError(ValueError):
@@ -268,6 +267,10 @@ class TenantConflictError(TenantStoreError):
 
 class FinalTenantDeletionError(TenantStoreError):
     """The platform must always retain at least one tenant."""
+
+
+class HeldTenantDeletionError(FinalTenantDeletionError):
+    """A legal hold still covers chats of the tenant being deleted."""
 
 
 class SessionUserStateError(RuntimeError):
@@ -493,6 +496,8 @@ class SeedStore:
             if active_identity_snapshot is not None
             else None
         )
+        # What the database holds, kept to undo a change that fails to save.
+        self._identity_config_committed: IdentityConfigSqlSnapshot | None = None
         self._identity_config_legacy_import_pending = bool(
             preparation is not None
             and A7_RUNTIME_FIELDS.issubset(preparation.payload)
@@ -802,7 +807,7 @@ class SeedStore:
                 group_ids=["group-litigation", "group-finance"],
                 notes="GPT-style agent profile with Hermes MCP companion enabled.",
                 is_custom=True,
-                created_by="Aperture Platform Owner",
+                created_by="user-owner",
                 context_window=128000,
                 visibility="tenant",
                 agentic_companion="hermes",
@@ -1821,6 +1826,17 @@ class SeedStore:
                 raise KeyError(tenant_id)
             if len(self.tenants) <= 1:
                 raise FinalTenantDeletionError("The final tenant cannot be deleted.")
+            # Before anything goes: once the identity records are gone, the
+            # remaining cleanup has to run to the end and cannot refuse.
+            try:
+                self.application_state_repository.run_transaction(
+                    lambda session: assert_tenant_not_held(session, tenant_id)
+                )
+            except LegalHoldError as exc:
+                raise HeldTenantDeletionError(
+                    f"This workspace has chats on legal hold ({exc.named}), so it cannot be "
+                    "deleted. Release the hold first."
+                ) from exc
 
             user_ids = {user.id for user in self.users.values() if user.tenant_id == tenant_id}
             group_ids = {group.id for group in self.groups.values() if group.tenant_id == tenant_id}
@@ -1910,7 +1926,7 @@ class SeedStore:
             # Global catalog models survive but cannot retain references to the
             # deleted tenant's groups/configuration records.
             for model in self.models.values():
-                model.group_ids = [value for value in model.group_ids if value not in group_ids]
+                forget_tenant(model, tenant_id, group_ids)
                 model.knowledge_config_ids = [
                     value for value in model.knowledge_config_ids if value not in knowledge_ids
                 ]
@@ -1953,35 +1969,12 @@ class SeedStore:
 
             self.tenants.pop(tenant_id)
             self.reconcile_provider_model_counts()
-            expected_digest = self._identity_config_live_digest
-            if expected_digest is None:
-                raise IdentityConfigCorruptionError(
-                    "Active identity/config cache has no relational generation token."
-                )
-            state = scope_provider_credentials_for_import(
-                self.vault,
-                validate_v4_identity_config_state(self._identity_config_live_payload()),
+            cleanup_job = self._commit_deletion(
+                resource_kind="tenant",
+                resource_id=tenant_id,
+                tenant_id=tenant_id,
+                session_cutoff_ms=deletion_cutoff_ms,
             )
-            try:
-                replaced, cleanup_job = (
-                    self.identity_config_repository.replace_active_snapshot_with_cleanup_job(
-                        state=state,
-                        expected_relational_digest=expected_digest,
-                        resource_kind="tenant",
-                        resource_id=tenant_id,
-                        tenant_id=tenant_id,
-                        session_cutoff_ms=deletion_cutoff_ms,
-                        cleanup_job_id=f"identity-cleanup-{uuid4()}",
-                    )
-                )
-            except Exception:
-                current = self.identity_config_repository.load_active_snapshot()
-                if current is not None:
-                    self._load_identity_config_snapshot(current)
-                    self._identity_config_live_digest = current.relational_digest
-                raise
-            self._identity_config_live_digest = replaced.relational_digest
-            self._runtime_state_dirty = False
             cleanup_counts = self._run_identity_cleanup_job(cleanup_job)
             self.record_audit(
                 actor,
@@ -2649,6 +2642,11 @@ class SeedStore:
                 raise SessionUserStateError("The user selected for deletion is no longer current.")
             if preserve_last_active_admin and current is not None and current.active:
                 self._assert_active_administrative_peer_locked(current)
+            # Asked again inside the purge transaction. Asked here first because
+            # the steps before that purge cannot be undone.
+            self.application_state_repository.run_transaction(
+                lambda session: assert_user_not_held(session, user_id)
+            )
             deletion_cutoff_ms = int(datetime.now(UTC).timestamp() * 1000)
             self.application_state_repository.advance_session_issued_before_ms_strict(
                 user_id,
@@ -2684,15 +2682,39 @@ class SeedStore:
             _release_library_items_of_deleted_user(
                 [*self.prompt_templates.values(), *self.skill_files.values()], user_id
             )
+            self._release_workspace_ties_locked(user_id)
+            self._forget_agent_creator_locked(user_id)
             # Last, because removing a saved sign-in saves the store.
             self._release_tools_of_deleted_user_locked(user_id)
             return removed
+
+    def _release_workspace_ties_locked(self, user_id: str, *, keep_tenant_id: str | None = None) -> None:
+        """Let go of what ties a person to a workspace they are leaving.
+
+        Their knowledge bases stay with the workspace: without an owner, one
+        that no group shares is for administrators alone. The sign-ins they
+        gave its connectors were personal, so those are removed. Ties to
+        ``keep_tenant_id`` are left as they are.
+        """
+        for config in self.knowledge_configs.values():
+            if config.owner_user_id == user_id and config.tenant_id != keep_tenant_id:
+                config.owner_user_id = None
+        for config in self.connector_configs.values():
+            if config.tenant_id != keep_tenant_id:
+                self._configuration_secrets.pop(f"connector-user-oauth:{config.id}:{user_id}", None)
 
     def _release_tools_of_deleted_user_locked(self, user_id: str) -> None:
         # The sign-in on an Only me connection was the deleted person's own.
         # It must not wait for a platform owner to switch the connection back on.
         for config in _release_tools_of_deleted_user(self.tool_configs.values(), user_id):
             self.forget_tool_credentials(config)
+
+    def _forget_agent_creator_locked(self, user_id: str) -> None:
+        # A later account may reuse this id and must not open the private
+        # agents of the person who had it. They stay with administrators.
+        for model in self.models.values():
+            if model.created_by == user_id:
+                model.created_by = FORMER_AGENT_CREATOR
 
     def _forget_group_creator_locked(self, user_id: str) -> None:
         # User ids can be reused (create_user takes any id; SSO ids derive
@@ -2733,8 +2755,35 @@ class SeedStore:
             except Exception:  # noqa: BLE001 - alerting must never break auditing
                 logger.exception("Alert evaluation failed for %s", event.action)
             if runtime_state_changed:
-                self.save_runtime_state()
+                try:
+                    self.save_runtime_state()
+                except Exception:
+                    self._record_change_not_saved(event)
+                    raise
             return event
+
+    def _record_change_not_saved(self, event: AuditEvent) -> None:
+        """Say in the trail that the change ``event`` describes was undone.
+
+        The trail is written first so no change can go unrecorded, which means
+        it already shows a change that then failed to save.
+        """
+        action = "audit.change_not_saved"
+        metadata: dict[str, object] = {"audit_event_id": event.id, "action": event.action}
+        correction = event.model_copy(
+            update={
+                "id": f"audit-{uuid4()}",
+                "action": action,
+                "action_type": _audit_action_type(action, metadata),
+                "detail": f"{event.action} could not be saved, so it did not take effect.",
+                "metadata": metadata,
+                "created_at": datetime.now(UTC),
+            }
+        )
+        try:
+            self.application_state_repository.append_audit_with_outbox(correction)
+        except Exception:  # noqa: BLE001 - the failed save is what the caller must see
+            logger.exception("Could not record that %s was not saved", event.action)
 
     def record_usage(
         self,
@@ -2790,6 +2839,7 @@ class SeedStore:
         through_date: str | None = None,
         newest_first: bool = False,
         limit: int | None = None,
+        older_than: OlderThan | None = None,
     ) -> list[UsageRecord]:
         """Query SQL-owned usage with the consoles' inclusive date semantics."""
 
@@ -2819,6 +2869,7 @@ class SeedStore:
             created_through=None if invalid_date_filter else created_through,
             newest_first=newest_first,
             limit=None if invalid_date_filter else limit,
+            older_than=older_than,
         )
         if invalid_date_filter:
             records = [
@@ -3772,6 +3823,9 @@ class SeedStore:
             current.tenant_id = tenant_id
             current.group_ids = list(group_ids)
             current.active = active
+            # A platform owner belongs to no workspace and may hold ties in any.
+            if role != Role.PLATFORM_OWNER:
+                self._release_workspace_ties_locked(current.id, keep_tenant_id=tenant_id)
             self._return_only_me_tools_to_admins_locked(current, updated_by)
             return advanced
 
@@ -4382,6 +4436,34 @@ class SeedStore:
     def _load_identity_config_snapshot(self, snapshot: IdentityConfigSqlSnapshot) -> None:
         """Replace the in-process cache from detached active SQL/vector rows."""
 
+        self._load_snapshot_records(snapshot)
+        self._identity_config_committed = snapshot
+
+        sql_config_ids = set(self.knowledge_configs)
+        vector_config_ids = self.vector_store.knowledge_config_ids()
+        orphaned = sorted(vector_config_ids.difference(sql_config_ids))
+        if orphaned:
+            raise IdentityConfigCorruptionError(
+                "Vector authority contains an unknown knowledge configuration."
+            )
+        self.knowledge_documents = {
+            config_id: self.vector_store.documents_for(config_id)
+            for config_id in sql_config_ids
+        }
+        self.knowledge_chunks = {
+            config_id: self.vector_store.chunks_for(config_id)
+            for config_id in sql_config_ids
+        }
+        # Chunks stored while embeddings were unavailable get vectors later.
+        self.vector_store.request_dense_backfill()
+        for rule in self.alert_rules.values():
+            runtime = self.application_state_repository.get_alert_rule_runtime(rule.id)
+            rule.last_triggered_at = (
+                runtime.last_triggered_at if runtime is not None else None
+            )
+
+    def _load_snapshot_records(self, snapshot: IdentityConfigSqlSnapshot) -> None:
+        """Fill every configuration collection with copies of the saved records."""
         collections = snapshot.collections
 
         def records(name: str) -> dict[str, Any]:
@@ -4433,28 +4515,51 @@ class SeedStore:
         self._encrypted_keys = dict(snapshot.encrypted_provider_keys)
         self._configuration_secrets = dict(snapshot.configuration_secrets)
 
-        sql_config_ids = set(self.knowledge_configs)
-        vector_config_ids = self.vector_store.knowledge_config_ids()
-        orphaned = sorted(vector_config_ids.difference(sql_config_ids))
-        if orphaned:
-            raise IdentityConfigCorruptionError(
-                "Vector authority contains an unknown knowledge configuration."
-            )
-        self.knowledge_documents = {
-            config_id: self.vector_store.documents_for(config_id)
-            for config_id in sql_config_ids
-        }
-        self.knowledge_chunks = {
-            config_id: self.vector_store.chunks_for(config_id)
-            for config_id in sql_config_ids
-        }
-        # Chunks stored while embeddings were unavailable get vectors later.
-        self.vector_store.request_dense_backfill()
+    def _restore_committed_state(self) -> None:
+        """Undo, in memory, every change made since the last save that worked.
+
+        Each record keeps its object, because requests in progress still hold
+        it. The index is brought back in line as well: sharing and ethical
+        walls are copied there before the save that has just failed.
+        """
+        snapshot = self._identity_config_committed
+        if snapshot is None:
+            return
+        live = {name: getattr(self, name) for name in MODEL_COLLECTIONS}
+        platform_settings, email_settings = self.platform_settings, self.email_settings
+        # When a rule last fired is kept outside the saved configuration.
+        fired = {rule.id: rule.last_triggered_at for rule in self.alert_rules.values()}
+        self._load_snapshot_records(snapshot)
+        groups_changed = live["groups"] != self.groups
+        reindex = [
+            config_id
+            for config_id, saved in self.knowledge_configs.items()
+            if groups_changed or live["knowledge_configs"].get(config_id) != saved
+        ]
+        for name, records in live.items():
+            setattr(self, name, keep_live_objects(records, getattr(self, name)))
+        self.platform_settings = with_saved_contents(platform_settings, self.platform_settings)
+        self.email_settings = with_saved_contents(email_settings, self.email_settings)
         for rule in self.alert_rules.values():
-            runtime = self.application_state_repository.get_alert_rule_runtime(rule.id)
-            rule.last_triggered_at = (
-                runtime.last_triggered_at if runtime is not None else None
-            )
+            rule.last_triggered_at = fired.get(rule.id)
+        try:
+            self._restore_knowledge_index(reindex)
+        except Exception:  # noqa: BLE001 - the failed save is what the caller must see
+            logger.exception("The knowledge index could not be brought back after a failed save")
+
+    def _restore_knowledge_index(self, changed_config_ids: list[str]) -> None:
+        for cache in (self.knowledge_documents, self.knowledge_chunks):
+            for config_id in set(cache).difference(self.knowledge_configs):
+                del cache[config_id]
+        for config_id in self.knowledge_configs:
+            if config_id not in self.knowledge_documents:
+                self.knowledge_documents[config_id] = self.vector_store.documents_for(config_id)
+            if config_id not in self.knowledge_chunks:
+                self.knowledge_chunks[config_id] = self.vector_store.chunks_for(config_id)
+        for config_id in changed_config_ids:
+            config = self.knowledge_configs[config_id]
+            self.update_knowledge_acl(config)
+            self.reapply_knowledge_walls(config)
 
     def _write_runtime_state(self) -> None:
         if self._identity_config_metadata is None:
@@ -4465,18 +4570,38 @@ class SeedStore:
             )
             return
 
+        self._commit_configuration(self.identity_config_repository.replace_active_snapshot)
+
+    def _commit_deletion(self, **deletion: Any) -> IdentityCleanupJob:
+        """Save a deletion together with the job that clears what it owned."""
+        jobs: list[IdentityCleanupJob] = []
+
+        def replace_with_job(**generation: Any) -> IdentityConfigSqlSnapshot:
+            replaced, job = self.identity_config_repository.replace_active_snapshot_with_cleanup_job(
+                **generation,
+                **deletion,
+                cleanup_job_id=f"identity-cleanup-{uuid4()}",
+            )
+            jobs.append(job)
+            return replaced
+
+        self._commit_configuration(replace_with_job)
+        self._runtime_state_dirty = False
+        return jobs[0]
+
+    def _commit_configuration(self, write: Callable[..., IdentityConfigSqlSnapshot]) -> None:
+        """Save the configuration in memory, or put memory back as it was saved."""
         expected_digest = self._identity_config_live_digest
         if expected_digest is None:
             raise IdentityConfigCorruptionError(
                 "Active identity/config cache has no relational generation token."
             )
-        state = scope_provider_credentials_for_import(
-            self.vault,
-            validate_v4_identity_config_state(self._identity_config_live_payload()),
-        )
         try:
-            replaced = self.identity_config_repository.replace_active_snapshot(
-                state=state,
+            replaced = write(
+                state=scope_provider_credentials_for_import(
+                    self.vault,
+                    validate_v4_identity_config_state(self._identity_config_live_payload()),
+                ),
                 expected_relational_digest=expected_digest,
             )
         except IdentityConfigSnapshotConflict:
@@ -4491,6 +4616,10 @@ class SeedStore:
             self._load_identity_config_snapshot(current)
             self._identity_config_live_digest = current.relational_digest
             raise
+        except Exception:
+            self._restore_committed_state()
+            raise
+        self._identity_config_committed = replaced
         self._identity_config_live_digest = replaced.relational_digest
 
     def _load_runtime_state(self) -> None:
@@ -4952,35 +5081,12 @@ class SeedStore:
                         if knowledge_id != config_id
                     ]
 
-            expected_digest = self._identity_config_live_digest
-            if expected_digest is None:
-                raise IdentityConfigCorruptionError(
-                    "Active identity/config cache has no relational generation token."
-                )
-            state = scope_provider_credentials_for_import(
-                self.vault,
-                validate_v4_identity_config_state(self._identity_config_live_payload()),
+            cleanup_job = self._commit_deletion(
+                resource_kind="knowledge_config",
+                resource_id=config_id,
+                tenant_id=config.tenant_id,
+                session_cutoff_ms=None,
             )
-            try:
-                replaced, cleanup_job = (
-                    self.identity_config_repository.replace_active_snapshot_with_cleanup_job(
-                        state=state,
-                        expected_relational_digest=expected_digest,
-                        resource_kind="knowledge_config",
-                        resource_id=config_id,
-                        tenant_id=config.tenant_id,
-                        session_cutoff_ms=None,
-                        cleanup_job_id=f"identity-cleanup-{uuid4()}",
-                    )
-                )
-            except Exception:
-                current = self.identity_config_repository.load_active_snapshot()
-                if current is not None:
-                    self._load_identity_config_snapshot(current)
-                    self._identity_config_live_digest = current.relational_digest
-                raise
-            self._identity_config_live_digest = replaced.relational_digest
-            self._runtime_state_dirty = False
             self._run_identity_cleanup_job(cleanup_job)
 
     def delete_knowledge_document(
@@ -5035,20 +5141,7 @@ class SeedStore:
             if (config := self.knowledge_configs.get(config_id)) is not None
             and knowledge_access_allowed(actor, config)
         ]
-        vector_hits = self.vector_store.search(actor, config_ids, query, limit=limit)
-        if vector_hits:
-            return vector_hits
-        query_terms = _tokenize(query)
-        candidates: list[KnowledgeChunk] = []
-        for config_id in config_ids:
-            for chunk in self.knowledge_chunks.get(config_id, []):
-                if not knowledge_chunk_visible_to_user(actor, chunk):
-                    continue
-                score = _chunk_score(chunk, query_terms, query)
-                candidates.append(chunk.model_copy(update={"score": score}))
-        ranked = [chunk for chunk in candidates if chunk.score > 0.1] or candidates
-        ranked.sort(key=lambda chunk: (-chunk.score, chunk.source_name.lower(), chunk.ordinal))
-        return [deepcopy(chunk) for chunk in ranked[:limit]]
+        return self.vector_store.search(actor, config_ids, query, limit=limit)
 
     def update_knowledge_acl(self, config: KnowledgeConfig) -> None:
         """Copy a knowledge base's current sharing onto its indexed content."""
@@ -5294,16 +5387,26 @@ class SeedStore:
     def chat_folders_for(self, actor: User) -> list[ChatFolder]:
         # Folders follow the same personal ownership boundary as their threads.
         with self._store_lock:
-            return self.application_state_repository.list_chat_folders_for_owner(
+            folders = self.application_state_repository.list_chat_folders_for_owner(
                 owner_user_id=actor.id,
                 tenant_id=actor.tenant_id,
                 allow_cross_tenant=actor.role == Role.PLATFORM_OWNER,
                 newest_first=True,
             )
+        return [self._concealed_folder(folder) for folder in folders]
+
+    def _concealed_folder(self, folder: ChatFolder) -> ChatFolder:
+        """A folder's notes are held to personal-data protection like a chat's
+        own text: concealed when saved, and again when read, for notes written
+        before the organization turned protection on."""
+        if not folder.instructions:
+            return folder
+        notes = conceal_title(folder.instructions, privacy_policy_for(self, folder.tenant_id))
+        return folder if notes == folder.instructions else folder.model_copy(update={"instructions": notes})
 
     def save_chat_folder(self, folder: ChatFolder) -> ChatFolder:
         with self._store_lock:
-            return self.application_state_repository.upsert_chat_folder(folder)
+            return self.application_state_repository.upsert_chat_folder(self._concealed_folder(folder))
 
     def delete_chat_folder(self, folder_id: str) -> tuple[ChatFolder | None, list[str]]:
         with self._store_lock:
@@ -5388,9 +5491,13 @@ class SeedStore:
                 thread_id, message_id, check=check
             )
 
-    def delete_chat_thread(self, thread_id: str) -> ChatThread | None:
+    def delete_chat_thread(
+        self, thread_id: str, *, deleted_by_user_id: str | None = None
+    ) -> ChatThread | None:
         with self._store_lock:
-            return self.application_state_repository.delete_chat_thread(thread_id, protect_holds=True)
+            return self.application_state_repository.delete_chat_thread(
+                thread_id, protect_holds=True, deleted_by_user_id=deleted_by_user_id
+            )
 
     def save_chat_attachment(self, attachment: ChatAttachment) -> ChatAttachment:
         with self._store_lock:
@@ -5411,11 +5518,19 @@ class SeedStore:
         return saved
 
     def list_chat_feedback(
-        self, *, tenant_id: str | None = None, limit: int | None = 200
+        self,
+        *,
+        tenant_id: str | None = None,
+        visible_user_ids: Collection[str] | None = None,
+        limit: int | None = 200,
+        older_than: OlderThan | None = None,
     ) -> list[ChatFeedbackRecord]:
         with self._store_lock:
             records = self.application_state_repository.list_chat_feedback(
-                tenant_id=tenant_id, limit=limit
+                tenant_id=tenant_id,
+                visible_user_ids=visible_user_ids,
+                limit=limit,
+                older_than=older_than,
             )
         policies: dict[str, TenantPrivacyPolicy] = {}
         concealed: list[ChatFeedbackRecord] = []
@@ -5654,15 +5769,22 @@ class SeedStore:
         # actor is a platform owner previewing the tenant admin console.
         return [user for user in self.visible_users_for(actor) if user.role != Role.PLATFORM_OWNER]
 
-    def audit_events_newest_first(self, limit: int | None = None) -> list[AuditEvent]:
+    def audit_events_newest_first(
+        self, limit: int | None = None, older_than: OlderThan | None = None
+    ) -> list[AuditEvent]:
         with self._store_lock:
             return self.application_state_repository.list_audit(
                 newest_first=True,
                 limit=limit,
+                older_than=older_than,
             )
 
     def tenant_audit_events_newest_first(
-        self, tenant_id: str | None, limit: int | None = None, offset: int = 0
+        self,
+        tenant_id: str | None,
+        limit: int | None = None,
+        offset: int = 0,
+        older_than: OlderThan | None = None,
     ) -> list[AuditEvent]:
         # Tenant-scoped trail: platform-owner-only actions (key reveals, provider
         # mutations) are recorded without a tenant_id and never appear here.
@@ -5674,6 +5796,7 @@ class SeedStore:
                 newest_first=True,
                 limit=limit,
                 offset=offset,
+                older_than=older_than,
             )
 
     def audit_event_count(
@@ -5697,6 +5820,7 @@ class SeedStore:
         scope: str | None = None,
         tenant_id: str | None = None,
         limit: int | None = None,
+        older_than: OlderThan | None = None,
     ) -> list[AlertNotification]:
         with self._store_lock:
             return self.application_state_repository.list_alert_notifications(
@@ -5705,6 +5829,7 @@ class SeedStore:
                 tenant_visible=scope == "tenant",
                 newest_first=True,
                 limit=limit,
+                older_than=older_than,
             )
 
     def set_alert_notification_archived(
@@ -5766,7 +5891,9 @@ class SeedStore:
         *,
         user_id: str | None = None,
         thread_id: str | None = None,
+        visible_user_ids: Collection[str] | None = None,
         limit: int | None = None,
+        older_than: OlderThan | None = None,
     ) -> list[UserPromptRecord]:
         active_alert_counts = Counter(
             (alert.user_id, alert.thread_id)
@@ -5782,6 +5909,8 @@ class SeedStore:
             if tenant_id is not None and thread.tenant_id != tenant_id:
                 continue
             if user_id is not None and thread.owner_user_id != user_id:
+                continue
+            if visible_user_ids is not None and thread.owner_user_id not in visible_user_ids:
                 continue
             # Audit drilldown: the console fetches one thread's full
             # conversation so the preview can show every exchange, not just
@@ -5836,8 +5965,13 @@ class SeedStore:
                         alert_count=active_alert_counts[(thread.owner_user_id, thread.id)],
                     )
                 )
-        records.sort(key=_prompt_record_sort_key, reverse=True)
-        return records[:limit] if limit is not None else records
+        # A branched chat keeps the times of the chat it came from, so the chat
+        # decides between prompts of one time. Prompts of one chat keep their order.
+        records.sort(key=lambda record: (_prompt_record_time(record), record.thread_id), reverse=True)
+        older = rows_after(
+            records, older_than, time_of=_prompt_record_time, id_of=lambda record: record.id
+        )
+        return list(older[:limit])
 
     def record_security_alert(self, alert: SecurityAlert) -> SecurityAlert:
         alert = conceal_alert(alert, privacy_policy_for(self, alert.tenant_id))
@@ -5949,58 +6083,6 @@ def knowledge_sync_status(provider_status: str) -> str:
     if provider_status == "error":
         return "error"
     return "stale"
-
-
-def _chunk_score(chunk: KnowledgeChunk, query_terms: set[str], query: str) -> float:
-    searchable = f"{chunk.source_name} {chunk.text}".lower()
-    if not query_terms:
-        return 0.1
-    lexical_score = 0.0
-    for term in query_terms:
-        lexical_score += searchable.count(term)
-    normalized_query = " ".join(query.lower().split())
-    exact_score = 0.0
-    if normalized_query and normalized_query in searchable:
-        exact_score = 4.0
-    vector_score = _cosine_similarity(_text_vector(query), _text_vector(searchable))
-    # Keep zero-overlap chunks available as deterministic fallback context.
-    score = exact_score + lexical_score + vector_score
-    return score if score > 0 else 0.1
-
-
-def _tokenize(value: str) -> set[str]:
-    return set(_text_vector(value).keys())
-
-
-def _text_vector(value: str) -> dict[str, float]:
-    vector: dict[str, float] = defaultdict(float)
-    for raw_token in re.findall(r"[a-zA-Z0-9]+", value.lower()):
-        token = _normalize_search_token(raw_token)
-        if token is None:
-            continue
-        vector[token] += 1.0
-    return dict(vector)
-
-
-def _normalize_search_token(token: str) -> str | None:
-    if len(token) <= 2 or token in _SEARCH_STOPWORDS:
-        return None
-    if len(token) > 4 and token.endswith("s"):
-        token = token[:-1]
-    return token
-
-
-def _cosine_similarity(left: dict[str, float], right: dict[str, float]) -> float:
-    if not left or not right:
-        return 0.0
-    dot_product = sum(weight * right.get(token, 0.0) for token, weight in left.items())
-    if dot_product <= 0:
-        return 0.0
-    left_norm = sum(weight * weight for weight in left.values()) ** 0.5
-    right_norm = sum(weight * weight for weight in right.values()) ** 0.5
-    if left_norm == 0 or right_norm == 0:
-        return 0.0
-    return dot_product / (left_norm * right_norm)
 
 
 def _chunks_from_documents(
@@ -6259,7 +6341,7 @@ def _audit_detail(metadata: dict[str, object]) -> str:
     return _clipped("; ".join(parts))
 
 
-def _prompt_record_sort_key(record: UserPromptRecord) -> datetime:
+def _prompt_record_time(record: UserPromptRecord) -> datetime:
     value = record.created_at_iso or ""
     if value:
         try:

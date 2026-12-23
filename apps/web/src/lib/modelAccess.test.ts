@@ -3,6 +3,7 @@ import { sampleData } from "../data/sampleData";
 import { mapConnectorCatalogWithConfigs } from "./api/bootstrap";
 import type { BootstrapData, ModelConfig } from "./types";
 import {
+  agentProfileCreatorMatches,
   agentProfileVisibleToUser,
   approvedWorkspaceModels,
   isImageGenerationModel,
@@ -208,6 +209,26 @@ test.each([usableModels, approvedWorkspaceModels])("cached agent profiles follow
   expect(models({ ...data, models: [base, { ...agent, visibility: "private" }] })).toEqual([base]);
 });
 
+test("a private agent is its creator's by account, never by a name someone else can take", () => {
+  const agent: ModelConfig = {
+    ...connectedOpenRouterModel,
+    id: "agent-private-casey",
+    is_custom: true,
+    created_by: "user-casey",
+    visibility: "private",
+    group_ids: [],
+  };
+  const isMine = (created_by: string | undefined, me = regularUser) =>
+    agentProfileCreatorMatches({ ...sampleData, me }, { ...agent, created_by });
+  const casey = sampleData.users.find((user) => user.id === "user-casey")!;
+
+  expect(isMine("user-casey", casey)).toBe(true);
+  expect(isMine("user-casey")).toBe(false);
+  expect(isMine(regularUser.display_name)).toBe(false);
+  expect(isMine(regularUser.email)).toBe(false);
+  expect(isMine(undefined)).toBe(false);
+});
+
 test("agent profile visibility keeps owners and admins above user scopes", () => {
   const privateAgent: ModelConfig = {
     ...connectedOpenRouterModel,
@@ -215,7 +236,7 @@ test("agent profile visibility keeps owners and admins above user scopes", () =>
     name: "Casey Private Agent",
     platform_enabled: false,
     is_custom: true,
-    created_by: "Casey Doe",
+    created_by: "user-casey",
     visibility: "private",
     group_ids: [],
     meta_prompt: "Keep this workspace private to the creator.",
@@ -224,7 +245,7 @@ test("agent profile visibility keeps owners and admins above user scopes", () =>
     ...privateAgent,
     id: "agent-finance-only",
     name: "Finance Agent",
-    created_by: "Alex Morgan",
+    created_by: "user-admin",
     visibility: "group",
     group_ids: ["group-finance"],
   };
@@ -232,7 +253,7 @@ test("agent profile visibility keeps owners and admins above user scopes", () =>
     ...privateAgent,
     id: "agent-tenant-wide",
     name: "Tenant Wide Agent",
-    created_by: "Alex Morgan",
+    created_by: "user-admin",
     visibility: "tenant",
   };
   const admin = sampleData.users.find((user) => user.id === "user-admin")!;

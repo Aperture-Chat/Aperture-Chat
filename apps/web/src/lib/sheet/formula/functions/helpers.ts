@@ -35,6 +35,11 @@ export function argAt(args: Value[], index: number): Scalar | undefined {
   return index < args.length ? toScalar(args[index]) : undefined;
 }
 
+/** Whether a formula is itself a subtotal, whose result other subtotals leave out. */
+export function isSubtotalFormula(formula: string): boolean {
+  return /\b(?:SUBTOTAL|AGGREGATE)\s*\(/i.test(formula);
+}
+
 /** Functions made by liftScalar, so recalc can tell that =LEN(A2:A9) spills. */
 const LIFTED = new WeakSet<object>();
 
@@ -111,6 +116,13 @@ export function finite(value: number): number | SheetError {
   return value === 0 ? 0 : value;
 }
 
+/** "^" and POWER. */
+export function power(base: number, exponent: number): number | SheetError {
+  if (base === 0 && exponent === 0) return ERR.num;
+  if (base === 0 && exponent < 0) return ERR.div0;
+  return base ** exponent;
+}
+
 /** An aggregate over collectNumbers: =STDEV(A1:A9, 4). */
 export function numbersFn(fn: (numbers: number[]) => number | SheetError): NonNullable<FunctionSpec["fn"]> {
   return (args, ctx) => {
@@ -149,11 +161,7 @@ function referenceNumbersA(arg: Value, out: number[]): SheetError | null {
 
 /* ------------------------------------------------------------------ numbers */
 
-export function total(numbers: number[]): number {
-  let sum = 0;
-  for (const item of numbers) sum += item;
-  return sum;
-}
+export { total } from "../numbers";
 
 /** Math.max without spreading, so a 200,000-cell range cannot overflow the stack. */
 export function largest(numbers: number[]): number {

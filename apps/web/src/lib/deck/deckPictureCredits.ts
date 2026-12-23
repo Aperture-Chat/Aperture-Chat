@@ -8,7 +8,7 @@
  */
 
 import {
-  MAX_NOTES_CHARS,
+  MAX_DECK_TEXT_CHARS,
   deckPictureRegions,
   deckSlidePicture,
   withDeckSlidePicture,
@@ -66,7 +66,7 @@ export function withCommonsPhoto(
   if (!deckSlidePicture(slide, region)) return null;
   const own = notesWithoutCredit(slide.notes, region).trimEnd();
   const notes = `${own}${own ? "\n\n" : ""}${creditLine(region, photo)}`;
-  if (notes.length > MAX_NOTES_CHARS) return null;
+  if (notes.length > MAX_DECK_TEXT_CHARS) return null;
   return { ...withDeckSlidePicture(slide, image, region), notes } as DeckSlide;
 }
 
@@ -79,15 +79,17 @@ export function withUncreditedPicture(slide: DeckSlide, region: string, image: D
 
 const CREDIT_LINE = /^Photo credit \((Slide picture|Picture [a-z0-9]{1,12})\): /;
 
-/** The slide without credit lines for picture blocks that no longer show a
- * picture (a deleted block, a layout with no picture). Unchanged when every
- * credited photo is still there. */
+/** The slide without credit lines for picture blocks that no longer hold a
+ * picture (a deleted block). A photo set aside by a layout with no picture
+ * keeps its credit, since it may be put back. Unchanged when every credited
+ * photo is still there. */
 export function withoutStalePictureCredits(slide: DeckSlide): DeckSlide {
   const shown = new Set(
     deckPictureRegions(slide)
       .filter((region) => deckSlidePicture(slide, region)?.src)
       .map(deckPictureBlockName),
   );
+  if (slide.setAside?.image) shown.add(deckPictureBlockName("image"));
   const notes = notesWithoutLines(slide.notes, (line) => {
     const name = CREDIT_LINE.exec(line)?.[1];
     return name !== undefined && !shown.has(name);

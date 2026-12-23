@@ -52,13 +52,13 @@
   --teal-ring: rgba(10, 164, 181, 0.32);
   --accent: var(--teal);
 
-  --green: #14883e;
+  --green: #0f7635;
   --green-soft: #e7f7ed;
   --green-border: #bfe6cc;
   --orange: #b9700a;
   --orange-soft: #fef4e4;
   --orange-border: #f0cd95;
-  --red: #cf3030;
+  --red: #c22a2a;
   --red-soft: #fdeeee;
   --red-border: #f2bcbc;
   --blue: #2563eb;
@@ -986,7 +986,7 @@ button:disabled {
 
 .chat-library-toggle:hover,
 .chat-library-toggle[aria-expanded="true"] {
-  color: var(--teal);
+  color: var(--accent-ink);
 }
 
 .sidebar-dark .chat-library-toggle[aria-expanded="true"] {
@@ -1432,42 +1432,6 @@ a.nav-item {
 
 .sidebar-dark .folder-children {
   border-left-color: rgba(59, 211, 225, 0.24);
-}
-
-.folder-delete-button {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 28px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--faint);
-  opacity: 0;
-  transition:
-    opacity var(--speed) var(--ease),
-    color var(--speed) var(--ease),
-    background var(--speed) var(--ease);
-}
-
-.folder-row-shell:hover .folder-delete-button,
-.folder-row-shell:focus-within .folder-delete-button {
-  opacity: 1;
-}
-
-.folder-delete-button:hover {
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
-}
-
-.theme-dark .folder-delete-button,
-.sidebar-dark .folder-delete-button {
-  color: #ffffff;
-}
-
-.sidebar-dark .folder-delete-button:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
 }
 
 .folder-row small {
@@ -5477,10 +5441,14 @@ a.nav-item {
 
 .document-canvas ol ol {
   margin: 6px 0 6px;
+}
+
+/* A list pasted or opened with its own lettering ("a.", "i.") keeps it. */
+.document-canvas ol ol:not([type]) {
   list-style-type: decimal;
 }
 
-.document-canvas ol ol ol {
+.document-canvas ol ol ol:not([type]) {
   list-style-type: lower-alpha;
 }
 
@@ -5963,8 +5931,9 @@ a.nav-item {
   color: var(--green);
 }
 
+/* Words, so the readable amber rather than --orange, which is for dots and edges. */
 .pill-warning {
-  color: var(--orange);
+  color: var(--warning-text);
 }
 
 .pill-danger {
@@ -10233,14 +10202,26 @@ button.toggle {
 /* Scoped under .provider-card to outrank its `> :not(.panel-header) { padding: 0 }` reset. */
 .provider-card > .provider-connection-editor {
   grid-column: 1 / -1;
+  container-type: inline-size;
   grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  min-width: 0;
   margin: 0;
   padding: 12px;
 }
 
+@container (max-width: 371px) {
+  .provider-card > .provider-connection-editor > .wide-field {
+    grid-column: auto;
+  }
+}
+
+/* Span the full editor width so Save Connection and Cancel stay inside the
+   card border instead of overflowing a narrow auto-fit field track. */
 .provider-editor-actions {
+  grid-column: 1 / -1;
   display: flex;
-  align-items: end;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
@@ -10248,6 +10229,7 @@ button.toggle {
 .provider-editor-actions .primary-button,
 .provider-editor-actions .secondary-button {
   min-height: var(--control-height);
+  max-width: 100%;
   white-space: nowrap;
 }
 
@@ -11415,7 +11397,7 @@ dd {
   border: 0;
   border-radius: calc(var(--radius-sm) - 2px);
   background: transparent;
-  color: var(--teal);
+  color: var(--accent-ink);
   font: inherit;
   font-size: 12px;
   font-weight: 700;
@@ -15156,6 +15138,7 @@ button.owner-doc-card:hover {
   background: var(--surface);
   color: var(--text);
   padding: 0 var(--control-padding-x);
+  font-family: inherit;
   font-size: var(--control-font-size);
   line-height: var(--control-line-height);
   font-weight: 650;
@@ -23441,6 +23424,11 @@ button.retention-tagged-title:focus-visible strong {
     align-items: start;
   }
 
+  /* Wraps instead of running under the close button at 320px. */
+  .draft-redline-qualifier {
+    white-space: normal;
+  }
+
   .draft-redline-selectors {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -24275,7 +24263,7 @@ button.retention-tagged-title:focus-visible strong {
   margin-left: auto;
   font-size: 11px;
   font-weight: 650;
-  color: color-mix(in srgb, var(--muted) 80%, transparent);
+  color: var(--muted);
 }
 
 .deck-notes-input {
@@ -24660,7 +24648,7 @@ button.retention-tagged-title:focus-visible strong {
 }
 
 .budget-usage-card > span {
-  color: var(--teal-strong);
+  color: var(--accent-ink);
   font-size: 12px;
   font-weight: 760;
 }

@@ -236,6 +236,83 @@ Use the health URL configured for your deployment and confirm that the API,
 web application, and reverse proxy are healthy before routing production
 traffic.
 
+## New Since v0.5.35
+
+Aperture Chat v0.5.36 adds Review tables, workspace-wide search, folders with
+standing notes and knowledge, live MCP tool steps, local pictures and persisted
+versions in Drafts, gateway content filter enforcement across all routes, and
+broad authentication, sync, PDF, and interface hardening.
+
+- **Review tables.** Ask the same questions of up to 40 documents (up to 20
+  questions and 200 answers) and read cited answers in a table with Excel and
+  CSV export. Each review stays private to its creator and re-checks document
+  access and content filters on every read and run. Running reviews also poll
+  slowly in background tabs so Answer alerts fire when a review finishes.
+- **Search everything.** Open **Search** (`⌘K` or `Ctrl K`) to search chats,
+  documents, drafts, reviews, agents, and automations in any word order and
+  without regard to accents. Names rank ahead of mentions, and documents open
+  at the matching page.
+- **Folders with notes and knowledge.** Use **Folder settings** to set standing
+  notes and knowledge bases inherited by chats in that folder and its
+  subfolders, and start chats directly with **New chat in this folder**.
+  Deleting a parent folder moves its child folders up to its parent instead of
+  leaving them orphaned.
+- **Chat actions and alerts.** Download a conversation as Word (`.docx`) or
+  Markdown (`.md`), delete chats permanently unless held, queue messages,
+  quote selections into a reply, listen with read-aloud, and get **Answer
+  alerts** in the browser tab and optionally on the computer without naming the
+  chat. The selection ask button no longer traps `Tab` focus or steals focus
+  from open dialogs.
+- **Drafts pictures, versions, and sync.** Insert local pictures from a file,
+  paste, or drop directly inside a document. Saved versions persist on the
+  server across reloads and devices (spreadsheet comparison considers the last
+  20 saved versions). Shared-draft syncing prevents slow-connection overwrites
+  and stops retrying cleanly on ended sessions (`401`) or required password
+  changes (`403`), without flushing edits to a dead session. Shifted
+  spreadsheet follow indices stay clamped within sheet bounds.
+- **Prompts with blanks.** Write `{{field_name}}` in a prompt to fill in
+  per-message values from a short form when picked in chat.
+- **Live MCP tool steps.** Enabled MCP connections can execute tools during a
+  reply and appear in the work trace. Tools not marked read-only run only when
+  approved for that message. Discovery and error logs redact passed-through
+  MCP environment values.
+- **Content filters everywhere.** Model content filters apply on every gateway
+  route — chat, document passages, web pages, Drafts, Review, automations, and
+  saved memories — and screen all caller message roles (not just `user`).
+  Blocked filter refusals do not fail over to another model, retry as transient
+  errors, or get swallowed as continuations.
+- **PDF ligatures and visual fixes.** PDF text extraction resolves common
+  ligatures so words search and cite cleanly; PDFs uploaded before this release
+  must be re-uploaded or re-synced to refresh extracted text. Contrast fixes,
+  provider-editor action button layout fixes, and regenerated PDF guides ship
+  together (including the updated **Versions and comparing** section).
+- **Security and lifecycle hardening.** Tightens temporary-password, SSO, SCIM,
+  legal-hold (preventing role swaps and handling malformed `responseVersions`
+  safely), and group-removal checks, and stores agent creators by account ID.
+
+**Upgrade.** Back up your database before upgrading. This release adds
+migrations `20261221_0032` (`chat_threads.agent_id`, `chat_folders.parent_id`,
+`chat_retention_tombstones.deleted_by_user_id`), `20261221_0033` (data-only:
+converts unambiguous `model_configs.payload.created_by` names/emails to account
+IDs, skipping non-string and whitespace-only values), and `20261221_0034`
+(`chat_folders.instructions` and `chat_folders.knowledge_config_ids`). Rolling
+back past `0032`–`0034` requires restoring your saved backup, not running a
+migration downgrade.
+
+- New optional environment variable: `APERTURE_MCP_PASS_ENV`. Local stdio MCP
+  programs no longer inherit the server environment by default.
+- Non-read-only MCP tools require per-message approval.
+- Legal holds block account and workspace deletion.
+- Deleting an agent or model pauses automations that reference it.
+- One-time automations can start up to an hour late, and never after that.
+- No new Compose service or dependency is required.
+
+**Coverage.** All three downloadable guide PDFs are regenerated. The README
+screenshots, product tour, and some lesson narrations and frames come from
+earlier releases. Automated checks used scripted stand-in models and do not
+cover live SSO providers, PostgreSQL, live cloud connectors, or real model
+providers.
+
 ## New Since v0.5.34
 
 Aperture Chat v0.5.35 refreshes all three training libraries and guides.

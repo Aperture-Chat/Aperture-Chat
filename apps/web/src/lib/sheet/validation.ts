@@ -2,6 +2,7 @@
  * cell, and the items a dropdown list offers. Strict rules reject the entry
  * (Excel's "Stop" style); others accept it with a warning. */
 
+import { compareNumbers } from "./formula/numbers";
 import { parseRangeRef, rangeContains, splitSheetQualifiedRef } from "./address";
 import { isError } from "./formula/values";
 import { formatCellValue, parseCellInput } from "./numberFormat";
@@ -39,15 +40,17 @@ export function listItems(rule: SheetValidation, sheet: Sheet, workbook: Workboo
 }
 
 function compare(op: SheetValidation["op"], value: number, a: number, b: number | null): boolean {
+  const order = compareNumbers(value, a);
+  const inside = b !== null && compareNumbers(value, Math.min(a, b)) >= 0 && compareNumbers(value, Math.max(a, b)) <= 0;
   switch (op) {
-    case "gt": return value > a;
-    case "gte": return value >= a;
-    case "lt": return value < a;
-    case "lte": return value <= a;
-    case "eq": return value === a;
-    case "neq": return value !== a;
-    case "notBetween": return b !== null && (value < Math.min(a, b) || value > Math.max(a, b));
-    default: return b !== null && value >= Math.min(a, b) && value <= Math.max(a, b);
+    case "gt": return order > 0;
+    case "gte": return order >= 0;
+    case "lt": return order < 0;
+    case "lte": return order <= 0;
+    case "eq": return order === 0;
+    case "neq": return order !== 0;
+    case "notBetween": return b !== null && !inside;
+    default: return inside;
   }
 }
 

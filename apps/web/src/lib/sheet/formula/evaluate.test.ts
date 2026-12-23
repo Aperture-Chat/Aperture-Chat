@@ -18,6 +18,8 @@ function host(): EvalHost & { reads: string[] } {
     range: (ref) => (ref.sheet === "Gone" ? sheetError("#REF!") : GRID.slice(ref.r1, ref.r2 + 1).map((line) => line.slice(ref.c1, ref.c2 + 1)) as never),
     resolveName: (name) => ({ rate: { sheet: null, r1: 0, c1: 1, r2: 0, c2: 1 }, block: { sheet: null, r1: 0, c1: 0, r2: 1, c2: 1 } } as Record<string, RangeRef>)[name.toLowerCase()] ?? null,
     resolveTable: (table) => (table === "T" ? { sheet: null, r1: 0, c1: 0, r2: 1, c2: 0 } : sheetError("#REF!", "no table")),
+    formula: () => null,
+    rowHidden: () => false,
     current: { sheet: "S", row: 4, col: 4 },
     now: 0,
     random: () => 0.5,

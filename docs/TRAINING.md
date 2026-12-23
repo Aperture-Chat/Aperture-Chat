@@ -8,12 +8,12 @@ The training set contains **71 lessons, 1034 scenes, 71 MP3 tracks, and 13,964 s
 
 | Audience | Lessons | Scenes | Measured focus entries | MP3s | Seconds | Guide sections |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| User | 33 | 460 | 422 | 33 | 6232 | 35 |
-| Administrator | 18 | 284 | 235 | 18 | 3620 | 54 |
-| Platform owner | 20 | 290 | 200 | 20 | 4112 | 75 |
+| User | 33 | 460 | 422 | 33 | 6232 | 36 |
+| Administrator | 18 | 284 | 235 | 18 | 3620 | 55 |
+| Platform owner | 20 | 290 | 200 | 20 | 4112 | 76 |
 | Total | 71 | 1034 | 857 | 71 | 13964 | — |
 
-All three downloadable guides have byte-identical copies in `apps/web/public/docs/` and `docs/`: `aperture-user-guide.pdf`, `aperture-admin-guide.pdf`, and `aperture-owner-guide.pdf`. The 35/54/75 section counts are role-filtered: administrator guides include user sections, and the owner guide includes both user and administrator sections.
+All three downloadable guides have byte-identical copies in `apps/web/public/docs/` and `docs/`: `aperture-user-guide.pdf`, `aperture-admin-guide.pdf`, and `aperture-owner-guide.pdf`. The 36/55/76 section counts are role-filtered: administrator guides include user sections, and the owner guide includes both user and administrator sections.
 
 Lesson counts and timings below are generated from the TypeScript catalog with `--include-drafts`; focus maps, MP3 counts, guide sections, and PDF-copy equality are checked separately. Including drafts inventories proposed content; it never publishes a lesson.
 

@@ -8,11 +8,16 @@ export function LibraryConsole({
   data,
   view,
   onDataChange,
+  openKnowledgeId,
+  onOpenKnowledgeChange,
   sectionTabs,
 }: {
   data: BootstrapData;
   view: "knowledge" | "tools";
   onDataChange: (updater: (current: BootstrapData) => BootstrapData) => void;
+  /** The knowledge base named in the page address. */
+  openKnowledgeId?: string;
+  onOpenKnowledgeChange?: (configId: string | null) => void;
   sectionTabs?: ReactNode;
 }) {
   const isKnowledge = view === "knowledge";
@@ -30,7 +35,12 @@ export function LibraryConsole({
         {sectionTabs}
       </header>
       {isKnowledge ? (
-        <KnowledgeLibrary data={data} onDataChange={onDataChange} />
+        <KnowledgeLibrary
+          data={data}
+          onDataChange={onDataChange}
+          openConfigId={openKnowledgeId}
+          onOpenConfigChange={onOpenKnowledgeChange}
+        />
       ) : (
         <ToolsLibrary data={data} onDataChange={onDataChange} />
       )}

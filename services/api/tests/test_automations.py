@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core import clock
 from app.core.model_gateway import ModelGatewayClient
 from app.main import app
 from app.models.schemas import ModelConfig
@@ -144,7 +147,9 @@ def test_edit_form_checks_new_schedule_and_preserves_recurring_marker() -> None:
     assert moved.json()["last_scheduled_fire_at"] == fired_at
 
 
-def test_rescheduling_cannot_replay_the_same_instant_during_the_repeated_hour() -> None:
+def test_rescheduling_cannot_replay_the_same_instant_during_the_repeated_hour(monkeypatch) -> None:
+    # Between the two passes of the repeated 1:30, so the second is still ahead.
+    monkeypatch.setattr(clock, "now", lambda: datetime(2026, 11, 1, 5, 40, tzinfo=UTC))
     payload = {
         **_base_payload(_approved_model_id()),
         "trigger_type": "once",
@@ -580,14 +585,15 @@ def test_run_reports_honest_error_on_gateway_failure(monkeypatch) -> None:
     automation_id = created.json()["id"]
     run = client.post(f"/api/automations/{automation_id}/run", headers=headers())
     assert run.status_code == 502
-    assert "gateway" in run.json()["detail"].lower()
-    # The failed run is recorded honestly rather than silently swallowed.
+    # The failed run is recorded honestly rather than silently swallowed, and
+    # whoever ran it is told the same thing.
     after = next(
         a
         for a in client.get("/api/automations", headers=headers()).json()
         if a["id"] == automation_id
     )
-    assert after["last_run_status"].startswith("failed")
+    assert "HTTP 500" in run.json()["detail"]
+    assert after["last_run_status"] == f"failed: {run.json()['detail']}"
 
 
 def test_automation_unknown_openrouter_alias_never_calls_provider(monkeypatch) -> None:

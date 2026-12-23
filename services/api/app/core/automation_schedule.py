@@ -29,6 +29,10 @@ WEEKDAY_INDEX = {
 }
 VALID_TRIGGERS = {"once", "daily", "weekly", "cron"}
 MAX_TIMEZONE_LENGTH = 64
+# A one-time run may still start this long after its time, so a restart, an
+# upgrade, or a slow scheduler pass does not lose it. Later than that it is
+# missed: a result nobody expects any more must not arrive by surprise.
+ONE_TIME_LATE_LIMIT = timedelta(hours=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +214,14 @@ def upcoming_runs(schedule: Schedule, now: datetime, count: int = 3) -> list[dat
     return runs
 
 
+def pending_one_time_run(schedule: Schedule, now: datetime) -> datetime | None:
+    """A one-time run still ahead, or late by no more than the limit."""
+    run_at = schedule.one_time_run()
+    if run_at is None or now.astimezone(UTC) - run_at > ONE_TIME_LATE_LIMIT:
+        return None
+    return run_at
+
+
 def is_due(
     schedule: Schedule,
     now: datetime,
@@ -223,11 +235,12 @@ def is_due(
     and long passes never double-fire, and missed occurrences collapse into a
     single catch-up run rather than a storm. `baseline` (the later of the last
     fire and the last edit) keeps an edited schedule from firing for an
-    occurrence that passed before the edit.
+    occurrence that passed before the edit. A one-time run has no next
+    occurrence to wait for, so it is late for a while and then missed.
     """
     now = now.astimezone(UTC)
     if schedule.trigger_type == "once":
-        run_at = schedule.one_time_run()
+        run_at = pending_one_time_run(schedule, now)
         return run_at is not None and run_at <= now and last_fire is None
     if baseline is None:
         return False

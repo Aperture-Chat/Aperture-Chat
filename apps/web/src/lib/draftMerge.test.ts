@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { commonSubsequence, myersCommonSubsequence } from "./commonSubsequence";
 import {
-  commonSubsequence,
   diff3,
   htmlBlocks,
   mergeDraftContent,
   mergeDraftHtml,
   mergeDraftJson,
-  myersCommonSubsequence,
   tokenizeHtml,
 } from "./draftMerge";
 
@@ -158,6 +157,33 @@ describe("mergeDraftJson", () => {
     const s = (id: string) => ({ id });
     const merged = mergeDraftJson({ slides: [s("a"), s("b")] }, { slides: [s("a")] }, { slides: [s("a"), s("b"), s("c")] });
     expect(merged.value).toEqual({ slides: [s("a"), s("c")] });
+  });
+
+  describe("a slide one person deleted while the other was changing it", () => {
+    const s = (id: string, title = id) => ({ id, title });
+    const base = { slides: [s("a"), s("b"), s("c"), s("d")] };
+
+    it("comes back where it was, with the newer words, whoever deleted it", () => {
+      const deleted = { slides: [s("a"), s("d")] };
+      const changed = { slides: [s("a"), s("b"), s("c", "Rewritten"), s("d")] };
+      const kept = { value: { slides: [s("a"), s("c", "Rewritten"), s("d")] }, conflicts: 1 };
+      expect(mergeDraftJson(base, deleted, changed)).toEqual(kept);
+      expect(mergeDraftJson(base, changed, deleted)).toEqual(kept);
+    });
+
+    it("comes back first when nothing that stood before it is left", () => {
+      const deleted = { slides: [s("d")] };
+      const changed = { slides: [s("a"), s("b", "Rewritten"), s("c", "Rewritten too"), s("d")] };
+      expect(mergeDraftJson(base, deleted, changed)).toEqual({
+        value: { slides: [s("b", "Rewritten"), s("c", "Rewritten too"), s("d")] },
+        conflicts: 2,
+      });
+    });
+
+    it("stays deleted when both deleted it", () => {
+      const deleted = { slides: [s("a"), s("d")] };
+      expect(mergeDraftJson(base, deleted, { slides: [s("a"), s("d"), s("e")] }).value).toEqual({ slides: [s("a"), s("d"), s("e")] });
+    });
   });
 });
 

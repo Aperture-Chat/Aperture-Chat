@@ -439,8 +439,9 @@ def test_outlook_html_body_is_used_when_there_is_no_plain_body(monkeypatch: pyte
         ("data", "application/json", "text"),
         ("server.log", "application/octet-stream", "text"),
         ("blob", "application/octet-stream", "unknown"),
+        ("table.tsv", None, "csv"),
         # Only the guessed type says this is text.
-        ("table.tsv", None, "text"),
+        ("letter.css", None, "text"),
     ],
 )
 def test_source_kind_uses_extension_or_declared_type(filename: str, mime: str | None, kind: str) -> None:

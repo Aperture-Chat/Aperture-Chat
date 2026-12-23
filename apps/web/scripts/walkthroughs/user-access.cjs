@@ -105,7 +105,7 @@ const userAccess = {
     const passwordField = page.getByLabel("Password", { exact: true });
     await passwordField.fill(syntheticPassword());
     await page.locator(".auth-submit-button").click();
-    await page.locator(".auth-error").filter({ hasText: "Invalid local credentials." }).waitFor();
+    await page.locator(".auth-error").filter({ hasText: "That email and password did not match." }).waitFor();
     await passwordField.fill("");
     await shot("access-wrong-password");
     await passwordField.fill(temporary);

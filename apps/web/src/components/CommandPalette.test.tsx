@@ -132,8 +132,8 @@ test("empty query explains conversation retrieval and never duplicates navigatio
   expect(screen.getByText(/Archived chats are included/)).toBeInTheDocument();
   // The intro promises only kinds of result that can be opened from here.
   const promise = screen.getByText(/^Results can also include/);
-  expect(promise).toHaveTextContent("Results can also include agents, automations, drafts, and indexed documents.");
-  expect(promise).not.toHaveTextContent(/matter|review/i);
+  expect(promise).toHaveTextContent("Results can also include agents, automations, drafts, reviews, and indexed documents.");
+  expect(promise).not.toHaveTextContent(/matter/i);
   expect(screen.queryAllByRole("option")).toHaveLength(0);
   expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
   expect(mockedSearch).not.toHaveBeenCalled();
@@ -178,7 +178,7 @@ test("remote search is debounced and coalesces rapid keystrokes into one request
   expect(mockedSearch).toHaveBeenCalledWith("user-admin", "policy", 8, {
     signal: expect.any(AbortSignal),
     tenantSlug: "new-organization",
-    kinds: ["chat", "knowledge", "agent", "automation", "draft"],
+    kinds: ["chat", "knowledge", "review", "agent", "automation", "draft"],
   });
 
   await act(async () => {

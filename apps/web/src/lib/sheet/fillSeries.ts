@@ -2,7 +2,9 @@
  * Excel's AutoFill does. Numbers follow their linear trend, a single date
  * steps by a day (monthly or yearly when the examples do), "Item 3" counts
  * on, month and weekday names cycle, formulas shift their relative
- * references, and anything else repeats. Styles repeat with the pattern. */
+ * references, and anything else repeats. Styles repeat with the pattern.
+ * Rows hidden by a filter are stepped over: they neither shape the pattern
+ * nor receive it. */
 
 import { type CellRange, cellKey } from "./address";
 import { shiftFormula } from "./formula/references";
@@ -10,6 +12,7 @@ import { dateToSerial, serialToDate } from "./formula/values";
 import { isDateFormat } from "./numberFormat";
 import { getCell, updateSheet, writeCells } from "./sheetOps";
 import type { Sheet, SheetCell, Workbook } from "./sheetModel";
+import { NO_ROWS, type SkippedRows, visibleRows } from "./visibleRows";
 
 export type FillDirection = "down" | "up" | "right" | "left";
 
@@ -37,8 +40,10 @@ function cycleIndex(text: string): { cycle: string[]; index: number } | null {
 const QUARTER = /^(Q|Qtr\s?|Quarter\s)([1-4])$/i;
 const TRAILING_NUMBER = /^(.*?)(\d+)$/;
 
-type Generator = (step: number) => SheetCell;
-type Offsets = { dRow: number; dCol: number };
+/** The cell `step` places past the source, which lands on row or column `at`. */
+type Generator = (step: number, at: number) => SheetCell;
+/** Shifts a formula by how far its copy lands from the cell at `index` of the source. */
+type Shift = (cell: SheetCell, index: number, at: number) => SheetCell;
 /** A source cell holding a typed value (no formula). */
 type LiteralCell = SheetCell & { v: string | number | boolean };
 /** Writes a generated value into the source cell the pattern lines up with. */
@@ -46,8 +51,8 @@ type ValueWriter = (value: string | number, index: number) => SheetCell;
 
 /** Builds a generator for one line of source cells (in fill order). `step` is
  * 1 for the first cell past the source, 2 for the next, and so on. */
-function seriesFor(cells: (SheetCell | undefined)[], offsets: Offsets): Generator {
-  const repeat = repeatSeries(cells, offsets);
+function seriesFor(cells: (SheetCell | undefined)[], shift: Shift): Generator {
+  const repeat = repeatSeries(cells, shift);
   if (!cells.every((cell): cell is LiteralCell => cell !== undefined && cell.f === undefined && cell.v !== undefined)) return repeat;
   const values = cells.map((cell) => cell.v);
   const withValue = valueWriter(cells);
@@ -57,14 +62,12 @@ function seriesFor(cells: (SheetCell | undefined)[], offsets: Offsets): Generato
 }
 
 /** Repeats the source cells in order, shifting formulas by how far each copy lands. */
-function repeatSeries(cells: (SheetCell | undefined)[], offsets: Offsets): Generator {
+function repeatSeries(cells: (SheetCell | undefined)[], shift: Shift): Generator {
   const n = cells.length;
-  return (step) => {
+  return (step, at) => {
     const index = (n + step - 1) % n;
     const cell = cells[index];
-    if (!cell) return {};
-    const distance = n + step - 1 - index;
-    return shiftedCopy(cell, offsets.dRow * distance, offsets.dCol * distance);
+    return cell ? shift(cell, index, at) : {};
   };
 }
 
@@ -175,64 +178,64 @@ function numberedSeries(texts: string[], withValue: ValueWriter): Generator | nu
 
 /** Extends `source` to cover `target` (which must contain it and differ along
  * one axis). Returns the new workbook. */
-export function fillRange(workbook: Workbook, sheetId: string, source: CellRange, target: CellRange): Workbook {
+export function fillRange(workbook: Workbook, sheetId: string, source: CellRange, target: CellRange, skip: SkippedRows = NO_ROWS): Workbook {
   const direction: FillDirection | null =
     target.r2 > source.r2 ? "down" : target.r1 < source.r1 ? "up" : target.c2 > source.c2 ? "right" : target.c1 < source.c1 ? "left" : null;
   if (!direction) return workbook;
-  return updateSheet(workbook, sheetId, (sheet) => fillSheet(sheet, source, target, direction));
+  return updateSheet(workbook, sheetId, (sheet) => fillSheet(sheet, fillPlan(source, target, direction, skip)));
 }
 
-/** How each fill direction walks the grid. */
-type FillAxis = {
-  /** Lines are columns (true) or rows (false). */
+/** What a fill reads and writes, as row or column numbers in fill order. */
+type FillPlan = {
+  /** The fill runs along columns (down, up) rather than rows (right, left). */
   vertical: boolean;
-  /** Source cells are read from the far end first (up and left). */
-  reversed: boolean;
-  unit: Offsets;
-  span: (source: CellRange, target: CellRange) => number;
-  at: (source: CellRange, line: number, step: number) => { row: number; col: number };
+  /** The columns (or rows) filled one by one. */
+  lines: number[];
+  from: number[];
+  to: number[];
 };
 
-const FILL_AXES: Record<FillDirection, FillAxis> = {
-  down: { vertical: true, reversed: false, unit: { dRow: 1, dCol: 0 }, span: (source, target) => target.r2 - source.r2, at: (source, line, step) => ({ row: source.r2 + step, col: line }) },
-  up: { vertical: true, reversed: true, unit: { dRow: -1, dCol: 0 }, span: (source, target) => source.r1 - target.r1, at: (source, line, step) => ({ row: source.r1 - step, col: line }) },
-  right: { vertical: false, reversed: false, unit: { dRow: 0, dCol: 1 }, span: (source, target) => target.c2 - source.c2, at: (source, line, step) => ({ row: line, col: source.c2 + step }) },
-  left: { vertical: false, reversed: true, unit: { dRow: 0, dCol: -1 }, span: (source, target) => source.c1 - target.c1, at: (source, line, step) => ({ row: line, col: source.c1 - step }) },
-};
+function fillPlan(source: CellRange, target: CellRange, direction: FillDirection, skip: SkippedRows): FillPlan {
+  const rows = (r1: number, r2: number) => visibleRows({ r1, r2 }, skip);
+  const cols = (from: number, to: number) => visibleRows({ r1: from, r2: to }, NO_ROWS);
+  switch (direction) {
+    case "down":
+      return { vertical: true, lines: cols(source.c1, source.c2), from: rows(source.r1, source.r2), to: rows(source.r2 + 1, target.r2) };
+    case "up":
+      return { vertical: true, lines: cols(source.c1, source.c2), from: rows(source.r1, source.r2).reverse(), to: rows(target.r1, source.r1 - 1).reverse() };
+    case "right":
+      return { vertical: false, lines: rows(source.r1, source.r2), from: cols(source.c1, source.c2), to: cols(source.c2 + 1, target.c2) };
+    case "left":
+      return { vertical: false, lines: rows(source.r1, source.r2), from: cols(source.c1, source.c2).reverse(), to: cols(target.c1, source.c1 - 1).reverse() };
+  }
+}
 
-function fillSheet(sheet: Sheet, source: CellRange, target: CellRange, direction: FillDirection): Sheet {
-  const axis = FILL_AXES[direction];
+function fillSheet(sheet: Sheet, plan: FillPlan): Sheet {
+  if (!plan.from.length) return sheet;
   const updates: { row: number; col: number; cell: SheetCell | null }[] = [];
-  const [first, last] = axis.vertical ? [source.c1, source.c2] : [source.r1, source.r2];
-  const span = axis.span(source, target);
-  for (let line = first; line <= last; line += 1) {
-    const generate = seriesFor(lineCells(sheet, source, line, axis), axis.unit);
-    for (let step = 1; step <= span; step += 1) {
-      const cell = generate(step);
-      updates.push({ ...axis.at(source, line, step), cell: Object.keys(cell).length ? cell : null });
-    }
+  const point = (line: number, at: number) => (plan.vertical ? { row: at, col: line } : { row: line, col: at });
+  const shift: Shift = (cell, index, at) => {
+    const distance = at - plan.from[index];
+    return plan.vertical ? shiftedCopy(cell, distance, 0) : shiftedCopy(cell, 0, distance);
+  };
+  for (const line of plan.lines) {
+    const generate = seriesFor(plan.from.map((at) => { const { row, col } = point(line, at); return getCell(sheet, row, col); }), shift);
+    plan.to.forEach((at, index) => {
+      const cell = generate(index + 1, at);
+      updates.push({ ...point(line, at), cell: Object.keys(cell).length ? cell : null });
+    });
   }
   return writeCells(sheet, updates);
 }
 
-/** One line of source cells, in fill order. */
-function lineCells(sheet: Sheet, source: CellRange, line: number, axis: FillAxis): (SheetCell | undefined)[] {
-  const indexes = axis.vertical ? spanIndexes(source.r1, source.r2) : spanIndexes(source.c1, source.c2);
-  const ordered = axis.reversed ? indexes.reverse() : indexes;
-  return ordered.map((index) => (axis.vertical ? getCell(sheet, index, line) : getCell(sheet, line, index)));
-}
-
-function spanIndexes(from: number, to: number): number[] {
-  return Array.from({ length: to - from + 1 }, (_, i) => from + i);
-}
-
 /** Ctrl+D / Ctrl+R: copy the first row (or column) of a range into the rest. */
-export function fillFromEdge(workbook: Workbook, sheetId: string, range: CellRange, axis: "down" | "right"): Workbook {
+export function fillFromEdge(workbook: Workbook, sheetId: string, range: CellRange, axis: "down" | "right", skip: SkippedRows = NO_ROWS): Workbook {
   return updateSheet(workbook, sheetId, (sheet) => {
     const updates: { row: number; col: number; cell: SheetCell | null }[] = [];
-    for (let row = range.r1; row <= range.r2; row += 1) {
+    const rows = visibleRows(range, skip);
+    for (const row of rows) {
       for (let col = range.c1; col <= range.c2; col += 1) {
-        const fromRow = axis === "down" ? range.r1 : row;
+        const fromRow = axis === "down" ? rows[0] : row;
         const fromCol = axis === "right" ? range.c1 : col;
         if (row === fromRow && col === fromCol) continue;
         const cell = sheet.cells[cellKey(fromRow, fromCol)];

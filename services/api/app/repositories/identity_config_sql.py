@@ -93,6 +93,7 @@ from app.db.orm import (
 )
 from app.models.schemas import (
     AlertRule,
+    Automation,
     ConnectorConfig,
     ContentFilter,
     DEFAULT_GROUP_PERMISSIONS,
@@ -104,6 +105,7 @@ from app.models.schemas import (
     PromptTemplate,
     Provider,
     SkillFile,
+    SsoConfig,
     TenantRetentionPolicy,
     ToolConfig,
     User,
@@ -2127,11 +2129,32 @@ def _model_from_payload(
         # listed", which leaves which model stands in for another to the
         # other signals, exactly as before the price was recorded.
         canonical_payload["capabilities"] = {"output_price": None, **canonical_payload["capabilities"]}
+    if model_type is ModelConfig:
+        # Whose decision a model is, and the groups it had before it was
+        # turned off, were recorded after the identity/config SQL authority
+        # shipped. Accept only these exact legacy omissions; empty lists let
+        # no administrator turn on a model they could not before.
+        canonical_payload.setdefault("delegated_tenant_ids", [])
+        canonical_payload.setdefault("groups_before_off", [])
+    if model_type is SsoConfig:
+        # Whether a sign-in through a setup has worked was recorded after the
+        # identity/config SQL authority shipped. Accept only this exact legacy
+        # omission; None is "not recorded", and past sign-ins then decide, so
+        # a setup in use stays enforced.
+        canonical_payload.setdefault("sign_in_proven", None)
     if model_type is AlertRule and "detector_ids" not in canonical_payload:
         # Detection-scoped alert rules shipped after the identity/config SQL
         # authority. Accept only this exact legacy omission; an empty list
         # keeps the rule matching exactly what it matched before.
         canonical_payload["detector_ids"] = []
+    if model_type is Automation and isinstance(canonical_payload.get("run_history"), list):
+        # Who ran an automation was recorded after the identity/config SQL
+        # authority shipped. Accept only this exact legacy omission; None is
+        # "not recorded", and the console then offers a link to the creator alone.
+        canonical_payload["run_history"] = [
+            {"run_by": None, **record} if isinstance(record, Mapping) else record
+            for record in canonical_payload["run_history"]
+        ]
     if model_type is ConnectorConfig and "hidden" not in canonical_payload:
         # Hiding a source from the attach menus shipped after the identity/config
         # SQL authority. Accept only this exact legacy omission; every existing

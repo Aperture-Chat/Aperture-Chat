@@ -42,6 +42,18 @@ function isRef(args: FormulaNode[], ctx: CallContext): Value {
   return ref !== null && !isError(ref);
 }
 
+/** Looks at the formulas of the cells a reference points at, not at their results. */
+function formulaTest(answer: (formula: string | null) => Scalar) {
+  return (args: FormulaNode[], ctx: CallContext): Value => {
+    const ref = ctx.reference(args[0]);
+    if (ref === null) return ERR.value;
+    if (isError(ref)) return ref;
+    const at = (row: number, col: number) => answer(ctx.host.formula(ref.sheet, row, col));
+    if (ref.r1 === ref.r2 && ref.c1 === ref.c2) return at(ref.r1, ref.c1);
+    return Array.from({ length: ref.r2 - ref.r1 + 1 }, (_, r) => Array.from({ length: ref.c2 - ref.c1 + 1 }, (__, c) => at(ref.r1 + r, ref.c1 + c)));
+  };
+}
+
 const passError = (value: Scalar, otherwise: Scalar): Scalar => (isError(value) ? value : otherwise);
 
 export const INFORMATION_FUNCTIONS: Record<string, FunctionSpec> = {
@@ -56,6 +68,8 @@ export const INFORMATION_FUNCTIONS: Record<string, FunctionSpec> = {
   ISEVEN: info("number", "Returns TRUE when a number is even.", parity(0)),
   ISODD: info("number", "Returns TRUE when a number is odd.", parity(1)),
   ISREF: info("value", "Returns TRUE when the argument is a cell reference.", { lazy: isRef }),
+  ISFORMULA: info("reference", "Returns TRUE when a cell holds a formula.", { lazy: formulaTest((formula) => formula !== null) }),
+  FORMULATEXT: info("reference", "Returns a cell's formula as text, or #N/A for a cell without one.", { lazy: formulaTest((formula) => (formula === null ? ERR.na : `=${formula}`)) }),
   NA: info("", "Returns the #N/A error, meaning no value is available.", { fn: () => ERR.na }),
   "ERROR.TYPE": info("error_val", "Returns the number of an error type, or #N/A for a value that is not an error.", test((value) => (isError(value) ? (ERROR_NUMBERS[value.code] ?? ERR.na) : ERR.na))),
   TYPE: info("value", "Returns the type of a value: 1 number, 2 text, 4 logical, 16 error, 64 array.", { fn: (args) => typeCode(args[0]) }),

@@ -3,20 +3,21 @@
  * results. The grid draws them over each cell's own style; the .xlsx export
  * writes the same rules natively so Excel shows the same thing. */
 
-import { MAX_SHEET_COLS, type CellRange, columnIndex, columnLabel, forEachCellInRange, parseRangeRef, rangeContains } from "./address";
+import { MAX_SHEET_COLS, type CellRange, columnLabel, forEachCellInRange, formatRangeRef, parseRangeRef, rangeContains } from "./address";
+import { BLANKS, filteredColumns, shownText } from "./filter";
 import { evaluateFormula } from "./formula/evaluate";
 import { SHEET_FUNCTIONS } from "./formula/functions";
 import { parseFormula } from "./formula/parser";
 import { shiftFormula } from "./formula/references";
 import type { EvalHost } from "./formula/types";
+import { atFifteenDigits, compareNumbers } from "./formula/numbers";
 import { type Scalar, compareScalars, isError, isMatrix, parseNumericText, toBoolean } from "./formula/values";
 import { SHEET_ACCENTS } from "./palette";
 import type { WorkbookEngine } from "./recalc";
 import { tableRanges } from "./recalc";
 import type { PivotOutput } from "./pivot";
 import type { TableRanges } from "./recalc";
-import { TEXT_OPERATORS } from "./sheetModel";
-import type { CellOperator, ConditionalRule, ConditionalRuleType, ConditionalStyle, Sheet, SheetFilter, SheetFilterCriteria, SheetTable } from "./sheetModel";
+import type { CellOperator, ConditionalRule, ConditionalRuleType, ConditionalStyle, Sheet, SheetFilter, SheetTable } from "./sheetModel";
 
 export type CellDecoration = {
   fill?: string;
@@ -132,7 +133,7 @@ function operandNumber(text: string): number | null {
 
 /** How a value orders against an operand: numerically when both are numbers, else as Excel compares. */
 function compareOperand(value: Scalar, operand: string, parsed: number | null): number {
-  return parsed !== null && typeof value === "number" ? value - parsed : compareScalars(value, operand);
+  return parsed !== null && typeof value === "number" ? compareNumbers(value, parsed) : compareScalars(value, operand);
 }
 
 /** Single-operand comparisons, by the order of the value against the operand. */
@@ -198,6 +199,8 @@ function evaluateRuleFormula(rule: Extract<ConditionalRule, { type: "formula" }>
     range: (ref) => engine.range({ ...ref, sheet: ref.sheet ?? sheet.name }),
     resolveName: (name) => engine.resolveName(name),
     resolveTable: (table, spec, here) => engine.resolveTable(table, spec, here),
+    formula: (name, r, c) => engine.formula(name ?? sheet.name, r, c),
+    rowHidden: (name, r, byHand) => engine.rowHidden(name ?? sheet.name, r, byHand),
     current: { sheet: sheet.name, row, col },
     now: engine.now,
     random: () => Math.random(),
@@ -284,7 +287,7 @@ function decorateRank(rule: RuleOf<"top" | "bottom">, scope: RuleScope): void {
 
 /** Text compares case-insensitively; other values by their text form. */
 function valueKey(value: Scalar): string {
-  return typeof value === "string" ? value.toLowerCase() : String(value);
+  return typeof value === "string" ? value.toLowerCase() : String(typeof value === "number" ? atFifteenDigits(value) : value);
 }
 
 function decorateRepeats(rule: RuleOf<"duplicate" | "unique">, scope: RuleScope): void {
@@ -351,78 +354,51 @@ export function decorationAt(map: Map<number, CellDecoration>, row: number, col:
 
 /* ------------------------------------------------------------------ autofilter */
 
-export type FilterResult = { range: CellRange; hiddenRows: Set<number>; activeColumns: Set<number> };
+export type FilterResult = { range: CellRange; hiddenRows: ReadonlySet<number>; activeColumns: Set<number> };
 
-export function filterValueLabel(value: Scalar): string {
-  if (value === null || value === "") return "(Blanks)";
-  if (isError(value)) return value.code;
-  return String(value);
-}
-
-/** Rows a sheet filter hides, from its criteria and the computed values. */
+/** What the sheet's filter shows on the grid: its range, the rows it hides, and the columns in use. */
 export function computeFilter(filter: SheetFilter | undefined, sheetId: string, engine: WorkbookEngine): FilterResult | null {
-  if (!filter) return null;
-  const range = parseRangeRef(filter.ref);
+  const range = filter && parseRangeRef(filter.ref);
   if (!range) return null;
-  const used = engine.usedRange(sheetId);
-  const lastRow = Math.min(range.r2, used?.r2 ?? range.r1);
-  const hiddenRows = new Set<number>();
-  const checks = filterChecks(filter, range);
-  if (checks.length) {
-    for (let row = range.r1 + 1; row <= lastRow; row += 1) {
-      if (checks.some((check) => !check.test(engine.value(sheetId, row, check.col)))) hiddenRows.add(row);
-    }
-  }
-  return { range: { ...range, r2: Math.max(lastRow, range.r1) }, hiddenRows, activeColumns: new Set(checks.map((check) => check.col)) };
+  const lastRow = Math.min(range.r2, engine.usedRange(sheetId)?.r2 ?? range.r1);
+  return { range: { ...range, r2: Math.max(lastRow, range.r1) }, hiddenRows: engine.filteredRows(sheetId), activeColumns: new Set(filteredColumns(filter, range)) };
 }
 
-type FilterCheck = { col: number; test: (value: Scalar) => boolean };
-
-/** One check per criteria column inside the filter range. */
-function filterChecks(filter: SheetFilter, range: CellRange): FilterCheck[] {
-  const checks: FilterCheck[] = [];
-  for (const [letter, criteria] of Object.entries(filter.criteria)) {
-    const col = columnIndex(letter);
-    if (col >= range.c1 && col <= range.c2) checks.push({ col, test: criteriaTest(criteria) });
-  }
-  return checks;
+function isHeading(ref: string, row: number, col: number): boolean {
+  const list = parseRangeRef(ref);
+  return list !== null && list.r1 === row && rangeContains(list, row, col);
 }
 
-/** A value passes when it is one of the allowed values (if listed) and meets the condition (if set). */
-function criteriaTest(criteria: SheetFilterCriteria): (value: Scalar) => boolean {
-  const allowed = criteria.values ? new Set(criteria.values.map((item) => item.toLowerCase())) : null;
-  const condition = criteria.condition;
-  return (value) => {
-    if (allowed && !allowed.has(filterValueLabel(value).toLowerCase())) return false;
-    return condition ? matchesCondition(condition, value) : true;
-  };
+/** The list whose filter button sits in the header cell at (row, col): the one
+ * the sheet's filter is on, or a table. A table's totals row is not part of
+ * its list, so it is neither filtered nor sorted. */
+export function filterListAt(sheet: Sheet, row: number, col: number): SheetFilter | null {
+  const table = (sheet.tables ?? []).find((item) => isHeading(item.ref, row, col));
+  const ranges = table && tableRanges(table);
+  const ref = ranges ? formatRangeRef({ ...ranges.all, r2: ranges.data.r2 }) : null;
+  if (sheet.filter && isHeading(sheet.filter.ref, row, col)) return ref ? { ...sheet.filter, ref } : sheet.filter;
+  return ref ? { ref, criteria: {} } : null;
 }
 
-const TEXT_CONDITIONS: readonly string[] = TEXT_OPERATORS;
+/** One line of the filter menu: the text cells show, how many show it, and the value under it. */
+export type FilterValue = { label: string; count: number; value: Scalar };
 
-function matchesCondition(condition: NonNullable<SheetFilterCriteria["condition"]>, value: Scalar): boolean {
-  if (TEXT_CONDITIONS.includes(condition.op)) {
-    return matchesTextRule({ id: "f", ref: "A1", type: "text", op: condition.op as "contains", text: condition.value, style: {} }, value);
-  }
-  return matchesCellRule({ id: "f", ref: "A1", type: "cell", op: condition.op as "gt", value: condition.value, value2: condition.value2, style: {} }, value);
-}
-
-/** Distinct values of a filter column for the filter menu, with counts. */
-export function filterColumnValues(range: CellRange, col: number, sheetId: string, engine: WorkbookEngine): { label: string; count: number }[] {
-  const counts = new Map<string, { label: string; count: number; sample: Scalar }>();
+/** Distinct values of a filter column for the filter menu, as the cells show them. */
+export function filterColumnValues(range: CellRange, col: number, sheetId: string, engine: WorkbookEngine): FilterValue[] {
+  const counts = new Map<string, FilterValue>();
+  const sheet = engine.workbook.sheets.find((item) => item.id === sheetId)!;
   const used = engine.usedRange(sheetId);
   const last = Math.min(range.r2, used?.r2 ?? range.r1);
   for (let row = range.r1 + 1; row <= last; row += 1) {
     const value = engine.value(sheetId, row, col);
-    const label = filterValueLabel(value);
+    const label = shownText(sheet, row, col, value).trim() || BLANKS;
     const key = label.toLowerCase();
     const entry = counts.get(key);
     if (entry) entry.count += 1;
-    else counts.set(key, { label, count: 1, sample: value });
+    else counts.set(key, { label, count: 1, value });
   }
   return Array.from(counts.values())
-    .sort((a, b) => (a.label === "(Blanks)" ? 1 : b.label === "(Blanks)" ? -1 : compareScalars(a.sample, b.sample)))
-    .map(({ label, count }) => ({ label, count }));
+    .sort((a, b) => (a.label === BLANKS ? 1 : b.label === BLANKS ? -1 : compareScalars(a.value, b.value)));
 }
 
 /** The contiguous data region around a cell (Excel's Ctrl+A / current region). */

@@ -1,16 +1,13 @@
-import type { CallContext, FunctionSpec } from "../types";
-import { ERR, type Matrix, type Scalar, type SheetError, type Value, asMatrix, isError, matrixSize } from "../values";
+import { atFifteenDigits } from "../numbers";
+import type { CallContext, FunctionSpec, RangeRef } from "../types";
+import { ERR, type Matrix, type Scalar, type SheetError, type Value, asMatrix, isError, mapValue, matrixSize } from "../values";
 import { multiCondition, singleCondition, sumOf } from "./conditional";
-import { define, finite, numbersFn, total } from "./helpers";
-import { int, num, opt, scalar } from "./scalar";
+import { convert } from "./convert";
+import { define, finite, isSubtotalFormula, numbersFn, power, total } from "./helpers";
+import { int, num, opt, scalar, text } from "./scalar";
 import { STATISTICAL_FUNCTIONS } from "./statistical";
 
 const math = define("Math");
-
-/** Drops the binary noise Excel never shows (2.675 is stored as 2.67499...). */
-export function clean(value: number): number {
-  return Number(value.toPrecision(15));
-}
 
 /** Rounds |x| at `digits` places with `mode`, keeping the sign: ROUND,
  * ROUNDUP, ROUNDDOWN, and TRUNC all round half away from zero this way. */
@@ -19,28 +16,22 @@ export function roundTo(x: number, digits: number, mode: (value: number) => numb
   if (places < -308) return 0;
   const shifted = Math.abs(x) * 10 ** places;
   if (!Number.isFinite(shifted)) return x;
-  return Math.sign(x) * clean(mode(clean(shifted)) / 10 ** places);
+  return Math.sign(x) * atFifteenDigits(mode(atFifteenDigits(shifted)) / 10 ** places);
 }
 
 function toMultiple(x: number, step: number, mode: (value: number) => number): number {
-  return clean(mode(clean(x / step)) * step);
+  return atFifteenDigits(mode(atFifteenDigits(x / step)) * step);
 }
 
 function mround(x: number, multiple: number): number | SheetError {
   if (multiple === 0) return 0;
   if (x * multiple < 0) return ERR.num;
-  return clean(roundTo(x / multiple, 0, Math.round) * multiple);
+  return atFifteenDigits(roundTo(x / multiple, 0, Math.round) * multiple);
 }
 
 function mod(x: number, divisor: number): number | SheetError {
   if (divisor === 0) return ERR.div0;
-  return clean(x - divisor * Math.floor(x / divisor));
-}
-
-function power(base: number, exponent: number): number | SheetError {
-  if (base === 0 && exponent === 0) return ERR.num;
-  if (base === 0 && exponent < 0) return ERR.div0;
-  return base ** exponent;
+  return atFifteenDigits(x - divisor * Math.floor(x / divisor));
 }
 
 /** LOG; a non-positive number gives NaN or -Infinity, which finite() reports as #NUM!. */
@@ -146,7 +137,7 @@ function sumProduct(args: Value[]): Value {
   const { rows, cols } = matrixSize(matrices[0]);
   if (matrices.some((m) => m.length !== rows || m[0].length !== cols)) return ERR.value;
   const lists = matrices.map((m) => m.flat());
-  let sum = 0;
+  const products: number[] = [];
   for (const [index] of lists[0].entries()) {
     let product = 1;
     for (const list of lists) {
@@ -154,9 +145,9 @@ function sumProduct(args: Value[]): Value {
       if (isError(item)) return item;
       product *= typeof item === "number" ? item : 0;
     }
-    sum += product;
+    products.push(product);
   }
-  return finite(sum);
+  return finite(total(products));
 }
 
 function numericMatrix(value: Value): number[][] | SheetError {
@@ -184,14 +175,78 @@ function mmult(args: Value[]): Value {
 
 const SUBTOTAL_NAMES = ["AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "STDEV", "STDEVP", "SUM", "VAR", "VARP"];
 
-/** SUBTOTAL; 101-111 would also skip hidden rows, which the host does not report. */
+/** SUBTOTAL leaves out the rows a filter hides and any subtotals inside its
+ * ranges; 101-111 leave out rows hidden by hand as well. */
 function subtotal(args: Value[], ctx: CallContext): Value {
   const code = int(asMatrix(args[0])[0][0]);
   if (isError(code)) return code;
-  const name = code >= 101 ? SUBTOTAL_NAMES[code - 101] : SUBTOTAL_NAMES[code - 1];
-  const spec = name === undefined ? undefined : { ...STATISTICAL_FUNCTIONS, ...MATH_FUNCTIONS }[name];
+  const byHand = code >= 101;
+  const spec = functionNamed(SUBTOTAL_NAMES[code - (byHand ? 101 : 1)]);
   if (!spec?.fn) return ERR.value;
-  return spec.fn(args.slice(1), { ...ctx, refs: ctx.refs.slice(1) });
+  const refs = ctx.refs.slice(1);
+  const kept = args.slice(1).map((arg, index) => keptCells(arg, refs[index], (ref, row, col) => ctx.host.rowHidden(ref.sheet, row, byHand) || holdsSubtotal(ctx, ref, row, col)));
+  return spec.fn(kept, { ...ctx, refs });
+}
+
+const AGGREGATE_NAMES = ["AVERAGE", "COUNT", "COUNTA", "MAX", "MIN", "PRODUCT", "STDEV.S", "STDEV.P", "SUM", "VAR.S", "VAR.P", "MEDIAN", "MODE.SNGL", "LARGE", "SMALL", "PERCENTILE.INC", "QUARTILE.INC", "PERCENTILE.EXC", "QUARTILE.EXC"];
+/** From LARGE on, the functions take one list and a k. */
+const FIRST_WITH_K = 14;
+
+/** What each option of AGGREGATE leaves out, besides nothing. */
+const AGGREGATE_OPTIONS = [
+  { nested: true },
+  { nested: true, hidden: true },
+  { nested: true, errors: true },
+  { nested: true, hidden: true, errors: true },
+  {},
+  { hidden: true },
+  { errors: true },
+  { hidden: true, errors: true },
+] as { nested?: boolean; hidden?: boolean; errors?: boolean }[];
+
+/** AGGREGATE is SUBTOTAL with more functions and a choice of what to leave out. */
+function aggregate(args: Value[], ctx: CallContext): Value {
+  const choice = aggregateChoice(args);
+  if (isError(choice)) return choice;
+  const { fn, leave, lists } = choice;
+  const refs = ctx.refs.slice(2);
+  const leftOut = (ref: RangeRef, row: number, col: number) => Boolean((leave.hidden && ctx.host.rowHidden(ref.sheet, row, true)) || (leave.nested && holdsSubtotal(ctx, ref, row, col)));
+  const kept = args.slice(2).map((arg, index) => {
+    if (index >= lists) return arg;
+    const shown = keptCells(arg, refs[index], leftOut);
+    return leave.errors ? mapValue(shown, (item) => (isError(item) ? null : item)) : shown;
+  });
+  return fn(kept, { ...ctx, refs });
+}
+
+type AggregateChoice = { fn: NonNullable<FunctionSpec["fn"]>; leave: (typeof AGGREGATE_OPTIONS)[number]; lists: number };
+
+/** Which function AGGREGATE runs, what it leaves out, and how many arguments are lists rather than a k. */
+function aggregateChoice(args: Value[]): AggregateChoice | SheetError {
+  const code = int(asMatrix(args[0])[0][0]);
+  if (isError(code)) return code;
+  const option = int(asMatrix(args[1])[0][0]);
+  if (isError(option)) return option;
+  const fn = functionNamed(AGGREGATE_NAMES[code - 1])?.fn;
+  const leave = AGGREGATE_OPTIONS[option];
+  const takesK = code >= FIRST_WITH_K;
+  if (!fn || !leave || (takesK && args.length !== 4)) return ERR.value;
+  return { fn, leave, lists: takesK ? 1 : args.length };
+}
+
+function functionNamed(name: string | undefined): FunctionSpec | undefined {
+  return name === undefined ? undefined : { ...STATISTICAL_FUNCTIONS, ...MATH_FUNCTIONS }[name];
+}
+
+function holdsSubtotal(ctx: CallContext, ref: RangeRef, row: number, col: number): boolean {
+  const formula = ctx.host.formula(ref.sheet, row, col);
+  return formula !== null && isSubtotalFormula(formula);
+}
+
+/** A referenced range with the cells to leave out emptied; other arguments pass through. */
+function keptCells(arg: Value, ref: RangeRef | undefined, leaveOut: (ref: RangeRef, row: number, col: number) => boolean): Value {
+  if (!ref) return arg;
+  return asMatrix(arg).map((line, r) => line.map((value, c) => (leaveOut(ref, ref.r1 + r, ref.c1 + c) ? null : value)));
 }
 
 const zero = opt(num, 0);
@@ -243,5 +298,7 @@ export const MATH_FUNCTIONS: Record<string, FunctionSpec> = {
   ATAN: math("number", "Returns the arctangent of a number, in radians.", { fn: scalar([num], Math.atan) }),
   ATAN2: math("x_num, y_num", "Returns the angle of the point (x, y) from the x-axis, in radians.", { fn: scalar([num, num], atan2) }),
   SUBTOTAL: math("function_num, ref1, [ref2], ...", "Returns a subtotal (1-11, or 101-111) such as SUM or AVERAGE of ranges.", { fn: subtotal }),
+  AGGREGATE: math("function_num, options, ref1, [ref2], ...", "Summarizes a list with function 1-19 and leaves out hidden rows, errors, or other subtotals.", { fn: aggregate }),
+  CONVERT: math("number, from_unit, to_unit", "Converts a number from one unit to another, such as \"mi\" to \"km\".", { fn: scalar([num, text, text], convert) }),
   MMULT: math("array1, array2", "Returns the matrix product of two arrays.", { array: true, fn: mmult }),
 };

@@ -2,6 +2,8 @@
  * arrays the way Excel's dynamic arrays do, so =A1:A5*2 yields five values
  * that the recalculation engine spills into the cells below. */
 
+import { finite, power } from "./functions/helpers";
+import { addNumbers } from "./numbers";
 import type { FormulaNode } from "./parser";
 import type { CallContext, EvalHost, FunctionSpec, RangeRef, RefResult } from "./types";
 import {
@@ -28,16 +30,9 @@ function divide(x: number, y: number): number | SheetError {
   return y === 0 ? ERR.div0 : x / y;
 }
 
-/** "^", which is also what any other operator falls back to. */
-function power(x: number, y: number): number | SheetError {
-  if (x === 0 && y === 0) return ERR.num;
-  if (x === 0 && y < 0) return ERR.div0;
-  return x ** y;
-}
-
 const NUMBER_OPS = new Map<string, NumberOp>([
-  ["+", (x, y) => x + y],
-  ["-", (x, y) => x - y],
+  ["+", addNumbers],
+  ["-", (x, y) => addNumbers(x, -y)],
   ["*", (x, y) => x * y],
   ["/", divide],
 ]);
@@ -49,8 +44,9 @@ function arithmetic(op: string, a: Scalar, b: Scalar): Scalar {
   if (isError(x)) return x;
   const y = toNumber(b);
   if (isError(y)) return y;
+  // The one operator left is "^".
   const result = (NUMBER_OPS.get(op) ?? power)(x, y);
-  return isError(result) || Number.isFinite(result) ? result : ERR.num;
+  return isError(result) ? result : finite(result);
 }
 
 function comparison(op: string, a: Scalar, b: Scalar): Scalar {
@@ -237,7 +233,7 @@ export class Evaluator {
     return mapValue(value, (item) => {
       const number = toNumber(item);
       if (isError(number)) return number;
-      return node.op === "-" ? -number : number / 100;
+      return finite(node.op === "-" ? -number : number / 100);
     });
   }
 

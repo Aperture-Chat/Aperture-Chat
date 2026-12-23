@@ -1,0 +1,7 @@
+/* On a phone the panel is fixed to the bottom of the screen, whatever its button. */
+@media (min-width: 641px) {
+  .data-export-popover.is-up {
+    top: auto;
+    bottom: calc(100% + 8px);
+  }
+}

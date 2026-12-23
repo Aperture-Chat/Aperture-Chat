@@ -2,6 +2,7 @@
  * engine spills into the cells below and to the right; a scalar argument is
  * treated as a 1x1 array. An empty result is #CALC!, as in Excel. */
 
+import { atFifteenDigits } from "../numbers";
 import type { CallContext, FunctionSpec } from "../types";
 import { ERR, type Matrix, type Scalar, type SheetError, type Value, asMatrix, compareScalars, flatten, isError, sheetError, toBoolean, toNumber, toScalar } from "../values";
 import { argAt, define } from "./helpers";
@@ -149,7 +150,8 @@ function sortBy(args: Value[]): Value {
 function keyOf(value: Scalar): string {
   if (value === null) return "z";
   if (isError(value)) return `e${value.code}`;
-  return typeof value === "string" ? `s${value.toLowerCase()}` : `${typeof value}${String(value)}`;
+  if (typeof value === "number") return `n${atFifteenDigits(value)}`;
+  return typeof value === "string" ? `s${value.toLowerCase()}` : `b${value}`;
 }
 
 function unique(args: Value[]): Value {

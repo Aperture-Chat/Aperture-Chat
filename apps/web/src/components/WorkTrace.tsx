@@ -35,6 +35,7 @@ import { useEffect, useState } from "react";
 import type { ChatRuntimeOptions } from "../lib/api";
 import type { ChatMessage } from "../lib/types";
 import {
+  formatFinishedDuration,
   formatTraceDuration,
   liveTraceView,
   readTrace,
@@ -169,12 +170,12 @@ function summaryText(summary: TraceSummary, thinking: boolean): string {
 
 function isAgentRun(message: ChatMessage, steps: TraceStep[]): boolean {
   const runtime = message.metadata?.chatRuntime as ChatRuntimeOptions | undefined;
-  return Boolean(runtime?.agentEnabled) || steps.some((step) => step.kind === "agent");
+  return Boolean(runtime?.agentProfileId) || steps.some((step) => step.kind === "agent");
 }
 
 function completeTitle(message: ChatMessage, agent: boolean): string {
   if (typeof message.durationMs !== "number") return agent ? "Agent work trace" : "Work trace";
-  return `${agent ? "Agent worked" : "Worked"} for ${formatTraceDuration(message.durationMs)}`;
+  return `${agent ? "Agent worked" : "Worked"} for ${formatFinishedDuration(message.durationMs)}`;
 }
 
 /** The running line names the step in progress; a live "Thinking" step's

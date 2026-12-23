@@ -2,7 +2,7 @@
  * hidden and filtered rows at zero height), hit testing, and the size of the
  * displayed grid, which grows past the used range as the author scrolls. */
 
-import { MAX_SHEET_COLS, MAX_SHEET_ROWS, type CellRange, columnLabel } from "./address";
+import { MAX_SHEET_COLS, MAX_SHEET_ROWS, type CellPoint, type CellRange, columnLabel } from "./address";
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, type Sheet } from "./sheetModel";
 
 export const HEADER_WIDTH = 48;
@@ -30,7 +30,7 @@ export function displayedSize(used: CellRange | null, minRows: number, minCols: 
 export function buildGeometry(
   sheet: Sheet,
   size: { rows: number; cols: number },
-  filteredRows: Set<number>,
+  filteredRows: ReadonlySet<number>,
   zoom: number,
 ): GridGeometry {
   const hiddenRows = new Set(filteredRows);
@@ -103,9 +103,86 @@ export function rangeRect(geometry: GridGeometry, range: CellRange): { x: number
 }
 
 /** Next visible index from `index` moving by `step`, staying in bounds. */
-export function nextVisible(hidden: Set<number>, index: number, step: number, count: number): number {
+export function nextVisible(hidden: ReadonlySet<number>, index: number, step: number, count: number): number {
   let next = index + step;
   while (next >= 0 && next < count && hidden.has(next)) next += step > 0 ? 1 : -1;
   if (next < 0 || next >= count) return index;
   return next;
+}
+
+type HiddenLines = { hiddenRows: ReadonlySet<number>; hiddenCols: ReadonlySet<number> };
+
+/** The nearest cell in view, looking back toward the top left first. */
+export function nearestVisible({ hiddenRows, hiddenCols }: HiddenLines, point: CellPoint): CellPoint {
+  return { row: nearestShown(hiddenRows, point.row, MAX_SHEET_ROWS), col: nearestShown(hiddenCols, point.col, MAX_SHEET_COLS) };
+}
+
+function nearestShown(hidden: ReadonlySet<number>, index: number, count: number): number {
+  if (!hidden.has(index)) return index;
+  const before = nextVisible(hidden, index, -1, count);
+  return hidden.has(before) ? nextVisible(hidden, index, 1, count) : before;
+}
+
+const STEPS = { down: { vertical: true, by: 1 }, up: { vertical: true, by: -1 }, right: { vertical: false, by: 1 }, left: { vertical: false, by: -1 } };
+
+/** Enter and Tab inside a selection: the next cell in view, wrapping to the
+ * next column (or row) at the end and back to the start after the last. */
+export function stepInRange({ hiddenRows, hiddenCols }: HiddenLines, range: CellRange, from: CellPoint, direction: keyof typeof STEPS): CellPoint {
+  const rows = shownBetween(hiddenRows, range.r1, range.r2);
+  const cols = shownBetween(hiddenCols, range.c1, range.c2);
+  if (!rows.length || !cols.length) return from;
+  const { vertical, by } = STEPS[direction];
+  const [along, across] = vertical ? [rows, cols] : [cols, rows];
+  const place = across.indexOf(vertical ? from.col : from.row) * along.length + along.indexOf(vertical ? from.row : from.col);
+  const cells = along.length * across.length;
+  const next = (place + by + cells) % cells;
+  const [a, b] = [along[next % along.length], across[Math.floor(next / along.length)]];
+  return vertical ? { row: a, col: b } : { row: b, col: a };
+}
+
+function shownBetween(hidden: ReadonlySet<number>, from: number, to: number): number[] {
+  return Array.from({ length: to - from + 1 }, (_, index) => from + index).filter((index) => !hidden.has(index));
+}
+
+type Rect = { x: number; y: number; w: number; h: number };
+/** Where a cell editor sits in the grid's view, in CSS terms. */
+export type EditorBox = { left: number; top?: number; bottom?: number; minWidth: number; minHeight: number; maxWidth: number; maxHeight: number; clipPath: string };
+
+/** Where a list opens beside the field it belongs to, in the window: under it,
+ * or above when only that side has room, and always whole from left to right. */
+export function besideField(field: { left: number; top: number; bottom: number }, list: { w: number; h: number }, view: { w: number; h: number }): { left: number; top: number; maxHeight: number } {
+  const [gap, edge] = [6, 8];
+  const below = view.h - edge - (field.bottom + gap);
+  const above = field.top - gap - edge;
+  const under = list.h <= below || below >= above;
+  return {
+    left: Math.max(edge, Math.min(field.left, view.w - edge - list.w)),
+    top: under ? field.bottom + gap : field.top - gap - Math.min(list.h, above),
+    maxHeight: under ? below : above,
+  };
+}
+
+/** Lines of text an editor should have room for before it grows upward instead. */
+const EDITOR_ROOM = 120;
+
+/** The cell editor lies over its cell and grows only as far as the grid goes,
+ * so what is being typed wraps and stays in view. A cell near the bottom
+ * grows upward. Scrolled away, it goes under the row and column headings and
+ * the frozen cells, like its cell. */
+export function editorBox(pane: { x: number; y: number; offsetX: number; offsetY: number }, cell: Rect, view: { w: number; h: number }): EditorBox {
+  const left = pane.x + pane.offsetX + cell.x;
+  const top = pane.y + pane.offsetY + cell.y;
+  const bottom = top + cell.h;
+  const above = Math.max(0, pane.y - top);
+  const before = Math.max(0, pane.x - left);
+  const upward = view.h - top < EDITOR_ROOM && bottom > view.h - top;
+  return {
+    left,
+    ...(upward ? { bottom: Math.max(0, view.h - bottom) } : { top }),
+    minWidth: cell.w,
+    minHeight: cell.h,
+    maxWidth: Math.max(cell.w, view.w - left),
+    maxHeight: Math.max(cell.h, upward ? bottom - pane.y : view.h - top),
+    clipPath: above || before ? `inset(${above}px -100vw -100vh ${before}px)` : "none",
+  };
 }

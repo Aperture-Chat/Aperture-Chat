@@ -127,8 +127,6 @@ test("admin reviews a pending request and approves Luna-only temporary access", 
   );
   expect(screen.queryByRole("heading", { name: "Access requests" })).not.toBeInTheDocument();
   expect(screen.getByLabelText("Role for Jamie Rivera")).toHaveValue("TEMP_USER");
-  expect(screen.getByText(/No email has been sent/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Set temporary password" }));
   expect(screen.getByRole("dialog", { name: "Set a password for Jamie Rivera" })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("New password"), { target: { value: "temporary-password-123" } });
   fireEvent.click(screen.getByRole("button", { name: "Set password" }));
@@ -178,6 +176,7 @@ test("admin deletes a regular user through the admin API but never admins or the
   // Regular users in the tenant are deletable, and the row only disappears
   // after the API confirms.
   fireEvent.click(screen.getByRole("button", { name: "Delete Jane Smith" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
   expect(await screen.findByText("Jane Smith was permanently deleted.")).toBeInTheDocument();
   expect(adminApi.deleteUser).toHaveBeenCalledWith("user-admin", "user-jane", expect.any(Object));
   expect(screen.queryByLabelText("Role for Jane Smith")).not.toBeInTheDocument();
@@ -192,6 +191,7 @@ test("admin console keeps the user row when deletion fails at the API", async ()
 
   renderAdmin(adminApi);
   fireEvent.click(screen.getByRole("button", { name: "Delete Jane Smith" }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
 
   expect(
     await screen.findByText(
@@ -425,7 +425,8 @@ test("admin model access user toggle persists through the admin API", async () =
     expect(adminApi.updateModelAccess).toHaveBeenCalledWith(
       "user-admin",
       "openrouter-openai-gpt-5-5",
-      { group_ids: ["group-default-users"] },
+      // The default group is only for a model that never had any.
+      { group_ids: ["group-default-users"], restore_previous_groups: true },
       expect.any(Object),
     ),
   );
@@ -493,7 +494,7 @@ test("admin console creates and removes platform groups", async () => {
   };
   const adminApi: AdminConsoleApi = {
     createGroup: vi.fn(async () => createdGroup),
-    deleteGroups: vi.fn(async (_actorUserId, groupIds) => groupIds),
+    deleteGroups: vi.fn(async (_actorUserId, groupIds) => ({ deletedGroupIds: groupIds, turnedOff: [] })),
   };
 
   renderAdmin(adminApi);
@@ -511,6 +512,7 @@ test("admin console creates and removes platform groups", async () => {
 
   fireEvent.click(screen.getByLabelText("Select Trial Team for removal"));
   fireEvent.click(screen.getByRole("button", { name: "Remove selected" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove group" }));
 
   await waitFor(() =>
     expect(adminApi.deleteGroups).toHaveBeenCalledWith(

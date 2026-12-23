@@ -6,7 +6,7 @@
  * groups or with specific people in those groups. Collaborators edit the
  * live copy and save versions; only the owner manages sharing.
  */
-import { apiBase, apiRequest, authHeaders, ChatRequestError, pathId, readApiError, tenantHeaders } from "./http";
+import { apiBase, apiRequest, authHeaders, ChatRequestError, pathId, readApiError, readApiErrorDetails, tenantHeaders } from "./http";
 import type { DraftDocument, DraftKind, DraftRequestOptions, DraftRevision, DraftSnapshot } from "./drafts";
 
 export type SharePerson = { id: string; display_name: string; email: string };
@@ -135,7 +135,10 @@ export async function putDraftLive(
     const payload = (await response.json().catch(() => null)) as DraftLiveResponse | null;
     if (payload?.live) return { kind: "conflict", response: payload };
   }
-  if (!response.ok) throw new ChatRequestError(await readApiError(response), response.status);
+  if (!response.ok) {
+    const { message, code } = await readApiErrorDetails(response);
+    throw new ChatRequestError(message, response.status, undefined, false, code);
+  }
   return { kind: "saved", response: (await response.json()) as DraftLiveResponse };
 }
 
@@ -258,8 +261,12 @@ type ConnectOutcome = "ended" | "dropped" | "reconnect";
 
 async function connectOnce(url: string, headers: Record<string, string>, options: DraftEventStreamOptions): Promise<ConnectOutcome> {
   const response = await fetch(url, { headers, signal: options.signal });
-  if (response.status === 401 || response.status === 403 || response.status === 404) {
-    options.onEvent({ event: "access", data: { state: "revoked" } });
+  if (response.status === 401) {
+    await readApiError(response);
+    return "ended";
+  }
+  if (response.status === 403 || response.status === 404) {
+    options.onEvent({ event: "access", data: { state: response.status === 404 ? "deleted" : "revoked" } });
     return "ended";
   }
   if (!response.ok || !response.body) return "dropped";

@@ -20,6 +20,14 @@ from pptx.enum.dml import MSO_FILL
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 from pptx.util import Emu
 
+from app.core.deck_slide_objects import (
+    ObjectNotes,
+    holds_unlisted_drawing,
+    object_kind,
+    table_rows,
+    words_by_line,
+)
+from app.models.deck_document import MAX_DECK_SLIDES
 from app.models.decks import (
     DeckTemplateImageCandidate,
     DeckTemplateParagraph,
@@ -36,9 +44,9 @@ _ALLOWED_IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpeg"}
 _MAX_IMAGE_BYTES = 512_000
 _MAX_BACKGROUND_BYTES = 1_500_000
 _MAX_CANDIDATES = 5
-_MAX_SLIDES = 60
-_MAX_BLOCKS_PER_SLIDE = 12
-_MAX_BLOCK_CHARS = 400
+# Words are never cut: a presentation that holds more than a deck can keep
+# (deck_document's content limit) is refused.
+_MAX_TEXT_TOTAL_CHARS = 4_000_000
 _HEX_COLOR = re.compile(r"^[0-9A-Fa-f]{6}$")
 # Flattened per-layout design renders. 1280x720 keeps a 16:9 slide sharp on the
 # 960x540 stage and in the export while staying small enough that a 30-design
@@ -55,9 +63,6 @@ _PICTURE_JPEG_QUALITY = 76
 _MAX_PICTURE_BYTES = 450_000
 _MAX_PICTURES_TOTAL_BYTES = 3_500_000
 _MIN_PICTURE_AREA_RATIO = 0.04
-_MAX_BODIES_PER_SLIDE = 6
-_MAX_PARAGRAPHS_PER_BODY = 40
-_MAX_NOTES_CHARS = 4000
 _FURNITURE_PLACEHOLDERS = {
     PP_PLACEHOLDER.SLIDE_NUMBER,
     PP_PLACEHOLDER.FOOTER,
@@ -313,7 +318,7 @@ def _layout_designs(
 
     used_layouts: list[Any] = []
     for index, slide in enumerate(presentation.slides):
-        if index >= _MAX_SLIDES:
+        if index >= MAX_DECK_SLIDES:
             break
         try:
             layout = slide.slide_layout
@@ -409,17 +414,11 @@ def _placeholder_type(shape: Any) -> Any:
 
 
 def _frame_paragraphs(shape: Any) -> list[DeckTemplateParagraph]:
-    paragraphs: list[DeckTemplateParagraph] = []
-    for paragraph in shape.text_frame.paragraphs:
-        # Soft line breaks arrive as vertical tabs; one bullet is one line.
-        text = " ".join(paragraph.text.split()).strip()
-        if not text:
-            continue
-        level = max(0, min(2, int(paragraph.level or 0)))
-        paragraphs.append(DeckTemplateParagraph(text=text[:_MAX_BLOCK_CHARS], level=level))
-        if len(paragraphs) >= _MAX_PARAGRAPHS_PER_BODY:
-            break
-    return paragraphs
+    return [
+        DeckTemplateParagraph(text=text, level=max(0, min(2, int(paragraph.level or 0))))
+        for paragraph in shape.text_frame.paragraphs
+        if (text := words_by_line(paragraph.text))
+    ]
 
 
 def _slide_notes(slide: Any) -> str:
@@ -427,7 +426,7 @@ def _slide_notes(slide: Any) -> str:
         if not slide.has_notes_slide:
             return ""
         frame = slide.notes_slide.notes_text_frame
-        return (frame.text if frame is not None else "").strip()[:_MAX_NOTES_CHARS]
+        return (frame.text if frame is not None else "").replace("\v", "\n").strip()
     except Exception:
         return ""
 
@@ -459,81 +458,153 @@ def _slide_picture_data_url(shape: Any) -> tuple[str, int, int] | None:
     return None
 
 
-def _slide_content(
-    slide: Any,
-    title_shape: Any,
-    slide_area: int,
-    picture_budget: list[int],
-    warnings: list[str],
-) -> dict[str, Any]:
-    """The opened-deck view of one slide: subtitle, every text frame's
-    paragraphs, speaker notes, and its largest picture."""
+def _is_picture(shape: Any) -> bool:
+    if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.PICTURE:
+        return True
+    return getattr(shape, "image", None) is not None and _placeholder_type(shape) == PP_PLACEHOLDER.PICTURE
 
-    title_type = _placeholder_type(title_shape) if title_shape is not None else None
-    content: dict[str, Any] = {
-        "is_title_slide": title_type == PP_PLACEHOLDER.CENTER_TITLE,
-        "subtitle": None,
-        "bodies": [],
-        "notes": _slide_notes(slide),
-        "picture": None,
-    }
-    best_picture: tuple[float, Any] | None = None
+
+def _picture_alt(shape: Any) -> str:
+    try:
+        alt = (shape._element.xpath("./p:nvPicPr/p:cNvPr/@descr") or [""])[0]
+    except Exception:
+        return ""
+    return " ".join(str(alt).split())[:300]
+
+
+class _SlideReader:
+    """Reads one slide the way the deck editor will hold it: subtitle, every
+    text frame's and table's lines, speaker notes, and its largest picture.
+    What it cannot hold goes into ``notes``, by slide number."""
+
+    def __init__(self, number: int, slide_area: int, picture_budget: list[int], notes: ObjectNotes) -> None:
+        self._number = number
+        self._slide_area = slide_area
+        self._budget = picture_budget
+        self._notes = notes
+        self._pictures: list[tuple[float, Any]] = []
+        self.subtitle: str | None = None
+        self.bodies: list[list[DeckTemplateParagraph]] = []
+
+    def take(self, shape: Any) -> None:
+        kind = object_kind(shape)
+        if kind is not None:
+            self._notes.add(kind, self._number)
+            self._take_table(shape, kind)
+        elif _is_picture(shape):
+            area = int(getattr(shape, "width", 0) or 0) * int(getattr(shape, "height", 0) or 0)
+            if area / self._slide_area >= _MIN_PICTURE_AREA_RATIO:
+                self._pictures.append((area, shape))
+        elif getattr(shape, "has_text_frame", False):
+            self._take_text(shape)
+
+    def _take_table(self, shape: Any, kind: str) -> None:
+        rows = table_rows(shape) if kind == "table" else []
+        if rows:
+            self.bodies.append([DeckTemplateParagraph(text=row) for row in rows])
+
+    def _take_text(self, shape: Any) -> None:
+        if _placeholder_type(shape) == PP_PLACEHOLDER.SUBTITLE and self.subtitle is None:
+            self.subtitle = words_by_line(shape.text_frame.text) or None
+            return
+        paragraphs = _frame_paragraphs(shape)
+        if paragraphs:
+            self.bodies.append(paragraphs)
+
+    def picture(self, warnings: list[str]) -> DeckTemplateSlidePicture | None:
+        if not self._pictures:
+            return None
+        if len(self._pictures) > 1:
+            self._notes.add("extra_picture", self._number)
+        shape = max(self._pictures, key=lambda item: item[0])[1]
+        encoded = _slide_picture_data_url(shape)
+        if encoded is None:
+            self._notes.add("unread_picture", self._number)
+            return None
+        data_url, width_px, height_px = encoded
+        if len(data_url) > self._budget[0]:
+            if self._budget[1] == 0:
+                self._budget[1] = 1
+                warnings.append("Some slide pictures were left out to keep the opened deck within its size limit.")
+            return None
+        self._budget[0] -= len(data_url)
+        return DeckTemplateSlidePicture(
+            data_url=data_url, width_px=width_px, height_px=height_px, alt=_picture_alt(shape)
+        )
+
+
+def _title_shape(slide: Any) -> Any:
+    try:
+        return slide.shapes.title
+    except Exception:
+        return None
+
+
+def _slide_content(slide: Any, reader: _SlideReader, warnings: list[str]) -> dict[str, Any]:
+    """The opened-deck view of one slide."""
+
+    title_shape = _title_shape(slide)
     # python-pptx builds a new proxy per access, so compare the XML elements.
     title_element = getattr(title_shape, "_element", None)
     for shape in _iter_shapes(slide.shapes):
-        if (title_element is not None and shape._element is title_element) or _is_furniture_placeholder(shape):
-            continue
-        if getattr(shape, "shape_type", None) == MSO_SHAPE_TYPE.PICTURE or (
-            getattr(shape, "image", None) is not None and _placeholder_type(shape) == PP_PLACEHOLDER.PICTURE
-        ):
-            width = int(getattr(shape, "width", 0) or 0)
-            height = int(getattr(shape, "height", 0) or 0)
-            ratio = (width * height) / slide_area if width and height else 0.0
-            if ratio >= _MIN_PICTURE_AREA_RATIO and (best_picture is None or ratio > best_picture[0]):
-                best_picture = (ratio, shape)
-            continue
-        if not getattr(shape, "has_text_frame", False):
-            continue
-        if _placeholder_type(shape) == PP_PLACEHOLDER.SUBTITLE and content["subtitle"] is None:
-            subtitle = " ".join(shape.text_frame.text.split()).strip()
-            if subtitle:
-                content["subtitle"] = subtitle[:_MAX_BLOCK_CHARS]
-                content["is_title_slide"] = True
-            continue
-        paragraphs = _frame_paragraphs(shape)
-        if paragraphs and len(content["bodies"]) < _MAX_BODIES_PER_SLIDE:
-            content["bodies"].append(paragraphs)
-    if best_picture is not None:
-        encoded = _slide_picture_data_url(best_picture[1])
-        if encoded is not None:
-            data_url, width_px, height_px = encoded
-            if len(data_url) <= picture_budget[0]:
-                picture_budget[0] -= len(data_url)
-                alt = ""
-                try:
-                    alt = (best_picture[1]._element.xpath("./p:nvPicPr/p:cNvPr/@descr") or [""])[0]
-                except Exception:
-                    alt = ""
-                content["picture"] = DeckTemplateSlidePicture(
-                    data_url=data_url,
-                    width_px=width_px,
-                    height_px=height_px,
-                    alt=" ".join(str(alt).split())[:300],
-                )
-            elif picture_budget[1] == 0:
-                picture_budget[1] = 1
-                warnings.append(
-                    "Some slide pictures were left out to keep the opened deck within its size limit."
-                )
-    return content
+        if shape._element is not title_element and not _is_furniture_placeholder(shape):
+            reader.take(shape)
+    title_type = _placeholder_type(title_shape) if title_shape is not None else None
+    return {
+        "is_title_slide": title_type == PP_PLACEHOLDER.CENTER_TITLE or reader.subtitle is not None,
+        "subtitle": reader.subtitle,
+        "bodies": reader.bodies,
+        "notes": _slide_notes(slide),
+        "picture": reader.picture(warnings),
+    }
+
+
+def _slide_title(slide: Any) -> str | None:
+    title_shape = _title_shape(slide)
+    if title_shape is None or not title_shape.has_text_frame:
+        return None
+    return words_by_line(title_shape.text_frame.text) or None
+
+
+def _slide_blocks(slide: Any, title: str | None) -> list[str]:
+    """Each text frame's words as one line, without the title's."""
+
+    flat_title = " ".join((title or "").split())
+    texts = [
+        " ".join(shape.text_frame.text.split())
+        for shape in _iter_shapes(slide.shapes)
+        if getattr(shape, "has_text_frame", False) and not _is_furniture_placeholder(shape)
+    ]
+    return [text for text in texts if text and text != flat_title]
+
+
+def _slide_design(slide: Any, design_indexes: dict[int, int]) -> tuple[str | None, int | None]:
+    """The slide's layout: its name, and which rendered design it is."""
+
+    try:
+        layout = slide.slide_layout
+        return (layout.name or "").strip()[:120] or None, design_indexes.get(id(layout._element))
+    except Exception:
+        return None, None
+
+
+def _refuse_too_much_text(slides: list[DeckTemplateSlideText]) -> None:
+    total = sum(
+        len(slide.title or "") + len(slide.notes) + sum(len(block) for block in slide.blocks) for slide in slides
+    )
+    if total > _MAX_TEXT_TOTAL_CHARS:
+        raise ValueError(
+            "This presentation holds more text than the slide editor can keep. "
+            "Split it into two presentations in PowerPoint, then open each one."
+        )
 
 
 def _slide_texts(
     presentation: Any,
     design_indexes: dict[int, int],
     *,
-    include_content: bool = False,
-    warnings: list[str] | None = None,
+    include_content: bool,
+    warnings: list[str],
 ) -> list[DeckTemplateSlideText]:
     slides: list[DeckTemplateSlideText] = []
     slide_area = max(
@@ -542,60 +613,31 @@ def _slide_texts(
     )
     # [remaining bytes, warned flag] shared across the deck's slides.
     picture_budget = [_MAX_PICTURES_TOTAL_BYTES, 0]
+    notes = ObjectNotes()
     for index, slide in enumerate(presentation.slides):
-        if index >= _MAX_SLIDES:
-            if include_content and warnings is not None:
-                warnings.append(f"Only the first {_MAX_SLIDES} slides were opened.")
+        if index >= MAX_DECK_SLIDES:
+            warnings.append(f"Only the first {MAX_DECK_SLIDES} slides were opened.")
             break
-        title: str | None = None
-        blocks: list[str] = []
-        try:
-            title_shape = slide.shapes.title
-            if title_shape is not None and title_shape.has_text_frame:
-                text = title_shape.text_frame.text.strip()
-                title = text[:_MAX_BLOCK_CHARS] or None
-        except Exception:
-            title = None
-        for shape in _iter_shapes(slide.shapes):
-            if not getattr(shape, "has_text_frame", False):
-                continue
-            if title is not None and getattr(slide.shapes, "title", None) is shape:
-                continue
-            if _is_furniture_placeholder(shape):
-                continue
-            text = " ".join(shape.text_frame.text.split()).strip()
-            if not text or text == title:
-                continue
-            blocks.append(text[:_MAX_BLOCK_CHARS])
-            if len(blocks) >= _MAX_BLOCKS_PER_SLIDE:
-                break
-        layout_name: str | None = None
-        design_index: int | None = None
-        try:
-            layout = slide.slide_layout
-            layout_name = (layout.name or "").strip()[:120] or None
-            design_index = design_indexes.get(id(layout._element))
-        except Exception:
-            layout_name = None
+        title = _slide_title(slide)
+        layout_name, design_index = _slide_design(slide, design_indexes)
         content: dict[str, Any] = {}
         if include_content:
-            try:
-                title_shape = slide.shapes.title
-            except Exception:
-                title_shape = None
-            content = _slide_content(
-                slide, title_shape, slide_area, picture_budget, warnings if warnings is not None else []
-            )
+            reader = _SlideReader(index + 1, slide_area, picture_budget, notes)
+            content = _slide_content(slide, reader, warnings)
+            if holds_unlisted_drawing(slide):
+                notes.add("drawing", index + 1)
         slides.append(
             DeckTemplateSlideText(
                 index=index,
                 title=title,
-                blocks=blocks,
+                blocks=_slide_blocks(slide, title),
                 layout_name=layout_name,
                 design_index=design_index,
                 **content,
             )
         )
+    _refuse_too_much_text(slides)
+    warnings.extend(notes.sentences())
     return slides
 
 

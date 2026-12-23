@@ -343,12 +343,6 @@
 .datasets-chip.is-danger[aria-pressed="true"] svg {
   color: var(--red);
 }
-.theme-dark .datasets-chip[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--teal-2) 75%, #ffffff);
-}
-.theme-dark .datasets-chip.is-danger[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--red) 45%, #ffffff);
-}
 .datasets-chip:disabled {
   opacity: 0.55;
   cursor: not-allowed;
@@ -642,9 +636,6 @@
   background: var(--surface);
   color: var(--teal-strong);
   box-shadow: var(--shadow-sm);
-}
-.theme-dark .datasets-segmented button[aria-pressed="true"] {
-  color: color-mix(in srgb, var(--teal-2) 75%, #ffffff);
 }
 .datasets-bulk-row {
   display: flex;

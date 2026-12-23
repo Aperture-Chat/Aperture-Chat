@@ -13,6 +13,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 
 from app.core.config import get_settings
+from app.core.model_delegation import offer_model
 from app.core.policy import (
     GATE_PLATFORM_ENABLED,
     REQUESTABLE_REASON_CODES,
@@ -54,7 +55,6 @@ from app.repositories.model_access_requests import (
 )
 from app.repositories.seed import SeedStore
 from app.routes.admin import (
-    _advance_user_session_watermark_or_503,
     _assert_group_scope,
     _assert_model_access_delegated,
 )
@@ -432,8 +432,12 @@ def approve_model_access_request(
         # Granting the model to a new group is the existing admin model-access
         # write with the existing delegation ceiling; nothing wider.
         _assert_model_access_delegated(actor, model, store)
-        model.group_ids = list(dict.fromkeys([*model.group_ids, group_id]))
-        model.tenant_restricted = True
+        offer_model(
+            model,
+            [*model.group_ids, group_id],
+            store.groups,
+            by_tenant_id=None if is_platform_owner(actor) else request.tenant_id,
+        )
         store.record_audit(
             actor,
             "admin.model_access_updated",
@@ -446,21 +450,7 @@ def approve_model_access_request(
             },
         )
 
-    expected_role = requester.role
-    expected_tenant_id = requester.tenant_id
-    if group_id not in requester.group_ids:
-        with store._store_lock:
-            _advance_user_session_watermark_or_503(
-                store,
-                requester,
-                reason="admin-model-access-request-approved",
-                updated_by=actor.id,
-                deactivate=False,
-                expected_role=expected_role,
-                expected_tenant_id=expected_tenant_id,
-            )
-            requester.group_ids = list(dict.fromkeys([*requester.group_ids, group_id]))
-
+    _add_to_group(store, requester, request.tenant_id, group_id)
     try:
         resolved = repository.resolve(
             request.id,
@@ -483,6 +473,18 @@ def approve_model_access_request(
     return ModelAccessRequestResolution(
         request=resolved, decision=_decision_response(_explain(store, requester, model))
     )
+
+
+def _add_to_group(store: SeedStore, person: User, tenant_id: str, group_id: str) -> None:
+    """Every request reads the person's groups afresh, so the grant works in the
+    session they already have open."""
+    with store._store_lock:
+        if store.users.get(person.id) is not person or person.tenant_id != tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This person's account changed while the request was being approved. Try again.",
+            )
+        person.group_ids = list(dict.fromkeys([*person.group_ids, group_id]))
 
 
 @router.post("/api/admin/model-access-requests/{request_id}/decline")

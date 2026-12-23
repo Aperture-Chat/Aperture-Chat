@@ -1,33 +1,35 @@
 import type { CellRange } from "./address";
-import { isError } from "./formula/values";
+import { total } from "./formula/numbers";
 import type { WorkbookEngine } from "./recalc";
+import { NO_ROWS, type SkippedRows, visibleRows } from "./visibleRows";
 
 /** Excel's status-bar figures for a selection: how many cells are filled,
- * and the sum, count, and bounds of the numbers among them. */
+ * and the sum, count, and bounds of the numbers among them. Rows a filter
+ * hides are left out. */
 export type SelectionStats = { count: number; numbers: number; sum: number; min: number; max: number };
 
 /** Cells read before the figures stop, so a whole-sheet selection stays fast. */
 export const MAX_STAT_CELLS = 200_000;
 
-export function selectionStats(engine: WorkbookEngine, sheetId: string, range: CellRange, cap = MAX_STAT_CELLS): SelectionStats {
+export function selectionStats(engine: WorkbookEngine, sheetId: string, range: CellRange, skip: SkippedRows = NO_ROWS, cap = MAX_STAT_CELLS): SelectionStats {
   const stats: SelectionStats = { count: 0, numbers: 0, sum: 0, min: Infinity, max: -Infinity };
+  const numbers: number[] = [];
   let seen = 0;
-  for (let row = range.r1; row <= range.r2; row += 1) {
+  scan: for (const row of visibleRows(range, skip)) {
     for (let col = range.c1; col <= range.c2; col += 1) {
-      if (seen === cap) return stats;
+      if (seen === cap) break scan;
       seen += 1;
-      tally(stats, engine.value(sheetId, row, col));
+      tally(stats, numbers, engine.value(sheetId, row, col));
     }
   }
-  return stats;
+  return { ...stats, numbers: numbers.length, sum: total(numbers) };
 }
 
-function tally(stats: SelectionStats, value: ReturnType<WorkbookEngine["value"]>) {
+function tally(stats: SelectionStats, numbers: number[], value: ReturnType<WorkbookEngine["value"]>) {
   if (value === null || value === "") return;
   stats.count += 1;
-  if (typeof value !== "number" || isError(value)) return;
-  stats.numbers += 1;
-  stats.sum += value;
+  if (typeof value !== "number") return;
+  numbers.push(value);
   stats.min = Math.min(stats.min, value);
   stats.max = Math.max(stats.max, value);
 }

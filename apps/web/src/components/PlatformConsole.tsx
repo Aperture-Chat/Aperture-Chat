@@ -91,6 +91,7 @@ import type {
   AdminUserCreateRequest,
   AdminUserUpdateRequest,
 } from "../lib/types";
+import { flaggedIn } from "../lib/securityAlerts";
 import {
   CHAT_FEEDBACK_UPDATED_EVENT,
   loadChatFeedback,
@@ -129,6 +130,12 @@ import {
 const OwnerDocumentationModal = lazyWithReload("owner-documentation", () =>
   import("./OwnerTrainingVideos").then((module) => ({ default: module.OwnerDocumentationModal })),
 );
+import { deactivateOwnerQuestion, deletePersonQuestion } from "./accountQuestions";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { consoleExports } from "./consoleExports";
+import type { RecordPage } from "../lib/exportRows";
+import { describeLastActive } from "../lib/lastActive";
+import { useModalFocus } from "../lib/useModalFocus";
 import { PasswordResetDialog } from "./PasswordResetDialog";
 import {
   AUDIT_TRAIL_EXPORT_COLUMNS,
@@ -208,15 +215,6 @@ type ModelEditDraftState = {
 type RevealedKeyDialogState = {
   key: ProviderKey;
   secretValue: string;
-};
-
-type ProviderDeleteDialogState = {
-  provider: Provider;
-  modelCount: number;
-  keyCount: number;
-  typedName: string;
-  error: string | null;
-  pending: boolean;
 };
 
 type CopyStatus = "idle" | "copied" | "failed";
@@ -452,8 +450,8 @@ export type PlatformConsoleActions = {
   deactivateUser?: (userId: string) => Promise<void> | void;
   deleteUser?: (userId: string) => Promise<void> | void;
   resetUserPassword?: (userId: string, payload: { password: string; temporary: boolean }) => Promise<void> | void;
-  listAuditEvents?: () => Promise<AuditEvent[] | void> | AuditEvent[] | void;
-  listPromptActivity?: (userId?: string) => Promise<UserPromptRecord[] | void> | UserPromptRecord[] | void;
+  listAuditEvents?: (page?: RecordPage) => Promise<AuditEvent[] | void> | AuditEvent[] | void;
+  listPromptActivity?: (userId?: string, page?: RecordPage) => Promise<UserPromptRecord[] | void> | UserPromptRecord[] | void;
   /** Loads every saved exchange of one chat thread so the audit preview can
    * show the full conversation, not just the clicked record. */
   listThreadPromptActivity?: (threadId: string) => Promise<UserPromptRecord[] | void> | UserPromptRecord[] | void;
@@ -465,7 +463,7 @@ export type PlatformConsoleActions = {
   ) => Promise<TenantRetentionPolicy | void>;
   listRetentionThreads?: () => Promise<RetentionTaggedThread[] | void>;
   /** Server-side response sentiment with user notes. */
-  listChatFeedback?: () => Promise<ChatFeedbackRecord[] | void>;
+  listChatFeedback?: (page?: RecordPage) => Promise<ChatFeedbackRecord[] | void>;
   listIssueReports?: () => Promise<IssueReportRecord[] | void>;
   loadIssueReportScreenshot?: (reportId: string) => Promise<Blob>;
   runRetentionBatch?: (payload: RetentionBatchRequest) => Promise<RetentionBatchResult | void>;
@@ -479,12 +477,12 @@ export type PlatformConsoleActions = {
     fromDate?: string;
     throughDate?: string;
   }) => Promise<UsageSummary | void> | UsageSummary | void;
-  listUsageRecords?: (userIds?: string[]) => Promise<UsageRecord[] | void> | UsageRecord[] | void;
+  listUsageRecords?: (userIds?: string[], page?: RecordPage) => Promise<UsageRecord[] | void> | UsageRecord[] | void;
   listAlertRules?: () => Promise<AlertRule[] | void>;
   createAlertRule?: (payload: AlertRuleCreateRequest) => Promise<AlertRule | void>;
   updateAlertRule?: (ruleId: string, patch: AlertRuleUpdateRequest) => Promise<AlertRule | void>;
   deleteAlertRule?: (ruleId: string) => Promise<void>;
-  listAlertNotifications?: () => Promise<AlertNotification[] | void>;
+  listAlertNotifications?: (page?: RecordPage) => Promise<AlertNotification[] | void>;
   setAlertNotificationArchived?: (
     notificationId: string,
     archived: boolean,
@@ -631,9 +629,9 @@ export function PlatformConsole({
   const [actionStatus, setActionStatus] = useState<ActionStatus | null>(null);
   const [passwordTarget, setPasswordTarget] = useState<PlatformUser | null>(null);
   const [revealedKeyDialog, setRevealedKeyDialog] = useState<RevealedKeyDialogState | null>(null);
-  const [providerDeleteDialog, setProviderDeleteDialog] = useState<ProviderDeleteDialogState | null>(
-    null,
-  );
+  const revealedKeyRef = useRef<HTMLElement>(null);
+  useModalFocus(revealedKeyRef, revealedKeyDialog !== null, () => setRevealedKeyDialog(null));
+  const { ask, confirmDialog } = useConfirmDialog();
   const [copyStatus, setCopyStatus] = useState<CopyStatus>("idle");
   const [expandedModelIds, setExpandedModelIds] = useState<Record<string, boolean>>({});
   const [modelEditDrafts, setModelEditDrafts] = useState<Record<string, ModelEditDraftState>>({});
@@ -795,15 +793,16 @@ export function PlatformConsole({
     for (const event of auditTrailRows) namespaces.add(event.action.split(".")[0]);
     return [...namespaces].sort();
   }, [auditTrailRows]);
+  const matchesTrailFilters = useCallback(
+    (event: AuditEvent) =>
+      (auditSeverityFilter === "all" || auditEventSeverity(event) === auditSeverityFilter) &&
+      (auditNamespaceFilter === "all" || event.action.split(".")[0] === auditNamespaceFilter) &&
+      matchesAuditSearch(event, auditSearchQuery),
+    [auditNamespaceFilter, auditSearchQuery, auditSeverityFilter],
+  );
   const visibleAuditTrailRows = useMemo(
-    () =>
-      auditTrailRows.filter(
-        (event) =>
-          (auditSeverityFilter === "all" || auditEventSeverity(event) === auditSeverityFilter) &&
-          (auditNamespaceFilter === "all" || event.action.split(".")[0] === auditNamespaceFilter) &&
-          matchesAuditSearch(event, auditSearchQuery),
-      ),
-    [auditNamespaceFilter, auditSearchQuery, auditSeverityFilter, auditTrailRows],
+    () => auditTrailRows.filter(matchesTrailFilters),
+    [auditTrailRows, matchesTrailFilters],
   );
   const alertsApi = useMemo<AlertsConsoleApi | undefined>(() => {
     const actions = platformActions;
@@ -821,7 +820,7 @@ export function PlatformConsole({
       createRule: (payload: AlertRuleCreateRequest) => actions.createAlertRule!(payload),
       updateRule: (ruleId: string, patch: AlertRuleUpdateRequest) => actions.updateAlertRule!(ruleId, patch),
       deleteRule: (ruleId: string) => actions.deleteAlertRule!(ruleId),
-      listNotifications: () => actions.listAlertNotifications!(),
+      listNotifications: (page) => actions.listAlertNotifications!(page),
       setNotificationArchived: actions.setAlertNotificationArchived
         ? (notificationId: string, archived: boolean) =>
             actions.setAlertNotificationArchived!(notificationId, archived)
@@ -873,6 +872,23 @@ export function PlatformConsole({
       ),
     [usageRecords, usageScope],
   );
+  const exports = consoleExports({
+    lists: {
+      auditEvents: platformActions?.listAuditEvents,
+      promptActivity: platformActions?.listPromptActivity,
+      usageRecords:
+        platformActions?.listUsageRecords &&
+        ((page) => platformActions.listUsageRecords!(selectedUsageUserIds, page)),
+      chatFeedback: platformActions?.listChatFeedback,
+    },
+    scopes: { trail: trailScope, runtime: runtimeScope, prompts: promptScope, usage: usageScope, feedback: feedbackScope },
+    // Every user is auditable here. The feedback list keeps people who have since left.
+    showsEvent: () => true,
+    showsPerson: (userId, list) => list === "feedback" || auditUserIds.has(userId),
+    matchesTrail: matchesTrailFilters,
+    toRuntimeRows: (events) =>
+      runtimeRecordsFromAudit(events, { threadTitles: runtimeThreadTitles, modelName, formatTime: formatAuditTimestamp }),
+  });
   const promptActivityExportLabel = promptScopeUser
     ? `${promptScopeUser.display_name} prompt activity`
     : promptScope.userIds.length > 1
@@ -1720,6 +1736,22 @@ export function PlatformConsole({
     }
   }
 
+  function askDeleteProviderKey(key: ProviderKey) {
+    ask({
+      kicker: "Permanent deletion",
+      title: `Delete the key ${key.name}?`,
+      children: (
+        <p>
+          The saved {key.provider_name} key is erased and cannot be brought back. If this provider has no other key,
+          its models stop answering until you add one.
+        </p>
+      ),
+      confirmLabel: "Delete key",
+      busyLabel: "Deleting...",
+      onConfirm: () => deleteProviderKey(key),
+    });
+  }
+
   async function deleteProviderKey(key: ProviderKey) {
     const actionKey = `key:${key.id}:delete`;
     setPendingAction(actionKey);
@@ -1737,8 +1769,9 @@ export function PlatformConsole({
     } catch (error) {
       setActionStatus({
         tone: "warning",
-        message: `${key.provider_name} key was not deleted. Backend delete failed: ${formatActionError(error)}`,
+        message: `${key.provider_name} key was not deleted. ${formatActionError(error)}`,
       });
+      throw new Error(formatActionError(error));
     } finally {
       setPendingAction(null);
     }
@@ -1921,37 +1954,29 @@ export function PlatformConsole({
       });
       return;
     }
-    // This used to chain window.confirm() into window.prompt(). Browsers
-    // suppress a second dialog from the same gesture (and Chrome offers
-    // "prevent additional dialogs" after the first), so the name prompt often
-    // never appeared and the handler returned silently -- the delete looked
-    // broken. An in-app dialog cannot be suppressed and can report why a
-    // refused delete was refused.
-    setProviderDeleteDialog({
-      provider,
-      modelCount: data.models.filter((model) => model.provider_id === provider.id).length,
-      keyCount: data.providerKeys.filter((key) => key.provider_id === provider.id).length,
-      typedName: "",
-      error: null,
-      pending: false,
+    const modelCount = data.models.filter((model) => model.provider_id === provider.id).length;
+    const keyCount = data.providerKeys.filter((key) => key.provider_id === provider.id).length;
+    ask({
+      kicker: "Permanent deletion",
+      title: `Delete ${provider.name}?`,
+      children: (
+        <p>
+          This also deletes {modelCount} model{modelCount === 1 ? "" : "s"} and {keyCount} vaulted key
+          {keyCount === 1 ? "" : "s"}. It cannot be undone.
+        </p>
+      ),
+      typedName: provider.name,
+      confirmLabel: "Delete provider",
+      confirmAriaLabel: `Confirm delete provider ${provider.name}`,
+      busyLabel: "Deleting...",
+      onConfirm: () => deleteProvider(provider),
     });
   }
 
-  async function confirmProviderDelete() {
-    const dialog = providerDeleteDialog;
-    if (!dialog || !platformActions?.deleteProvider) return;
-    const provider = dialog.provider;
-    if (dialog.typedName.trim() !== provider.name) {
-      setProviderDeleteDialog((current) =>
-        current ? { ...current, error: `Type ${provider.name} exactly to confirm.` } : current,
-      );
-      return;
-    }
-
-    setProviderDeleteDialog((current) => (current ? { ...current, pending: true, error: null } : current));
+  async function deleteProvider(provider: Provider) {
     setPendingAction(`provider:${provider.id}:delete`);
     try {
-      const result = await platformActions.deleteProvider(provider.id, provider.name);
+      const result = await platformActions!.deleteProvider!(provider.id, provider.name);
       // Only prune local state once the API confirms; a refused delete (for
       // example a provider still used by an automation) must leave the console
       // showing what really exists.
@@ -1969,56 +1994,58 @@ export function PlatformConsole({
         tone: "success",
         message: `${provider.name} was permanently deleted${counts}.`,
       });
-      setProviderDeleteDialog(null);
     } catch (error) {
-      // Keep the dialog open and show the server's reason there. A provider
-      // still referenced by an automation is refused by name, and that detail
-      // is only useful next to the control the owner just used.
+      // The dialog stays open and shows the server's reason beside the button
+      // the owner just used; the status keeps it once the dialog is closed.
       const detail = formatActionError(error);
-      setProviderDeleteDialog((current) =>
-        current ? { ...current, pending: false, error: detail } : current,
-      );
       setActionStatus({
         tone: "warning",
         message: `${provider.name} was not deleted. ${detail}`,
       });
+      throw new Error(detail);
     } finally {
       setPendingAction(null);
     }
   }
 
-  async function removeOwnerManagedUser(user: PlatformUser) {
-    const revertOptimistic = beginOptimisticChange();
+  function askRemoveOwnerManagedUser(user: PlatformUser) {
     if (user.role === "PLATFORM_OWNER") {
-      const confirmed = window.confirm(
-        `Deactivate ${user.display_name}'s platform owner account? Owner accounts cannot be deleted, so this revokes their access until another owner reactivates them.`,
-      );
-      if (!confirmed) return;
-      setPendingAction(`owner-user:${user.id}:remove`);
-      onDataChange((current) => upsertPlatformUser(current, { ...user, active: false, last_active: "Deactivated now" }));
-      try {
-        await platformActions?.deactivateUser?.(user.id);
-        setActionStatus({
-          tone: platformActions?.deactivateUser ? "success" : "info",
-          message: platformActions?.deactivateUser
-            ? `${user.display_name} deactivated through the admin API.`
-            : `${user.display_name} deactivated locally; deactivateUser helper is not connected yet.`,
-        });
-      } catch (error) {
-        revertOptimistic();
-        setActionStatus({
-          tone: "warning",
-          message: `${user.display_name} was not deactivated. ${formatActionError(error)}`,
-        });
-      } finally {
-        setPendingAction(null);
-      }
+      ask(deactivateOwnerQuestion(user, () => deactivateOwnerManagedUser(user)));
       return;
     }
-    const confirmed = window.confirm(
-      `Permanently delete ${user.display_name}'s account? This removes their access, sessions, and history and cannot be undone.`,
+    const canDeactivate = user.active && platformActions?.deactivateUser !== undefined;
+    ask(
+      deletePersonQuestion(
+        user,
+        () => deleteOwnerManagedUser(user),
+        canDeactivate ? () => deactivateOwnerManagedUser(user) : undefined,
+      ),
     );
-    if (!confirmed) return;
+  }
+
+  async function deactivateOwnerManagedUser(user: PlatformUser) {
+    const revertOptimistic = beginOptimisticChange();
+    setPendingAction(`owner-user:${user.id}:remove`);
+    onDataChange((current) => upsertPlatformUser(current, { ...user, active: false }));
+    try {
+      await platformActions?.deactivateUser?.(user.id);
+      setActionStatus({
+        tone: platformActions?.deactivateUser ? "success" : "info",
+        message: platformActions?.deactivateUser
+          ? `${user.display_name} deactivated through the admin API.`
+          : `${user.display_name} deactivated locally; deactivateUser helper is not connected yet.`,
+      });
+    } catch (error) {
+      revertOptimistic();
+      const detail = formatActionError(error);
+      setActionStatus({ tone: "warning", message: `${user.display_name} was not deactivated. ${detail}` });
+      throw new Error(detail);
+    } finally {
+      setPendingAction(null);
+    }
+  }
+
+  async function deleteOwnerManagedUser(user: PlatformUser) {
     setPendingAction(`owner-user:${user.id}:remove`);
     try {
       await platformActions?.deleteUser?.(user.id);
@@ -2030,10 +2057,9 @@ export function PlatformConsole({
           : `${user.display_name} was removed locally; deleteUser helper is not connected yet.`,
       });
     } catch (error) {
-      setActionStatus({
-        tone: "warning",
-        message: `${user.display_name} was not deleted. Backend delete failed: ${formatActionError(error)}`,
-      });
+      const detail = formatActionError(error);
+      setActionStatus({ tone: "warning", message: `${user.display_name} was not deleted. ${detail}` });
+      throw new Error(detail);
     } finally {
       setPendingAction(null);
     }
@@ -3308,7 +3334,7 @@ export function PlatformConsole({
                                           className="danger-icon-button"
                                           type="button"
                                           aria-label={`Delete ${key.name}`}
-                                          onClick={() => deleteProviderKey(key)}
+                                          onClick={() => askDeleteProviderKey(key)}
                                           disabled={pendingAction === `key:${key.id}:delete`}
                                           data-tooltip={`Permanently remove ${key.name} from the platform vault`}
                                         >
@@ -3344,7 +3370,7 @@ export function PlatformConsole({
               pendingAction={pendingAction}
               onCreateUser={() => void createOwnerManagedUser()}
               onUpdateUserRole={(user, role) => void updateOwnerManagedUserRole(user, role)}
-              onRemoveUser={(user) => void removeOwnerManagedUser(user)}
+              onRemoveUser={askRemoveOwnerManagedUser}
               onResetPassword={setPasswordTarget}
             />
             <SsoRequirementsPanel
@@ -3408,6 +3434,7 @@ export function PlatformConsole({
                     .filter(Boolean)
                     .join("-")}
                   items={filteredRuntimeAuditRows}
+                  loadRows={exports.runtime}
                   getTimestamp={(item) => item.executedAt}
                   columns={RUNTIME_ANALYTICS_EXPORT_COLUMNS}
                 />
@@ -3483,6 +3510,7 @@ export function PlatformConsole({
                     label="chat feedback analytics"
                     filenameBase="aperture-chat-feedback"
                     items={filteredChatFeedback}
+                    loadRows={exports.feedback}
                     getTimestamp={(item) => item.created_at}
                     columns={CHAT_FEEDBACK_EXPORT_COLUMNS}
                   />
@@ -3795,7 +3823,8 @@ export function PlatformConsole({
                   <DataExportControl
                     label="usage records"
                     filenameBase="aperture-platform-usage-records"
-                    items={usageRecords}
+                    items={usageRecordsInScope}
+                    loadRows={exports.usage}
                     getTimestamp={(item) => item.created_at}
                     columns={USAGE_RECORD_EXPORT_COLUMNS}
                   />
@@ -4094,6 +4123,7 @@ export function PlatformConsole({
                     label={promptActivityExportLabel}
                     filenameBase={promptActivityFilename}
                     items={auditPromptActivityRows}
+                    loadRows={exports.prompts}
                     getTimestamp={(item) => item.created_at_iso || item.created_at}
                     columns={PROMPT_ACTIVITY_EXPORT_COLUMNS}
                   />
@@ -4238,7 +4268,7 @@ export function PlatformConsole({
                         <span>
                           <strong>{alert.rule_label}</strong>
                           <small>
-                            {alert.user_name || alert.user_id} · {alert.model_id || "unknown model"} · {formatSecurityAlertTimestamp(alert.created_at)}
+                            {alert.user_name || alert.user_id} · {flaggedIn(alert)} · {formatSecurityAlertTimestamp(alert.created_at)}
                           </small>
                           <p>{alert.snippet || "No snippet available."}</p>
                         </span>
@@ -4272,6 +4302,7 @@ export function PlatformConsole({
                     label="audit trail"
                     filenameBase="aperture-audit-trail"
                     items={visibleAuditTrailRows}
+                    loadRows={exports.trail}
                     getTimestamp={(item) => item.created_at}
                     columns={AUDIT_TRAIL_EXPORT_COLUMNS}
                   />
@@ -4417,97 +4448,7 @@ export function PlatformConsole({
           <AlertsConsole variant="owner" api={alertsApi} actorOptions={alertActorOptions} />
         </Tabs.Content>
       </Tabs.Root>
-      {providerDeleteDialog && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={() => {
-            if (!providerDeleteDialog.pending) setProviderDeleteDialog(null);
-          }}
-        >
-          <section
-            className="modal confirm-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Delete provider ${providerDeleteDialog.provider.name}`}
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="key-reveal-header">
-              <div>
-                <span className="modal-kicker">Permanent deletion</span>
-                <h2>Delete {providerDeleteDialog.provider.name}?</h2>
-                <p>
-                  This also deletes {providerDeleteDialog.modelCount} model
-                  {providerDeleteDialog.modelCount === 1 ? "" : "s"} and{" "}
-                  {providerDeleteDialog.keyCount} vaulted key
-                  {providerDeleteDialog.keyCount === 1 ? "" : "s"}. It cannot be undone.
-                </p>
-              </div>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label="Close delete provider dialog"
-                data-tooltip="Close without deleting this provider"
-                disabled={providerDeleteDialog.pending}
-                onClick={() => setProviderDeleteDialog(null)}
-              >
-                <X size={17} />
-              </button>
-            </div>
-            <label className="confirm-dialog-field">
-              <span>Type {providerDeleteDialog.provider.name} to confirm</span>
-              <input
-                autoFocus
-                value={providerDeleteDialog.typedName}
-                aria-label="Confirm provider name"
-                // Without an explicit tooltip the global helper builds one from
-                // the label, and this label is already an instruction: it came
-                // out as "Enter Type OpenAI to confirm in Delete provider
-                // OpenAI." and covered the field it was describing.
-                data-tooltip={`Retype ${providerDeleteDialog.provider.name} exactly to enable deletion`}
-                placeholder={providerDeleteDialog.provider.name}
-                disabled={providerDeleteDialog.pending}
-                onChange={(event) =>
-                  setProviderDeleteDialog((current) =>
-                    current ? { ...current, typedName: event.target.value, error: null } : current,
-                  )
-                }
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") void confirmProviderDelete();
-                }}
-              />
-            </label>
-            {providerDeleteDialog.error && (
-              <p className="muted-note" role="alert">
-                {providerDeleteDialog.error}
-              </p>
-            )}
-            <div className="modal-actions">
-              <button
-                className="secondary-button"
-                type="button"
-                disabled={providerDeleteDialog.pending}
-                onClick={() => setProviderDeleteDialog(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="secondary-button is-danger"
-                type="button"
-                aria-label={`Confirm delete provider ${providerDeleteDialog.provider.name}`}
-                disabled={
-                  providerDeleteDialog.pending ||
-                  providerDeleteDialog.typedName.trim() !== providerDeleteDialog.provider.name
-                }
-                onClick={() => void confirmProviderDelete()}
-              >
-                <Trash2 size={15} />{" "}
-                {providerDeleteDialog.pending ? "Deleting..." : "Delete provider"}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+      {confirmDialog}
 
       {revealedKeyDialog && (
         <div
@@ -4516,6 +4457,8 @@ export function PlatformConsole({
           onClick={() => setRevealedKeyDialog(null)}
         >
           <section
+            ref={revealedKeyRef}
+            tabIndex={-1}
             className="modal key-reveal-popout"
             role="dialog"
             aria-modal="true"
@@ -4603,9 +4546,13 @@ export function PlatformConsole({
 }
 
 function OwnerDocumentationLoadingModal({ onClose }: { onClose: () => void }) {
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, onClose);
   return (
     <div className="modal-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal owner-doc-modal"
         role="dialog"
         aria-modal="true"
@@ -6781,7 +6728,7 @@ function platformAuditSummary(
           emptyText: "No active platform-owner accounts were found; at least one owner should remain active.",
           items: privilegedOwnerRecords.map((user) => ({
             label: user.display_name || user.email,
-            detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active ${user.last_active}`,
+            detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active: ${describeLastActive(user.last_active)}`,
           })),
         },
       ],
@@ -6817,7 +6764,7 @@ function platformAuditSummary(
           emptyText: "No unacknowledged DLP or misuse alerts are active.",
           items: promptWatchlistRecords.map((alert) => ({
             label: alert.rule_label,
-            detail: `${alert.user_name || alert.user_id} · ${modelNamesById.get(alert.model_id) ?? alert.model_id} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
+            detail: `${alert.user_name || alert.user_id} · ${flaggedIn(alert, (id) => modelNamesById.get(id))} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
           })),
         },
       ],

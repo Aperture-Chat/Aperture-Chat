@@ -258,10 +258,11 @@ def backfill_tenant(store: SeedStore, tenant_id: str, *, batch: int = 200) -> Se
 
 
 def search_index_pass(store: SeedStore) -> None:
-    """Scheduler tick: backfill tenants that are not ready, reconcile the rest."""
+    """Scheduler tick: backfill tenants that are not ready or hold rows written
+    by an earlier version, reconcile the rest."""
 
     repository = store.search_index_repository
-    ready = {state.tenant_id for state in repository.states() if state.ready}
+    ready = {state.tenant_id for state in repository.states() if state.ready} - repository.outdated_tenants()
     for tenant_id in list(store.tenants):
         if tenant_id in ready:
             continue

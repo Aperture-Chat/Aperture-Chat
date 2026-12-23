@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type CellPoint, columnLabel, parseRangeRef } from "../../lib/sheet/address";
-import { filterColumnValues } from "../../lib/sheet/decorations";
+import { type FilterValue, filterColumnValues } from "../../lib/sheet/decorations";
+import { listTest } from "../../lib/sheet/filter";
 import type { WorkbookEngine } from "../../lib/sheet/recalc";
 import type { Sheet, SheetFilter, SheetFilterCriteria, Workbook } from "../../lib/sheet/sheetModel";
 import { listItems, validationAt } from "../../lib/sheet/validation";
@@ -158,15 +159,14 @@ function menuCondition(op: string, value: string, upper: string): SheetFilterCri
   return upper.trim() ? { op: op as "between", value: lower, value2: upper.trim() } : undefined;
 }
 
-type ColumnValue = { label: string; count: number };
-
 const NO_CONDITION = { op: "", value: "", value2: "" };
 
 /** What the menu opens with: the column's saved values (all when none) and condition. */
-function initialMenu(current: SheetFilterCriteria | undefined, values: ColumnValue[]) {
+function initialMenu(current: SheetFilterCriteria | undefined, values: FilterValue[]) {
   const saved = { ...NO_CONDITION, ...current?.condition };
-  const labels = current?.values ?? values.map((item) => item.label);
-  return { checked: new Set(labels.map((label) => label.toLowerCase())), condition: saved.op, operand: saved.value, upper: saved.value2 };
+  const passes = current?.values ? listTest(current.values) : () => true;
+  const ticked = values.filter((item) => passes(item.value, item.label));
+  return { checked: new Set(ticked.map((item) => item.label.toLowerCase())), condition: saved.op, operand: saved.value, upper: saved.value2 };
 }
 
 /** The checked set with `labels` switched on or off. */
@@ -180,7 +180,7 @@ function toggledLabels(checked: Set<string>, labels: string[], on: boolean): Set
 }
 
 /** The column's criteria: the checked values unless every value is, and a complete condition. */
-function menuCriteria(values: ColumnValue[], checked: Set<string>, condition: SheetFilterCriteria["condition"]): SheetFilterCriteria | undefined {
+function menuCriteria(values: FilterValue[], checked: Set<string>, condition: SheetFilterCriteria["condition"]): SheetFilterCriteria | undefined {
   const kept = values.filter((item) => checked.has(item.label.toLowerCase())).map((item) => item.label);
   const criteria: SheetFilterCriteria = {};
   if (kept.length < values.length) criteria.values = kept;
@@ -228,7 +228,7 @@ function FilterConditionField({ condition, operand, upper, onCondition, onOperan
 }
 
 /** The searchable value checklist; "(Select all)" switches the values the search shows. */
-function FilterValueList({ shown, checked, onChecked }: { shown: ColumnValue[]; checked: Set<string>; onChecked: (next: Set<string>) => void }) {
+function FilterValueList({ shown, checked, onChecked }: { shown: FilterValue[]; checked: Set<string>; onChecked: (next: Set<string>) => void }) {
   return (
     <div className="sheet-filter-values" role="group" aria-label="Values to show">
       <label className="sheet-check is-all">

@@ -285,7 +285,7 @@ test("tenant admin sees private and group-scoped agent profiles", async () => {
     platform_enabled: false,
     visibility: "private" as const,
     group_ids: [],
-    created_by: "Casey Doe",
+    created_by: "user-casey",
   };
   const groupAgent = {
     ...privateAgent,
@@ -293,7 +293,7 @@ test("tenant admin sees private and group-scoped agent profiles", async () => {
     name: "Finance Agent",
     visibility: "group" as const,
     group_ids: ["group-finance"],
-    created_by: "Alex Morgan",
+    created_by: "user-admin",
   };
   currentData = {
     ...currentData,
@@ -723,11 +723,13 @@ test("an agent whose attachments would make chat fail is flagged before anyone c
   fireEvent.click(within(card).getByRole("button", { name: "Edit" }));
   const banner = screen.getByText(/Chats with this agent will fail until this is fixed/).closest(".agent-readiness") as HTMLElement;
   expect(within(banner).getByText(/answers without it/)).toBeInTheDocument();
-  // Detaching the turned-off skill leaves only the non-fatal knowledge warning.
+  // Detaching the turned-off skill leaves only warnings, led by the attachments
+  // that are not shared with everyone this agent is offered to.
   selectTab("Prompts & Skills");
   fireEvent.click(screen.getByRole("checkbox", { name: /Client Update Package Skill/ }));
   selectTab("Profile");
-  expect(screen.getByText(/This agent is running with less than you configured/)).toBeInTheDocument();
+  expect(screen.queryByText(/will fail until this is fixed/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Some people who can pick this agent cannot use it/)).toBeInTheDocument();
 });
 
 test("a new agent starts with nothing attached and can start from a template", () => {

@@ -38,6 +38,7 @@ import {
   type EscapeLayer,
 } from "./AccountRow";
 import { AccountSecurity } from "./AccountSecurity";
+import { AccountReplyAlerts } from "./AccountReplyAlerts";
 import { AccountUsage } from "./AccountUsage";
 import { RailSwitch, type RailSwitchOption } from "./RailSwitch";
 
@@ -486,6 +487,7 @@ export function AccountDrawer({
       <AccountSection title="Preferences and security">
         <div className="account-slab">
           {memoryHint !== null && onOpenMemory && <MemoryRow hint={memoryHint} onOpen={onOpenMemory} />}
+          <AccountReplyAlerts userId={data.me.id} />
           <SecurityRow user={data.me} blocked={flowBlocked} onGuardChange={onFlowChange} onSignOut={onSignOut} />
           {data.me.auth_method === "local" && <PasswordRow onPasswordUpdate={onPasswordUpdate} />}
           <AccountApiAccess

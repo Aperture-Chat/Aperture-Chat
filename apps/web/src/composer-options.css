@@ -165,6 +165,15 @@
   cursor: not-allowed;
 }
 
+/* A word about the row above it, lined up with that row's text. */
+.composer-option-note {
+  margin: 0;
+  padding: 0 12px 10px 48px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
 /* What is on carries the accent in its icon as well as its switch. */
 .composer-option-row:is([aria-checked="true"], :has(.composer-switch-input:checked)) .composer-option-well {
   color: var(--option-accent);
@@ -891,3 +900,140 @@
     transition: none;
   }
 }
+
+/* ---------- Around the message ---------- */
+
+/* One quiet line above the composer about the chat as a whole. */
+.composer-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 4px 10px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
+}
+.composer-notice > svg { flex: none; }
+.composer-notice > span { flex: 1 1 200px; min-width: 0; }
+
+/* Shown over the visible part of the chat while a file is held above it. The
+   conversation scrolls the page, so this sticks to the window and takes no
+   room of its own. */
+.chat-drop {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  height: 100dvh;
+  margin-bottom: -100dvh;
+  padding: 16px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  pointer-events: none;
+}
+.chat-drop::before {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border: 2px dashed var(--teal);
+  border-radius: 14px;
+}
+.chat-drop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 14px 20px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text-strong);
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.chat-drop-label > svg { flex: none; color: var(--teal-strong); }
+
+/* A passage someone asks about: in the composer, and in what they sent. */
+.attach-chip.composer-quote {
+  display: flex;
+  align-items: flex-start;
+  max-width: 100%;
+  padding: 8px 8px 8px 10px;
+}
+.composer-quote > svg { flex: none; margin-top: 2px; color: var(--teal-strong); }
+.composer-quote-text {
+  display: -webkit-box;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  quotes: none;
+  white-space: pre-line;
+}
+.message-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0 0 10px;
+  padding: 2px 0 2px 12px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  border-left: 3px solid var(--teal-border);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.chat-ask-toolbar button { height: 36px; font-size: 14px; }
+@media (pointer: coarse) {
+  .chat-ask-toolbar button { height: 44px; padding-inline: 12px 16px; }
+  .composer-quote > .attach-chip-remove { width: 36px; height: 36px; }
+}
+
+/* Messages waiting for the reply above to finish. */
+.composer-queue {
+  display: grid;
+  gap: 8px;
+  max-height: 34dvh;
+  margin: 0 0 10px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.composer-queue > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 10px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.composer-queue > li > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.composer-queue-copy {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 2px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.composer-queue-copy strong {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 550;
+}
+.composer-queue-actions { display: flex; flex: none; align-items: center; gap: 4px; margin-left: auto; }

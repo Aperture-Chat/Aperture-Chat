@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { UserGuidePlaylist } from "./trainingDecks/user";
 import { AuthScreen } from "./AuthScreen";
+import { AdminDocumentationModal } from "./AdminTrainingVideos";
+import { expectDialogKeyboard, expectTabStaysIn, openFrom } from "../test/dialogKeyboard";
 
 vi.mock("@remotion/player", () => ({
   Player: ({ renderCustomControls }: { renderCustomControls?: () => React.ReactNode }) => (
@@ -72,4 +74,42 @@ test("landscape expands without restarting the player; portrait and Escape resto
   act(() => { media.matches = false; rotate(); });
   expect(card).not.toHaveClass("is-expanded");
   expect(screen.getByTestId("player").parentElement).toBe(card);
+});
+
+test("a lesson keeps the keyboard, and Escape returns to the lesson list", async () => {
+  render(<UserGuidePlaylist />);
+  await expectDialogKeyboard(screen.getByRole("button", { name: /Build a slide deck/ }));
+});
+
+test("Escape first leaves the large player, and only then the lesson", async () => {
+  render(<UserGuidePlaylist />);
+  const lesson = await openFrom(screen.getByRole("button", { name: /Build a slide deck/ }));
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fullscreen video" })));
+  await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Escape" }); });
+  expect(screen.getByTestId("player").parentElement).not.toHaveClass("is-expanded");
+  expect(lesson).toBeInTheDocument();
+  await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Escape" }); });
+  expect(lesson).not.toBeInTheDocument();
+});
+
+test("the console's lesson library keeps the keyboard through opening a lesson and going back", async () => {
+  const onClose = vi.fn();
+  render(<AdminDocumentationModal onClose={onClose} />);
+  const library = screen.getByRole("dialog");
+  expect(library).toContainElement(document.activeElement as HTMLElement);
+  expectTabStaysIn(library);
+
+  const card = screen.getAllByRole("button", { name: /^Watch / })[1];
+  const lesson = card.getAttribute("aria-label")!;
+  card.focus();
+  fireEvent.click(card);
+  expect(screen.getByRole("button", { name: "Back to documentation videos" })).toHaveFocus();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Fullscreen video" })));
+  await act(async () => { fireEvent.keyDown(document.activeElement!, { key: "Escape" }); });
+  expect(onClose).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Back to documentation videos" }));
+  expect(screen.getByRole("button", { name: lesson })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledOnce();
 });

@@ -1,16 +1,25 @@
 from __future__ import annotations
 
-import heapq
 import json
 import logging
 import sqlite3
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
+from operator import mul
 from pathlib import Path
 from threading import Condition, Lock, RLock, Thread
 from typing import Any
 
+from app.core.passage_ranking import (
+    Relevance,
+    Scope,
+    WordIndex,
+    meaning_relevance,
+    word_relevance,
+)
+from app.core.search_terms import Question, read_question
 from app.core.sparse_vectors import sparse_text_vector
 from app.db.knowledge_import_state import (
     KnowledgeStateImportReceipt,
@@ -50,8 +59,16 @@ _FILE_PRAGMAS = (
 )
 QUERY_EMBED_WAIT_SECONDS = 5.0
 PROPERTIES_WEIGHT = 0.6
-# A term past this many mentions adds nothing, so naming what was asked beats repeating one word.
-LEXICAL_TERM_CAP = 3
+# A search still returns passages that share only a stray word with the question, or
+# nothing when nothing does better. They are filler, all scored exactly this, so
+# callers can tell them from a find: anything above it is a match.
+NO_MATCH_SCORE = 0.1
+# Beside a real match, a passage below this only shares a stray word.
+_LEAST_RELEVANCE = 0.2
+_SCORE_SCALE = 10.0
+
+
+_ScoredPassage = tuple[Relevance, KnowledgeChunk]
 
 
 @dataclass
@@ -61,21 +78,21 @@ class _SearchIndex:
     generation: int
     chunks: list[KnowledgeChunk]
     row_by_id: dict[str, int]
-    searchable: list[str]
-    sparse: list[dict[str, float]]
-    sparse_norms: list[float]
+    words: WordIndex
     dense: Any  # numpy (n, d) float32 matrix, zero rows where a vector is missing
     dense_norms: Any
     dense_lists: list[list[float]] | None  # pure-Python fallback when numpy is absent
     # Each document's rows, in index order, so a one-document search scores only those.
     rows_by_document: dict[str, list[int]]
+    # Rows shared with the same people, so access is decided once per audience.
+    rows_by_audience: list[list[int]]
 
 
 class LocalVectorStore:
     """Durable hybrid sparse+dense index for local knowledge retrieval.
 
-    Sparse vectors are written with every chunk, so new content is searchable
-    as soon as it is stored. Dense (semantic) vectors are either computed inline
+    Words are read from the stored text, so new content is searchable as soon as
+    it is stored. ``passage_ranking`` weighs words and meaning. Dense (semantic) vectors are either computed inline
     or, with ``background_dense=True``, filled in by one worker thread so large
     uploads never hold the request -- or the store lock -- while embedding.
     """
@@ -655,62 +672,22 @@ class LocalVectorStore:
         limit: int,
         document_id: str | None,
     ) -> list[KnowledgeChunk]:
-        if not config_ids:
+        if not config_ids or limit <= 0:
             return []
-        query_vector = sparse_text_vector(query)
+        question = read_question(query)
         dense_query_vector = self._embed_query(query)
-        query_terms = set(query_vector)
-        normalized_query = " ".join(query.lower().split())
-        query_norm = _norm(query_vector.values())
-        scored: list[tuple[float, KnowledgeChunk]] = []
+        sources: list[tuple[_SearchIndex, Scope]] = []
         for config_id in dict.fromkeys(config_ids):
             index = self._search_index(config_id)
             if index is None:
-                scored.extend(
-                    self._stream_scores(
-                        actor,
-                        config_id,
-                        query,
-                        query_terms,
-                        query_vector,
-                        dense_query_vector,
-                        document_id,
-                    )
-                )
-                continue
-            rows, dense_scores = _rows_to_score(index, document_id, dense_query_vector)
-            for row in rows:
-                chunk = index.chunks[row]
-                if not knowledge_chunk_visible_to_user(actor, chunk):
-                    continue
-                searchable = index.searchable[row]
-                lexical_score = _lexical_score(searchable, query_terms)
-                exact_score = 4.0 if normalized_query and normalized_query in searchable else 0.0
-                sparse_score = _sparse_cosine(
-                    query_vector, query_norm, index.sparse[row], index.sparse_norms[row]
-                )
-                score = exact_score + lexical_score + sparse_score + 2.0 * float(dense_scores[row])
-                score *= _passage_weight(chunk)
-                scored.append((score if score > 0 else 0.1, chunk))
-        ranked = [item for item in scored if item[0] > 0.1] or scored
-        best = heapq.nsmallest(
-            max(0, limit),
-            ranked,
-            key=lambda item: (-item[0], item[1].source_name.lower(), item[1].ordinal),
-        )
-        return [chunk.model_copy(update={"score": score}, deep=True) for score, chunk in best]
+                index = self._uncached_index(config_id, document_id)
+            rows = _visible_rows(index, actor, document_id)
+            sources.append((index, Scope.of(rows, len(index.chunks))))
+        found = _scored_passages(question, sources, dense_query_vector)
+        return _best_passages(actor, found, limit)
 
-    def _stream_scores(
-        self,
-        actor: User,
-        config_id: str,
-        query: str,
-        query_terms: set[str],
-        query_vector: dict[str, float],
-        dense_query_vector: list[float] | None,
-        document_id: str | None,
-    ) -> list[tuple[float, KnowledgeChunk]]:
-        """Score a knowledge base too large for the cache straight from SQLite."""
+    def _uncached_index(self, config_id: str, document_id: str | None) -> _SearchIndex:
+        """Read a knowledge base too large for the cache, for this question only."""
         document_clause = ""
         parameters: tuple[str, ...] = (config_id,)
         if document_id is not None:
@@ -719,29 +696,14 @@ class LocalVectorStore:
         with self._lock:
             rows = self._connection.execute(
                 f"""
-                select payload, vector_json, dense_vector_json
+                select payload, dense_vector_json
                 from knowledge_chunks
                 where knowledge_config_id = ?
                 {document_clause}
                 """,
                 parameters,
             ).fetchall()
-        scored: list[tuple[float, KnowledgeChunk]] = []
-        for row in rows:
-            chunk = KnowledgeChunk.model_validate_json(row["payload"])
-            if not knowledge_chunk_visible_to_user(actor, chunk):
-                continue
-            score = _chunk_score(
-                chunk,
-                query_terms,
-                query,
-                query_vector,
-                json.loads(row["vector_json"] or "{}"),
-                dense_query_vector,
-                json.loads(row["dense_vector_json"] or "[]"),
-            )
-            scored.append((score, chunk))
-        return scored
+        return _build_search_index(0, rows)
 
     def _search_index(self, config_id: str) -> _SearchIndex | None:
         with self._lock:
@@ -761,7 +723,7 @@ class LocalVectorStore:
                 return None
             rows = self._connection.execute(
                 """
-                select payload, vector_json, dense_vector_json
+                select payload, dense_vector_json
                 from knowledge_chunks
                 where knowledge_config_id = ?
                 """,
@@ -1093,19 +1055,10 @@ def _dense_json(vector: list[float] | None) -> str:
 
 
 def _build_search_index(generation: int, rows: list[sqlite3.Row]) -> _SearchIndex:
-    chunks: list[KnowledgeChunk] = []
-    searchable: list[str] = []
-    sparse: list[dict[str, float]] = []
-    sparse_norms: list[float] = []
-    dense_rows: list[list[float]] = []
-    for row in rows:
-        chunk = KnowledgeChunk.model_validate_json(row["payload"])
-        vector = json.loads(row["vector_json"] or "{}")
-        chunks.append(chunk)
-        searchable.append(f"{chunk.source_name} {chunk.text}".lower())
-        sparse.append(vector)
-        sparse_norms.append(_norm(vector.values()))
-        dense_rows.append(json.loads(row["dense_vector_json"] or "[]"))
+    """The words are read from the passages themselves, not from ``vector_json``,
+    so a base indexed by an older version is searched by today's rules."""
+    chunks = [KnowledgeChunk.model_validate_json(row["payload"]) for row in rows]
+    dense_rows: list[list[float]] = [json.loads(row["dense_vector_json"] or "[]") for row in rows]
     dimension = next((len(vector) for vector in dense_rows if vector), 0)
     dense: Any = None
     dense_norms: Any = None
@@ -1123,32 +1076,114 @@ def _build_search_index(generation: int, rows: list[sqlite3.Row]) -> _SearchInde
         generation=generation,
         chunks=chunks,
         row_by_id={chunk.id: row_index for row_index, chunk in enumerate(chunks)},
-        searchable=searchable,
-        sparse=sparse,
-        sparse_norms=sparse_norms,
+        words=_word_index(chunks),
         dense=dense,
         dense_norms=dense_norms,
         dense_lists=dense_lists,
-        rows_by_document=_rows_by_document(chunks),
+        rows_by_document=_rows_by(chunks, lambda chunk: chunk.document_id),
+        rows_by_audience=list(_rows_by(chunks, _audience).values()),
     )
 
 
-def _rows_by_document(chunks: Sequence[KnowledgeChunk]) -> dict[str, list[int]]:
-    rows: dict[str, list[int]] = {}
+def _word_index(chunks: Sequence[KnowledgeChunk]) -> WordIndex:
+    """A file's name counts as part of each of its passages."""
+    return WordIndex(f"{chunk.source_name} {chunk.text}" for chunk in chunks)
+
+
+def _rows_by(
+    chunks: Sequence[KnowledgeChunk], key: Callable[[KnowledgeChunk], Hashable]
+) -> dict[Hashable, list[int]]:
+    rows: dict[Hashable, list[int]] = {}
     for row_index, chunk in enumerate(chunks):
-        rows.setdefault(chunk.document_id, []).append(row_index)
+        rows.setdefault(key(chunk), []).append(row_index)
     return rows
 
 
-def _rows_to_score(
-    index: _SearchIndex, document_id: str | None, query_vector: list[float] | None
-) -> tuple[Sequence[int], Sequence[float]]:
-    """The rows a search scores (every row, or one document's) and every
-    row's dense score. A whole-index search converts the scores in one go."""
-    scores = _dense_scores(index, query_vector)
+def _audience(chunk: KnowledgeChunk) -> Hashable:
+    """Everything the access rule reads from a passage."""
+    wall = chunk.wall_group_ids
+    return chunk.tenant_id, tuple(chunk.acl_group_ids), None if wall is None else tuple(wall)
+
+
+def _visible_rows(index: _SearchIndex, actor: User, document_id: str | None) -> Sequence[int]:
+    """The rows this person may read, or one document's, in index order."""
     if document_id is not None:
-        return index.rows_by_document.get(document_id, ()), scores
-    return range(len(index.chunks)), scores.tolist() if hasattr(scores, "tolist") else scores
+        rows = index.rows_by_document.get(document_id, [])
+        return [row for row in rows if knowledge_chunk_visible_to_user(actor, index.chunks[row])]
+    shared = [
+        rows
+        for rows in index.rows_by_audience
+        if knowledge_chunk_visible_to_user(actor, index.chunks[rows[0]])
+    ]
+    if len(shared) == len(index.rows_by_audience):
+        return range(len(index.chunks))
+    return sorted(chain.from_iterable(shared))
+
+
+def _scored_passages(
+    question: Question,
+    sources: Sequence[tuple[_SearchIndex, Scope]],
+    dense_query_vector: list[float] | None,
+) -> list[_ScoredPassage]:
+    """Every passage in scope with its relevance."""
+    by_words = word_relevance(question, [(index.words, scope) for index, scope in sources])
+    by_meaning = iter(_meaning(sources, dense_query_vector))
+    return [
+        (Relevance(words.get(row, 0.0), next(by_meaning)), index.chunks[row])
+        for (index, scope), words in zip(sources, by_words, strict=True)
+        for row in scope.rows
+    ]
+
+
+def _meaning(
+    sources: Sequence[tuple[_SearchIndex, Scope]], dense_query_vector: list[float] | None
+) -> list[float]:
+    """The meaning relevance of each passage in scope, one source after another."""
+    similarities: list[float] = []
+    for index, scope in sources:
+        scores = _dense_scores(index, dense_query_vector)
+        scores = scores.tolist() if hasattr(scores, "tolist") else scores
+        similarities.extend(map(scores.__getitem__, scope.rows))
+    return meaning_relevance(similarities)
+
+
+def _best_passages(
+    actor: User, scored: Sequence[_ScoredPassage], limit: int
+) -> list[KnowledgeChunk]:
+    """The best passages, each wording once and each checked against the access rule.
+
+    A passage with nothing at all in common with the question is returned only
+    when every passage is like that."""
+    scores = _scores(scored)
+    related = any(relevance.total for relevance, _chunk in scored)
+    ranked = sorted(
+        (-relevance.total * _passage_weight(chunk), chunk.source_name.lower(), chunk.ordinal, place)
+        for place, (relevance, chunk) in enumerate(scored)
+        if relevance.total or not related
+    )
+    best: list[KnowledgeChunk] = []
+    seen: set[str] = set()
+    for *_order, place in ranked:
+        chunk = scored[place][1]
+        wording = " ".join(chunk.text.split())
+        if wording in seen or not knowledge_chunk_visible_to_user(actor, chunk):
+            continue
+        seen.add(wording)
+        best.append(chunk.model_copy(update={"score": scores[place]}, deep=True))
+        if len(best) == limit:
+            break
+    return best
+
+
+def _scores(scored: Sequence[_ScoredPassage]) -> list[float]:
+    """Each passage's public score: ``NO_MATCH_SCORE`` for all of them unless
+    something here answers the question, and then for the ones that say little."""
+    answered = any(relevance.answers for relevance, _chunk in scored)
+    totals = (relevance.total * _passage_weight(chunk) for relevance, chunk in scored)
+    return [
+        total * _SCORE_SCALE if answered and total >= _LEAST_RELEVANCE else NO_MATCH_SCORE
+        for total in totals
+    ]
 
 
 def _dense_scores(index: _SearchIndex, query_vector: list[float] | None) -> Any:
@@ -1174,86 +1209,15 @@ def _dense_scores(index: _SearchIndex, query_vector: list[float] | None) -> Any:
     ]
 
 
-def _sparse_cosine(
-    query: dict[str, float],
-    query_norm: float,
-    chunk: dict[str, float],
-    chunk_norm: float,
-) -> float:
-    if not query or not chunk or query_norm == 0 or chunk_norm == 0:
-        return 0.0
-    dot_product = sum(weight * chunk.get(token, 0.0) for token, weight in query.items())
-    if dot_product <= 0:
-        return 0.0
-    return dot_product / (query_norm * chunk_norm)
-
-
-def _norm(values: Any) -> float:
-    return sum(value * value for value in values) ** 0.5
-
-
-def _lexical_score(searchable: str, query_terms: set[str]) -> int:
-    return sum(min(searchable.count(term), LEXICAL_TERM_CAP) for term in query_terms)
-
-
-def _chunk_score(
-    chunk: KnowledgeChunk,
-    query_terms: set[str],
-    query: str,
-    query_vector: dict[str, float],
-    chunk_vector: dict[str, float],
-    dense_query_vector: list[float] | None,
-    dense_chunk_vector: list[float],
-) -> float:
-    searchable = f"{chunk.source_name} {chunk.text}".lower()
-    lexical_score = _lexical_score(searchable, query_terms)
-    normalized_query = " ".join(query.lower().split())
-    exact_score = 4.0 if normalized_query and normalized_query in searchable else 0.0
-    sparse_vector_score = _cosine_similarity(query_vector, chunk_vector)
-    dense_vector_score = (
-        max(0.0, _cosine_similarity(dense_query_vector, dense_chunk_vector))
-        if dense_query_vector and dense_chunk_vector
-        else 0.0
-    )
-    score = exact_score + lexical_score + sparse_vector_score + (2.0 * dense_vector_score)
-    score *= _passage_weight(chunk)
-    return score if score > 0 else 0.1
-
-
-def _telling_terms(
-    query_vector: dict[str, float], searchable: Sequence[str]
-) -> dict[str, float]:
-    """The query's words that tell passages apart. A word in most passages of one
-    file, like "about" or the file's own subject, only adds noise."""
-    limit = max(1, len(searchable) // 2)
-    return {
-        term: weight
-        for term, weight in query_vector.items()
-        if sum(term in text for text in searchable) <= limit
-    }
-
-
 def rank_passages(chunks: Sequence[KnowledgeChunk], query: str) -> list[KnowledgeChunk]:
     """``chunks`` best first, for passages that are not in the index. Equal scores
     keep reading order, so a question that names nothing reads from the start."""
-    searchable = [f"{chunk.source_name} {chunk.text}".lower() for chunk in chunks]
-    query_vector = _telling_terms(sparse_text_vector(query), searchable)
-    query_terms = set(query_vector)
+    question = read_question(query)
+    scope = Scope.of(range(len(chunks)), len(chunks))
+    [words] = word_relevance(question, [(_word_index(chunks), scope)])
+    scores = _scores([(Relevance(words.get(row, 0.0), 0.0), chunk) for row, chunk in enumerate(chunks)])
     scored = [
-        chunk.model_copy(
-            update={
-                "score": _chunk_score(
-                    chunk,
-                    query_terms,
-                    query,
-                    query_vector,
-                    sparse_text_vector(chunk.text),
-                    None,
-                    [],
-                )
-            }
-        )
-        for chunk in chunks
+        chunk.model_copy(update={"score": score}) for chunk, score in zip(chunks, scores, strict=True)
     ]
     return sorted(scored, key=lambda chunk: (-chunk.score, chunk.ordinal))
 
@@ -1265,28 +1229,12 @@ def _passage_weight(chunk: KnowledgeChunk) -> float:
     return PROPERTIES_WEIGHT if chunk.locator == PROPERTIES_LOCATOR else 1.0
 
 
-def _cosine_similarity(
-    left: dict[str, float] | list[float],
-    right: dict[str, float] | list[float],
-) -> float:
-    if not left or not right:
+def _cosine_similarity(left: list[float], right: list[float]) -> float:
+    if len(left) != len(right):
         return 0.0
-    if isinstance(left, dict) and isinstance(right, dict):
-        dot_product = sum(weight * right.get(token, 0.0) for token, weight in left.items())
-        left_values = left.values()
-        right_values = right.values()
-    elif isinstance(left, list) and isinstance(right, list):
-        if len(left) != len(right):
-            return 0.0
-        dot_product = sum(left_value * right_value for left_value, right_value in zip(left, right))
-        left_values = left
-        right_values = right
-    else:
-        return 0.0
-    if dot_product <= 0:
-        return 0.0
-    left_norm = sum(weight * weight for weight in left_values) ** 0.5
-    right_norm = sum(weight * weight for weight in right_values) ** 0.5
-    if left_norm == 0 or right_norm == 0:
-        return 0.0
-    return dot_product / (left_norm * right_norm)
+    lengths = _norm(left) * _norm(right)
+    return sum(map(mul, left, right)) / lengths if lengths else 0.0
+
+
+def _norm(vector: list[float]) -> float:
+    return sum(value * value for value in vector) ** 0.5

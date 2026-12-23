@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
 from typing import Any, Callable
 
@@ -22,16 +22,21 @@ from app.core.content_filters import (
     resolve_model_content_filters,
     validate_content_filter_rules,
 )
+from app.core.draft_citations import page_range
 from app.core.model_gateway import (
+    ModelGatewayAuthError,
     ModelGatewayClient,
+    ModelContentFiltered,
     ModelGatewayConfigurationError,
     ModelGatewayError,
     ModelGatewayRoute,
     get_model_gateway_client,
     resolve_model_route,
 )
-from app.core.policy import assert_model_access
-from app.core.review_store import ReviewConflict, ReviewNotFound, ReviewStore
+from app.core.personal_data import conceal
+from app.core.policy import assert_model_access, knowledge_chunk_visible_to_user
+from app.core.privacy import privacy_policy_for
+from app.core.review_store import UNKNOWN_REVIEW, ReviewConflict, ReviewNotFound, ReviewStore
 from app.core.usage_budget import UsageBudgetError, UsageMeteringInvalid, new_accounting_id
 from app.core.usage_budget_runtime import (
     ProviderUsageAttribution,
@@ -43,18 +48,37 @@ from app.core.usage_budget_runtime import (
 )
 from app.models.review import (
     MAX_REVIEW_ANSWER_CHARS,
+    NOT_DETERMINABLE,
     ReviewCell,
     ReviewCitation,
     ReviewColumn,
+    ReviewCoverage,
     ReviewMatrix,
     ReviewRunAccepted,
+    ReviewRunScope,
+    says_not_determinable,
 )
-from app.models.schemas import ContentFilter, KnowledgeChunk, ModelConfig, Role, User
+from app.models.schemas import (
+    ContentFilter,
+    KnowledgeChunk,
+    ModelConfig,
+    Role,
+    TenantPrivacyPolicy,
+    User,
+)
 from app.repositories.seed import SeedStore
 
 
-REVIEW_CONTEXT_CHUNKS = 5
+# A document this long or shorter (about 16 pages) is given to the model whole.
+# From a longer one it gets the opening passage, which names the parties and
+# dates, and the passages closest to the question.
+REVIEW_READING_CHARS = 48_000
+REVIEW_MIN_READING_CHARS = 6_000
+REVIEW_CONTEXT_CHUNKS = 16
 REVIEW_MAX_OUTPUT_TOKENS = 2_048
+# Rough size of the instructions, the question, and the answer, in tokens.
+REVIEW_RESERVED_TOKENS = 4_096
+REVIEW_CHARS_PER_TOKEN = 3
 MAX_REVIEW_CONCURRENCY = 8
 
 
@@ -66,11 +90,26 @@ class ReviewCellExecutionError(RuntimeError):
     """A cell cannot produce a deliverable answer."""
 
 
+STOPPED_BY_PERSON = "You stopped the run before this was answered."
+
+
 @dataclass(slots=True)
 class _UsageContextSlot:
     """A future-visible reference populated when a queued cell is admitted."""
 
     context: UsageBudgetRequestContext | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _RunContract:
+    """What a run was accepted with. Queued cells keep to it even if an
+    administrator changes the model, its filters, or privacy meanwhile."""
+
+    model: ModelConfig
+    route: ModelGatewayRoute
+    filters: list[ContentFilter]
+    privacy: TenantPrivacyPolicy
+    client: ModelGatewayClient
 
 
 class ReviewRunner:
@@ -109,19 +148,30 @@ class ReviewRunner:
         self._closed = False
         self._aborting = False
 
-    def start_matrix(self, matrix_id: str, actor: User) -> ReviewRunAccepted:
+    def start_matrix(
+        self,
+        matrix_id: str,
+        actor: User,
+        *,
+        scope: ReviewRunScope = "all",
+        document_ids: list[str] | None = None,
+    ) -> ReviewRunAccepted:
+        """Ask every question, or with ``scope="missing"`` only the ones that
+        have no answer yet. ``document_ids`` are the documents the actor may
+        read now; None means all of the table's."""
         matrix = self.review_store.get_matrix(matrix_id)
         if matrix is None:
-            raise ReviewRunConfigurationError("Unknown review matrix.")
+            raise ReviewRunConfigurationError(UNKNOWN_REVIEW)
         tenant_actor = _tenant_attributed_actor(actor, matrix)
-        model, route, filters = self._resolve_run_contract(matrix, tenant_actor)
-        client = self._new_gateway_client()
+        contract = self._resolve_run_contract(matrix, tenant_actor)
         with self._transition_lock:
             self._assert_accepting(matrix.id)
             try:
                 running, cells = self.review_store.begin_run(
                     matrix.id,
                     expected_updated_at=matrix.updated_at,
+                    document_ids=document_ids,
+                    only_missing=scope == "missing",
                 )
             except ReviewNotFound as exc:
                 raise ReviewRunConfigurationError(
@@ -146,14 +196,14 @@ class ReviewRunner:
                     "review.run",
                     matrix.id,
                     {
-                        "mode": "matrix",
+                        "mode": "matrix" if scope == "all" else "matrix_missing",
                         "tenant_id": matrix.tenant_id,
                         "knowledge_config_ids": matrix.knowledge_config_ids,
                         "document_count": len(matrix.document_ids),
                         "column_count": len(matrix.columns),
                         "cell_count": len(cells),
-                        "model_id": model.id,
-                        **route.audit_metadata(),
+                        "model_id": contract.model.id,
+                        **contract.route.audit_metadata(),
                     },
                     runtime_state_changed=False,
                 )
@@ -174,10 +224,7 @@ class ReviewRunner:
                     running,
                     cell,
                     tenant_actor.model_copy(deep=True),
-                    model,
-                    route,
-                    filters,
-                    client,
+                    contract,
                     _UsageContextSlot(first_usage_context if index == 0 else None),
                 )
             return ReviewRunAccepted(
@@ -189,10 +236,9 @@ class ReviewRunner:
     def rerun_cell(self, matrix_id: str, cell_id: str, actor: User) -> ReviewRunAccepted:
         matrix = self.review_store.get_matrix(matrix_id)
         if matrix is None:
-            raise ReviewRunConfigurationError("Unknown review matrix.")
+            raise ReviewRunConfigurationError(UNKNOWN_REVIEW)
         tenant_actor = _tenant_attributed_actor(actor, matrix)
-        model, route, filters = self._resolve_run_contract(matrix, tenant_actor)
-        client = self._new_gateway_client()
+        contract = self._resolve_run_contract(matrix, tenant_actor)
         with self._transition_lock:
             self._assert_accepting(matrix.id)
             try:
@@ -228,8 +274,8 @@ class ReviewRunner:
                         "cell_id": cell.id,
                         "tenant_id": matrix.tenant_id,
                         "knowledge_config_ids": matrix.knowledge_config_ids,
-                        "model_id": model.id,
-                        **route.audit_metadata(),
+                        "model_id": contract.model.id,
+                        **contract.route.audit_metadata(),
                     },
                     runtime_state_changed=False,
                 )
@@ -249,13 +295,39 @@ class ReviewRunner:
                 running,
                 cell,
                 tenant_actor.model_copy(deep=True),
-                model,
-                route,
-                filters,
-                client,
+                contract,
                 _UsageContextSlot(usage_context),
             )
             return ReviewRunAccepted(matrix_id=matrix.id, status="running", cell_count=1)
+
+    def stop_matrix(self, matrix_id: str, actor: User) -> ReviewMatrix:
+        """End the table's run. Questions already with the provider cannot be
+        called back; their replies are paid for and discarded."""
+        matrix = self.review_store.get_matrix(matrix_id)
+        if matrix is None:
+            raise ReviewNotFound(UNKNOWN_REVIEW)
+        with self._transition_lock:
+            stopped = self.review_store.stop_run(matrix_id, error=STOPPED_BY_PERSON)
+        self._cancel_queued({matrix_id})
+        if matrix.status == "running":
+            self.seed_store.record_audit(
+                _tenant_attributed_actor(actor, matrix),
+                "review.stop",
+                matrix.id,
+                {"tenant_id": matrix.tenant_id},
+                runtime_state_changed=False,
+            )
+        return stopped
+
+    def _cancel_queued(self, matrix_ids: set[str]) -> None:
+        with self._futures_lock:
+            futures = [
+                future
+                for future, matrix_id in self._future_matrix_ids.items()
+                if matrix_id in matrix_ids
+            ]
+        for future in futures:
+            future.cancel()
 
     def wait_for_idle(self, *, timeout: float = 10.0) -> bool:
         """Wait for currently submitted work; intended for shutdown and tests."""
@@ -279,16 +351,8 @@ class ReviewRunner:
             matrix_ids = purge()
             if not matrix_ids:
                 return 0
-            matrix_id_set = set(matrix_ids)
-            self._cancelled_matrix_ids.update(matrix_id_set)
-            with self._futures_lock:
-                futures = [
-                    future
-                    for future, matrix_id in self._future_matrix_ids.items()
-                    if matrix_id in matrix_id_set
-                ]
-            for future in futures:
-                future.cancel()
+            self._cancelled_matrix_ids.update(matrix_ids)
+            self._cancel_queued(set(matrix_ids))
             return len(matrix_ids)
 
     def _assert_accepting(self, matrix_id: str) -> None:
@@ -342,7 +406,7 @@ class ReviewRunner:
         self,
         matrix: ReviewMatrix,
         actor: User,
-    ) -> tuple[ModelConfig, ModelGatewayRoute, list[ContentFilter]]:
+    ) -> _RunContract:
         if not self._activity_writes_sql_only:
             raise ReviewRunConfigurationError(
                 "Review runs are unavailable until the SQL audit, usage, and export-outbox sink is active."
@@ -368,17 +432,20 @@ class ReviewRunner:
                 f"{route.provider_name} is not configured for live review completions: {route.status_message}"
             )
         filters = _resolve_filters_fail_closed(self.seed_store, model)
-        return model, route, filters
+        return _RunContract(
+            model=model,
+            route=replace(route, content_filters=tuple(filters), screens_answers=False),
+            filters=filters,
+            privacy=privacy_policy_for(self.seed_store, matrix.tenant_id),
+            client=self._new_gateway_client(),
+        )
 
     def _submit_cell(
         self,
         matrix: ReviewMatrix,
         cell: ReviewCell,
         actor: User,
-        model: ModelConfig,
-        route: ModelGatewayRoute,
-        filters: list[ContentFilter],
-        client: ModelGatewayClient,
+        contract: _RunContract,
         usage_slot: _UsageContextSlot,
     ) -> None:
         future: Future[None] | None = None
@@ -393,10 +460,7 @@ class ReviewRunner:
                         matrix,
                         cell,
                         actor,
-                        model,
-                        route,
-                        filters,
-                        client,
+                        contract,
                         usage_slot,
                     )
                 except RuntimeError:
@@ -426,137 +490,123 @@ class ReviewRunner:
         matrix: ReviewMatrix,
         cell: ReviewCell,
         actor: User,
-        model: ModelConfig,
-        route: ModelGatewayRoute,
-        filters: list[ContentFilter],
-        client: ModelGatewayClient,
+        contract: _RunContract,
         usage_slot: _UsageContextSlot,
     ) -> None:
-        usage_context = usage_slot.context
         try:
-            try:
-                claimed = self._claim_cell(cell)
-            except Exception as exc:  # noqa: BLE001 - claim outcome may be pending or committed
-                close_error = _fail_usage_context(usage_context)
-                self._fail_reserved_cell_attempt(
-                    cell,
-                    (
-                        _usage_accounting_detail(close_error)
-                        if close_error is not None
-                        else f"Review processing failed unexpectedly ({type(exc).__name__})."
-                    ),
-                )
-                return
-            if not claimed:
-                _abandon_usage_context(usage_context)
-                return
-            column = next(column for column in matrix.columns if column.id == cell.column_id)
-            hits = self.seed_store.vector_store.search_document(
-                actor,
-                matrix.knowledge_config_ids,
-                column.question,
-                document_id=cell.document_id,
-                limit=REVIEW_CONTEXT_CHUNKS,
-            )
-            if not hits:
-                raise ReviewCellExecutionError(
-                    "No readable indexed text was available for this document and question."
-                )
-            messages, context_citations = _review_messages(column, hits, filters)
-            with self._transition_lock:
-                if self._aborting or matrix.id in self._cancelled_matrix_ids:
-                    _abandon_usage_context(usage_context)
-                    return
-            if usage_context is None:
-                usage_context = self._acquire_usage_context(matrix, cell, actor)
-                usage_slot.context = usage_context
-                with self._transition_lock:
-                    if self._aborting or matrix.id in self._cancelled_matrix_ids:
-                        _abandon_usage_context(usage_context)
-                        return
-            completion_id = new_accounting_id()
-            try:
-                payload = client.complete(
-                    route=route,
-                    messages=messages,
-                    max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
-                )
-            except ModelGatewayError as exc:
-                raise ReviewCellExecutionError(
-                    f"{route.provider_name} did not return a review answer: {exc}"
-                ) from exc
-            usage_context.settle_provider_child(
-                completion_id=completion_id,
-                usage=_raw_provider_usage(payload),
-                attribution=ProviderUsageAttribution(
-                    model_id=model.id,
-                    provider_name=route.provider_name,
-                    surface="review",
-                    message_count=1,
-                    thread_id=matrix.id,
-                ),
-            )
-            answer = _completion_text(payload)
-            answer = _filter_output(answer, filters)
-            if len(answer) > MAX_REVIEW_ANSWER_CHARS:
-                raise ReviewCellExecutionError(
-                    f"The model answer exceeded the {MAX_REVIEW_ANSWER_CHARS}-character review cell limit."
-                )
-            citations = _used_citations(answer, context_citations)
-            with self._transition_lock:
-                if self._aborting or matrix.id in self._cancelled_matrix_ids:
-                    _abandon_usage_context(usage_context)
-                    return
-                # Close authoritative accounting before delivering the cell.
-                # A cross-store cell conflict may discard output, but it must
-                # never erase or misclassify a provider call already settled.
-                usage_context.complete_success()
-                self.review_store.complete_cell(
-                    matrix.id,
-                    cell.id,
-                    answer=answer,
-                    citations=citations,
-                    expected_attempt=cell.attempt,
-                    run_token=cell.run_token,
-                )
-        except (UsageBudgetError, UsageProviderExecutionRefused, UsageTenantScopeError) as exc:
-            close_error = _fail_usage_context(usage_context)
-            self._fail_cell(cell, _usage_accounting_detail(close_error or exc))
-        except ReviewCellExecutionError as exc:
-            close_error = _fail_usage_context(usage_context)
-            self._fail_cell(
-                cell,
-                _usage_accounting_detail(close_error) if close_error is not None else str(exc),
-            )
+            if self._claimed(cell, usage_slot.context):
+                self._answer_cell(matrix, cell, actor, contract, usage_slot)
         except ReviewConflict:
             # A restart sweep or newer rerun owns the cell now. The stale
             # worker must never overwrite that attempt's state.
-            _abandon_usage_context(usage_context)
-            return
-        except StopIteration:
-            close_error = _fail_usage_context(usage_context)
-            self._fail_cell(
-                cell,
-                (
-                    _usage_accounting_detail(close_error)
-                    if close_error is not None
-                    else "Review matrix configuration changed before this cell could run."
-                ),
-            )
+            _abandon_usage_context(usage_slot.context)
         except Exception as exc:  # noqa: BLE001 - terminal state must survive unexpected worker errors
-            close_error = _fail_usage_context(usage_context)
-            self._fail_cell(
-                cell,
-                (
-                    _usage_accounting_detail(close_error)
-                    if close_error is not None
-                    else f"Review processing failed unexpectedly ({type(exc).__name__})."
-                ),
-            )
+            self._fail_cell(cell, _failed_cell_error(usage_slot.context, exc))
         finally:
-            if usage_context is not None and usage_context.status == "active":
-                _abandon_usage_context(usage_context)
+            _abandon_usage_context(usage_slot.context)
             self._finish_matrix(matrix.id)
+
+    def _claimed(self, cell: ReviewCell, usage_context: UsageBudgetRequestContext | None) -> bool:
+        try:
+            claimed = self._claim_cell(cell)
+        except Exception as exc:  # noqa: BLE001 - claim outcome may be pending or committed
+            self._fail_reserved_cell_attempt(cell, _failed_cell_error(usage_context, exc))
+            return False
+        if not claimed:
+            _abandon_usage_context(usage_context)
+        return claimed
+
+    def _answer_cell(
+        self,
+        matrix: ReviewMatrix,
+        cell: ReviewCell,
+        actor: User,
+        contract: _RunContract,
+        usage_slot: _UsageContextSlot,
+    ) -> None:
+        column = _column_of(matrix, cell)
+        passages, coverage = self._read_document(matrix, cell, column, actor, contract.model)
+        if not passages:
+            raise ReviewCellExecutionError(
+                "No readable indexed text was available for this document and question."
+            )
+        messages, context_citations = _review_messages(
+            column, passages, contract.filters, coverage=coverage, privacy=contract.privacy
+        )
+        usage_context = self._admitted(matrix, cell, actor, usage_slot)
+        if usage_context is None:
+            return
+        payload = _metered_answer(contract, messages, usage_context, matrix.id)
+        answer, citations = _finished_answer(payload, context_citations, contract)
+        with self._transition_lock:
+            if self._stopped(matrix.id, usage_context):
+                return
+            # Close authoritative accounting before delivering the cell.
+            # A cross-store cell conflict may discard output, but it must
+            # never erase or misclassify a provider call already settled.
+            usage_context.complete_success()
+            self.review_store.complete_cell(
+                matrix.id,
+                cell.id,
+                answer=answer,
+                citations=citations,
+                expected_attempt=cell.attempt,
+                run_token=cell.run_token,
+                model_id=contract.model.id,
+                coverage=coverage,
+            )
+
+    def _admitted(
+        self,
+        matrix: ReviewMatrix,
+        cell: ReviewCell,
+        actor: User,
+        usage_slot: _UsageContextSlot,
+    ) -> UsageBudgetRequestContext | None:
+        """The budget this cell is charged to, or None when the run was stopped."""
+        if self._stopped(matrix.id, usage_slot.context):
+            return None
+        if usage_slot.context is None:
+            usage_slot.context = self._acquire_usage_context(matrix, cell, actor)
+            if self._stopped(matrix.id, usage_slot.context):
+                return None
+        return usage_slot.context
+
+    def _stopped(self, matrix_id: str, usage_context: UsageBudgetRequestContext | None) -> bool:
+        """Whether the run was stopped; a stopped run gives its budget back."""
+        with self._transition_lock:
+            stopped = self._aborting or matrix_id in self._cancelled_matrix_ids
+            if stopped:
+                _abandon_usage_context(usage_context)
+            return stopped
+
+    def _read_document(
+        self,
+        matrix: ReviewMatrix,
+        cell: ReviewCell,
+        column: ReviewColumn,
+        actor: User,
+        model: ModelConfig,
+    ) -> tuple[list[KnowledgeChunk], ReviewCoverage]:
+        """What the model gets to read, in the document's own order."""
+        vectors = self.seed_store.vector_store
+        document = [
+            passage
+            for config_id in matrix.knowledge_config_ids
+            for passage in vectors.chunks_for_document(config_id, cell.document_id)
+            if knowledge_chunk_visible_to_user(actor, passage)
+        ]
+        room = reading_room(model)
+        if sum(len(passage.text) for passage in document) <= room:
+            return document, "whole"
+        closest = vectors.search_document(
+            actor,
+            matrix.knowledge_config_ids,
+            column.question,
+            document_id=cell.document_id,
+            limit=REVIEW_CONTEXT_CHUNKS,
+        )
+        return passages_that_fit(document, closest, room), "passages"
 
     def _fail_undispatched_cells(
         self,
@@ -636,6 +686,45 @@ class ReviewRunner:
             _abandon_usage_context(usage_slot.context)
 
 
+def passages_that_fit(
+    document: list[KnowledgeChunk], closest: list[KnowledgeChunk], room: int
+) -> list[KnowledgeChunk]:
+    """The closest passage always, then the document's opening, then the next
+    closest while there is room for them, all in the document's own order."""
+    chosen: set[str] = set()
+    for passage in [*closest[:1], *document[:1], *closest[1:]]:
+        if passage.id in chosen:
+            continue
+        room -= len(passage.text)
+        if chosen and room < 0:
+            break
+        chosen.add(passage.id)
+    return [passage for passage in document if passage.id in chosen]
+
+
+def reading_room(model: ModelConfig) -> int:
+    """How many characters of a document fit beside the question and answer."""
+    if not model.context_window:
+        return REVIEW_READING_CHARS
+    fits = (model.context_window - REVIEW_RESERVED_TOKENS) * REVIEW_CHARS_PER_TOKEN
+    return max(REVIEW_MIN_READING_CHARS, min(REVIEW_READING_CHARS, fits))
+
+
+def _ask(
+    client: ModelGatewayClient, route: ModelGatewayRoute, messages: list[dict[str, Any]]
+) -> object:
+    """One completion, asked once more if the first try failed on the way. A
+    rejected key or a broken route fails the same way twice, so it is not."""
+    try:
+        return client.complete(route=route, messages=messages, max_tokens=REVIEW_MAX_OUTPUT_TOKENS)
+    except (ModelGatewayAuthError, ModelGatewayConfigurationError, ModelContentFiltered):
+        raise
+    except ModelGatewayError as exc:
+        if not exc.retryable:
+            raise
+        return client.complete(route=route, messages=messages, max_tokens=REVIEW_MAX_OUTPUT_TOKENS)
+
+
 def _raw_provider_usage(payload: object) -> Mapping[str, Any] | None:
     if not isinstance(payload, Mapping):
         return None
@@ -706,57 +795,69 @@ def _resolve_filters_fail_closed(store: SeedStore, model: ModelConfig) -> list[C
     return [content_filter.model_copy(deep=True) for content_filter in filters]
 
 
+_FORMAT_INSTRUCTIONS = {
+    "text": "Answer concisely in plain text.",
+    "yes_no": f"Begin with Yes, No, or {NOT_DETERMINABLE}, then explain briefly.",
+    "date": f"Give the supported date, or {NOT_DETERMINABLE}, then explain briefly.",
+    "amount": f"Give the supported amount and currency, or {NOT_DETERMINABLE}, then explain briefly.",
+}
+_COVERAGE_INSTRUCTIONS: dict[ReviewCoverage, str] = {
+    "whole": "You are given the whole document, in order.",
+    "passages": (
+        "The document is long, so you are given its opening and the passages closest to the "
+        "question, in order, not all of it."
+    ),
+}
+
+
 def _review_messages(
     column: ReviewColumn,
-    hits: list[KnowledgeChunk],
+    passages: list[KnowledgeChunk],
     filters: list[ContentFilter],
+    *,
+    coverage: ReviewCoverage,
+    privacy: TenantPrivacyPolicy,
 ) -> tuple[list[dict[str, Any]], list[ReviewCitation]]:
-    filtered_question = _filter_input(column.question, filters)
+    def for_the_model(text: str) -> str:
+        filtered = _filter_input(text, filters)
+        if privacy.enabled and privacy.conceal_from_model:
+            return conceal(filtered, privacy.categories).text
+        return filtered
+
     blocks: list[str] = []
     citations: list[ReviewCitation] = []
-    for index, hit in enumerate(hits, start=1):
-        text = _filter_input(hit.text, filters)
-        location = _chunk_location(hit)
-        blocks.append(f"[K{index}]{location} {hit.source_name}\n{text}")
+    for index, passage in enumerate(passages, start=1):
+        blocks.append(
+            f"[K{index}]{_chunk_location(passage)} {for_the_model(passage.source_name)}\n"
+            f"{for_the_model(passage.text)}"
+        )
         citations.append(
             ReviewCitation(
                 k_index=index,
-                knowledge_config_id=hit.knowledge_config_id,
-                document_id=hit.document_id,
-                chunk_id=hit.id,
-                source_name=hit.source_name,
-                source_uri=hit.source_uri,
-                page_start=hit.page_start,
-                page_end=hit.page_end,
-                locator=hit.locator,
+                knowledge_config_id=passage.knowledge_config_id,
+                document_id=passage.document_id,
+                chunk_id=passage.id,
+                source_name=passage.source_name,
+                source_uri=passage.source_uri,
+                page_start=passage.page_start,
+                page_end=passage.page_end,
+                locator=passage.locator,
             )
         )
-    format_instruction = {
-        "text": "Answer concisely in plain text.",
-        "yes_no": "Begin with Yes, No, or Not determinable, then explain briefly.",
-        "date": "Give the supported date, or Not determinable, then explain briefly.",
-        "amount": "Give the supported amount and currency, or Not determinable, then explain briefly.",
-    }[column.answer_format]
     system = (
-        "You are filling one enterprise document-review cell. Use only the supplied excerpts. "
-        "Do not infer facts that the excerpts do not support. Cite every supported assertion inline "
-        "with the stable labels [K1], [K2], and so on. If the excerpts are insufficient, say "
-        "Not determinable. "
-        f"{format_instruction}"
+        "You are filling one enterprise document-review cell. "
+        f"{_COVERAGE_INSTRUCTIONS[coverage]} Use only the supplied text. "
+        "Do not infer facts that it does not support. Cite every supported assertion inline "
+        "with the stable labels [K1], [K2], and so on. If the text does not hold the answer, "
+        f'begin your reply with "{NOT_DETERMINABLE}" and say in one sentence what is missing. '
+        f"{_FORMAT_INSTRUCTIONS[column.answer_format]}"
     )
-    user = f"Question: {filtered_question}\n\nDocument excerpts:\n\n" + "\n\n".join(blocks)
+    user = f"Question: {for_the_model(column.question)}\n\nDocument text:\n\n" + "\n\n".join(blocks)
     return [{"role": "system", "content": system}, {"role": "user", "content": user}], citations
 
 
 def _chunk_location(chunk: KnowledgeChunk) -> str:
-    details: list[str] = []
-    if chunk.page_start is not None:
-        if chunk.page_end is not None and chunk.page_end != chunk.page_start:
-            details.append(f"pp. {chunk.page_start}-{chunk.page_end}")
-        else:
-            details.append(f"p. {chunk.page_start}")
-    if chunk.locator:
-        details.append(chunk.locator)
+    details = [detail for detail in (page_range(chunk), chunk.locator) if detail]
     return f" ({' · '.join(details)})" if details else ""
 
 
@@ -781,34 +882,116 @@ def _blocked_filter_error(match: ContentRuleMatch, direction: str) -> str:
     )
 
 
-def _completion_text(payload: object) -> str:
+def failure_reason(provider_name: str, failure: ModelGatewayError) -> str:
+    """Why the model gave no answer, and what to do about it."""
+
+    if isinstance(failure, ModelGatewayAuthError):
+        return (
+            f"{provider_name} did not accept the key this workspace uses. "
+            "The platform owner can check it in the Platform console, under Providers."
+        )
+    if failure.status_code == 429:
+        return f"{provider_name} is busy right now. Try again in a few minutes."
+    if failure.retryable:
+        return f"{provider_name} could not be reached. Try again in a few minutes."
+    return f"{provider_name} could not answer this: {failure}"
+
+
+def _column_of(matrix: ReviewMatrix, cell: ReviewCell) -> ReviewColumn:
+    for column in matrix.columns:
+        if column.id == cell.column_id:
+            return column
+    raise ReviewCellExecutionError("Review matrix configuration changed before this cell could run.")
+
+
+def _metered_answer(
+    contract: _RunContract,
+    messages: list[dict[str, Any]],
+    usage_context: UsageBudgetRequestContext,
+    matrix_id: str,
+) -> object:
+    """The model's reply, with what it used charged before anything reads it."""
+    completion_id = new_accounting_id()
+    try:
+        payload = _ask(contract.client, contract.route, messages)
+    except ModelGatewayError as exc:
+        raise ReviewCellExecutionError(failure_reason(contract.route.provider_name, exc)) from exc
+    usage_context.settle_provider_child(
+        completion_id=completion_id,
+        usage=_raw_provider_usage(payload),
+        attribution=ProviderUsageAttribution(
+            model_id=contract.model.id,
+            provider_name=contract.route.provider_name,
+            surface="review",
+            message_count=1,
+            thread_id=matrix_id,
+        ),
+    )
+    return payload
+
+
+def _finished_answer(
+    payload: object, context_citations: list[ReviewCitation], contract: _RunContract
+) -> tuple[str, list[ReviewCitation]]:
+    answer = _filter_output(completion_text(payload), contract.filters)
+    if len(answer) > MAX_REVIEW_ANSWER_CHARS:
+        raise ReviewCellExecutionError(
+            f"The model answer exceeded the {MAX_REVIEW_ANSWER_CHARS}-character review cell limit."
+        )
+    citations = _used_citations(answer, context_citations)
+    if contract.privacy.enabled:
+        answer = conceal(answer, contract.privacy.categories).text
+    return answer, citations
+
+
+def _failed_cell_error(usage_context: UsageBudgetRequestContext | None, failure: Exception) -> str:
+    """Closes the cell's accounting and says why it has no answer. Accounting
+    that could not be closed matters more than what failed first."""
+    close_error = _fail_usage_context(usage_context)
+    if close_error is not None:
+        return _usage_accounting_detail(close_error)
+    if isinstance(failure, (UsageBudgetError, UsageProviderExecutionRefused, UsageTenantScopeError)):
+        return _usage_accounting_detail(failure)
+    if isinstance(failure, ReviewCellExecutionError):
+        return str(failure)
+    return f"Review processing failed unexpectedly ({type(failure).__name__})."
+
+
+def completion_text(payload: object) -> str:
     if not isinstance(payload, dict):
         raise ReviewCellExecutionError("The model returned an invalid review response.")
-    choices = payload.get("choices")
-    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-        raise ReviewCellExecutionError("The model returned no review answer.")
-    message = choices[0].get("message")
-    if not isinstance(message, dict):
-        raise ReviewCellExecutionError("The model returned no review answer.")
-    content = message.get("content")
-    if isinstance(content, str):
-        answer = content.strip()
-    elif isinstance(content, list):
-        answer = "\n".join(
-            str(part.get("text") or "").strip()
-            for part in content
-            if isinstance(part, dict) and part.get("type") in {None, "text", "output_text"}
-        ).strip()
-    else:
-        answer = ""
+    answer = _message_text(_first_message(payload).get("content"))
     if not answer:
         raise ReviewCellExecutionError("The model returned an empty review answer.")
     return answer
 
 
+def _first_message(payload: dict[str, Any]) -> dict[str, Any]:
+    choices = payload.get("choices")
+    first = choices[0] if isinstance(choices, list) and choices else None
+    message = first.get("message") if isinstance(first, dict) else None
+    if not isinstance(message, dict):
+        raise ReviewCellExecutionError("The model returned no review answer.")
+    return message
+
+
+def _message_text(content: object) -> str:
+    """Providers send a reply as one string or as a list of parts."""
+    if isinstance(content, str):
+        return content.strip()
+    parts = content if isinstance(content, list) else []
+    return "\n".join(
+        str(part.get("text") or "").strip()
+        for part in parts
+        if isinstance(part, dict) and part.get("type") in {None, "text", "output_text"}
+    ).strip()
+
+
 def _used_citations(answer: str, citations: list[ReviewCitation]) -> list[ReviewCitation]:
     by_index = {citation.k_index: citation for citation in citations}
     spans = marker_spans(answer, "K")
+    if not spans and says_not_determinable(answer):
+        return []
     if not spans:
         raise ReviewCellExecutionError(
             "The model answer did not include a verifiable document citation."

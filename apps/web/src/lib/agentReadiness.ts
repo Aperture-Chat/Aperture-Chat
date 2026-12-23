@@ -1,20 +1,28 @@
 import { connectorEnabled, isMcpRuntimeTool } from "./connectors";
-import type { BootstrapData, ModelConfig } from "./types";
+import { knowledgeGroupIds } from "./knowledgeGroups";
+import type { BootstrapData, KnowledgeBase, ModelConfig, PromptTemplate, SkillFile, ToolConfig, User } from "./types";
 
 /**
- * What is wrong with an agent right now, from the viewer's point of view.
- * Each check mirrors how the chat API treats an agent-mode turn
- * (services/api/app/routes/chat.py `_resolve_runtime_context`): a turned-off or
- * unshared tool, prompt template, or skill file, an unshared knowledge base,
- * or a disconnected provider fails the whole request ("blocker"); a turned-off
- * knowledge base is skipped, so the agent answers without it ("warning"), and
- * an Only me prompt or skill works for its owner alone ("warning").
+ * What is wrong with an agent right now. Two questions, both answered the way
+ * the chat API answers them (services/api/app/routes/chat.py
+ * `_resolve_runtime_context`):
+ *
+ * - Can the viewer chat with it? An unshared or turned-off prompt template or
+ *   skill file, an unshared knowledge base, or a disconnected provider fails
+ *   the whole request ("blocker"). A turned-off knowledge base, and a tool that
+ *   is off or not shared, is skipped, so the agent answers without it ("warning").
+ * - Can everyone it is offered to? Sharing an agent does not share what is
+ *   attached to it, so an attachment with a narrower audience leaves people out.
+ *
  * Surfacing these before the chat turns a confusing error into a fixable to-do.
  */
 export type AgentIssue = {
   kind: "provider" | "knowledge" | "tool" | "template" | "skill" | "connector";
   severity: "blocker" | "warning";
   message: string;
+  /** Set when the agent is offered to people the attachment does not reach:
+   * their chats are refused, or answered with the attachment skipped. */
+  leavesOut?: "refused" | "skipped";
 };
 
 export type AgentAttachments = {
@@ -24,6 +32,9 @@ export type AgentAttachments = {
   prompt_template_ids: string[];
   skill_file_ids: string[];
 };
+
+/** Who an agent is offered to. */
+export type AgentAudience = Pick<ModelConfig, "visibility" | "group_ids" | "created_by">;
 
 export function agentAttachments(agent: ModelConfig): AgentAttachments {
   return {
@@ -35,73 +46,180 @@ export function agentAttachments(agent: ModelConfig): AgentAttachments {
   };
 }
 
-export function agentIssues(attachments: AgentAttachments, data: BootstrapData): AgentIssue[] {
-  const issues: AgentIssue[] = [];
-  const provider = data.providers.find((item) => item.id === attachments.provider_id);
+export function agentIssues(attachments: AgentAttachments, data: BootstrapData, audience?: AgentAudience): AgentIssue[] {
+  const offered: Offered = { audience, people: audience ? agentPeople(audience, data) : [] };
+  const issues = [
+    ...providerIssues(attachments.provider_id, data),
+    ...unique(attachments.knowledge_config_ids).flatMap((id) => knowledgeIssues(id, data, offered)),
+    ...toolIssues(unique(attachments.tool_config_ids), data, offered),
+    ...templateIssues(unique(attachments.prompt_template_ids), data, offered),
+    ...unique(attachments.skill_file_ids).flatMap((id) => skillIssues(id, data, offered)),
+  ];
+  // A card shows only the first two, so what stops chats comes first.
+  return issues.sort((a, b) => seriousness(b) - seriousness(a));
+}
+
+function seriousness(issue: AgentIssue): number {
+  if (issue.severity === "blocker") return 2;
+  return issue.leavesOut === "refused" ? 1 : 0;
+}
+
+function providerIssues(providerId: string, data: BootstrapData): AgentIssue[] {
+  const provider = data.providers.find((item) => item.id === providerId);
   // No provider yet means no model is chosen; the model field says so itself.
-  if (attachments.provider_id && !provider?.connected) {
-    issues.push({
-      kind: "provider",
-      severity: "blocker",
-      message: `${provider?.name ?? "Its AI provider"} is not connected, so the agent cannot answer.`,
-    });
+  if (!providerId || provider?.connected) return [];
+  const message = `${provider?.name ?? "Its AI provider"} is not connected, so the agent cannot answer.`;
+  return [{ kind: "provider", severity: "blocker", message }];
+}
+
+function knowledgeIssues(id: string, data: BootstrapData, offered: Offered): AgentIssue[] {
+  const base = data.knowledgeBases.find((item) => item.id === id);
+  if (!base) {
+    return [{ kind: "knowledge", severity: "blocker", message: "A knowledge base it uses was deleted or is not shared with you." }];
   }
-  for (const id of unique(attachments.knowledge_config_ids)) {
-    const knowledge = data.knowledgeBases.find((item) => item.id === id);
-    if (!knowledge) {
-      issues.push({ kind: "knowledge", severity: "blocker", message: "A knowledge base it uses was deleted or is not shared with you." });
-    } else if (!knowledge.enabled) {
-      issues.push({
-        kind: "knowledge",
-        severity: "warning",
-        message: `Knowledge base “${knowledge.name}” is turned off, so the agent answers without it.`,
-      });
-    }
+  if (!base.enabled) {
+    const message = `Knowledge base “${base.name}” is turned off, so the agent answers without it.`;
+    return [{ kind: "knowledge", severity: "warning", message }];
   }
-  let usesMcp = false;
-  for (const id of unique(attachments.tool_config_ids)) {
-    const tool = data.tools.find((item) => item.id === id);
+  return leftOutIssues({ kind: "knowledge", name: base.name, onlyMe: false, reaches: knowledgeReach(base, data) }, offered);
+}
+
+function toolIssues(ids: string[], data: BootstrapData, offered: Offered): AgentIssue[] {
+  const tools = ids.map((id) => data.tools.find((item) => item.id === id));
+  const issues = tools.flatMap((tool): AgentIssue[] => {
     if (!tool) {
-      issues.push({ kind: "tool", severity: "blocker", message: "A tool it uses was deleted or is not shared with you." });
-      continue;
+      const message = "A tool it uses was deleted or is not shared with you, so the agent answers you without it.";
+      return [{ kind: "tool", severity: "warning", message }];
     }
-    if (!tool.enabled) issues.push({ kind: "tool", severity: "blocker", message: `Tool “${tool.name}” is turned off.` });
-    if (isMcpRuntimeTool(tool)) usesMcp = true;
-  }
+    if (!tool.enabled) {
+      return [{ kind: "tool", severity: "warning", message: `Tool “${tool.name}” is turned off, so the agent answers without it.` }];
+    }
+    return leftOutIssues({ kind: "tool", name: tool.name, onlyMe: Boolean(tool.only_me), reaches: toolReach(tool) }, offered);
+  });
+  const usesMcp = tools.some((tool) => tool?.enabled && isMcpRuntimeTool(tool));
   if (usesMcp && !connectorEnabled(data.connectors, "mcp")) {
     issues.push({ kind: "connector", severity: "blocker", message: "MCP servers are turned off for this workspace." });
-  }
-  const templateIds = unique(attachments.prompt_template_ids);
-  if (templateIds.length && !connectorEnabled(data.connectors, "prompt-library")) {
-    issues.push({ kind: "connector", severity: "blocker", message: "The Prompt Library is turned off for this workspace." });
-  } else {
-    for (const id of templateIds) {
-      const template = data.promptTemplates.find((item) => item.id === id);
-      if (!template) {
-        issues.push({ kind: "template", severity: "blocker", message: "A prompt template it uses was deleted or is not shared with you." });
-      } else if (!template.enabled) {
-        issues.push({ kind: "template", severity: "blocker", message: `Prompt template “${template.name}” is turned off.` });
-      } else if (template.only_me) {
-        issues.push({ kind: "template", severity: "warning", message: onlyMeWarning("Prompt template", template.name) });
-      }
-    }
-  }
-  for (const id of unique(attachments.skill_file_ids)) {
-    const skill = data.skillFiles.find((item) => item.id === id);
-    if (!skill) {
-      issues.push({ kind: "skill", severity: "blocker", message: "A skill file it uses was deleted or is not shared with you." });
-    } else if (!skill.enabled) {
-      issues.push({ kind: "skill", severity: "blocker", message: `Skill file “${skill.name}” is turned off.` });
-    } else if (skill.only_me) {
-      issues.push({ kind: "skill", severity: "warning", message: onlyMeWarning("Skill file", skill.name) });
-    }
   }
   return issues;
 }
 
-/** Chat refuses anyone but the owner of an attached Only me prompt or skill. */
-function onlyMeWarning(kind: string, name: string): string {
-  return `${kind} “${name}” is set to Only me, so this agent refuses chats from anyone else.`;
+function templateIssues(ids: string[], data: BootstrapData, offered: Offered): AgentIssue[] {
+  if (ids.length && !connectorEnabled(data.connectors, "prompt-library")) {
+    return [{ kind: "connector", severity: "blocker", message: "The Prompt Library is turned off for this workspace." }];
+  }
+  return ids.flatMap((id) => libraryIssues("template", data.promptTemplates.find((item) => item.id === id), offered));
+}
+
+function skillIssues(id: string, data: BootstrapData, offered: Offered): AgentIssue[] {
+  return libraryIssues("skill", data.skillFiles.find((item) => item.id === id), offered);
+}
+
+function libraryIssues(kind: "template" | "skill", item: PromptTemplate | SkillFile | undefined, offered: Offered): AgentIssue[] {
+  const label = ATTACHMENT_LABELS[kind];
+  if (!item) {
+    return [{ kind, severity: "blocker", message: `A ${label.toLowerCase()} it uses was deleted or is not shared with you.` }];
+  }
+  if (!item.enabled) return [{ kind, severity: "blocker", message: `${label} “${item.name}” is turned off.` }];
+  return leftOutIssues({ kind, name: item.name, onlyMe: Boolean(item.only_me), reaches: libraryReach(item) }, offered);
+}
+
+/** The audience an agent is offered to, and the people in it the viewer can see. */
+type Offered = { audience: AgentAudience | undefined; people: User[] };
+
+type Reach = (person: User) => boolean;
+
+type AttachedItem = { kind: keyof typeof ATTACHMENT_LABELS; name: string; onlyMe: boolean; reaches: Reach };
+
+const ATTACHMENT_LABELS = {
+  knowledge: "Knowledge base",
+  tool: "Tool",
+  template: "Prompt template",
+  skill: "Skill file",
+} as const;
+
+/** The people an agent is offered to who cannot use one of its attachments. */
+function leftOutIssues(item: AttachedItem, { audience, people }: Offered): AgentIssue[] {
+  const missing = people.filter((person) => !item.reaches(person));
+  // Only me is said even when the viewer cannot see who else is in the workspace.
+  const onlyMe = item.onlyMe && audience?.visibility !== "private";
+  if (!missing.length && !onlyMe) return [];
+  const leavesOut = item.kind === "tool" ? "skipped" : "refused";
+  const said = item.onlyMe ? onlyMeSentence(leavesOut) : notSharedSentences(item.kind, leavesOut, missing);
+  const message = `${ATTACHMENT_LABELS[item.kind]} “${item.name}” is ${said}`;
+  return [{ kind: item.kind, severity: "warning", leavesOut, message }];
+}
+
+type LeavesOut = NonNullable<AgentIssue["leavesOut"]>;
+
+function onlyMeSentence(leavesOut: LeavesOut): string {
+  const effect = leavesOut === "refused" ? "refuses chats from anyone else" : "answers everyone else without it";
+  return `set to Only me, so this agent ${effect}.`;
+}
+
+function notSharedSentences(kind: AttachedItem["kind"], leavesOut: LeavesOut, missing: User[]): string {
+  const effect = leavesOut === "refused" ? "refuses their chats" : "answers them without it";
+  const fix = kind === "knowledge" ? "their groups in Library → Knowledge" : "them in Library → Tools";
+  return `not shared with ${namedPeople(missing)}, so this agent ${effect}. Share it with ${fix}, or remove it from this agent.`;
+}
+
+function namedPeople(people: User[]): string {
+  const names = people.map((person) => person.display_name);
+  if (names.length === 1) return names[0];
+  const shown = names.length > 3 ? names.slice(0, 2) : names.slice(0, -1);
+  const last = names.length > 3 ? `${names.length - 2} others` : names[names.length - 1];
+  return `${shown.join(", ")} and ${last}`;
+}
+
+/** The people who can pick an agent in chat (policy.py `agent_profile_access_allowed`),
+ * as far as the viewer may see the directory: administrators see everyone, and
+ * other people see only themselves. */
+function agentPeople(audience: AgentAudience, data: BootstrapData): User[] {
+  if (data.noTenantInScope) return [];
+  const people = data.users.filter((person) => canChatWithAgents(person, data));
+  const offeredTo = agentAudience(audience.visibility);
+  if (offeredTo === "everyone") return people;
+  if (offeredTo === "groups") return people.filter((person) => inAny(person, audience.group_ids));
+  const creator = audience.created_by?.trim().toLowerCase();
+  return people.filter((person) => [person.id, person.email, person.display_name].some((value) => value.trim().toLowerCase() === creator));
+}
+
+function canChatWithAgents(person: User, data: BootstrapData): boolean {
+  if (!person.active || person.tenant_id !== data.currentTenant.id) return false;
+  if (person.role === "TENANT_ADMIN") return true;
+  if (person.role === "PLATFORM_OWNER" || person.role === "TEMP_USER") return false;
+  return data.groups.some((group) => person.group_ids.includes(group.id) && group.permissions.agents_access !== false);
+}
+
+function inAny(person: User, groupIds: string[]): boolean {
+  return person.group_ids.some((id) => groupIds.includes(id));
+}
+
+/** Mirrors policy.py `knowledge_config_visible_to_user`. */
+function knowledgeReach(base: KnowledgeBase, data: BootstrapData): Reach {
+  const groupIds = knowledgeGroupIds(base);
+  return (person) =>
+    person.role === "TENANT_ADMIN" || (groupIds.length ? inAny(person, groupIds) : person.id === base.owner_user_id);
+}
+
+/** Mirrors policy.py `tool_access_allowed` for a tool that is on. */
+function toolReach(tool: ToolConfig): Reach {
+  if (tool.only_me) return (person) => person.id === tool.owner_user_id;
+  if (tool.allowed_group_ids.length) return (person) => inAny(person, tool.allowed_group_ids);
+  if (!tool.owner_user_id) return () => true;
+  return (person) => person.id === tool.owner_user_id || person.role === "TENANT_ADMIN";
+}
+
+/** Mirrors policy.py `library_item_shared_with`. */
+function libraryReach(item: PromptTemplate | SkillFile): Reach {
+  if (item.only_me) return (person) => person.id === item.owner_user_id;
+  return (person) => item.group_ids.length === 0 || inAny(person, item.group_ids);
+}
+
+/** The one line above an agent's issues: the most serious thing that happens. */
+export function agentIssuesHeadline(issues: AgentIssue[]): string {
+  if (issues.some((issue) => issue.severity === "blocker")) return "Chats with this agent will fail until this is fixed";
+  if (issues.some((issue) => issue.leavesOut === "refused")) return "Some people who can pick this agent cannot use it";
+  return "This agent is running with less than you configured";
 }
 
 /** "Everyone" covers both stored values: the API enforces "organization" and

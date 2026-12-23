@@ -73,7 +73,7 @@ def test_explain_model_access_matches_boolean_verdict_across_fixture_matrix() ->
         name="Casey Private Agent",
         upstream_model_id="openai/gpt-4o-mini",
         is_custom=True,
-        created_by="Casey Doe",
+        created_by="user-casey",
         visibility="private",
         meta_prompt="private",
     )

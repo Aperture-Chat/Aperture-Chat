@@ -6,7 +6,7 @@ import type { Role } from "./types";
  * ownership and tenant scope on every request. Nothing here grants access.
  */
 
-export type ViewKey = "chat" | "drafts" | "agents" | "library" | "admin" | "platform";
+export type ViewKey = "chat" | "drafts" | "review" | "agents" | "library" | "admin" | "platform";
 
 export type AgentsSection = "agents" | "automations";
 export type LibrarySection = "knowledge" | "tools";
@@ -34,8 +34,10 @@ export type PlatformSection =
 export type AppRoute =
   | { kind: "chat"; threadId?: string }
   | { kind: "drafts"; draftId?: string }
-  | { kind: "agents"; section: AgentsSection }
-  | { kind: "library"; section: LibrarySection }
+  | { kind: "review"; reviewId?: string }
+  /** `itemId` is the one agent, automation, or knowledge base to show. */
+  | { kind: "agents"; section: AgentsSection; itemId?: string }
+  | { kind: "library"; section: LibrarySection; itemId?: string }
   | { kind: "admin"; section: AdminSection }
   | { kind: "platform"; section: PlatformSection };
 
@@ -91,6 +93,13 @@ export function isReservedPath(pathname: string): boolean {
   );
 }
 
+/** A section, and the one item of it when the path names one. */
+function withItem<Route extends AppRoute>(route: Route, segment: string | undefined): (Route & { itemId?: string }) | null {
+  if (segment === undefined) return route;
+  const itemId = decodeSegment(segment);
+  return itemId ? { ...route, itemId } : null;
+}
+
 /**
  * Parses a pathname into a route. Returns `null` for anything the workspace
  * does not know so the caller can show an honest notice and fall back to
@@ -102,8 +111,8 @@ export function parsePath(pathname: string): AppRoute | null {
     .split("/")
     .filter((segment) => segment.length > 0);
   if (segments.length === 0) return DEFAULT_ROUTE;
-  const [head, second, ...rest] = segments;
-  if (rest.length > 0) return null;
+  const [head, second, third, ...rest] = segments;
+  if (rest.length > 0 || (third !== undefined && `${head}/${second}` !== "library/knowledge")) return null;
   switch (head) {
     case "chat": {
       if (second === undefined) return { kind: "chat" };
@@ -115,13 +124,18 @@ export function parsePath(pathname: string): AppRoute | null {
       const draftId = decodeSegment(second);
       return draftId ? { kind: "drafts", draftId } : null;
     }
+    case "review": {
+      if (second === undefined) return { kind: "review" };
+      const reviewId = decodeSegment(second);
+      return reviewId ? { kind: "review", reviewId } : null;
+    }
     case "agents":
-      return second === undefined ? { kind: "agents", section: "agents" } : null;
+      return withItem({ kind: "agents", section: "agents" }, second);
     case "automations":
-      return second === undefined ? { kind: "agents", section: "automations" } : null;
+      return withItem({ kind: "agents", section: "automations" }, second);
     case "library": {
       if (second === undefined) return { kind: "library", section: "knowledge" };
-      if (second === "knowledge" || second === "tools") return { kind: "library", section: second };
+      if (second === "knowledge" || second === "tools") return withItem({ kind: "library", section: second }, third);
       return null;
     }
     case "admin": {
@@ -138,15 +152,18 @@ export function parsePath(pathname: string): AppRoute | null {
 }
 
 export function routeToPath(route: AppRoute): string {
+  const item = "itemId" in route && route.itemId ? `/${encodeURIComponent(route.itemId)}` : "";
   switch (route.kind) {
     case "chat":
       return route.threadId ? `/chat/${encodeURIComponent(route.threadId)}` : "/chat";
     case "drafts":
       return route.draftId ? `/drafts/${encodeURIComponent(route.draftId)}` : "/drafts";
+    case "review":
+      return route.reviewId ? `/review/${encodeURIComponent(route.reviewId)}` : "/review";
     case "agents":
-      return route.section === "automations" ? "/automations" : "/agents";
+      return `${route.section === "automations" ? "/automations" : "/agents"}${item}`;
     case "library":
-      return `/library/${route.section}`;
+      return `/library/${route.section}${item}`;
     case "admin":
       return `/admin/${route.section}`;
     case "platform":
@@ -164,6 +181,8 @@ export function defaultRouteForView(view: ViewKey): AppRoute {
       return { kind: "chat" };
     case "drafts":
       return { kind: "drafts" };
+    case "review":
+      return { kind: "review" };
     case "agents":
       return { kind: "agents", section: "agents" };
     case "library":
@@ -202,6 +221,8 @@ export function routeLabel(route: AppRoute): string {
       return route.threadId ? "open another chat" : "start a new chat";
     case "drafts":
       return route.draftId ? "open another draft" : "start a new draft";
+    case "review":
+      return "open Review";
     case "agents":
       return route.section === "automations" ? "open Automations" : "open Agents";
     case "library":

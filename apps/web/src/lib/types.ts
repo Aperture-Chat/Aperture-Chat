@@ -22,6 +22,9 @@ export type User = {
   access_request_status?: "pending" | "approved" | null;
   access_requested_at?: string | null;
   access_reviewed_at?: string | null;
+  /** Only in the administrator's list of people: whether two-step verification
+   * is set up. Null when the server could not tell. */
+  two_step_verification?: boolean | null;
 };
 
 export type Tenant = {
@@ -1137,7 +1140,9 @@ export type KnowledgeBase = {
   last_sync: string;
   provider_status?: "live" | "cached" | "error" | string;
   provider_message?: string | null;
+  /** Who can open it, in words. For its groups themselves use `knowledgeGroupIds`. */
   acl: string;
+  acl_group_ids?: string[];
   owner_group_id: string;
   owner_user_id?: string | null;
   enabled: boolean;
@@ -1724,6 +1729,8 @@ export type ChatSession = {
    * Only the matters API changes it; a workspace save never does. */
   matter_id?: string | null;
   used_agent: boolean;
+  /** The agent chosen for this chat (a model id); null when none is. */
+  agent_id?: string | null;
   updated_at: string;
 };
 
@@ -1887,6 +1894,22 @@ export type ChatMessage = {
   memorySaved?: MemorySavedNotice[];
 };
 
+/** The parts of a chat, besides its messages, that a save can change. */
+export type ChatThreadDetail =
+  | "title"
+  | "model_id"
+  | "pinned"
+  | "archived"
+  | "folder_id"
+  | "used_agent"
+  | "agent_id";
+
+/** What a page did to a chat since the server's copy it last saw. */
+export type ChatThreadChanges = {
+  messages: Record<string, "added" | "changed" | "removed">;
+  details: ChatThreadDetail[];
+};
+
 export type ChatThread = ChatSession & {
   messages: ChatMessage[];
   /** Id of the newest message the owner has seen; stored on the server so every
@@ -1895,6 +1918,9 @@ export type ChatThread = ChatSession & {
   /** Client-only: the last server save of this thread failed, so the newest
    * messages exist only in this browser until a retry succeeds. Never sent. */
   syncPending?: boolean;
+  /** Client-only, in this browser's storage: what the server has not
+   * confirmed yet, so a reload can tell it from what was deleted elsewhere. */
+  unsent?: ChatThreadChanges;
   /** Client-only: the matter just chosen (null removes the tag) that the
    * server has not confirmed yet. A new chat keeps it until its first save. Never sent. */
   pendingMatterId?: string | null;

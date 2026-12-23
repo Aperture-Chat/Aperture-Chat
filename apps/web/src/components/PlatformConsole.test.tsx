@@ -23,6 +23,7 @@ import type {
   UserPromptRecord,
 } from "../lib/types";
 import type { PlatformTenantSummary, ScimTokenSummary } from "../lib/api/platform";
+import { expectDialogKeyboard } from "../test/dialogKeyboard";
 import { PlatformConsole, type PlatformConsoleActions } from "./PlatformConsole";
 
 vi.mock("@remotion/player", async () => {
@@ -168,13 +169,14 @@ test("deleting a provider uses an in-app dialog, not chained browser prompts", a
     name: `Confirm delete provider ${provider.name}`,
   });
   // Nothing is destroyed until the owner reproduces the name exactly.
+  const nameField = screen.getByRole("textbox", { name: `Type ${provider.name} to confirm` });
   expect(confirmButton).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Confirm provider name"), {
+  fireEvent.change(nameField, {
     target: { value: "not the name" },
   });
   expect(confirmButton).toBeDisabled();
 
-  fireEvent.change(screen.getByLabelText("Confirm provider name"), {
+  fireEvent.change(nameField, {
     target: { value: provider.name },
   });
   expect(confirmButton).toBeEnabled();
@@ -187,6 +189,25 @@ test("deleting a provider uses an in-app dialog, not chained browser prompts", a
   promptSpy.mockRestore();
 });
 
+test("a refused provider deletion says why in the dialog, and Escape returns to its button", async () => {
+  const data = platformOwnerData();
+  const provider = data.providers[0];
+  renderPlatform(data, {
+    deleteProvider: vi.fn(async () => { throw new Error("An automation still uses this provider."); }),
+  });
+  selectTab("Providers");
+  await screen.findByRole("tabpanel", { name: "Providers" });
+  const opener = screen.getByRole("button", { name: `Delete provider ${provider.name}` });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = screen.getByRole("dialog", { name: `Delete ${provider.name}?` });
+  fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: provider.name } });
+  fireEvent.click(within(dialog).getByRole("button", { name: `Confirm delete provider ${provider.name}` }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("An automation still uses this provider.");
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
 
 test("provider key reveal opens replacement-key flow and delete reconciles against platform actions", async () => {
   const data = platformOwnerData();
@@ -230,9 +251,22 @@ test("provider key reveal opens replacement-key flow and delete reconciles again
   expect(screen.getByText(/Create the replacement key in OpenRouter/i)).toBeInTheDocument();
 
   fireEvent.click(within(row).getByRole("button", { name: "Delete OpenRouter Primary" }));
+  const question = screen.getByRole("dialog", { name: "Delete the key OpenRouter Primary?" });
+  expect(deleteProviderKey).not.toHaveBeenCalled();
+  fireEvent.click(within(question).getByRole("button", { name: "Delete key" }));
 
   await waitFor(() => expect(screen.queryByText("OpenRouter Primary")).not.toBeInTheDocument());
   expect(deleteProviderKey).toHaveBeenCalledWith("key-openrouter-primary");
+});
+
+test("a revealed key keeps the keyboard, and Escape hides it again", async () => {
+  const data = platformOwnerData();
+  const key = data.providerKeys.find((item) => item.id === "key-openrouter-primary") as ProviderKey;
+  renderPlatform(data, { revealProviderKey: vi.fn(async () => ({ ...key, secret_value: "sk-or-v1-test-revealed-1111" })) });
+  selectTab("Providers");
+  fireEvent.click(await screen.findByRole("button", { name: "API keys for OpenRouter" }));
+  await expectDialogKeyboard(screen.getByRole("button", { name: "Reveal OpenRouter Primary" }), /revealed key/);
+  expect(document.body).not.toHaveTextContent("sk-or-v1-test-revealed-1111");
 });
 
 test("expired provider keys are visibly expired and cannot reveal or enable model sync", async () => {
@@ -1151,7 +1185,7 @@ test("audit issue cards, prompt CSV export, and model activity charts follow pro
       target: { value: "2026-07-06" },
     });
     fireEvent.click(screen.getByRole("radio", { name: "CSV file" }));
-    fireEvent.click(screen.getByRole("button", { name: "Download 1 row" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download 1 row" }));
 
     expect(downloadSpy.downloads[0]).toMatchObject({
       filename: "aperture-prompt-activity-jane-smith-2026-07-06_to_2026-07-06.csv",
@@ -1265,7 +1299,7 @@ test("analytics and audit exports download a date range as CSV or Excel and keep
       target: { value: "2026-07-01" },
     });
     fireEvent.click(screen.getByRole("radio", { name: "CSV file" }));
-    fireEvent.click(screen.getByRole("button", { name: "Download 1 row" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download 1 row" }));
 
     expect(downloadSpy.downloads[0]).toMatchObject({
       filename: "aperture-chat-feedback-2026-07-01_to_2026-07-01.csv",
@@ -1285,7 +1319,7 @@ test("analytics and audit exports download a date range as CSV or Excel and keep
     fireEvent.change(screen.getByLabelText("audit trail end date"), {
       target: { value: "2026-07-01" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Download 1 row" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download 1 row" }));
 
     await waitFor(() => expect(downloadSpy.downloads).toHaveLength(2));
     expect(downloadSpy.downloads[1]).toMatchObject({
@@ -2007,10 +2041,9 @@ test("owner sets a password from the role boundary user list", async () => {
   );
 });
 
-test("owner deletes users and admins after a confirm popup and deactivates owners", async () => {
+test("owner deletes users and admins after a question and deactivates owners", async () => {
   const deleteUser = vi.fn().mockResolvedValue(undefined);
   const deactivateUser = vi.fn().mockResolvedValue(undefined);
-  const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
   const data = platformOwnerData();
   data.users.push({
     id: "user-jordan",
@@ -2029,33 +2062,50 @@ test("owner deletes users and admins after a confirm popup and deactivates owner
   await screen.findByRole("tabpanel", { name: "Org Settings" });
   expandPanel("Role Boundary");
 
-  // Denying the popup leaves the account untouched.
+  const answer = (title: string, button: string) =>
+    fireEvent.click(within(screen.getByRole("dialog", { name: title })).getByRole("button", { name: button }));
+
+  // Cancelling leaves the account untouched.
   fireEvent.click(screen.getByRole("button", { name: "Remove Jane Smith" }));
-  expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("Permanently delete Jane Smith"));
+  answer("Delete Jane Smith's account?", "Cancel");
   expect(deleteUser).not.toHaveBeenCalled();
   expect(screen.getByText("jane.smith@example.com")).toBeInTheDocument();
 
   // Confirming hard-deletes users and admins through the admin API.
-  confirmSpy.mockReturnValue(true);
   fireEvent.click(screen.getByRole("button", { name: "Remove Jane Smith" }));
+  answer("Delete Jane Smith's account?", "Delete account");
   await screen.findByText("Jane Smith was permanently deleted through the admin API.");
   expect(deleteUser).toHaveBeenCalledWith("user-jane");
   expect(screen.queryByText("jane.smith@example.com")).not.toBeInTheDocument();
 
+  // The gentler choice is offered there too.
   fireEvent.click(screen.getByRole("button", { name: "Remove Alex Morgan" }));
-  await screen.findByText("Alex Morgan was permanently deleted through the admin API.");
-  expect(deleteUser).toHaveBeenCalledWith("user-admin");
+  answer("Delete Alex Morgan's account?", "Deactivate instead");
+  await screen.findByText("Alex Morgan deactivated through the admin API.");
+  expect(deactivateUser).toHaveBeenCalledWith("user-admin");
+  expect(deleteUser).toHaveBeenCalledOnce();
 
-  // Owner accounts deactivate instead of delete, still behind the popup.
+  // Owner accounts deactivate instead of delete, still behind the question.
   fireEvent.click(screen.getByRole("button", { name: "Remove Jordan Lee" }));
-  expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("Deactivate Jordan Lee"));
+  answer("Deactivate Jordan Lee?", "Deactivate");
   await screen.findByText("Jordan Lee deactivated through the admin API.");
-  expect(deactivateUser).toHaveBeenCalledWith("user-jordan");
+  expect(deactivateUser).toHaveBeenLastCalledWith("user-jordan");
 
   // The signed-in owner can never remove their own account.
   expect(screen.getByRole("button", { name: "Remove Aperture Platform Owner" })).toBeDisabled();
+});
 
-  confirmSpy.mockRestore();
+test("a refused account deletion says why in the question", async () => {
+  renderPlatform(platformOwnerData(), {
+    deleteUser: vi.fn(async () => { throw new Error("This person's chats are on legal hold (Riverside), so the account cannot be deleted."); }),
+  });
+  selectTab("Org Settings");
+  await screen.findByRole("tabpanel", { name: "Org Settings" });
+  expandPanel("Role Boundary");
+  fireEvent.click(screen.getByRole("button", { name: "Remove Jane Smith" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete account" }));
+  expect(await within(screen.getByRole("dialog")).findByRole("alert")).toHaveTextContent(/legal hold \(Riverside\)/);
+  expect(screen.getByText("jane.smith@example.com")).toBeInTheDocument();
 });
 
 test("owner alerts tab saves SMTP settings without echoing the password and shows real test failures", async () => {

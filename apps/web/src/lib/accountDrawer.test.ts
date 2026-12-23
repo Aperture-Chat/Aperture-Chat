@@ -237,8 +237,8 @@ test("a password draft is dirty once anything is typed", () => {
 });
 
 test("a save trims every field and sends empty strings so emptied fields clear", () => {
-  expect(profileUpdateFromDraft({ displayName: " Jane ", firmName: " F ", websiteUrl: " W ", phone: " P ", bio: " B ", avatarUrl: " A " })).toEqual({
-    display_name: "Jane", firm_name: "F", website_url: "W", phone: "P", bio: "B", avatar_url: "A",
+  expect(profileUpdateFromDraft({ displayName: " Jane ", firmName: " F ", websiteUrl: " w.test ", phone: " P ", bio: " B ", avatarUrl: " A " })).toEqual({
+    display_name: "Jane", firm_name: "F", website_url: "https://w.test", phone: "P", bio: "B", avatar_url: "A",
   });
   expect(profileUpdateFromDraft(draft)).toEqual({ display_name: "Jane", firm_name: "", website_url: "", phone: "", bio: "", avatar_url: "" });
 });
@@ -248,8 +248,19 @@ test("a profile draft needs a name", () => {
   expect(profileDraftProblem({ ...draft, displayName: "   " })).toBe("Enter a display name.");
 });
 
-test("a website must be a whole http(s) address", () => {
-  const bad = "Use a complete http(s) website URL.";
+test("a website typed the way people say it gets the rest of its address", () => {
+  const saved = (websiteUrl: string) => profileUpdateFromDraft({ ...draft, websiteUrl }).website_url;
+  expect(saved(" example.test ")).toBe("https://example.test");
+  expect(saved("www.example.test/team")).toBe("https://www.example.test/team");
+  expect(saved("http://example.test")).toBe("http://example.test");
+  expect(saved("")).toBe("");
+  expect(profileDraftProblem({ ...draft, websiteUrl: "www.example.test/team" })).toBeNull();
+});
+
+test("a website must be a web address", () => {
+  const bad = "Enter a web address, such as example.com.";
+  expect(profileDraftProblem({ ...draft, websiteUrl: "example" })).toBe(bad);
+  expect(profileDraftProblem({ ...draft, websiteUrl: "jane@example.test" })).toBe(bad);
   expect(profileDraftProblem({ ...draft, websiteUrl: "not a url" })).toBe(bad);
   expect(profileDraftProblem({ ...draft, websiteUrl: "ftp://example.test" })).toBe(bad);
   expect(profileDraftProblem({ ...draft, websiteUrl: "see https://example.test" })).toBe(bad);

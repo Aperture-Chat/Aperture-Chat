@@ -468,6 +468,7 @@
     height: 24px;
   }
 
+  .chat-row-menu button,
   .user-filter-row {
     min-height: 44px;
   }

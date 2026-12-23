@@ -355,3 +355,21 @@ test("a link holding a picture and bracketed words survives a revision", async (
   expect(link?.querySelector(`img[src="${HARBOR}"]`)).toBeTruthy();
   expect(link?.textContent).toContain("Ref 1");
 });
+
+test("the model is sent, and gives back, nested lists with their numbers and tables with cells in their columns", async () => {
+  let seen = "";
+  answerRevisionsWith((sent) => (seen = sent));
+  openDraft("# Harbor Memo\n\n## Page 1 — Findings\n\nIntro.");
+  documentBody().innerHTML =
+    "<h1>Harbor Memo</h1><h2>Page 1 — Findings</h2><ol><li>Scope</li><ul><li>Lease review</li></ul><li>Fees<ol><li>Partner</li><li>Associate</li></ol></li></ol>" +
+    '<p>Between.</p><ol start="3"><li>Term</li></ol><table class="document-data-table"><tbody><tr><th>Who</th><th>Fee</th></tr><tr><td rowspan="2">Partner</td><td>$500</td></tr><tr><td><p>$550</p><p>rush</p></td></tr></tbody></table>';
+  fireEvent.input(documentBody());
+  askForRevision();
+  await revisionApplied();
+
+  expect(seen).toContain("1. Scope\n   - Lease review\n2. Fees\n   1. Partner\n   2. Associate\n\nBetween.\n\n3. Term");
+  expect(seen).toContain("| Partner | $500 |\n|  | $550<br>rush |");
+  const lists = Array.from(documentBody().querySelectorAll("ol"));
+  expect(lists.map((list) => list.getAttribute("start"))).toEqual([null, null, "3"]);
+  expect(documentBody().querySelector("ol > li > ol")?.textContent).toBe("PartnerAssociate");
+});

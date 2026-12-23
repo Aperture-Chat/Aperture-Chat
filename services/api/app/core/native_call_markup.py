@@ -36,9 +36,10 @@ The model writes the request in more than one way, all seen live:
 - one call per step, named for the step in some spelling (``search_web``,
   ``aperture-search_web``, ``web_search``, ``WebSearch``).
 
-A call for something the platform does not offer, or one with no arguments,
-is rewritten too, as a step no runner takes, so the model is told it is not
-available and writes its answer. Only an envelope with no call in it stays as
+A call under any other name asks for a connected tool by that name, with the
+call's arguments as its inputs. One for something this reply was not offered, or
+one with nothing in it, is rewritten too, as a step no runner takes, so the
+model is told it is not available and writes its answer. Only an envelope with no call in it stays as
 the model wrote it.
 """
 
@@ -51,7 +52,7 @@ from itertools import permutations
 from typing import Any
 
 from app.core.clarifying_questions import ASK_TAG
-from app.core.work_steps import STEP_KINDS, STEP_TAG
+from app.core.work_steps import STEP_KINDS, STEP_TAG, TOOL_STEP
 
 _OPENER = "<|open|>tools<|sep|>"
 _ENVELOPE = re.compile(
@@ -255,11 +256,27 @@ def _json_text(value: object) -> object:
     return value
 
 
-def _one_step(tool: str, arguments: dict[str, object]) -> dict[str, str]:
-    """The step one call stands for. A call for something the platform does
-    not offer, or one that says nothing to look for, still becomes a step, one
-    no runner takes: the model is told it is not available and answers, where
-    the reader used to be shown markup."""
+def _one_step(tool: str, arguments: dict[str, object]) -> dict[str, object]:
+    """The step one call stands for: a connected tool, or a step of the
+    platform's own."""
+    return _tool_step(tool.strip(), arguments) or _looking_step(tool, arguments)
+
+
+def _tool_step(tool: str, arguments: dict[str, object]) -> dict[str, object] | None:
+    """A connected tool asked for with ``use_tool`` or by its own name; None
+    for the platform's own steps and for a call that names no tool."""
+    kind = _KIND_BY_NAME.get(_letters(tool))
+    if kind == TOOL_STEP and arguments:
+        return {**arguments, "do": TOOL_STEP, "arguments": _json_text(arguments.get("arguments", {}))}
+    if kind is None and tool not in _NOT_TOOLS and "" not in arguments:
+        return {"do": tool, "arguments": arguments}
+    return None
+
+
+def _looking_step(tool: str, arguments: dict[str, object]) -> dict[str, object]:
+    """A step by what it looks for. One that says nothing to look for still
+    becomes a step, one no runner takes: the model is told it is not available
+    and answers, where the reader used to be shown markup."""
     texts = {
         key: str(value)
         for key, value in arguments.items()
@@ -280,6 +297,8 @@ def _letters(tool: str) -> str:
 _KIND_BY_NAME = {
     "".join(order): kind for kind in STEP_KINDS for order in permutations(kind.split("_"))
 }
+# Names a call for a whole block carries; "undefined" was seen live.
+_NOT_TOOLS = frozenset({"", STEP_TAG, ASK_TAG, "undefined"})
 # The argument that says what a step looks for, when a call carries several.
 _LOOKED_FOR = ("query", "url", "expression")
 

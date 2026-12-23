@@ -8,6 +8,7 @@ import {
   ChevronDown,
   CircleHelp,
   Clock3,
+  Download,
   Folder,
   FolderPlus,
   FileText,
@@ -22,6 +23,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
+  Table2,
   Trash2,
   BookOpen,
   Building2,
@@ -31,14 +33,23 @@ import clsx from "clsx";
 import { createPortal } from "react-dom";
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
+import { DEFAULT_BRAND_NAME } from "../lib/brandIcon";
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
+import { canUseReviews } from "../lib/review";
 import { preloadViewChunk } from "../lib/viewChunks";
+import { DeleteChatView, DownloadChatView } from "./ChatRowMenuViews";
+import { FolderMenu } from "./FolderMenu";
+import { focusRowMenuItem, rowMenuAnchor, rowMenuPosition, type RowMenuAnchor } from "./rowMenu";
+import { useKnowledgeDocumentViewer } from "./KnowledgeDocumentViewerHost";
 
 const UserGuidePlaylist = lazyWithReload("user-guide", () =>
   import("./UserTrainingVideos").then((module) => ({ default: module.UserGuidePlaylist })),
 );
 const MemoryManager = lazyWithReload("memory-manager", () =>
   import("./MemoryManager").then((module) => ({ default: module.MemoryManager })),
+);
+const FolderSettings = lazyWithReload("folder-settings", () =>
+  import("./FolderSettings").then((module) => ({ default: module.FolderSettings })),
 );
 import type { MemoryManagerApi } from "./MemoryManager";
 import type {
@@ -60,6 +71,9 @@ import {
   type AppRoute,
   type ViewKey,
 } from "../lib/appRoute";
+import type { ChatFolder } from "../lib/api";
+import { useChatFolders } from "../lib/chatFolders";
+import { ChatFoldersContext, deleteFolderQuestion, folderPath } from "../lib/folderSettings";
 import type { ChatStore } from "../lib/chatStore";
 import { buildCommands } from "../lib/commands";
 import { UnsyncedWorkBadge } from "./UnsyncedWorkBadge";
@@ -88,6 +102,7 @@ export type { ViewKey };
 const nav = [
   { key: "chat", label: "New chat", icon: Plus },
   { key: "drafts", label: "Drafts", icon: FileText },
+  { key: "review", label: "Review", icon: Table2 },
   { key: "agents", label: "Agents", icon: Bot },
   { key: "library", label: "Library", icon: BookOpen },
 ] as const;
@@ -105,29 +120,8 @@ function pendingRequestsText(count: number) {
   return `${count} pending model access ${count === 1 ? "request" : "requests"}`;
 }
 
-type ChatMenuAnchor = { top: number; bottom: number; right: number };
-
-const CHAT_MENU_WIDTH = 190;
 /** First-render guess (three actions) before the real height is measured. */
 const CHAT_MENU_HEIGHT_ESTIMATE = 124;
-const CHAT_MENU_GAP = 4;
-const CHAT_MENU_VIEWPORT_MARGIN = 8;
-
-/** Places a chat row menu below its trigger, or above it when the viewport
- * has no room below, keeping it fully on screen either way. */
-function chatMenuPosition(anchor: ChatMenuAnchor, height: number): CSSProperties {
-  const margin = CHAT_MENU_VIEWPORT_MARGIN;
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-  const left = Math.max(margin, Math.min(anchor.right - CHAT_MENU_WIDTH, viewportWidth - CHAT_MENU_WIDTH - margin));
-  const below = anchor.bottom + CHAT_MENU_GAP;
-  const above = anchor.top - CHAT_MENU_GAP - height;
-  const fitsBelow = below + height + margin <= viewportHeight;
-  const top = fitsBelow || above < margin
-    ? Math.max(margin, Math.min(below, viewportHeight - height - margin))
-    : above;
-  return { left, top, maxHeight: viewportHeight - margin * 2 };
-}
 
 /** Shortcut hint for the search row; Apple keyboards label the key ⌘. */
 const SEARCH_SHORTCUT_LABEL =
@@ -141,6 +135,7 @@ const NAV_TOOLTIPS: Record<
 > = {
   chat: "Start a fresh conversation with your workspace assistant",
   drafts: "Write and edit documents alongside the assistant",
+  review: "Ask the same questions of many documents and get a table of answers",
   agents: "Run agent workflows and schedule recurring automations",
   library: "Browse knowledge sources and manage the tools available in chat",
   admin: "Manage users, groups, SSO, model access, and connections",
@@ -151,18 +146,11 @@ const DEFAULT_RAIL_WIDTH = 226;
 const MIN_RAIL_WIDTH = 208;
 const MAX_RAIL_WIDTH = 340;
 
-type ChatFolder = {
-  id: string;
-  name: string;
-  created_at: string;
-  // Root folders omit parent_id; subfolders nest under it. A parent id that
-  // no longer resolves is treated as root so no folder can become orphaned.
-  parent_id?: string | null;
-};
-
 /** Root + three nested levels; deeper trees stop reading as a sidebar. */
 const FOLDER_MAX_DEPTH = 4;
 
+/** Root folders have no parent_id; subfolders nest under it. A parent id that
+ * no longer resolves is treated as root so no folder can become orphaned. */
 function resolvedFolderParent(folder: ChatFolder, folderIds: Set<string>): string | null {
   return folder.parent_id && folderIds.has(folder.parent_id) && folder.parent_id !== folder.id
     ? folder.parent_id
@@ -301,7 +289,8 @@ function UserAppShell({
   threads: ChatThread[];
   activeChatId: string;
   onOpenChat: (id: string) => void;
-  onNewChat: () => void;
+  /** Starts a chat, in this folder when one is named. */
+  onNewChat: (folderId?: string) => void;
   /** Opens one saved server draft fully loaded in the Drafter (search hits). */
   onOpenDraft?: (draftId: string) => void;
   /** Chat sync state for the "only on this device" badge; omitted in tests that mock the store. */
@@ -309,8 +298,8 @@ function UserAppShell({
   onTogglePin: (id: string) => void;
   onArchiveThread: (id: string) => void;
   onRestoreThread: (id: string) => void;
-  onDeleteThread: (id: string) => void;
-  onMoveThreadToFolder: (id: string, folderId: string | null) => void;
+  onDeleteThread: (id: string) => unknown;
+  onMoveThreadToFolder: ChatStore["moveThreadToFolder"];
   /** Records that the owner has seen a chat's newest reply (server-backed). */
   onMarkThreadRead?: (id: string) => void;
   onSignOut?: () => void;
@@ -368,15 +357,18 @@ function UserAppShell({
   // the top layer, anchored to its trigger, so no sidebar section can clip it.
   const [chatMenu, setChatMenu] = useState<{
     threadId: string;
-    view: "actions" | "folders";
-    anchor: ChatMenuAnchor;
+    view: "actions" | "folders" | "download" | "delete";
+    anchor: RowMenuAnchor;
   } | null>(null);
   const chatMenuRef = useRef<HTMLDivElement | null>(null);
   const [chatMenuHeight, setChatMenuHeight] = useState(CHAT_MENU_HEIGHT_ESTIMATE);
   // People can tuck the whole chat history away; the choice is remembered per
   // account on this device. Search still finds every chat while it is hidden.
   const [chatsHidden, setChatsHidden] = useState(() => loadChatsHidden(data.me.id));
-  const [folders, setFolders] = useState<ChatFolder[]>(() => loadChatFolders(data.me.id));
+  const { folders, joined, addFolder, removeFolders, saveFolder, refresh: refreshFolders } = useChatFolders(data.me.id);
+  // The folder whose settings are open, as it was then: words written there
+  // stay on screen even when another window deletes the folder.
+  const [settingsFolder, setSettingsFolder] = useState<ChatFolder | null>(null);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   // Parent for the folder being created: null = a new root folder.
   const [folderCreateParentId, setFolderCreateParentId] = useState<string | null>(null);
@@ -395,8 +387,8 @@ function UserAppShell({
   const isDrawer = width <= BREAKPOINTS.drawer;
   const autoCollapsed = currentView === "drafts";
   const collapsed = (isRailCollapsed || autoCollapsed) && !isDrawer;
-  // A drawer, the palette, or Memory holds focus, so the shell behind it is out of reach.
-  const shellInert = Boolean(drawer || paletteOpen || memoryOpen);
+  // A drawer, the palette, Folder settings, or Memory holds focus, so the shell behind it is out of reach.
+  const shellInert = Boolean(drawer || paletteOpen || settingsFolder || memoryOpen);
   useModalFocus(sidebarRef, isDrawer && navOpen, () => setNavOpen(false));
 
   // The active blank "New chat" is the empty-state landing, not a list entry.
@@ -460,7 +452,6 @@ function UserAppShell({
   const pendingRequests = canOpenAdminConsole(data.me.role) ? data.modelAccessRequestCount ?? 0 : 0;
 
   useEffect(() => {
-    setFolders(loadChatFolders(data.me.id));
     setExpandedFolderIds(new Set());
     setLastExpandedFolderId(null);
     setFolderCreateParentId(null);
@@ -468,9 +459,14 @@ function UserAppShell({
     setPendingFolderThreadId(null);
   }, [data.me.id]);
 
+  // A folder of this browser that the account already had from another one:
+  // its chats go to the account's folder, whenever they arrive.
   useEffect(() => {
-    saveChatFolders(data.me.id, folders);
-  }, [data.me.id, folders]);
+    threads.forEach((thread) => {
+      const accountFolderId = thread.folder_id ? joined[thread.folder_id] : undefined;
+      if (accountFolderId) onMoveThreadToFolder(thread.id, accountFolderId, { keepArchived: true });
+    });
+  }, [joined, onMoveThreadToFolder, threads]);
 
   useEffect(() => {
     forgetLegacyReadState(data.me.id);
@@ -603,7 +599,7 @@ function UserAppShell({
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", reposition);
-    focusChatMenuItem(chatMenuRef.current, 0);
+    focusRowMenuItem(chatMenuRef.current, 0);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown, true);
@@ -612,10 +608,10 @@ function UserAppShell({
     };
   }, [chatMenuThreadId]);
 
-  // Switching between the action list and the folder list starts at the top.
+  // Each view of the menu starts at its top.
   const chatMenuView = chatMenu?.view ?? null;
   useEffect(() => {
-    if (chatMenuView === "folders") focusChatMenuItem(chatMenuRef.current, 0);
+    if (chatMenuView && chatMenuView !== "actions") focusRowMenuItem(chatMenuRef.current, 0);
   }, [chatMenuView]);
 
   // Placement uses the rendered height so a long folder list still flips
@@ -648,6 +644,9 @@ function UserAppShell({
     (stillReachable ? opener : menuButtonRef.current)?.focus({ preventScroll: true });
   }, [overlayOpen]);
 
+  const canReview = canUseReviews(data);
+  const railNav = nav.filter((item) => item.key !== "review" || canReview);
+
   const handleSelectView = (view: ViewKey) => {
     if (securityCloseBlockedRef.current) return;
     onViewChange(view);
@@ -671,6 +670,7 @@ function UserAppShell({
         role: data.me.role,
         route: defaultRouteForView(currentView),
         darkMode,
+        canReview,
         actions: {
           navigate: (route) => {
             if (route.kind === "chat") handleNewChat();
@@ -684,8 +684,10 @@ function UserAppShell({
         },
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [data.me.role, currentView, darkMode, pwaInstallTarget, onOpenPwaInstall, onRequestSignOut, onSignOut, onToggleDarkMode],
+    [data.me.role, currentView, darkMode, canReview, pwaInstallTarget, onOpenPwaInstall, onRequestSignOut, onSignOut, onToggleDarkMode],
   );
+
+  const { openDocument, documentViewerLayer } = useKnowledgeDocumentViewer(data.me.id);
 
   const handleOpenChat = (id: string) => {
     if (securityCloseBlockedRef.current) return;
@@ -701,6 +703,26 @@ function UserAppShell({
     setDrawer(null);
     closeDrawer();
   };
+
+  const startChatInFolder = (folderId: string) => {
+    if (securityCloseBlockedRef.current) return;
+    onNewChat(folderId);
+    // So the chat can be seen where it goes once it has its first message.
+    revealFolder(folderId);
+    setDrawer(null);
+    closeDrawer();
+  };
+
+  const openFolderSettings = (folderId: string) => {
+    if (securityCloseBlockedRef.current) return;
+    const folder = folders.find((item) => item.id === folderId);
+    if (!folder) return;
+    setSettingsFolder(folder);
+    setDrawer(null);
+    // Another window may have changed it since this one last looked.
+    void refreshFolders();
+  };
+  const foldersOnPage = { folders, openSettings: openFolderSettings };
 
   const openPalette = () => {
     if (securityCloseBlockedRef.current) return;
@@ -731,21 +753,42 @@ function UserAppShell({
       closeDrawer();
       return true;
     }
-    if (view === "drafts" || view === "agents") {
+    if (view === "drafts") {
       handleNavigateRoute(defaultRouteForView(view));
       return true;
     }
+    if (view === "agents") {
+      handleNavigateRoute({ kind: "agents", section: "agents", itemId: navigation.agent_profile_id });
+      return true;
+    }
+    if (view === "library" && navigation.document_id) {
+      // A document opens over whatever is on screen, so nothing is left behind.
+      openDocument({
+        kind: "document",
+        configId: navigation.knowledge_config_id,
+        documentId: navigation.document_id,
+        chunkId: navigation.chunk_id ?? null,
+        pageHint: navigation.page ? Number(navigation.page) : null,
+      });
+      setDrawer(null);
+      closeDrawer();
+      return true;
+    }
     if (view === "library") {
-      handleNavigateRoute({ kind: "library", section: "knowledge" });
+      handleNavigateRoute({ kind: "library", section: "knowledge", itemId: navigation.knowledge_config_id });
       return true;
     }
     if (view === "automations") {
       // Automations live inside the Agents workspace section tabs.
-      handleNavigateRoute({ kind: "agents", section: "automations" });
+      handleNavigateRoute({ kind: "agents", section: "automations", itemId: navigation.automation_id });
       return true;
     }
-    // Review-grid and matter results have no product surface by decision:
-    // the platform targets horizontal knowledge work, not legal verticals.
+    if (view === "review") {
+      handleNavigateRoute({ kind: "review", reviewId: navigation.matrix_id });
+      return true;
+    }
+    // Matters have no screen of their own by decision: the platform targets
+    // horizontal knowledge work, not legal verticals.
     return false;
   };
 
@@ -789,7 +832,7 @@ function UserAppShell({
       created_at: new Date().toISOString(),
       ...(folderCreateParentId ? { parent_id: folderCreateParentId } : {}),
     };
-    setFolders((current) => [...current, folder]);
+    addFolder(folder);
     revealFolder(folder.id);
     if (pendingFolderThreadId) {
       onMoveThreadToFolder(pendingFolderThreadId, folder.id);
@@ -814,20 +857,15 @@ function UserAppShell({
     // Deleting removes the folder and every subfolder under it; all their
     // chats return to Recent, never silently disappearing.
     const subtreeIds = folderSubtreeIds(folders, folder.id);
-    const subfolderCount = subtreeIds.size - 1;
-    const subtreeChats = activeChats.filter(
-      (thread) => thread.folder_id && subtreeIds.has(thread.folder_id),
+    // A new chat that is not sent yet leaves the folder like the others.
+    const subtreeChats = threads.filter(
+      (thread) => !thread.archived && thread.folder_id && subtreeIds.has(thread.folder_id),
     );
-    const confirmed = window.confirm(
-      subfolderCount > 0
-        ? `Delete "${folder.name}" and its ${subfolderCount} subfolder${
-            subfolderCount === 1 ? "" : "s"
-          }? Chats in them will stay in Recent.`
-        : `Delete "${folder.name}"? Chats in this folder will stay in Recent.`,
-    );
+    const inside = folders.filter((item) => item.id !== folder.id && subtreeIds.has(item.id));
+    const confirmed = window.confirm(deleteFolderQuestion(folder, inside));
     if (!confirmed) return;
     subtreeChats.forEach((thread) => onMoveThreadToFolder(thread.id, null));
-    setFolders((current) => current.filter((item) => !subtreeIds.has(item.id)));
+    removeFolders(subtreeIds);
     setExpandedFolderIds((current) => {
       const next = new Set(current);
       subtreeIds.forEach((id) => next.delete(id));
@@ -855,8 +893,7 @@ function UserAppShell({
       setChatMenu(null);
       return;
     }
-    const rect = trigger.getBoundingClientRect();
-    setChatMenu({ threadId, view: "actions", anchor: { top: rect.top, bottom: rect.bottom, right: rect.right } });
+    setChatMenu({ threadId, view: "actions", anchor: rowMenuAnchor(trigger) });
   };
 
   const runChatMenuAction = (action: () => void) => {
@@ -864,24 +901,66 @@ function UserAppShell({
     action();
   };
 
+  const chatRow = (threadId: string) =>
+    Array.from(sidebarRef.current?.querySelectorAll<HTMLElement>("[data-chat-row-id]") ?? []).find(
+      (row) => row.dataset.chatRowId === threadId,
+    );
+
+  const closeChatMenu = (threadId: string) => {
+    setChatMenu(null);
+    chatRow(threadId)?.querySelector<HTMLButtonElement>(".chat-row-more")?.focus();
+  };
+
+  /** The row is about to go, so focus moves to the chat beside it. */
+  const leaveChatRow = (threadId: string) => {
+    const row = chatRow(threadId);
+    const beside = [row?.nextElementSibling, row?.previousElementSibling].find((element) => element?.matches("[data-chat-row-id]"));
+    const next = beside?.querySelector<HTMLElement>(".chat-open") ?? sidebarRef.current?.querySelector<HTMLElement>(".primary-nav .nav-item");
+    setChatMenu(null);
+    next?.focus();
+  };
+
   const renderChatMenu = (item: ChatThread) => {
     if (!chatMenu) return null;
-    const folderView = chatMenu.view === "folders";
+    const { view } = chatMenu;
+    const show = (next: typeof view) => setChatMenu((current) => (current ? { ...current, view: next } : current));
+    const labels = {
+      actions: `Actions for ${item.title}`,
+      folders: `Move ${item.title} to a folder`,
+      download: `Download ${item.title}`,
+      delete: `Delete ${item.title}?`,
+    };
     return createPortal(
       <div
         ref={chatMenuRef}
         className="thread-folder-menu chat-row-menu"
-        style={chatMenuPosition(chatMenu.anchor, chatMenuHeight)}
+        style={rowMenuPosition(chatMenu.anchor, chatMenuHeight)}
         role="menu"
-        aria-label={folderView ? `Move ${item.title} to a folder` : `Actions for ${item.title}`}
+        aria-label={labels[view]}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            focusChatMenuItem(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
+            focusRowMenuItem(event.currentTarget, event.key === "ArrowDown" ? 1 : -1);
           }
         }}
       >
-        {folderView ? (
+        {view === "download" && (
+          <DownloadChatView
+            thread={item}
+            userId={data.me.id}
+            person={data.me.display_name}
+            assistant={data.currentTenant.chat_brand_name?.trim() || DEFAULT_BRAND_NAME}
+            onDone={() => closeChatMenu(item.id)}
+          />
+        )}
+        {view === "delete" && (
+          <DeleteChatView
+            onDelete={() => onDeleteThread(item.id)}
+            onKeep={() => closeChatMenu(item.id)}
+            onDone={() => leaveChatRow(item.id)}
+          />
+        )}
+        {view === "folders" && (
           <>
             <strong>Move to folder</strong>
             {flattenFolderTree(folders).map(({ folder, depth }) => (
@@ -915,7 +994,8 @@ function UserAppShell({
               <span>New folder</span>
             </button>
           </>
-        ) : (
+        )}
+        {view === "actions" && (
           <>
             <button
               type="button"
@@ -929,15 +1009,16 @@ function UserAppShell({
               type="button"
               role="menuitem"
               onClick={() => {
-                if (folders.length === 0) {
-                  runChatMenuAction(() => startFolderForThread(item.id));
-                } else {
-                  setChatMenu((current) => (current ? { ...current, view: "folders" } : current));
-                }
+                if (folders.length === 0) runChatMenuAction(() => startFolderForThread(item.id));
+                else show("folders");
               }}
             >
               <FolderPlus size={14} />
               <span>Move to folder</span>
+            </button>
+            <button type="button" role="menuitem" onClick={() => show("download")}>
+              <Download size={14} />
+              <span>Download</span>
             </button>
             <button
               type="button"
@@ -946,6 +1027,10 @@ function UserAppShell({
             >
               <Archive size={14} />
               <span>Archive</span>
+            </button>
+            <button type="button" role="menuitem" className="is-danger" onClick={() => show("delete")}>
+              <Trash2 size={14} />
+              <span>Delete</span>
             </button>
           </>
         )}
@@ -989,7 +1074,7 @@ function UserAppShell({
             aria-label={`More actions for ${item.title}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            data-tooltip="Pin, file, or archive this chat"
+            data-tooltip="Pin, file, download, or delete this chat"
             onClick={(event) => toggleChatMenu(item.id, event.currentTarget)}
           >
             <Ellipsis size={16} />
@@ -1043,30 +1128,13 @@ function UserAppShell({
             <small>{subtreeChatCount}</small>
           </button>
           <div className="folder-row-actions">
-            {canNest && (
-              <button
-                className="folder-delete-button folder-subfolder-button"
-                type="button"
-                aria-label={`Create subfolder in ${folder.name}`}
-                data-tooltip={`Create a subfolder inside "${folder.name}"`}
-                onClick={() => startCreatingFolder(folder.id)}
-              >
-                <Plus size={13} />
-              </button>
-            )}
-            <button
-              className="folder-delete-button"
-              type="button"
-              aria-label={`Delete ${folder.name} folder`}
-              data-tooltip={
-                nestedFolders.length > 0
-                  ? `Delete "${folder.name}" and its subfolders — their chats move back to Recent`
-                  : `Delete "${folder.name}" — its chats move back to Recent`
-              }
-              onClick={() => handleDeleteFolder(folder)}
-            >
-              <Trash2 size={13} />
-            </button>
+            <FolderMenu
+              name={folder.name}
+              onNewChat={() => startChatInFolder(folder.id)}
+              onSettings={() => openFolderSettings(folder.id)}
+              onCreateSubfolder={canNest ? () => startCreatingFolder(folder.id) : undefined}
+              onDelete={() => handleDeleteFolder(folder)}
+            />
           </div>
         </div>
         {expanded && (
@@ -1187,7 +1255,7 @@ function UserAppShell({
         </div>
 
         <nav className="primary-nav" aria-label="Primary">
-          {nav.map(({ key, label, icon: Icon }) =>
+          {railNav.map(({ key, label, icon: Icon }) =>
             key === "chat" ? (
               <Fragment key={key}>
                 <button
@@ -1472,7 +1540,9 @@ function UserAppShell({
           }}
         />
       </aside>
-      <main id="workspace-content" tabIndex={-1} className="main-surface" inert={(isDrawer && navOpen) || shellInert}>{children}</main>
+      <main id="workspace-content" tabIndex={-1} className="main-surface" inert={(isDrawer && navOpen) || shellInert}>
+        <ChatFoldersContext.Provider value={foldersOnPage}>{children}</ChatFoldersContext.Provider>
+      </main>
       {paletteOpen && (
         <CommandPalette
           userId={data.me.id}
@@ -1495,6 +1565,7 @@ function UserAppShell({
           }}
         />
       )}
+      {documentViewerLayer}
       {drawer && (
         <UtilityDrawer
           drawer={drawer}
@@ -1516,6 +1587,8 @@ function UserAppShell({
             onMoveThreadToFolder(chatId, folderId);
             if (folderId) revealFolder(folderId);
           }}
+          onOpenFolderSettings={openFolderSettings}
+          onNewChatInFolder={startChatInFolder}
           onStartFolderCreation={(threadId) => {
             if (securityCloseBlockedRef.current) return;
             setPendingFolderThreadId(threadId);
@@ -1557,6 +1630,22 @@ function UserAppShell({
           }}
         />
       )}
+      {settingsFolder && (() => {
+        const activeId = joined[settingsFolder.id] ?? settingsFolder.id;
+        return (
+          <LazyChunkBoundary label="Folder settings">
+            <Suspense fallback={null}>
+              <FolderSettings
+                folder={folders.find((folder) => folder.id === activeId) ?? settingsFolder}
+                outer={folderPath(folders, activeId).slice(0, -1)}
+                knowledgeBases={data.knowledgeBases}
+                onSave={(edit) => saveFolder(activeId, edit)}
+                onClose={() => setSettingsFolder(null)}
+              />
+            </Suspense>
+          </LazyChunkBoundary>
+        );
+      })()}
       {memoryOpen && memoryApi && (
         <LazyChunkBoundary label="Personalization memory">
           <Suspense fallback={null}>
@@ -1585,6 +1674,8 @@ function UtilityDrawer({
   onTogglePin,
   onArchiveThread,
   onMoveThreadToFolder,
+  onOpenFolderSettings,
+  onNewChatInFolder,
   onStartFolderCreation,
   onRestoreThread,
   onDeleteThread,
@@ -1624,9 +1715,11 @@ function UtilityDrawer({
   onTogglePin: (id: string) => void;
   onArchiveThread: (id: string) => void;
   onMoveThreadToFolder: (chatId: string, folderId: string | null) => void;
+  onOpenFolderSettings: (folderId: string) => void;
+  onNewChatInFolder: (folderId: string) => void;
   onStartFolderCreation: (threadId: string) => void;
   onRestoreThread: (id: string) => void;
-  onDeleteThread: (id: string) => void;
+  onDeleteThread: (id: string) => unknown;
   onSignOut?: () => void;
   onRequestSignOut?: () => void;
   onProfileUpdate?: (payload: AccountProfileUpdateRequest) => void | User | Promise<User | void>;
@@ -1897,6 +1990,24 @@ function UtilityDrawer({
                     >
                       <strong>{folder.name}</strong>
                       <span>{folderThreads.length} {folderThreads.length === 1 ? "chat" : "chats"}</span>
+                      <div className="drawer-folder-actions">
+                        <button
+                          type="button"
+                          className="secondary-button compact"
+                          aria-label={`New chat in the folder ${folder.name}`}
+                          onClick={() => onNewChatInFolder(folder.id)}
+                        >
+                          New chat
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button compact"
+                          aria-label={`Folder settings of ${folder.name}`}
+                          onClick={() => onOpenFolderSettings(folder.id)}
+                        >
+                          Folder settings
+                        </button>
+                      </div>
                       {folderThreads.length > 0 && (
                         <div className="drawer-folder-chat-list">
                           {folderThreads.map((thread) => renderDrawerChatRow(thread))}
@@ -2058,17 +2169,6 @@ function UtilityDrawer({
   );
 }
 
-/** Moves focus within a chat row menu: step 0 focuses the first item, and
- * arrow-key steps wrap around the ends. */
-function focusChatMenuItem(menu: HTMLElement | null, step: 1 | -1 | 0) {
-  if (!menu) return;
-  const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
-  if (items.length === 0) return;
-  const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  const next = step === 0 || current < 0 ? 0 : (current + step + items.length) % items.length;
-  items[next]?.focus();
-}
-
 function previewThreads(threads: ChatThread[], limit: number, activeChatId: string): ChatThread[] {
   if (threads.length <= limit) return threads;
   const activeIndex = threads.findIndex((thread) => thread.id === activeChatId);
@@ -2133,53 +2233,6 @@ function saveChatsHidden(userId: string, hidden: boolean) {
   }
 }
 
-const FOLDER_STORAGE_PREFIX = "aperture-chat-folders";
-
-function folderStorageKey(userId: string) {
-  return `${FOLDER_STORAGE_PREFIX}-${userId}`;
-}
-
 function createFolderId() {
   return `folder-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function isChatFolderArray(value: unknown): value is ChatFolder[] {
-  return (
-    Array.isArray(value) &&
-    value.every(
-      (item) =>
-        item &&
-        typeof item === "object" &&
-        typeof (item as ChatFolder).id === "string" &&
-        typeof (item as ChatFolder).name === "string" &&
-        typeof (item as ChatFolder).created_at === "string" &&
-        ((item as ChatFolder).parent_id === undefined ||
-          (item as ChatFolder).parent_id === null ||
-          typeof (item as ChatFolder).parent_id === "string"),
-    )
-  );
-}
-
-function loadChatFolders(userId: string): ChatFolder[] {
-  try {
-    if (typeof window === "undefined" || typeof window.localStorage?.getItem !== "function") {
-      return [];
-    }
-    const raw = window.localStorage.getItem(folderStorageKey(userId));
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return isChatFolderArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveChatFolders(userId: string, folders: ChatFolder[]) {
-  try {
-    if (typeof window !== "undefined" && typeof window.localStorage?.setItem === "function") {
-      window.localStorage.setItem(folderStorageKey(userId), JSON.stringify(folders));
-    }
-  } catch {
-    // Folder labels are local convenience metadata; chat placement is still stored on each thread.
-  }
 }

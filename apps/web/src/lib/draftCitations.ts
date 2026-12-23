@@ -1,3 +1,4 @@
+import { parseMarkerBracket, planMarkerBracket } from "./citationTargets";
 import type { ChatCitation } from "./types";
 
 /** Builds the written-out "## Sources" section when a chat reply transfers to
@@ -46,32 +47,11 @@ function inlineSourceEntries(markdown: string) {
  * draft keeps a plain citation instead: it reads the way attorneys cite, it exports
  * and prints as ordinary text, and a later revision cannot renumber it. */
 
-/** One bracket, or brackets side by side: [K1], [K1, K2], [K1-K3], [K1,2], [K1][K2]. */
-const MARKER_GROUP = /([ \t]*)(\[K\d+(?:\s*[,;–—-]\s*K?\d+)*\](?:[ \t]*\[K\d+(?:\s*[,;–—-]\s*K?\d+)*\])*)/g;
-const MARKER = /\[K(\d+)((?:\s*[,;–—-]\s*K?\d+)*)\]/g;
-const PART = /([,;–—-])\s*K?(\d+)/g;
-const LONGEST_RANGE = 50;
-
-/** The numbers a group names, in order. A range only says which of the turn's few
- * sources it means, so a stray huge one stops at what could be real. */
-function markedNumbers(group: string): number[] {
-  const numbers: number[] = [];
-  for (const [, first, rest] of group.matchAll(MARKER)) {
-    let previous = Number(first);
-    numbers.push(previous);
-    for (const [, separator, value] of rest.matchAll(PART)) {
-      const next = Number(value);
-      if (separator === "," || separator === ";") {
-        numbers.push(next);
-      } else {
-        const last = Math.min(next, previous + LONGEST_RANGE);
-        for (let number = previous + 1; number <= last; number += 1) numbers.push(number);
-      }
-      previous = next;
-    }
-  }
-  return numbers;
-}
+/** Anything in brackets, or brackets side by side. `parseMarkerBracket` decides
+ * which are markers; one with an address after it is a link. */
+const BRACKET = String.raw`\\?[\[［【][^\[\]［］【】\n]{1,160}[\]］】]`;
+const BRACKET_RUN = new RegExp(String.raw`((?<![ \t])[ \t]+)?(${BRACKET}(?:[ \t]*${BRACKET})*)(?!\()`, "g");
+const EACH_BRACKET = new RegExp(BRACKET, "g");
 
 function citedPages(citation: ChatCitation) {
   const { page_start: start, page_end: end } = citation;
@@ -88,13 +68,23 @@ function citedName(citation: ChatCitation) {
     .trim();
 }
 
+/** `[K1, 2]` is read as `[K1, K2]`: models drop the second letter. */
+function markersIn(bracket: string) {
+  const entries = parseMarkerBracket(bracket);
+  if (entries.length) return entries;
+  return parseMarkerBracket(bracket.replace(/([KWU])(\d+(?:\s*[,;]\s*\d+)+)/g, (_whole, letter: string, numbers: string) =>
+    numbers.replace(/\d+/g, `${letter}$&`),
+  ));
+}
+
 export function plainDraftCitations(text: string, citations: readonly ChatCitation[]): string {
-  const byMarker = new Map(citations.filter((citation) => citation.k_index).map((citation) => [citation.k_index, citation]));
-  return text.replace(MARKER_GROUP, (_whole, space: string, group: string) => {
-    const named = markedNumbers(group).flatMap((number) => {
-      const citation = byMarker.get(number);
-      return citation ? [`${citedName(citation)}${citedPages(citation)}`] : [];
-    });
-    return named.length ? `${space}(${[...new Set(named)].join("; ")})` : "";
+  return text.replace(BRACKET_RUN, (whole, space: string | undefined, run: string) => {
+    const brackets = (run.match(EACH_BRACKET) ?? []).map(markersIn);
+    if (brackets.some((entries) => entries.length === 0)) return whole;
+    const { matched, foreign } = planMarkerBracket(brackets.flat(), citations);
+    // K is only ever ours. "[W2]" may be a tax form, unless this reply cites the web.
+    if (!matched.length && foreign.some(({ letter }) => letter !== "K")) return whole;
+    const places = matched.map(({ citation }) => `${citedName(citation)}${citedPages(citation)}`);
+    return places.length ? `${space ?? ""}(${[...new Set(places)].join("; ")})` : "";
   });
 }

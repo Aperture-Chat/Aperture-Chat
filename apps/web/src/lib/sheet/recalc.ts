@@ -12,14 +12,17 @@
 import { MAX_SHEET_COLS, MAX_SHEET_ROWS, type CellRange, cellKey, columnIndex, columnLabel, parseCellKey, parseRangeRef, splitSheetQualifiedRef } from "./address";
 import { Evaluator } from "./formula/evaluate";
 import { SHEET_FUNCTIONS } from "./formula/functions";
-import { liftsOverArrays } from "./formula/functions/helpers";
+import { isSubtotalFormula, liftsOverArrays } from "./formula/functions/helpers";
 import { type FormulaNode, parseFormula } from "./formula/parser";
+import { columnNameIn, specItems, specSpan } from "./formula/structuredRefs";
 import type { EvalHost, RangeRef } from "./formula/types";
 import { type Matrix, type Scalar, SheetError, dateToSerial, isError, isMatrix, sheetError, timeToFraction } from "./formula/values";
 import { computePivot, type PivotOutput } from "./pivot";
 import type { Sheet, SheetCell, SheetPivot, SheetTable, Workbook } from "./sheetModel";
+import { rowsHiddenByFilter } from "./filter";
+import { NO_ROWS } from "./visibleRows";
 
-const ARRAY_PASS_THROUGH = new Set(["IF", "IFERROR", "IFNA", "IFS", "SWITCH", "CHOOSE", "INDEX", "OFFSET", "INDIRECT", "LET"]);
+const ARRAY_PASS_THROUGH = new Set(["IF", "IFERROR", "IFNA", "IFS", "SWITCH", "CHOOSE", "INDEX", "OFFSET", "INDIRECT", "LET", "ISFORMULA", "FORMULATEXT"]);
 
 /** Nodes that can name several cells at once. */
 const ARRAY_NODES = new Set<FormulaNode["type"]>(["range", "array", "name", "struct"]);
@@ -76,6 +79,8 @@ type SheetState = {
   unsettled: Set<number>;
   pivots: PivotState[];
   pivotCells: Map<number, { pivot: PivotState; value: Scalar }>;
+  /** Rows the sheet's filter hides, once something has asked. */
+  filtered: ReadonlySet<number> | null;
 };
 
 const CIRCULAR = () => sheetError("#REF!", "Circular reference: this formula depends on its own result.");
@@ -180,10 +185,14 @@ export class WorkbookEngine implements EvalHost {
   private readonly evaluator: Evaluator;
   private readonly problems: FormulaProblem[] = [];
   private readonly tables = new Map<string, { table: SheetTable; state: SheetState }>();
+  private readonly options: { now: Date; ignoreFilters?: boolean };
+  private hasSubtotals = false;
+  private unfiltered: WorkbookEngine | null = null;
 
-  constructor(workbook: Workbook, options: { now?: Date } = {}) {
+  constructor(workbook: Workbook, options: { now?: Date; ignoreFilters?: boolean } = {}) {
     this.workbook = workbook;
-    this.now = localNow(options.now ?? new Date());
+    this.options = { ...options, now: options.now ?? new Date() };
+    this.now = localNow(this.options.now);
     this.evaluator = new Evaluator(this, SHEET_FUNCTIONS);
     for (const sheet of workbook.sheets) {
       const state = this.createState(sheet);
@@ -208,6 +217,7 @@ export class WorkbookEngine implements EvalHost {
         maxCol = Math.max(maxCol, point.col);
       }
       if (cell.f && formulaMaySpill(cell.f)) unsettled.add(k);
+      if (cell.f && isSubtotalFormula(cell.f)) this.hasSubtotals = true;
     }
     const pivots = pivotStates(sheet);
     return {
@@ -222,6 +232,7 @@ export class WorkbookEngine implements EvalHost {
       unsettled,
       pivots,
       pivotCells: new Map(),
+      filtered: null,
     };
   }
 
@@ -261,6 +272,37 @@ export class WorkbookEngine implements EvalHost {
       out.push(line);
     }
     return out;
+  }
+
+  formula(sheet: string | null, row: number, col: number): string | null {
+    return this.stateFor(sheet)?.cells.get(key(row, col))?.f ?? null;
+  }
+
+  rowHidden(sheet: string | null, row: number, byHand: boolean): boolean {
+    const state = this.stateFor(sheet);
+    if (!state) return false;
+    if (byHand && state.sheet.rows?.[String(row + 1)]?.hidden) return true;
+    return !this.options.ignoreFilters && this.filteredRows(state.sheet.id).has(row);
+  }
+
+  /** The rows (0-based) the sheet's filter hides. A filter can test a column
+   * that depends on a subtotal, and the subtotal on the filter; to settle that,
+   * a workbook with subtotals has its filters read as if nothing were hidden. */
+  filteredRows(sheetId: string): ReadonlySet<number> {
+    const state = this.states.get(sheetId);
+    if (!state) return NO_ROWS;
+    state.filtered ??= Object.keys(state.sheet.filter?.criteria ?? {}).length ? this.filterValues().rowsFilteredOut(state.sheet) : NO_ROWS;
+    return state.filtered;
+  }
+
+  private rowsFilteredOut(sheet: Sheet): ReadonlySet<number> {
+    return rowsHiddenByFilter(sheet, this.usedRange(sheet.id)?.r2 ?? -1, (row, col) => this.value(sheet.id, row, col));
+  }
+
+  private filterValues(): WorkbookEngine {
+    if (!this.hasSubtotals) return this;
+    this.unfiltered ??= new WorkbookEngine(this.workbook, { ...this.options, ignoreFilters: true }).computeAll();
+    return this.unfiltered;
   }
 
   resolveName(name: string): RangeRef | null {
@@ -558,11 +600,11 @@ export function resolveStructuredSpec(
   here: { row: number; col: number },
 ): CellRange | SheetError {
   const { body: trimmed, thisRow } = thisRowMarker(spec.trim());
-  const colonSpan = /^\[([^\]]+)\]\s*:\s*\[([^\]]+)\]$/.exec(trimmed);
+  const colonSpan = specSpan(trimmed);
   const parts: SpecParts | SheetError = colonSpan ? { rows: ranges.data, thisRow: false, columns: [] } : specParts(trimmed, ranges);
   if (isError(parts)) return parts;
   if (thisRow) parts.thisRow = true;
-  const columns = colonSpan ? spanColumns(colonSpan[1].trim(), colonSpan[2].trim(), ranges, headers) : namedColumns(parts.columns, ranges, headers);
+  const columns = colonSpan ? spanColumns(colonSpan[0], colonSpan[1], ranges, headers) : namedColumns(parts.columns, ranges, headers);
   if (isError(columns)) return columns;
   if (!parts.thisRow) return { r1: parts.rows.r1, r2: parts.rows.r2, c1: columns.c1, c2: columns.c2 };
   if (here.row < ranges.data.r1 || here.row > ranges.data.r2) return sheetError("#VALUE!", "[@Column] only works on a row inside the table.");
@@ -579,9 +621,8 @@ function thisRowMarker(spec: string): { body: string; thisRow: boolean } {
 }
 
 function specParts(trimmed: string, ranges: TableRanges): SpecParts | SheetError {
-  const items = trimmed.includes("[") ? Array.from(trimmed.matchAll(/\[([^\]]*)\]/g), (match) => match[1].trim()) : [trimmed];
   const parts: SpecParts = { rows: ranges.data, thisRow: false, columns: [] };
-  for (const item of items) {
+  for (const item of specItems(trimmed)) {
     const problem = addSpecItem(parts, item, ranges);
     if (problem) return problem;
   }
@@ -601,12 +642,15 @@ function addSpecItem(parts: SpecParts, raw: string, ranges: TableRanges): SheetE
     if (!rows) return sheetError("#REF!", "This table has no totals row.");
     parts.rows = rows;
   } else if (lower === "#this row") parts.thisRow = true;
-  else parts.columns.push(item.replace(/'(.)/g, "$1"));
+  else parts.columns.push(item);
   return null;
 }
 
-function headerIndex(headers: string[], name: string): number {
-  return headers.findIndex((header) => header.toLowerCase() === name.toLowerCase());
+/** The column an item names. An apostrophe typed as it reads, without Excel's second one, is understood too. */
+function headerIndex(headers: string[], item: string): number {
+  const at = (name: string) => headers.findIndex((header) => header.toLowerCase() === name.toLowerCase());
+  const exact = at(columnNameIn(item));
+  return exact < 0 ? at(item) : exact;
 }
 
 /** [First]:[Last] covers every column between the two, in either order. */

@@ -2,12 +2,25 @@ from __future__ import annotations
 
 import hmac
 import re
+from collections.abc import Callable, Coroutine
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 
 from app.core.config import get_settings
-from app.models.schemas import Role, ScimListResponse, ScimUserCreate, User
+from app.core.scim_protocol import (
+    ScimError,
+    ScimUserPayload,
+    bad_request,
+    error_body,
+    filtered,
+    page_of,
+    read_user_patch,
+)
+from app.models.schemas import Group, Role, ScimListResponse, User
 from app.repositories.deps import get_store
 from app.repositories.seed import (
     LastActiveAdministrativeAccountError,
@@ -15,7 +28,50 @@ from app.repositories.seed import (
     UserIdentityConflictError,
 )
 
-router = APIRouter(prefix="/scim/v2", tags=["scim"])
+
+
+class ScimResponse(JSONResponse):
+    media_type = "application/scim+json"
+
+
+class ScimRoute(APIRoute):
+    """Answers every refusal with the error body SCIM clients read."""
+
+    def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+        handle = super().get_route_handler()
+
+        async def handle_scim(request: Request) -> Response:
+            try:
+                return await handle(request)
+            except RequestValidationError as exc:
+                refusal = _unreadable_request(exc)
+            except HTTPException as exc:
+                refusal = exc
+            return ScimResponse(
+                status_code=refusal.status_code,
+                content=error_body(
+                    refusal.status_code,
+                    str(refusal.detail),
+                    getattr(refusal, "scim_type", None),
+                ),
+                headers=refusal.headers,
+            )
+
+        return handle_scim
+
+
+def _unreadable_request(exc: RequestValidationError) -> ScimError:
+    """Names the attribute and never repeats what was sent."""
+    error = exc.errors()[0]
+    if error["type"] == "json_invalid":
+        return bad_request("invalidSyntax", "The request is not valid JSON.")
+    where = ".".join(str(part) for part in error["loc"][1:]) or "The request"
+    return bad_request("invalidValue", f"SCIM {where} is missing or has the wrong form.")
+
+
+router = APIRouter(
+    prefix="/scim/v2", tags=["scim"], route_class=ScimRoute, default_response_class=ScimResponse
+)
 
 
 def scim_actor(
@@ -73,30 +129,37 @@ def scim_actor(
 
 @router.get("/Users")
 def list_users(
+    filter_text: str | None = Query(default=None, alias="filter"),
+    start_index: int = Query(default=1, alias="startIndex"),
+    count: int | None = Query(default=None),
     actor: User = Depends(scim_actor),
     store: SeedStore = Depends(get_store),
 ) -> ScimListResponse:
     resources = [
         to_scim_user(user)
-        for user in store.users.values()
+        for user in sorted(store.users.values(), key=lambda user: user.id)
         if user.tenant_id == actor.tenant_id and user.role != Role.PLATFORM_OWNER
     ]
-    return ScimListResponse(
-        totalResults=len(resources), Resources=resources, itemsPerPage=len(resources)
-    )
+    found = filtered(resources, filter_text, ("userName", "externalId", "id"))
+    return page_of(found, start_index, count)
+
+
+@router.get("/Users/{user_id}")
+def read_user(
+    user_id: str,
+    actor: User = Depends(scim_actor),
+    store: SeedStore = Depends(get_store),
+) -> dict[str, Any]:
+    return to_scim_user(_get_scim_manageable_user(user_id, actor, store))
 
 
 @router.post("/Users", status_code=201)
 def create_user(
-    payload: ScimUserCreate,
+    payload: ScimUserPayload,
     actor: User = Depends(scim_actor),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, Any]:
-    email = payload.userName.strip().lower()
-    if not email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="SCIM userName (email) is required."
-        )
+    email = _user_name(payload)
     with store._store_lock:
         _assert_scim_actor_scope(actor, store)
         _assert_scim_unique_identity(
@@ -108,7 +171,7 @@ def create_user(
             id=_next_user_id(email, store),
             tenant_id=actor.tenant_id,
             email=email,
-            display_name=_display_name(payload, email),
+            display_name=_display_name(payload) or _name_from_email(email),
             role=Role.USER,
             entra_object_id=payload.externalId,
             group_ids=_tenant_group_ids(payload, actor, store),
@@ -130,7 +193,7 @@ def create_user(
 @router.put("/Users/{user_id}")
 def replace_user(
     user_id: str,
-    payload: ScimUserCreate,
+    payload: ScimUserPayload,
     actor: User = Depends(scim_actor),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, Any]:
@@ -139,24 +202,21 @@ def replace_user(
     expected_tenant_id = user.tenant_id
     expected_group_ids = tuple(user.group_ids)
     expected_active = user.active
-    email = payload.userName.strip().lower()
-    if email and any(
-        other.email.lower() == email for other in store.users.values() if other.id != user.id
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="User email already exists."
-        )
-    next_email = email or user.email
-    next_display_name = _display_name(payload, next_email)
-    next_group_ids = _tenant_group_ids(payload, actor, store)
     updates: dict[str, Any] = {
-        "email": next_email,
-        "display_name": next_display_name,
-        "active": payload.active,
-        "group_ids": next_group_ids,
+        "email": _user_name(payload),
+        "display_name": _display_name(payload) or user.display_name,
+        # Leaving something out is not asking for it to change: groups stay,
+        # and somebody turned off is never turned back on by silence.
+        "active": payload.active if "active" in payload.model_fields_set else user.active,
     }
+    if payload.groups is not None:
+        updates["group_ids"] = _tenant_group_ids(payload, actor, store)
     if payload.externalId:
         updates["entra_object_id"] = payload.externalId
+    stays_the_same_person = all(
+        updates.get(name, getattr(user, name)) == getattr(user, name)
+        for name in ("email", "entra_object_id")
+    )
     _apply_scim_user_mutation_or_503(
         store,
         user,
@@ -166,7 +226,7 @@ def replace_user(
         expected_group_ids=expected_group_ids,
         expected_active=expected_active,
         updates=updates,
-        revoke_sessions=True,
+        revoke_sessions=not (user.active and updates["active"] and stays_the_same_person),
     )
     store.record_audit(
         actor, "scim.user_replaced", user.id, {"email": user.email, "active": user.active}
@@ -178,7 +238,7 @@ def replace_user(
 @router.patch("/Users/{user_id}")
 def patch_user(
     user_id: str,
-    payload: dict[str, Any],
+    payload: dict[str, Any] = Body(),
     actor: User = Depends(scim_actor),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, Any]:
@@ -187,29 +247,8 @@ def patch_user(
     expected_tenant_id = user.tenant_id
     expected_group_ids = tuple(user.group_ids)
     expected_active = user.active
-    parsed_operations: list[tuple[str, bool | str | None]] = []
-    deactivating = False
-    for operation in payload.get("Operations", []):
-        path = str(operation.get("path", "")).lower()
-        if path == "active":
-            value = _scim_active_value(operation.get("value"))
-            if not value:
-                deactivating = True
-            parsed_operations.append((path, value))
-        elif path == "displayname":
-            value = str(operation.get("value") or "").strip()
-            parsed_operations.append((path, value or None))
-    changed: list[str] = []
-    updates: dict[str, Any] = {}
-    for path, value in parsed_operations:
-        if path == "active":
-            updates["active"] = bool(value)
-            changed.append("active")
-        elif path == "displayname":
-            if value:
-                updates["display_name"] = str(value)
-                changed.append("display_name")
-    if updates:
+    patch = read_user_patch(payload)
+    if patch.updates:
         _apply_scim_user_mutation_or_503(
             store,
             user,
@@ -218,13 +257,15 @@ def patch_user(
             expected_tenant_id=expected_tenant_id,
             expected_group_ids=expected_group_ids,
             expected_active=expected_active,
-            updates=updates,
-            revoke_sessions=deactivating or any(
-                field in updates for field in {"email", "entra_object_id", "group_ids"}
-            ),
+            updates=patch.updates,
+            revoke_sessions=patch.turned_off
+            or not patch.updates.keys().isdisjoint({"email", "entra_object_id"}),
         )
     store.record_audit(
-        actor, "scim.user_patched", user.id, {"changed": changed, "active": user.active}
+        actor,
+        "scim.user_patched",
+        user.id,
+        {"changed": list(patch.updates), "active": user.active, "not_kept": patch.not_kept},
     )
     store.save_runtime_state()
     return to_scim_user(user)
@@ -259,6 +300,9 @@ def delete_user(
 
 @router.get("/Groups")
 def list_groups(
+    filter_text: str | None = Query(default=None, alias="filter"),
+    start_index: int = Query(default=1, alias="startIndex"),
+    count: int | None = Query(default=None),
     actor: User = Depends(scim_actor),
     store: SeedStore = Depends(get_store),
 ) -> ScimListResponse:
@@ -269,10 +313,11 @@ def list_groups(
             "displayName": group.name,
             "externalId": group.entra_object_id,
         }
-        for group in store.groups.values()
+        for group in sorted(store.groups.values(), key=lambda group: group.id)
         if group.tenant_id == actor.tenant_id
     ]
-    return ScimListResponse(totalResults=len(groups), Resources=groups, itemsPerPage=len(groups))
+    found = filtered(groups, filter_text, ("displayName", "externalId", "id"))
+    return page_of(found, start_index, count)
 
 
 def _get_scim_manageable_user(user_id: str, actor: User, store: SeedStore) -> User:
@@ -313,7 +358,7 @@ def _apply_scim_user_mutation_or_503(
             updated_by=actor.id,
         )
     except UserIdentityConflictError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise ScimError(status.HTTP_409_CONFLICT, str(exc), "uniqueness") from exc
     except LastActiveAdministrativeAccountError as exc:
         detail = (
             "This service-managed account cannot be changed."
@@ -347,73 +392,66 @@ def _assert_scim_unique_identity(
     *,
     email: str | None,
     entra_object_id: str | None,
-    exclude_user_id: str | None = None,
 ) -> None:
     normalized_email = (email or "").strip().lower()
     normalized_entra_id = (entra_object_id or "").strip().lower()
     for user in store.users.values():
-        if user.id == exclude_user_id:
-            continue
         if normalized_email and user.email.strip().lower() == normalized_email:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="User email already exists.",
-            )
+            raise ScimError(status.HTTP_409_CONFLICT, "User email already exists.", "uniqueness")
         if (
             normalized_entra_id
             and (user.entra_object_id or "").strip().lower() == normalized_entra_id
         ):
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="User Entra object ID already exists.",
+            raise ScimError(
+                status.HTTP_409_CONFLICT, "User Entra object ID already exists.", "uniqueness"
             )
 
 
-def _scim_active_value(value: Any) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        normalized = value.strip().lower()
-        if normalized == "true":
-            return True
-        if normalized == "false":
-            return False
-    raise HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="SCIM active must be a boolean or the string 'true' or 'false'.",
-    )
+def _user_name(payload: ScimUserPayload) -> str:
+    email = payload.userName.strip().lower()
+    if not email:
+        raise bad_request("invalidValue", "SCIM userName (email) is required.")
+    return email
 
 
-def _display_name(payload: ScimUserCreate, email: str) -> str:
-    if payload.name is not None:
-        parts = [payload.name.givenName or "", payload.name.familyName or ""]
-        combined = " ".join(part.strip() for part in parts if part and part.strip())
-        if combined:
-            return combined
+def _display_name(payload: ScimUserPayload) -> str:
+    """The name the directory shows, else first and last name, else nothing."""
+    if payload.displayName and payload.displayName.strip():
+        return payload.displayName.strip()
+    if payload.name is None:
+        return ""
+    parts = [payload.name.givenName or "", payload.name.familyName or ""]
+    return " ".join(part.strip() for part in parts if part.strip())
+
+
+def _name_from_email(email: str) -> str:
     local = email.split("@", 1)[0]
     return " ".join(part.capitalize() for part in re.split(r"[._-]+", local) if part) or email
 
 
-def _tenant_group_ids(payload: ScimUserCreate, actor: User, store: SeedStore) -> list[str]:
+def _tenant_group_ids(payload: ScimUserPayload, actor: User, store: SeedStore) -> list[str]:
     group_ids: list[str] = []
-    for entry in payload.groups:
+    for entry in payload.groups or []:
         raw = str(entry.get("value") or "").strip()
-        if not raw:
-            continue
-        group = store.groups.get(raw)
-        if group is None:
-            group = next(
-                (
-                    item
-                    for item in store.groups.values()
-                    if item.tenant_id == actor.tenant_id
-                    and (item.entra_object_id == raw or item.name == raw)
-                ),
-                None,
-            )
-        if group is not None and group.tenant_id == actor.tenant_id and group.id not in group_ids:
+        group = _tenant_group(raw, actor.tenant_id, store) if raw else None
+        if group is not None and group.id not in group_ids:
             group_ids.append(group.id)
     return group_ids
+
+
+def _tenant_group(raw: str, tenant_id: str | None, store: SeedStore) -> Group | None:
+    """The group with this id, else with this directory id or name."""
+    group = store.groups.get(raw)
+    if group is not None:
+        return group if group.tenant_id == tenant_id else None
+    return next(
+        (
+            item
+            for item in store.groups.values()
+            if item.tenant_id == tenant_id and raw in (item.entra_object_id, item.name)
+        ),
+        None,
+    )
 
 
 def _next_user_id(email: str, store: SeedStore) -> str:

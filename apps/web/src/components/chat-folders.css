@@ -1,0 +1,46 @@
+/* The menu of a folder in the sidebar, and the line beside the message box
+   that says what a chat goes by because of its folder. */
+.folder-row-more { transition: opacity var(--speed) var(--ease); }
+
+.folder-row-shell:hover .folder-row-more,
+.folder-row-shell:focus-within .folder-row-more,
+.folder-row-more[aria-expanded="true"] { opacity: 1; }
+
+.folder-row-menu button { min-height: 36px; font-size: 14px; }
+
+@media (hover: none) {
+  .folder-row-more { opacity: 1; }
+  .folder-row-shell .folder-row { padding-right: 40px; }
+}
+
+.link-button.folder-use-line {
+  max-width: 100%;
+  min-height: 36px;
+  margin: 0 4px 6px;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+/* The dock fades out at its top; the chat must not show through these words. */
+.composer-dock > .folder-use-line {
+  width: 100%;
+  margin: 0;
+  padding-inline: 4px;
+  border-radius: 0;
+  background: var(--bg);
+  box-shadow: 0 -8px 10px var(--bg);
+}
+
+.folder-use-line > svg { flex: none; }
+.folder-use-line > span:first-of-type { min-width: 0; overflow-wrap: anywhere; }
+.folder-use-line .folder-use-change { flex: none; color: var(--accent-ink); font-weight: 700; }
+
+.drawer-folder-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
+@media (max-width: 700px) {
+  .folder-row-menu button,
+  .link-button.folder-use-line { min-height: 44px; }
+}

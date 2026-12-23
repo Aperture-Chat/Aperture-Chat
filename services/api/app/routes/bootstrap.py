@@ -2,6 +2,8 @@ from fastapi import APIRouter, Depends
 
 from app.core import clock
 from app.core.connector_availability import connector_enabled_for_tenant
+from app.core.knowledge_settings import for_operator, reader_settings
+from app.core.knowledge_walls import wall_group_ids
 from app.core.memory import memory_state_for
 from app.core.policy import (
     api_source_authoring_allowed,
@@ -11,12 +13,14 @@ from app.core.policy import (
     is_tenant_admin,
     knowledge_authoring_allowed,
     knowledge_config_visible_to_user,
+    knowledge_managed_by,
+    knowledge_wall_allows,
     library_item_visible_to,
     model_access_allowed,
     tool_authoring_allowed,
-    tool_config_visible_to,
+    tool_listed_for,
 )
-from app.models.schemas import KnowledgeConfig, Role, ToolConfig, User
+from app.models.schemas import ConnectorConfig, KnowledgeConfig, Role, User
 from app.repositories.deps import get_store
 from app.repositories.seed import SeedStore
 from app.routes.dependencies import current_user
@@ -110,12 +114,18 @@ def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
             if knowledge_config_visible_to_user(actor, record)
         ]
         snapshot["toolConfigs"] = [
-            record for record in store.tool_configs.values() if _tool_in_workspace_payload(actor, record)
+            record for record in store.tool_configs.values() if tool_listed_for(actor, record)
         ]
         snapshot["promptTemplates"] = [
             record for record in store.prompt_templates.values() if library_item_visible_to(actor, record)
         ]
         if not is_tenant_admin(actor):
+            # How people sign in and how connectors are set up is for the
+            # administrators who manage it.
+            snapshot["ssoConfigs"] = []
+            snapshot["connectorConfigs"] = [
+                _connector_for_reader(record) for record in snapshot["connectorConfigs"]
+            ]
             # The Connections tab switches are workspace kill switches: a
             # disabled connector removes the capability from user payloads
             # entirely — off is off, not merely hidden. Admins keep the
@@ -132,7 +142,8 @@ def bootstrap_payload(actor: User, store: SeedStore) -> dict[str, object]:
     # Every role goes through the same visibility filter so each automation
     # carries its computed next run (owners see all of them).
     snapshot["automations"] = visible_automations_for(actor, store)
-    snapshot["knowledgeConfigs"] = _with_matter_labels(store, snapshot.get("knowledgeConfigs", []))
+    shown_bases = [_knowledge_shown_to(actor, record, store) for record in snapshot["knowledgeConfigs"]]
+    snapshot["knowledgeConfigs"] = _with_matter_labels(store, shown_bases)
     return snapshot
 
 
@@ -147,20 +158,31 @@ class KnowledgeConfigView(KnowledgeConfig):
     matter_label: str | None = None
 
 
-def _tool_in_workspace_payload(actor: User, record: ToolConfig) -> bool:
-    """Another user's private (owner-scoped, unshared) tool stays out of the
-    payload, and so does another admin's Only me connection; admins otherwise
-    keep the full tenant catalog."""
-    return (
-        record.tenant_id == actor.tenant_id
-        and tool_config_visible_to(actor, record)
-        and bool(
-            is_tenant_admin(actor)
-            or not record.owner_user_id
-            or record.allowed_group_ids
-            or record.owner_user_id == actor.id
-        )
-    )
+def _connector_for_reader(record: ConnectorConfig) -> ConnectorConfig:
+    """Enough to say whether a connector is on and up to date."""
+    shown = {
+        name: record.settings[name]
+        for name in ("description", "sync_status", "last_sync")
+        if name in record.settings
+    }
+    return record.model_copy(update={"settings": shown, "masked_secret": None})
+
+
+def _knowledge_shown_to(actor: User, record: KnowledgeConfig, store: SeedStore) -> KnowledgeConfig:
+    """The base as its managers may see it, or the little a reader needs.
+
+    A reader outside an ethical wall must not learn that the walled document
+    exists, so it is missing from their count and list of sources too.
+    """
+    if knowledge_managed_by(actor, record, store.groups):
+        return for_operator(record)
+    walled_off = {
+        document.id
+        for document in list(store.knowledge_documents.get(record.id, []))
+        if not knowledge_wall_allows(actor, wall_group_ids(document.wall))
+    }
+    settings = reader_settings(record.settings, walled_off)
+    return record.model_copy(update={"settings": settings, "masked_secret": None})
 
 
 def _with_matter_labels(store: SeedStore, records: list[KnowledgeConfig]) -> list[KnowledgeConfigView]:

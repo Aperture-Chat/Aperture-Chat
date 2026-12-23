@@ -1,6 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { importXlsxWorkbook } from "../lib/sheet/xlsxImport";
+import type { ExportProgress, ExportRows } from "../lib/exportRows";
 import type { ExportColumn } from "../lib/tabularExport";
 import { DataExportControl } from "./DataExportControl";
 
@@ -164,4 +165,141 @@ test("a shortened Excel cell is said out loud and the panel stays open", async (
   expect(await screen.findByRole("status")).toHaveTextContent(/32,767-character limit/);
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Download 1 row" })).toBeEnabled();
+});
+
+/** Opens the control over a list the server may hold more of than the screen. */
+function renderLoading(loadRows: (progress: ExportProgress) => Promise<ExportRows<Row>>) {
+  render(
+    <DataExportControl
+      label="audit trail"
+      filenameBase="aperture-audit"
+      items={ROWS.slice(0, 1)}
+      loadRows={loadRows}
+      getTimestamp={(row) => row.at}
+      columns={COLUMNS}
+    />,
+  );
+  const opener = screen.getByRole("button", { name: "Export audit trail" });
+  opener.focus();
+  fireEvent.click(opener);
+  return opener;
+}
+
+test("an export asks for every row, not only those on screen, and says it is doing so", async () => {
+  let answer = (_rows: ExportRows<Row>) => {};
+  renderLoading(() => new Promise((resolve) => { answer = resolve; }));
+  expect(screen.getByRole("status")).toHaveTextContent(/Getting every row/);
+  // Not "Download 0 rows": nobody knows yet how many there are.
+  expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
+  await act(async () => answer({ rows: ROWS, stoppedAt: null }));
+  fireEvent.click(screen.getByRole("radio", { name: "CSV file" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download 2 rows" }));
+  await waitFor(() => expect(downloads).toHaveLength(1));
+  expect(downloads[0].filename).toBe("aperture-audit-all-dates.csv");
+  const lines = (await blobText(downloads[0].blob)).split("\r\n");
+  expect(lines).toHaveLength(3);
+});
+
+test("where the server stops, the button, the file name, and the file all say so", async () => {
+  renderLoading(async () => ({ rows: ROWS, stoppedAt: ROWS[1].at }));
+  fireEvent.click(screen.getByRole("radio", { name: "CSV file" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download newest 2 rows only" }));
+  await waitFor(() => expect(downloads).toHaveLength(1));
+  expect(downloads[0].filename).toBe("aperture-audit-newest-2-only.csv");
+  const lines = (await blobText(downloads[0].blob)).split("\r\n");
+  expect(lines[1]).toMatch(/Newest 2 rows only/);
+  expect(lines).toHaveLength(4);
+});
+
+test("the Excel file carries the same warning", async () => {
+  renderLoading(async () => ({ rows: ROWS, stoppedAt: ROWS[1].at }));
+  fireEvent.click(await screen.findByRole("button", { name: "Download newest 2 rows only" }));
+  await waitFor(() => expect(downloads).toHaveLength(1));
+  const { workbook } = await importXlsxWorkbook(await blobBytes(downloads[0].blob));
+  expect(String(workbook.sheets[0].cells.A2?.v)).toMatch(/Newest 2 rows only/);
+  expect(workbook.sheets[0].cells.A3?.v).toBe("new");
+});
+
+test("dates the server did reach are complete, and are not called partial", async () => {
+  renderLoading(async () => ({ rows: ROWS, stoppedAt: ROWS[1].at }));
+  await screen.findByRole("button", { name: "Download newest 2 rows only" });
+  fireEvent.change(screen.getByLabelText("audit trail start date"), { target: { value: "2026-06-15" } });
+  expect(screen.getByRole("button", { name: "Download 1 row" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText("audit trail start date"), { target: { value: "2026-05-01" } });
+  expect(screen.getByRole("button", { name: "Download newest 2 rows only" })).toBeEnabled();
+});
+
+test("a list that could not be loaded is never exported short; it can be tried again", async () => {
+  const loadRows = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ rows: ROWS, stoppedAt: null });
+  renderLoading(loadRows);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/could not be loaded/);
+  expect(screen.getByRole("button", { name: /^Download/ })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Download 2 rows" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+test("Escape closes the panel and returns to its button", async () => {
+  const opener = renderLoading(async () => ({ rows: ROWS, stoppedAt: null }));
+  await screen.findByRole("button", { name: "Download 2 rows" });
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(opener).toHaveFocus();
+});
+
+test("a long list counts up as it arrives, and can be stopped with what has arrived", async () => {
+  let progress: ExportProgress = {};
+  renderLoading((given) => {
+    progress = given;
+    return new Promise((resolve) => {
+      given.signal?.addEventListener("abort", () => resolve({ rows: ROWS, stoppedAt: ROWS[1].at, why: "stopped" }));
+    });
+  });
+  expect(screen.queryByRole("button", { name: "Stop here" })).not.toBeInTheDocument();
+  act(() => progress.onCount?.(12_000));
+  expect(screen.getByRole("status")).toHaveTextContent("12,000");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop here" })); });
+  expect(screen.getByRole("button", { name: "Download newest 2 rows only" })).toBeEnabled();
+  expect(screen.getByRole("dialog")).toHaveTextContent(/You stopped/);
+  // Focus was on a button that is gone; it stays in the panel.
+  expect(screen.getByRole("dialog")).toContainElement(document.activeElement as HTMLElement);
+});
+
+test("when the rest could not be loaded, the panel says so and offers to try again", async () => {
+  const loadRows = vi
+    .fn()
+    .mockResolvedValueOnce({ rows: ROWS.slice(0, 1), stoppedAt: ROWS[0].at, why: "failed" })
+    .mockResolvedValue({ rows: ROWS, stoppedAt: null });
+  renderLoading(loadRows);
+  expect(await screen.findByRole("button", { name: "Download newest 1 row only" })).toBeEnabled();
+  expect(screen.getByRole("alert")).toHaveTextContent(/The rest could not be loaded/);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("button", { name: "Download 2 rows" })).toBeEnabled();
+});
+
+test("closing the panel stops the loading", () => {
+  let signal: AbortSignal | undefined;
+  renderLoading((given) => { signal = given.signal; return new Promise(() => {}); });
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(signal?.aborted).toBe(true);
+});
+
+test.each([
+  ["down when there is room below its button", 100, false],
+  ["up from a button near the bottom of the window", window.innerHeight - 60, true],
+])("the panel opens %s", (_words, top, up) => {
+  vi.spyOn(HTMLButtonElement.prototype, "getBoundingClientRect").mockReturnValue({ top, bottom: top + 34 } as DOMRect);
+  renderControl();
+  expect(screen.getByRole("dialog").classList.contains("is-up")).toBe(up);
+});
+
+test("a single row can be downloaded, and a part file with one date set carries both facts in its name", async () => {
+  renderLoading(async () => ({ rows: ROWS.slice(0, 1), stoppedAt: ROWS[0].at, why: "failed" }));
+  expect(await screen.findByRole("button", { name: "Download newest 1 row only" })).toBeEnabled();
+  fireEvent.change(screen.getByLabelText(/start date/), { target: { value: "2026-05-01" } });
+  fireEvent.click(screen.getByRole("radio", { name: "CSV file" }));
+  fireEvent.click(screen.getByRole("button", { name: "Download newest 1 row only" }));
+  await waitFor(() => expect(downloads).toHaveLength(1));
+  expect(downloads[0].filename).toMatch(/2026-05-01.*newest-1-only\.csv$/);
 });

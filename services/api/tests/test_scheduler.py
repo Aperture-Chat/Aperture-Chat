@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -197,18 +197,24 @@ def _approved_model_id() -> str:
 
 
 def _create_due_automation(model_id: str) -> str:
+    """A switched-on one-time run whose time came half a minute ago.
+
+    The API refuses to switch on a run in the past, so the clock is played by
+    saving it paused and switching the stored record on.
+    """
     payload = {
         "tenant_id": "tenant-example",
         "name": "Nightly summary",
         "surface": "chat",
         "trigger_type": "once",
-        "run_at": "2026-01-01T00:00:00+00:00",
+        "run_at": (scheduler.clock.now() - timedelta(seconds=30)).isoformat(),
         "prompt": "Summarize yesterday.",
         "steps": [{"model_id": model_id, "instruction": "Be brief."}],
-        "enabled": True,
+        "enabled": False,
     }
     created = client.post("/api/automations", json=payload, headers=headers())
     assert created.status_code == 201
+    get_store().automations[created.json()["id"]].enabled = True
     return created.json()["id"]
 
 
@@ -274,7 +280,7 @@ def test_rescheduling_a_finished_run_arms_only_a_new_occurrence(monkeypatch) -> 
     scheduler.scheduler_pass(store, Settings())
     url = f"/api/automations/{key}"
     same = client.patch(url, headers=headers(), json={
-        "enabled": True, "run_at": "2025-12-31T19:00", "timezone": "America/New_York",
+        "enabled": True, "run_at": "2026-07-06T05:59:30", "timezone": "America/New_York",
     })
     assert same.status_code == 400
     assert not store.automations[key].enabled

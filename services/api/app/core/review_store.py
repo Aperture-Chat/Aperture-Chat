@@ -12,13 +12,20 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 from threading import RLock
+from typing import TypeVar
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from app.models.review import ReviewCell, ReviewMatrix, review_now
+from app.models.review import ReviewCell, ReviewCoverage, ReviewMatrix, review_now
+
+
+_Saved = TypeVar("_Saved", ReviewMatrix, ReviewCell)
 
 
 class ReviewStoreError(RuntimeError):
     """Base error for review persistence operations."""
+
+
+UNKNOWN_REVIEW = "This review was not found. It may have been deleted, or it belongs to someone else."
 
 
 class ReviewNotFound(ReviewStoreError):
@@ -82,16 +89,16 @@ class ReviewStore:
         return ReviewMatrix.model_validate_json(row["payload"]) if row is not None else None
 
     def list_matrices(self, *, owner_user_id: str) -> list[ReviewMatrix]:
+        return self._saved(
+            ReviewMatrix,
+            "select payload from review_matrices where owner_user_id = ? order by updated_at desc, id",
+            owner_user_id,
+        )
+
+    def _saved(self, model: type[_Saved], query: str, value: str) -> list[_Saved]:
         with self._lock:
-            rows = self._connection.execute(
-                """
-                select payload from review_matrices
-                where owner_user_id = ?
-                order by updated_at desc, id
-                """,
-                (owner_user_id,),
-            ).fetchall()
-        return [ReviewMatrix.model_validate_json(row["payload"]) for row in rows]
+            rows = self._connection.execute(query, (value,)).fetchall()
+        return [model.model_validate_json(row["payload"]) for row in rows]
 
     def purge_tenant(self, tenant_id: str) -> list[str]:
         """Delete all matrices/cells for one tenant; call through ReviewRunner."""
@@ -105,9 +112,13 @@ class ReviewStore:
         self,
         matrix: ReviewMatrix,
         *,
-        clear_cells: bool,
         expected_updated_at: datetime | None = None,
     ) -> ReviewMatrix:
+        """Save an edited table and keep every answer the edit left standing.
+
+        An answer goes only when its document or its question is gone, or the
+        question now asks something else.
+        """
         with self._lock:
             self._begin_immediate()
             try:
@@ -115,17 +126,36 @@ class ReviewStore:
                 self._assert_expected_version(current, expected_updated_at)
                 if current.status == "running":
                     raise ReviewConflict("A running review matrix cannot be changed.")
-                self._upsert_matrix_locked(matrix)
-                if clear_cells:
-                    self._connection.execute(
-                        "delete from review_cells where matrix_id = ?",
-                        (matrix.id,),
+                kept = self._drop_outdated_cells_locked(current, matrix)
+                expected = len(matrix.document_ids) * len(matrix.columns)
+                saved = matrix
+                if kept < expected:
+                    saved = matrix.model_copy(
+                        update={"status": "draft", "started_at": None, "completed_at": None}
                     )
+                self._upsert_matrix_locked(saved)
                 self._connection.commit()
             except Exception:
                 self._connection.rollback()
                 raise
-        return matrix.model_copy(deep=True)
+        return saved.model_copy(deep=True)
+
+    def _drop_outdated_cells_locked(self, before: ReviewMatrix, after: ReviewMatrix) -> int:
+        """Delete the cells ``after`` no longer asks for; how many remain."""
+        asked_before = {column.id: column for column in before.columns}
+        columns = {
+            column.id for column in after.columns if column.asks_the_same_as(asked_before.get(column.id))
+        }
+        documents = set(after.document_ids)
+        kept = 0
+        for row in self._connection.execute(
+            "select id, document_id, column_id from review_cells where matrix_id = ?", (after.id,)
+        ).fetchall():
+            if row["document_id"] in documents and row["column_id"] in columns:
+                kept += 1
+            else:
+                self._connection.execute("delete from review_cells where id = ?", (row["id"],))
+        return kept
 
     def set_matrix_matter(
         self,
@@ -139,7 +169,7 @@ class ReviewStore:
             try:
                 current = self._required_matrix_locked(matrix_id)
                 if current.tenant_id != tenant_id:
-                    raise ReviewNotFound("Unknown review matrix.")
+                    raise ReviewNotFound(UNKNOWN_REVIEW)
                 if current.status == "running":
                     raise ReviewConflict("A running review matrix cannot be changed.")
                 updated = current.model_copy(
@@ -195,16 +225,11 @@ class ReviewStore:
                 raise
 
     def cells_for_matrix(self, matrix_id: str) -> list[ReviewCell]:
-        with self._lock:
-            rows = self._connection.execute(
-                """
-                select payload from review_cells
-                where matrix_id = ?
-                order by document_id, column_id, id
-                """,
-                (matrix_id,),
-            ).fetchall()
-        return [ReviewCell.model_validate_json(row["payload"]) for row in rows]
+        return self._saved(
+            ReviewCell,
+            "select payload from review_cells where matrix_id = ? order by document_id, column_id, id",
+            matrix_id,
+        )
 
     def get_cell(self, matrix_id: str, cell_id: str) -> ReviewCell | None:
         with self._lock:
@@ -219,29 +244,31 @@ class ReviewStore:
         matrix_id: str,
         *,
         expected_updated_at: datetime | None = None,
+        document_ids: list[str] | None = None,
+        only_missing: bool = False,
     ) -> tuple[ReviewMatrix, list[ReviewCell]]:
-        """Atomically reserve a full matrix run and replace its prior cells."""
+        """Atomically reserve a run and return the cells it will answer.
+
+        ``document_ids`` limits the run to the documents the person may read
+        now. ``only_missing`` leaves every answer already given as it is.
+        """
         with self._lock:
             self._begin_immediate()
             try:
                 matrix = self._required_matrix_locked(matrix_id)
                 self._assert_expected_version(matrix, expected_updated_at)
                 self._assert_run_slot_locked(matrix)
-                now = review_now()
-                running = matrix.model_copy(
-                    update={
-                        "status": "running",
-                        "started_at": now,
-                        "completed_at": None,
-                        "updated_at": now,
-                    }
-                )
-                self._connection.execute(
-                    "delete from review_cells where matrix_id = ?", (matrix_id,)
-                )
+                running = _started(matrix)
+                existing = {
+                    str(row["id"]): ReviewCell.model_validate_json(row["payload"])
+                    for row in self._connection.execute(
+                        "select id, payload from review_cells where matrix_id = ?", (matrix_id,)
+                    ).fetchall()
+                }
                 cells = [
-                    ReviewCell(
-                        id=_cell_id(matrix.id, document_id, column.id),
+                    _asked_again(existing.get(cell_id), running)
+                    or ReviewCell(
+                        id=cell_id,
                         matrix_id=matrix.id,
                         tenant_id=matrix.tenant_id,
                         owner_user_id=matrix.owner_user_id,
@@ -250,8 +277,13 @@ class ReviewStore:
                         run_token=str(uuid4()),
                     )
                     for document_id in matrix.document_ids
+                    if document_ids is None or document_id in document_ids
                     for column in matrix.columns
+                    for cell_id in [_cell_id(matrix.id, document_id, column.id)]
+                    if not (only_missing and _is_answered(existing.get(cell_id)))
                 ]
+                if not cells:
+                    raise ReviewConflict("Every question already has an answer.")
                 self._upsert_matrix_locked(running)
                 for cell in cells:
                     self._upsert_cell_locked(cell)
@@ -260,6 +292,22 @@ class ReviewStore:
                 self._connection.rollback()
                 raise
         return running.model_copy(deep=True), [cell.model_copy(deep=True) for cell in cells]
+
+    def stop_run(self, matrix_id: str, *, error: str) -> ReviewMatrix:
+        """End a run now. Answers already given stay; every question still
+        waiting or being asked becomes ``interrupted``, so a late reply to it
+        is refused by its attempt check."""
+        with self._lock:
+            self._begin_immediate()
+            try:
+                matrix = self._required_matrix_locked(matrix_id)
+                if matrix.status == "running":
+                    matrix = self._interrupt_run_locked(matrix, error)
+                self._connection.commit()
+            except Exception:
+                self._connection.rollback()
+                raise
+        return matrix.model_copy(deep=True)
 
     def begin_cell_rerun(
         self,
@@ -278,28 +326,8 @@ class ReviewStore:
                 current = self._required_cell_locked(matrix_id, cell_id)
                 if current.status not in {"complete", "failed", "interrupted"}:
                     raise ReviewConflict("Only a terminal review cell can be rerun.")
-                now = review_now()
-                running = matrix.model_copy(
-                    update={
-                        "status": "running",
-                        "started_at": now,
-                        "completed_at": None,
-                        "updated_at": now,
-                    }
-                )
-                pending = current.model_copy(
-                    update={
-                        "status": "pending",
-                        "answer": None,
-                        "citations": [],
-                        "error": None,
-                        "attempt": current.attempt + 1,
-                        "run_token": str(uuid4()),
-                        "updated_at": now,
-                        "started_at": None,
-                        "completed_at": None,
-                    }
-                )
+                running = _started(matrix)
+                pending = _asked_again(current, running)
                 self._upsert_matrix_locked(running)
                 self._upsert_cell_locked(pending)
                 self._connection.commit()
@@ -347,6 +375,8 @@ class ReviewStore:
         citations: list,
         expected_attempt: int,
         run_token: str,
+        model_id: str | None = None,
+        coverage: ReviewCoverage | None = None,
     ) -> ReviewCell:
         return self._finish_cell(
             matrix_id,
@@ -355,6 +385,8 @@ class ReviewStore:
             answer=answer,
             citations=citations,
             error=None,
+            model_id=model_id,
+            coverage=coverage,
             expected_attempt=expected_attempt,
             run_token=run_token,
         )
@@ -407,6 +439,11 @@ class ReviewStore:
             self._begin_immediate()
             try:
                 matrix = self._required_matrix_locked(matrix_id)
+                if matrix.status != "running":
+                    # A stopped run was ended already; a worker finishing late
+                    # must not stamp a new time on it.
+                    self._connection.rollback()
+                    return matrix
                 rows = self._connection.execute(
                     "select status from review_cells where matrix_id = ?",
                     (matrix_id,),
@@ -448,6 +485,8 @@ class ReviewStore:
         error: str | None,
         expected_attempt: int,
         run_token: str,
+        model_id: str | None = None,
+        coverage: ReviewCoverage | None = None,
         allowed_current_statuses: tuple[str, ...] = ("running",),
     ) -> ReviewCell:
         with self._lock:
@@ -469,6 +508,8 @@ class ReviewStore:
                         "answer": answer,
                         "citations": citations,
                         "error": error,
+                        "model_id": model_id,
+                        "coverage": coverage,
                         "updated_at": now,
                         "completed_at": now,
                     }
@@ -536,7 +577,7 @@ class ReviewStore:
             (matrix_id,),
         ).fetchone()
         if row is None:
-            raise ReviewNotFound(f"Unknown review matrix '{matrix_id}'.")
+            raise ReviewNotFound(UNKNOWN_REVIEW)
         return ReviewMatrix.model_validate_json(row["payload"])
 
     def _required_cell_locked(self, matrix_id: str, cell_id: str) -> ReviewCell:
@@ -665,45 +706,82 @@ class ReviewStore:
                 if not rows:
                     self._connection.rollback()
                     return
-                now = review_now()
                 for row in rows:
-                    matrix = ReviewMatrix.model_validate_json(row["payload"])
-                    cell_rows = self._connection.execute(
-                        """
-                        select payload from review_cells
-                        where matrix_id = ?
-                        """,
-                        (matrix.id,),
-                    ).fetchall()
-                    cells = [
-                        ReviewCell.model_validate_json(cell_row["payload"])
-                        for cell_row in cell_rows
-                    ]
-                    unfinished = [cell for cell in cells if cell.status in {"pending", "running"}]
-                    terminal_status = "interrupted" if unfinished or not cells else "complete"
-                    terminal_matrix = matrix.model_copy(
-                        update={"status": terminal_status, "completed_at": now, "updated_at": now}
+                    self._interrupt_run_locked(
+                        ReviewMatrix.model_validate_json(row["payload"]),
+                        "Review processing was interrupted before this cell completed.",
                     )
-                    self._upsert_matrix_locked(terminal_matrix)
-                    for cell in unfinished:
-                        interrupted_cell = cell.model_copy(
-                            update={
-                                "status": "interrupted",
-                                "answer": None,
-                                "citations": [],
-                                "error": "Review processing was interrupted before this cell completed.",
-                                "completed_at": now,
-                                "updated_at": now,
-                            }
-                        )
-                        self._upsert_cell_locked(interrupted_cell)
                 self._connection.commit()
             except Exception:
                 self._connection.rollback()
                 raise
 
+    def _interrupt_run_locked(self, matrix: ReviewMatrix, error: str) -> ReviewMatrix:
+        now = review_now()
+        cells = [
+            ReviewCell.model_validate_json(row["payload"])
+            for row in self._connection.execute(
+                "select payload from review_cells where matrix_id = ?", (matrix.id,)
+            ).fetchall()
+        ]
+        unfinished = [cell for cell in cells if cell.status in {"pending", "running"}]
+        ended = matrix.model_copy(
+            update={
+                "status": "interrupted" if unfinished or not cells else "complete",
+                "completed_at": now,
+                "updated_at": now,
+            }
+        )
+        self._upsert_matrix_locked(ended)
+        for cell in unfinished:
+            self._upsert_cell_locked(
+                cell.model_copy(
+                    update={
+                        "status": "interrupted",
+                        "answer": None,
+                        "citations": [],
+                        "error": error,
+                        "completed_at": now,
+                        "updated_at": now,
+                    }
+                )
+            )
+        return ended
+
     def _begin_immediate(self) -> None:
         self._connection.execute("begin immediate")
+
+
+def _started(matrix: ReviewMatrix) -> ReviewMatrix:
+    now = review_now()
+    return matrix.model_copy(
+        update={"status": "running", "started_at": now, "completed_at": None, "updated_at": now}
+    )
+
+
+def _asked_again(cell: ReviewCell | None, run: ReviewMatrix) -> ReviewCell | None:
+    """The same cell, emptied for a new attempt under a new token."""
+    if cell is None:
+        return None
+    return cell.model_copy(
+        update={
+            "status": "pending",
+            "answer": None,
+            "citations": [],
+            "error": None,
+            "model_id": None,
+            "coverage": None,
+            "attempt": cell.attempt + 1,
+            "run_token": str(uuid4()),
+            "updated_at": run.updated_at,
+            "started_at": None,
+            "completed_at": None,
+        }
+    )
+
+
+def _is_answered(cell: ReviewCell | None) -> bool:
+    return cell is not None and cell.status == "complete"
 
 
 def _cell_id(matrix_id: str, document_id: str, column_id: str) -> str:

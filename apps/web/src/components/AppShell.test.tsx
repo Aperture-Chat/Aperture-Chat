@@ -5,7 +5,10 @@ import type { ComponentProps } from "react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { sampleData } from "../data/sampleData";
 import type { BootstrapData, ChatThread, Role } from "../lib/types";
+import { downloadChatTranscript } from "../lib/chatTranscript";
 import { AppShell, type ViewKey } from "./AppShell";
+
+vi.mock("../lib/chatTranscript", () => ({ downloadChatTranscript: vi.fn() }));
 
 vi.mock("@remotion/player", async () => {
   const React = await import("react");
@@ -75,7 +78,7 @@ test("account drawer shows profile and personal usage without user management", 
     .mocked(globalThis.fetch)
     .mock.calls.map(([input]) => String(input));
   expect(calledUrls).toEqual(
-    calledUrls.filter((url) => /\/api\/auth\/(me\/usage-budget|me\/usage-summary|mfa\/status)$/.test(url)),
+    calledUrls.filter((url) => /\/api\/(chat\/folders|auth\/(me\/usage-budget|me\/usage-summary|mfa\/status))$/.test(url)),
   );
 });
 
@@ -539,7 +542,7 @@ test("primary navigation leads with New chat and Search, and chat history is alw
   const destinations = Array.from(primaryNav.querySelectorAll("button, a")).map((element) =>
     element.getAttribute("aria-label"),
   );
-  expect(destinations).toEqual(["New chat", "Search", "Drafts", "Agents", "Library"]);
+  expect(destinations).toEqual(["New chat", "Search", "Drafts", "Review", "Agents", "Library"]);
 
   fireEvent.click(within(primaryNav).getByRole("button", { name: "New chat" }));
   expect(onNewChat).toHaveBeenCalledTimes(1);
@@ -586,11 +589,13 @@ test("chat row actions live in one menu that closes on Escape and returns focus"
   expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Pin chat",
     "Move to folder",
+    "Download",
     "Archive",
+    "Delete",
   ]);
   expect(within(menu).getByRole("menuitem", { name: "Pin chat" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "ArrowUp" });
-  expect(within(menu).getByRole("menuitem", { name: "Archive" })).toHaveFocus();
+  expect(within(menu).getByRole("menuitem", { name: "Delete" })).toHaveFocus();
 
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
@@ -604,6 +609,69 @@ test("chat row actions live in one menu that closes on Escape and returns focus"
   fireEvent.click(screen.getByRole("menuitem", { name: "Archive" }));
   expect(onArchiveThread).toHaveBeenCalledWith("thread-menu");
   expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+test("a chat is deleted from its own menu only after saying so, and focus moves to the next chat", async () => {
+  let agree: () => void = () => undefined;
+  const onDeleteThread = vi.fn(() => new Promise<void>((resolve) => { agree = resolve; }));
+  const chats = [shellThread("thread-a", "Vendor summary"), shellThread("thread-b", "Renewal memo")];
+  renderShell(cloneData(), vi.fn(), vi.fn(), chats, null, vi.fn(), undefined, undefined, vi.fn(), vi.fn(), "chat", { onDeleteThread });
+
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Vendor summary" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+  const question = screen.getByRole("menu", { name: "Delete Vendor summary?" });
+  expect(question).toHaveTextContent("It cannot be brought back.");
+  expect(within(question).getByRole("menuitem", { name: "Keep this chat" })).toHaveFocus();
+  fireEvent.click(within(question).getByRole("menuitem", { name: "Keep this chat" }));
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(onDeleteThread).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Vendor summary" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat" }));
+  expect(onDeleteThread).toHaveBeenCalledWith("thread-a");
+  expect(screen.getByRole("menuitem", { name: "Deleting…" })).toBeDisabled();
+  await act(async () => agree());
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Renewal memo" })).toHaveFocus();
+});
+
+test("a chat that may not be deleted says why and stays", async () => {
+  const onDeleteThread = vi.fn(async () => { throw new Error("This chat is on hold and cannot be deleted."); });
+  renderShell(
+    cloneData(), vi.fn(), vi.fn(), [shellThread("thread-a", "Vendor summary")], null, vi.fn(), undefined, undefined, vi.fn(), vi.fn(), "chat",
+    { onDeleteThread },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "More actions for Vendor summary" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete chat" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This chat is on hold and cannot be deleted.");
+  expect(screen.getByRole("menu", { name: "Delete Vendor summary?" })).toBeInTheDocument();
+});
+
+test("a chat is downloaded as Word or text, and says what was left out", async () => {
+  const download = vi.mocked(downloadChatTranscript);
+  download.mockResolvedValueOnce([]).mockResolvedValueOnce(["1 picture could not be read."]).mockRejectedValueOnce(new Error("x"));
+  renderShell(cloneData(), vi.fn(), vi.fn(), [shellThread("thread-a", "Vendor summary")]);
+  const open = () => {
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Vendor summary" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    return screen.getByRole("menu", { name: "Download Vendor summary" });
+  };
+
+  expect(within(open()).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Word document", "Text file (Markdown)"]);
+  expect(screen.getByRole("menuitem", { name: "Word document" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Word document" }));
+  await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+  expect(download).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "thread-a" }), "docx", { userId: "user-admin", person: "Alex Morgan", assistant: expect.any(String) },
+  );
+
+  open();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Text file (Markdown)" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 picture could not be read.");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Word document" }));
+  expect(await screen.findByText("The file could not be made. Please try again.")).toBeInTheDocument();
 });
 
 test("Move to folder lists folders in the same floating menu", () => {
@@ -716,7 +784,7 @@ test("a screen capture lifts the report panel and the dimming behind it off the 
   try {
     renderShell(cloneData());
     fireEvent.click(screen.getByRole("button", { name: "Help" }));
-    fireEvent.click(screen.getByRole("button", { name: /Report a problem/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Report a problem\s*Report an issue/ }));
     const panel = screen.getByRole("dialog", { name: "Report a problem" });
     const dimming = document.querySelector(".utility-backdrop");
     expect(panel).not.toHaveStyle({ visibility: "hidden" });
@@ -841,7 +909,7 @@ test("sidebar folders can be deleted and their chats move back to recent", () =>
 
 
   expect(screen.getByText("Client folder")).toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("Delete Client folder folder"));
+  chooseInFolderMenu("Client folder", "Delete folder");
 
   expect(confirmSpy).toHaveBeenCalledWith(
     'Delete "Client folder"? Chats in this folder will stay in Recent.',
@@ -886,6 +954,61 @@ test("sidebar caps folders, pinned chats, and recent chats behind view-all drawe
   fireEvent.click(within(sidebar).getByRole("button", { name: "View all folders" }));
   expect(screen.getByRole("dialog", { name: "All folders" })).toBeInTheDocument();
   expect(screen.getByText("Matter folder 5")).toBeInTheDocument();
+});
+
+test("a folder's menu starts a chat in it, and closes the way the chat menu does", () => {
+  window.localStorage.setItem("aperture-chat-folders-user-admin", JSON.stringify([
+    { id: "folder-1", name: "Clients", created_at: "2026-06-29T00:00:00.000Z" },
+  ]));
+  const onNewChat = vi.fn();
+  renderShell(cloneData(), vi.fn(), onNewChat);
+  const trigger = openFolderMenu("Clients");
+  expect(screen.getByRole("menu", { name: "Actions for the folder Clients" })).toBeInTheDocument();
+  const items = screen.getAllByRole("menuitem");
+  expect(items[0]).toHaveFocus();
+  fireEvent.keyDown(items[0], { key: "ArrowUp" });
+  expect(items.at(-1)).toHaveFocus();
+  fireEvent.keyDown(items.at(-1)!, { key: "ArrowDown" });
+  expect(items[0]).toHaveFocus();
+  fireEvent.keyDown(items[0], { key: "Escape" });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  openFolderMenu("Clients");
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue({ top: 200, bottom: 228, right: 300 } as DOMRect);
+  fireEvent.scroll(window);
+  expect(screen.getByRole("menu")).toHaveStyle({ top: "232px", left: "80px" });
+  fireEvent.pointerDown(screen.getAllByRole("menuitem")[0]);
+  expect(screen.getByRole("menu")).toBeInTheDocument();
+  fireEvent.pointerDown(document.body);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  openFolderMenu("Clients");
+  act(() => screen.getByRole("button", { name: "New chat" }).focus());
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  openFolderMenu("Clients");
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  chooseInFolderMenu("Clients", "New chat in this folder");
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  expect(onNewChat).toHaveBeenCalledExactlyOnceWith("folder-1");
+});
+
+test("every folder's settings and a new chat in it can be reached from the list of all folders", async () => {
+  window.localStorage.setItem("aperture-chat-folders-user-admin", JSON.stringify(
+    [1, 2, 3, 4].map((number) => ({ id: `folder-${number}`, name: `Matter ${number}`, created_at: `2026-06-2${number}T00:00:00.000Z` })),
+  ));
+  const onNewChat = vi.fn();
+  renderShell(cloneData(), vi.fn(), onNewChat);
+  const openList = () => fireEvent.click(screen.getByRole("button", { name: "View all folders" }));
+  openList();
+  fireEvent.click(screen.getByRole("button", { name: "Folder settings of Matter 4" }));
+  expect(screen.queryByRole("dialog", { name: "All folders" })).not.toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "Settings of Matter 4" })).toBeInTheDocument();
+  expect(document.getElementById("workspace-content")).toHaveAttribute("inert");
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  openList();
+  fireEvent.click(screen.getByRole("button", { name: "New chat in the folder Matter 4" }));
+  expect(onNewChat).toHaveBeenCalledExactlyOnceWith("folder-4");
+  expect(screen.queryByRole("dialog", { name: "All folders" })).not.toBeInTheDocument();
 });
 
 test("folders nest as subfolders and a subtree delete returns chats to recent", () => {
@@ -936,34 +1059,56 @@ test("folders nest as subfolders and a subtree delete returns chats to recent", 
   fireEvent.keyDown(window, { key: "Escape" });
 
   // New subfolders can be created at any level up to the depth cap.
-  fireEvent.click(screen.getByLabelText("Create subfolder in Clients"));
+  chooseInFolderMenu("Clients", "Create subfolder");
   fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Beta Corp" } });
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
   expect(screen.getByRole("button", { name: "Beta Corp 0" })).toBeInTheDocument();
 
-  fireEvent.click(screen.getByLabelText("Create subfolder in 2026 Matters"));
+  chooseInFolderMenu("2026 Matters", "Create subfolder");
   fireEvent.change(screen.getByLabelText("Folder name"), { target: { value: "Archive" } });
   fireEvent.click(screen.getByRole("button", { name: "Create" }));
   expect(screen.getByRole("button", { name: "Archive 0" })).toBeInTheDocument();
   // The fourth level is the cap: no deeper subfolder control renders.
-  expect(screen.queryByLabelText("Create subfolder in Archive")).not.toBeInTheDocument();
+  openFolderMenu("Archive");
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    "New chat in this folder", "Folder settings", "Delete folder",
+  ]);
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 
   const stored = JSON.parse(
     window.localStorage.getItem("aperture-chat-folders-user-admin") ?? "[]",
-  ) as Array<{ name: string; parent_id?: string | null }>;
+  ).folders as Array<{ name: string; parent_id?: string | null }>;
   expect(stored.find((folder) => folder.name === "Beta Corp")?.parent_id).toBe("folder-root");
   expect(stored.find((folder) => folder.name === "Archive")?.parent_id).toBe("folder-grand");
 
   // Deleting the root removes the whole subtree and frees its chats.
-  fireEvent.click(screen.getByLabelText("Delete Clients folder"));
+  chooseInFolderMenu("Clients", "Delete folder");
   expect(confirmSpy).toHaveBeenCalledWith(
     'Delete "Clients" and its 4 subfolders? Chats in them will stay in Recent.',
   );
   expect(onMoveThreadToFolder).toHaveBeenCalledWith("thread-acme", null);
   expect(screen.queryByText("Clients")).not.toBeInTheDocument();
   expect(
-    JSON.parse(window.localStorage.getItem("aperture-chat-folders-user-admin") ?? "[]"),
+    JSON.parse(window.localStorage.getItem("aperture-chat-folders-user-admin") ?? "{}").folders,
   ).toEqual([]);
+});
+
+test("a folder another browser already gave the account takes this browser's chats", async () => {
+  window.localStorage.setItem("aperture-chat-folders-user-admin", JSON.stringify([
+    { id: "folder-here", name: "Clients", created_at: "2026-06-29T00:00:00.000Z" },
+  ]));
+  vi.mocked(globalThis.fetch).mockImplementation(async () => new Response(
+    JSON.stringify([{ id: "folder-account", name: "Clients", created_at: "2026-06-28T00:00:00.000Z", parent_id: null }]),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  ));
+  const onMoveThreadToFolder = vi.fn();
+  renderShell(cloneData(), vi.fn(), vi.fn(), [
+    shellThread("thread-filed", "Lease", { folder_id: "folder-here", archived: true }),
+    shellThread("thread-loose", "Budget"),
+  ], null, vi.fn(), undefined, undefined, vi.fn(), onMoveThreadToFolder);
+  await waitFor(() => expect(onMoveThreadToFolder).toHaveBeenCalledWith("thread-filed", "folder-account", { keepArchived: true }));
+  expect(onMoveThreadToFolder.mock.calls.every(([id]) => id === "thread-filed")).toBe(true);
+  expect(screen.getAllByText("Clients")).toHaveLength(1);
 });
 
 test("pinned chats get their own group and offer Unpin from the row menu", () => {
@@ -1232,8 +1377,9 @@ function renderShell(
     onApiKeyCreate?: ComponentProps<typeof AppShell>["onApiKeyCreate"];
     onApiKeyRevoke?: ComponentProps<typeof AppShell>["onApiKeyRevoke"];
     onRestoreThread?: (id: string) => void;
-    onDeleteThread?: (id: string) => void;
+    onDeleteThread?: (id: string) => unknown;
     onOpenChat?: (id: string) => void;
+    onNavigate?: ComponentProps<typeof AppShell>["onNavigate"];
   } = {},
 ) {
   return render(
@@ -1249,6 +1395,7 @@ function renderShell(
       threads={threads}
       activeChatId="chat-new"
       onOpenChat={accountHandlers.onOpenChat ?? vi.fn()}
+      onNavigate={accountHandlers.onNavigate}
       onNewChat={onNewChat}
       onTogglePin={vi.fn()}
       onArchiveThread={onArchiveThread}
@@ -1265,6 +1412,17 @@ function renderShell(
       <main>Workspace</main>
     </AppShell>,
   );
+}
+
+function openFolderMenu(name: string) {
+  const trigger = screen.getByRole("button", { name: `More actions for the folder ${name}` });
+  fireEvent.click(trigger);
+  return trigger;
+}
+
+function chooseInFolderMenu(name: string, label: string) {
+  openFolderMenu(name);
+  fireEvent.click(screen.getByRole("menuitem", { name: label }));
 }
 
 function cloneData(): BootstrapData {
@@ -1380,9 +1538,68 @@ test("Cmd/Ctrl+K opens conversation-first search and Escape closes it", () => {
   expect(within(commandGroup).getAllByRole("option").length).toBeGreaterThan(0);
   expect(within(dialog).queryByRole("group", { name: "Recent" })).not.toBeInTheDocument();
   // Empty query never fires a search request.
-  expect(globalThis.fetch).not.toHaveBeenCalled();
+  expect(vi.mocked(globalThis.fetch).mock.calls.map(([input]) => String(input)).filter((url) => url.includes("/search"))).toEqual([]);
 
   fireEvent.keyDown(input, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "Search past work" })).not.toBeInTheDocument();
+});
+
+test("Review is offered only to people whose groups can use knowledge", () => {
+  const data = cloneData();
+  data.me = { ...data.me, role: "USER" };
+  data.groups = data.groups.map((group) => ({ ...group, permissions: { ...group.permissions, knowledge_access: false } }));
+  renderShell(data);
+
+  const primaryNav = screen.getByRole("navigation", { name: "Primary" });
+  expect(within(primaryNav).queryByRole("link", { name: "Review" })).not.toBeInTheDocument();
+  expect(within(primaryNav).getByRole("link", { name: "Library" })).toBeInTheDocument();
+});
+
+async function openFromSearch(title: string, navigation: Record<string, string>) {
+  const onNavigate = vi.fn();
+  vi.mocked(globalThis.fetch).mockImplementation(async (input) =>
+    String(input).includes("/api/search")
+      ? new Response(
+          JSON.stringify({
+            query: "lease",
+            sections: [
+              { kind: "review", title: "Found", results: [{ id: "hit", kind: "review", title, snippet: "", score: 5, navigation, metadata: {} }] },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        )
+      : new Response(JSON.stringify({ detail: "Not here." }), { status: 404, headers: { "Content-Type": "application/json" } }),
+  );
+  renderShell(
+    cloneData(), vi.fn(), vi.fn(), [], null, vi.fn(), "TENANT_ADMIN", undefined, vi.fn(), vi.fn(), "chat", { onNavigate },
+  );
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  const dialog = screen.getByRole("dialog", { name: "Search past work" });
+  fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "lease" } });
+  fireEvent.click(await within(dialog).findByRole("option", { name: new RegExp(title) }));
+  return onNavigate;
+}
+
+test.each([
+  ["a review", { view: "review", matrix_id: "review-7" }, { kind: "review", reviewId: "review-7" }],
+  ["an agent", { view: "agents", agent_profile_id: "agent-7" }, { kind: "agents", section: "agents", itemId: "agent-7" }],
+  ["an automation", { view: "automations", automation_id: "auto-7" }, { kind: "agents", section: "automations", itemId: "auto-7" }],
+  ["a knowledge base", { view: "library", knowledge_config_id: "base-7" }, { kind: "library", section: "knowledge", itemId: "base-7" }],
+])("%s found in search opens itself, not the list it is in", async (_name, navigation, route) => {
+  const onNavigate = await openFromSearch("Lease terms", navigation);
+  expect(onNavigate).toHaveBeenCalledWith(route);
+});
+
+test("a document found in search opens over the page, at the page that matched", async () => {
+  const onNavigate = await openFromSearch("Main Street Lease.pdf", {
+    view: "library", knowledge_config_id: "base-7", document_id: "document-7", chunk_id: "chunk-7", page: "3",
+  });
+  await waitFor(() =>
+    expect(vi.mocked(globalThis.fetch).mock.calls.map(([url]) => String(url))).toContainEqual(
+      expect.stringMatching(/base-7.*document-7.*chunk-7/),
+    ),
+  );
+  expect(onNavigate).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Search past work" })).not.toBeInTheDocument();
 });
 

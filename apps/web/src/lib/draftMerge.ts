@@ -8,12 +8,18 @@
  *   both people touched, with tags kept whole so markup never splits;
  * - decks and spreadsheets (JSON) merge by structure: objects key by key,
  *   lists of objects with an `id` (slides, sheets, charts…) item by item.
+ *   Spreadsheets are lined up first, so a cell keeps its row and column when
+ *   the other person inserted or deleted some (see sheet/workbookMerge.ts).
  *
  * Where both people changed the same thing, `mine` wins, except that two
- * insertions at the same spot keep both (theirs first). The person whose
+ * insertions at the same spot keep both (theirs first), and a slide, sheet or
+ * chart one person deleted while the other changed it stays. The person whose
  * save lost the race is the one merging, and their next save carries the
  * result to everyone, so every editor converges on the same copy.
  */
+
+import { commonSubsequence } from "./commonSubsequence";
+import { isWorkbook, mergeWorkbooks } from "./sheet/workbookMerge";
 
 export type MergeResult<T> = { value: T; conflicts: number };
 
@@ -27,112 +33,6 @@ type Diff3Options<T> = {
 
 /** A base range [baseStart, baseEnd) one side replaced with side[sideStart, sideEnd). */
 type Hunk = { baseStart: number; baseEnd: number; sideStart: number; sideEnd: number; side: 0 | 1 };
-
-/** Beyond this many edits the diff stops and treats the middle as one change. */
-const MAX_EDIT_DISTANCE = 1500;
-
-/**
- * Matched index pairs of a longest common subsequence (Myers O(ND)), after
- * trimming the shared prefix and suffix. Falls back to "everything between
- * the prefix and suffix changed" past MAX_EDIT_DISTANCE.
- */
-export function commonSubsequence<T>(
-  a: T[],
-  b: T[],
-  equal: (x: T, y: T) => boolean,
-  maxEdits = MAX_EDIT_DISTANCE,
-): Array<[number, number]> {
-  let start = 0;
-  while (start < a.length && start < b.length && equal(a[start], b[start])) start += 1;
-  let endA = a.length;
-  let endB = b.length;
-  while (endA > start && endB > start && equal(a[endA - 1], b[endB - 1])) {
-    endA -= 1;
-    endB -= 1;
-  }
-  const pairs: Array<[number, number]> = [];
-  for (let index = 0; index < start; index += 1) pairs.push([index, index]);
-  pairs.push(...myersMiddle({ a, b, a0: start, b0: start, n: endA - start, m: endB - start, equal, maxEdits }));
-  for (let offset = 0; endA + offset < a.length; offset += 1) pairs.push([endA + offset, endB + offset]);
-  return pairs;
-}
-
-type MyersRun<T> = {
-  a: T[];
-  b: T[];
-  a0: number;
-  b0: number;
-  n: number;
-  m: number;
-  equal: (x: T, y: T) => boolean;
-  maxEdits: number;
-};
-
-/** Whether the path onto diagonal k comes down from k+1 (else right from k-1). */
-function comesDown(furthest: (k: number) => number, k: number, d: number): boolean {
-  return k === -d || (k !== d && furthest(k - 1) < furthest(k + 1));
-}
-
-/** Follows matching items diagonally from (x, x-k). */
-function slide<T>(run: MyersRun<T>, x: number, k: number): number {
-  let end = x;
-  while (end < run.n && end - k < run.m && run.equal(run.a[run.a0 + end], run.b[run.b0 + end - k])) end += 1;
-  return end;
-}
-
-/** Forward pass: per edit count d, the furthest x reached on each diagonal
- * before step d. Null when the edit distance passes the cap. */
-function myersTrace<T>(run: MyersRun<T>): Int32Array[] | null {
-  const max = Math.min(run.n + run.m, run.maxEdits);
-  const offset = max + 1;
-  const v = new Int32Array(2 * max + 3);
-  const trace: Int32Array[] = [];
-  const furthest = (k: number) => v[offset + k];
-  for (let d = 0; d <= max; d += 1) {
-    trace.push(v.slice(offset - d - 1, offset + d + 2));
-    for (let k = -d; k <= d; k += 2) {
-      const x = slide(run, comesDown(furthest, k, d) ? furthest(k + 1) : furthest(k - 1) + 1, k);
-      v[offset + k] = x;
-      if (x >= run.n && x - k >= run.m) return trace;
-    }
-  }
-  return null;
-}
-
-/** Walks the trace back from (n, m); each step's diagonal run is a match. */
-function myersMatches<T>(run: MyersRun<T>, trace: Int32Array[]): Array<[number, number]> {
-  const pairs: Array<[number, number]> = [];
-  let x = run.n;
-  let y = run.m;
-  for (let d = trace.length - 1; d >= 0; d -= 1) {
-    const step = trace[d];
-    const furthest = (k: number) => step[k + d + 1];
-    const k = x - y;
-    const prevK = comesDown(furthest, k, d) ? k + 1 : k - 1;
-    const prevX = d === 0 ? 0 : furthest(prevK);
-    const prevY = d === 0 ? 0 : prevX - prevK;
-    for (; x > prevX && y > prevY; x -= 1, y -= 1) pairs.push([run.a0 + x - 1, run.b0 + y - 1]);
-    x = prevX;
-    y = prevY;
-  }
-  return pairs.reverse();
-}
-
-function myersMiddle<T>(run: MyersRun<T>): Array<[number, number]> {
-  const trace = myersTrace(run);
-  return trace ? myersMatches(run, trace) : [];
-}
-
-/** Matched index pairs of a longest common subsequence by Myers' O(ND)
- * algorithm alone, without the prefix and suffix trim (for tests). */
-export function myersCommonSubsequence<T>(
-  a: T[],
-  b: T[],
-  equal: (x: T, y: T) => boolean,
-  maxEdits = MAX_EDIT_DISTANCE,
-): Array<[number, number]> {
-  return myersMiddle({ a, b, a0: 0, b0: 0, n: a.length, m: b.length, equal, maxEdits });
-}
 
 function hunksOf<T>(base: T[], side: T[], sideIndex: 0 | 1, equal: (x: T, y: T) => boolean): Hunk[] {
   const hunks: Hunk[] = [];
@@ -353,9 +253,30 @@ function mergeObject(base: JsonObject, mine: JsonObject, theirs: JsonObject, sta
   return merged;
 }
 
+/** `side` with what it deleted while `other` changed it put back as it was,
+ * after the nearest earlier item it still has: a deletion must not take
+ * someone's newer words with it. */
+function withChangedItemsKept(side: JsonObject[], base: JsonObject[], other: JsonObject[], state: JsonMerge): JsonObject[] {
+  const kept = [...side];
+  const placeOf = (item: JsonObject) => kept.findIndex((candidate) => candidate.id === item.id);
+  let after = -1;
+  for (const item of base) {
+    const place = placeOf(item);
+    const theirCopy = other.find((candidate) => candidate.id === item.id);
+    if (place >= 0) after = place;
+    else if (theirCopy && !sameJson(theirCopy, item)) {
+      kept.splice(++after, 0, item);
+      state.conflicts += 1;
+    }
+  }
+  return kept;
+}
+
 /** Lists of things with ids: order merges like text, each item merges by key.
- * An item one side deleted stays deleted. */
-function mergeById(base: JsonObject[], mine: JsonObject[], theirs: JsonObject[], state: JsonMerge): JsonObject[] {
+ * An item one side deleted stays deleted, unless the other changed it. */
+function mergeById(base: JsonObject[], ownMine: JsonObject[], ownTheirs: JsonObject[], state: JsonMerge): JsonObject[] {
+  const mine = withChangedItemsKept(ownMine, base, ownTheirs, state);
+  const theirs = withChangedItemsKept(ownTheirs, base, ownMine, state);
   const idsOf = (list: JsonObject[]) => list.map((item) => item.id as string);
   const order = diff3(idsOf(base), idsOf(mine), idsOf(theirs), { equal: sameString, conflict: keepBothInsertionsElseMine });
   state.conflicts += order.conflicts;
@@ -403,6 +324,11 @@ export function mergeDraftContent(kind: MergeableKind, base: string, mine: strin
   const parsed = [parseJson(base), parseJson(mine), parseJson(theirs)];
   if (!parsed.every((item) => item.ok)) return { value: mine, conflicts: 1 };
   const [b, m, t] = parsed.map((item) => (item as { value: unknown }).value);
-  const merged = mergeDraftJson(b, m, t);
+  const merged = kind === "spreadsheet" ? mergeSpreadsheets(b, m, t) : mergeDraftJson(b, m, t);
   return { value: JSON.stringify(merged.value), conflicts: merged.conflicts };
+}
+
+function mergeSpreadsheets(base: unknown, mine: unknown, theirs: unknown): MergeResult<unknown> {
+  if (isWorkbook(base) && isWorkbook(mine) && isWorkbook(theirs)) return mergeWorkbooks(base, mine, theirs, mergeDraftJson);
+  return mergeDraftJson(base, mine, theirs);
 }

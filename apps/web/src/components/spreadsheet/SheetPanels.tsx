@@ -8,11 +8,11 @@ import { SHEET_FUNCTIONS } from "../../lib/sheet/formula/functions";
 import type { FunctionCategory } from "../../lib/sheet/formula/types";
 import { isError } from "../../lib/sheet/formula/values";
 import { formatCellValue } from "../../lib/sheet/numberFormat";
+import { type ListChoice, listAround, startsWithHeadings } from "../../lib/sheet/listRegion";
 import { SHEET_ACCENT_NAMES } from "../../lib/sheet/palette";
 import { pivotSourceFields } from "../../lib/sheet/pivot";
 import { fitPivotColumns } from "../../lib/sheet/pivotLayout";
 import type { WorkbookEngine } from "../../lib/sheet/recalc";
-import { tableRanges } from "../../lib/sheet/recalc";
 import {
   type AccentSlot,
   type CellOperator,
@@ -33,6 +33,7 @@ import {
   tableNameProblem,
 } from "../../lib/sheet/sheetModel";
 import { addSheet, cellInputText, getCell, removeDuplicateRows, setCellInput, setNote, sortRange, splitTextToColumns, updateSheet } from "../../lib/sheet/sheetOps";
+import { withHeadingRow, withTotalsRow, withoutTotalsRow } from "../../lib/sheet/tableOps";
 import { clearOwnColors, clearedForStyle, nextTableName } from "../../lib/sheet/tableStyles";
 import { RailSwitch } from "../RailSwitch";
 import { SheetChartView } from "./SheetChart";
@@ -395,45 +396,20 @@ function TablePanel(props: Props) {
   const suggestedName = nextTableName(workbook);
   const [draft, setDraft] = useState<SheetTable>(() => existing ?? { id: suggestedName, name: suggestedName, ref: formatRangeRef(region), accent: 1, tone: "medium", banded: true, totals: false, filterButtons: true });
   const [hasHeader, setHasHeader] = useState(() => rangeHasHeader(region, sheet.id, engine) || region.r1 === region.r2);
-  const nameProblem = draft.name !== existing?.name && taken.has(draft.name.toLowerCase()) ? "That name is already used." : tableNameProblem(draft.name);
+  const problemWith = (name: string) => (name.toLowerCase() !== existing?.name.toLowerCase() && taken.has(name.toLowerCase()) ? "That name is already used." : tableNameProblem(name));
+  const nameProblem = problemWith(draft.name);
   const range = parseRangeRef(draft.ref);
 
   /** `base` is the workbook to write into: a new style clears the fills that would hide it. */
   const apply = (next: SheetTable, label: string, base: Workbook = workbook) => {
-    let book = base;
-    let table = next;
-    if (!existing && !hasHeader && range) {
-      // Excel adds a header row above data that has none.
-      book = updateSheet(book, sheet.id, (current) => current);
-      let headed = book;
-      for (let col = range.c1; col <= range.c2; col += 1) headed = setCellInput(headed, sheet.id, range.r1, col, `Column${col - range.c1 + 1}`);
-      book = headed;
-      table = { ...next, ref: formatRangeRef(range) };
+    let changed = { workbook: base, table: next };
+    if (!existing && !hasHeader) changed = withHeadingRow(base, sheet.id, next);
+    if (existing && existing.totals !== next.totals) {
+      changed = next.totals ? withTotalsRow(base, sheet.id, next, (row, col) => engine.value(sheet.id, row, col)) : withoutTotalsRow(base, sheet.id, next);
     }
-    if (existing?.totals !== table.totals && range) {
-      const all = parseRangeRef(table.ref)!;
-      if (table.totals) {
-        // Grow by a totals row with SUBTOTAL formulas under numeric columns.
-        const totalsRow = all.r2 + 1;
-        table = { ...table, ref: formatRangeRef({ ...all, r2: totalsRow }) };
-        for (let col = all.c1; col <= all.c2; col += 1) {
-          const sample = engine.value(sheet.id, all.r1 + 1, col);
-          const input = col === all.c1 && typeof sample !== "number" ? "Total" : typeof sample === "number" ? `=SUBTOTAL(109,${cellKey(all.r1 + 1, col)}:${cellKey(all.r2, col)})` : "";
-          if (input) book = setCellInput(book, sheet.id, totalsRow, col, input);
-        }
-      } else if (existing?.totals) {
-        const ranges = tableRanges(existing);
-        if (ranges?.totals) {
-          book = updateSheet(book, sheet.id, (current) => {
-            const cells = { ...current.cells };
-            for (let col = ranges.all.c1; col <= ranges.all.c2; col += 1) delete cells[cellKey(ranges.totals!.r1, col)];
-            return { ...current, cells };
-          });
-          table = { ...table, ref: formatRangeRef({ ...ranges.all, r2: ranges.all.r2 - 1 }) };
-        }
-      }
-    }
-    const parsed = parseWorkbook({ ...book, sheets: book.sheets.map((item) => (item.id === sheet.id ? { ...item, tables: [...(item.tables ?? []).filter((t) => t.id !== existing?.id), table] } : item)) });
+    const { table } = changed;
+    const placed = (tables: SheetTable[] = []) => (existing ? tables.map((item) => (item.id === existing.id ? table : item)) : [...tables, table]);
+    const parsed = parseWorkbook(updateSheet(changed.workbook, sheet.id, (current) => ({ ...current, tables: placed(current.tables) })));
     if (parsed.ok) {
       onApply(parsed.workbook, label);
       setDraft(parsed.workbook.sheets.find((item) => item.id === sheet.id)?.tables?.find((t) => t.name === table.name) ?? table);
@@ -443,7 +419,7 @@ function TablePanel(props: Props) {
   const update = (patch: Partial<SheetTable>) => {
     const next = { ...draft, ...patch };
     setDraft(next);
-    if (!existing || readOnly || tableNameProblem(next.name)) return;
+    if (!existing || readOnly || problemWith(next.name)) return;
     apply(next, "Edited table", clearedForStyle(workbook, patch, { sheetId: sheet.id, tableId: existing.id }));
   };
 
@@ -813,16 +789,44 @@ function FindPanel(props: Props & { replace: boolean }) {
 
 /* ------------------------------------------------------------------ sort */
 
+/** Asks before a command separates some columns of a list from the rest of their rows. */
+function PartOfListChoice({ choice: { list, part }, whole, onChoose }: { choice: ListChoice; whole: string; onChoose: (range: CellRange) => void }) {
+  const [only, setOnly] = useState(false);
+  if (!part) return null;
+  const columns = part.c1 === part.c2 ? "column" : "columns";
+  return (
+    <>
+      <p className="sheet-panel-note">
+        You selected <strong>{formatRangeRef(part)}</strong>, which is part of a wider list, <strong>{formatRangeRef(list)}</strong>. {only ? `Only the selected ${columns} will move, so they will no longer line up with the rest of each row.` : "Each row will stay together."}
+      </p>
+      <RailSwitch
+        ariaLabel="What to work on"
+        block
+        value={only ? "part" : "list"}
+        onChange={(value) => { setOnly(value === "part"); onChoose(value === "part" ? part : list); }}
+        options={[{ value: "list", label: whole }, { value: "part", label: `Only ${part.c1 === part.c2 ? "this" : "these"} ${columns}` }]}
+      />
+    </>
+  );
+}
+
 function SortPanel(props: Props & { quickDesc: boolean }) {
   const { workbook, sheet, engine, readOnly, onApply, active, onClose } = props;
-  const region = useMemo(() => defaultRegion(props), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const choice = useMemo(() => listAround(sheet, engine, props.selection, active), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const region = choice.list;
   const [ref, setRef] = useState(formatRangeRef(region));
   const range = parseRangeRef(ref);
-  const [header, setHeader] = useState(() => rangeHasHeader(region, sheet.id, engine));
+  const [header, setHeader] = useState(() => startsWithHeadings(sheet, engine, region));
   const [levels, setLevels] = useState<{ col: number; desc: boolean }[]>([{ col: Math.min(Math.max(active.col, region.c1), region.c2), desc: props.quickDesc }]);
+  const choose = (next: CellRange) => {
+    setRef(formatRangeRef(next));
+    setHeader(startsWithHeadings(sheet, engine, next));
+    setLevels([{ ...levels[0], col: Math.min(Math.max(active.col, next.c1), next.c2) }]);
+  };
   const columns = range ? Array.from({ length: range.c2 - range.c1 + 1 }, (_, i) => range.c1 + i) : [];
   return (
     <div className="sheet-panel-stack">
+      <PartOfListChoice choice={choice} whole="Sort the whole list" onChoose={choose} />
       <Field label="Range to sort"><input value={ref} onChange={(event) => setRef(event.target.value.toUpperCase())} aria-invalid={!range} /></Field>
       <Check label="The first row is a header" checked={header} onChange={setHeader} />
       {levels.map((level, index) => (
@@ -930,12 +934,19 @@ function NamesPanel(props: Props) {
 
 function DuplicatesPanel(props: Props) {
   const { workbook, sheet, engine, readOnly, onApply } = props;
-  const region = useMemo(() => defaultRegion(props), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [header, setHeader] = useState(() => rangeHasHeader(region, sheet.id, engine));
+  const choice = useMemo(() => listAround(sheet, engine, props.selection, props.active), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [region, setRegion] = useState(choice.list);
+  const [header, setHeader] = useState(() => startsWithHeadings(sheet, engine, region));
   const columns = Array.from({ length: region.c2 - region.c1 + 1 }, (_, i) => region.c1 + i);
   const [picked, setPicked] = useState<Set<number>>(new Set(columns));
+  const choose = (next: CellRange) => {
+    setRegion(next);
+    setHeader(startsWithHeadings(sheet, engine, next));
+    setPicked(new Set(Array.from({ length: next.c2 - next.c1 + 1 }, (_, i) => next.c1 + i)));
+  };
   return (
     <div className="sheet-panel-stack">
+      <PartOfListChoice choice={choice} whole="Check the whole list" onChoose={choose} />
       <p className="sheet-panel-note">Rows in <strong>{formatRangeRef(region)}</strong> whose checked columns repeat an earlier row are removed.</p>
       <Check label="The first row is a header" checked={header} onChange={setHeader} />
       <div className="sheet-check-list">

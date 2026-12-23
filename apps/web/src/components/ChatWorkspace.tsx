@@ -11,11 +11,33 @@ import {
   type ComposerCommandToken,
   type KnowledgeCommandItem,
 } from "../lib/composerCommands";
+import {
+  changeComposer,
+  ahead,
+  returnHeldRequest,
+  type ComposerSlot,
+  type ComposerTools,
+  type HeldRequest,
+  type PendingAttachment,
+  type QueuedMessage,
+} from "../lib/composerDrafts";
+import { messageWithQuotes, splitMessageQuotes } from "../lib/messageQuotes";
+import { attachPastedFiles, useFileDrop } from "../lib/composerFiles";
+import { promptBlanks } from "../lib/promptBlanks";
+import { queueStatus, useMessageQueue } from "../lib/useMessageQueue";
+import { composerChoices, composerSlotOfNewChat, useComposerDraft } from "../lib/useComposerDraft";
 import { fileIconClass, fileKind } from "../lib/fileKinds";
 import { useCommandMenuFit } from "../lib/useCommandMenuFit";
 import { useComposerCommandToken } from "../lib/useComposerCommandToken";
 import { useKnowledgeFiles } from "../lib/useKnowledgeFiles";
 import { ComposerCommandMenu, KnowledgeMenuStatus } from "./ComposerCommandMenu";
+import { AskAboutSelection } from "./AskAboutSelection";
+import { PromptBlanksDialog } from "./PromptBlanksDialog";
+import { ToolApprovalRequest } from "./ToolApprovalRequest";
+import { QueuedMessages } from "./QueuedMessages";
+import { FolderUseLine } from "./FolderUseLine";
+import { ReadAloudButton } from "./ReadAloudButton";
+import { ComposerQuoteBlock } from "./ComposerQuoteBlock";
 import { ComposerFileBlock } from "./ComposerFileBlock";
 import {
   ReasoningAutoCheckbox,
@@ -37,6 +59,8 @@ import {
   StreamSwitch,
   ToolSwitch,
   agentOptionDetail,
+  lockedAgentsNote,
+  ownToolsOptionDetail,
   knowledgeOptionDetail,
   resourceListShows,
   resourceSectionIcon,
@@ -52,6 +76,7 @@ import { RailSwitch } from "./RailSwitch";
 import { MatterChooser } from "./MatterPicker";
 import { useChatMatter } from "./useChatMatter";
 import {
+  Archive,
   ArrowUpRight,
   BookOpen,
   Bot,
@@ -238,7 +263,6 @@ type ConnectorDef = {
   icon: ConnectorIcon;
   blurb: string;
 };
-type ComposerTools = { Knowledge: boolean; Web: boolean; Agent: boolean };
 type ComposerToolSummary = {
   key: string;
   label: string;
@@ -327,28 +351,6 @@ const CONNECTORS: ConnectorDef[] = [
 function supportsWebSearch(data: BootstrapData, model: ModelConfig | undefined) {
   return webSearchSupportedForModel(data, model);
 }
-
-type PendingAttachment = ChatAttachment & {
-  localId: string;
-  file?: File;
-  uploadStatus?: "ready" | "uploading" | "error";
-  uploadError?: string;
-};
-
-/** A document or deck request held unsent until the user picks Drafts or
- * chat. It keeps the composer settings it was sent with. */
-type PendingDraftHandoff = {
-  id: string;
-  kind: DraftHandoffOffer;
-  threadId: string;
-  text: string;
-  attachments: PendingAttachment[];
-  composerTools: ComposerTools;
-  knowledgeBaseId: string | null;
-  createdAtIso: string;
-  phase: "choosing" | "drafts" | "chat";
-  error: string | null;
-};
 
 let attachSeq = 0;
 function nextAttachmentId() {
@@ -862,13 +864,7 @@ function runtimeOptionsFromState(
   const selectedKnowledgeBase =
     enabledKnowledgeBases.find((knowledge) => knowledge.id === selectedKnowledgeBaseId) ?? enabledKnowledgeBases[0];
   const selectedKnowledgeIds = selectedKnowledgeBase ? [selectedKnowledgeBase.id] : [];
-  // Only tools this user may actually run: turned on, shared with one of
-  // their groups (or theirs), and not behind a switched-off MCP connector.
-  // Sending anything else made the server refuse the whole Agent-mode turn.
-  const lockHermes = hermesLocked(data);
-  const usableTools = data.tools.filter((tool) => toolUsableBy(data.me, tool)
-    && (!isMcpRuntimeTool(tool) || connectorEnabled(data.connectors, "mcp"))
-    && !(lockHermes && isHermesTool(tool)));
+  const usableTools = usableToolConfigs(data);
   const usableToolIds = new Set(usableTools.map((tool) => tool.id));
   const requestedToolIds = selectedToolIds.filter((id) => usableToolIds.has(id));
   const agentEnabled = composerTools.Agent || requestedToolIds.length > 0;
@@ -1075,7 +1071,18 @@ export function ChatWorkspace({
   onExplainModelAccess?: () => void;
 }) {
   const { activeThread, isSending, composerFocusToken } = chat;
-  const [draft, setDraft] = useState("");
+  const composer = useComposerDraft(data.me.id, chat);
+  const { slot: composerSlot, draft: unsent } = composer;
+  const { text: draft, quotes, attachments, fetchUrls, held: pendingHandoff, originalText: originalDraft } = unsent;
+  const { uploading: isUploadingAttachments, uploadError, improving: isImproving, improveError, dictationError } = unsent;
+  const { open: linkComposerOpen, text: linkDraft, error: linkError } = unsent.link;
+  // These write to this chat's message, even if another chat is open by then.
+  const {
+    text: setDraft, quotes: setQuotes, originalText: setOriginalDraft, attachments: setAttachments, fetchUrls: setFetchUrls, link: setLink,
+    toolIds: setSelectedToolIds, automationIds: setAutomationIds, knowledgeBaseId: setSelectedKnowledgeBaseId,
+    held: setPendingHandoff, uploading: setIsUploadingAttachments, uploadError: setUploadError,
+    improving: setIsImproving, improveError: setImproveError, dictationError: setDictationError,
+  } = composer.set;
   const [editingThreadTitle, setEditingThreadTitle] = useState(false);
   const [threadTitleDraft, setThreadTitleDraft] = useState("");
   const [threadTitleSaving, setThreadTitleSaving] = useState(false);
@@ -1085,43 +1092,17 @@ export function ChatWorkspace({
   const [citationDetailsOpen, setCitationDetailsOpen] = useState(false);
   const [focusedCitationMessageId, setFocusedCitationMessageId] = useState<string | null>(null);
   const { openDocument, documentViewerLayer } = useKnowledgeDocumentViewer(data.me.id);
-  // Web search defaults on whenever the selected model supports it; an
-  // effect below turns it back off if the user routes to an unsupported model.
-  const [composerTools, setComposerTools] = useState<ComposerTools>(() => ({
-    Knowledge: false,
-    Web: webSearchSupportedForModel(
-      data,
-      chat.enabledModels.find((model) => model.id === chat.model),
-    ),
-    Agent: false,
-  }));
-  const [selectedKnowledgeBaseId, setSelectedKnowledgeBaseId] = useState<string | null>(null);
   const [knowledgePickerOpen, setKnowledgePickerOpen] = useState(false);
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   // Fast–Smart reasoning level, or Auto, for the composer; sticky per user.
   const reasoning = useReasoningPreference(data.me.id);
   // Show replies as they stream in; sticky per user, display-only.
   const [streamResponses, setStreamResponses] = useState(() => loadLiveStreamPreference(data.me.id));
   const [askWhenUnclear, setAskWhenUnclear] = useState(() => loadAskPreference(data.me.id));
   const clarifyMode = askWhenUnclear ? "ask" : "decide";
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-  const stagedAttachmentsRef = useRef(attachments);
-  stagedAttachmentsRef.current = attachments;
-  const [isUploadingAttachments, setIsUploadingAttachments] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  // Ad-hoc web pages (≤3) fetched server-side as [U#] sources for the next message.
-  const [fetchUrls, setFetchUrls] = useState<string[]>([]);
-  const [linkComposerOpen, setLinkComposerOpen] = useState(false);
-  const [linkDraft, setLinkDraft] = useState("");
-  const [linkError, setLinkError] = useState<string | null>(null);
   // User message currently open in the inline prompt editor, if any.
   const [editingPromptId, setEditingPromptId] = useState<string | null>(null);
-  const [dictationError, setDictationError] = useState<string | null>(null);
-  const [isImproving, setIsImproving] = useState(false);
   const [improveRail, setImproveRail] = useState<"off" | "run" | "done">("off");
   const [improveProgress, setImproveProgress] = useState(0);
-  const [improveError, setImproveError] = useState<string | null>(null);
-  const [originalDraft, setOriginalDraft] = useState<string | null>(null);
   const [isComposerExpanded, setIsComposerExpanded] = useState(false);
   const [pendingToolApproval, setPendingToolApproval] = useState<PendingToolApproval | null>(null);
   const [toolApprovalNotice, setToolApprovalNotice] = useState<string | null>(null);
@@ -1138,13 +1119,12 @@ export function ChatWorkspace({
   const chatMatter = useChatMatter(chat, data, sendMenuOpen);
   const [shortcutQuery, setShortcutQuery] = useState("");
   const [resourceView, setResourceView] = useState<ResourceView>("tiles");
-  const [selectedToolIds, setSelectedToolIds] = useState<string[]>([]);
-  const [pendingAutomations, setPendingAutomations] = useState<Automation[]>([]);
+  const pendingAutomations = useMemo(
+    () => unsent.automationIds.flatMap((id) => data.automations.find((automation) => automation.id === id) ?? []),
+    [data.automations, unsent.automationIds],
+  );
   const commandListId = useId();
   const [customToolRun, setCustomToolRun] = useState<CustomToolRunState | null>(null);
-  const [pendingHandoff, setPendingHandoff] = useState<PendingDraftHandoff | null>(null);
-  const pendingHandoffRef = useRef<PendingDraftHandoff | null>(null);
-  pendingHandoffRef.current = pendingHandoff;
   const [handoffNudged, setHandoffNudged] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1160,6 +1140,7 @@ export function ChatWorkspace({
   const inspectorRef = useRef<HTMLElement | null>(null);
   useModalFocus(expandedComposerRef, isComposerExpanded, () => { if (!isImproving) setIsComposerExpanded(false); });
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const attachRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLDivElement | null>(null);
@@ -1259,8 +1240,10 @@ export function ChatWorkspace({
     setThreadTitleSaving(false);
     setThreadTitleError(null);
     setEditingPromptId(null);
-    setOriginalDraft(null);
     setIsComposerExpanded(false);
+    // "Improved" belongs to the chat whose prompt it was.
+    if (!isImproving) setImproveRail("off");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeThread?.id]);
 
   async function runCustomToolOnMessage(tool: ToolConfig, message: ChatMessage) {
@@ -1298,10 +1281,20 @@ export function ChatWorkspace({
   const assistantBrand = brand ?? data.currentTenant;
   const assistantLockup = brandLockup({ ...assistantBrand, chat_brand_name: assistantBrandName });
   const assistantIconSources = useMemo(() => compactBrandSources(assistantBrand), [assistantBrand]);
-  const agentProfiles = agentProfileOptions(data);
+  const agentProfiles = useMemo(() => agentProfileOptions(data), [data]);
   const lockedHermesAgents = lockedHermesAgentProfiles(data);
-  const selectedAgent = selectedAgentId ? agentProfiles.find((agent) => agent.id === selectedAgentId) : undefined;
+  const hasAgents = agentProfiles.length > 0;
+  const ownToolCount = useMemo(() => usableToolConfigs(data).length, [data]);
   const selectedModel = chat.enabledModels.find((model) => model.id === chat.model);
+  const enabledKnowledgeBases = data.knowledgeBases.filter((knowledge) => knowledge.enabled);
+  const { tools: composerTools, agent: selectedAgent, knowledgeBaseId: selectedKnowledgeBaseId } = composerChoices({
+    draft: unsent,
+    thread: activeThread,
+    agents: agentProfiles,
+    knowledgeBases: enabledKnowledgeBases,
+    webSupported: (agent) => supportsWebSearch(data, agent ?? selectedModel),
+  });
+  const selectedAgentId = selectedAgent?.id ?? null;
   // Code blocks in replies call the chat's selected model for AI edits, as
   // their own request: nothing is added to the thread.
   const codeEditAssist = useMemo<CodeEditAssist>(
@@ -1327,7 +1320,6 @@ export function ChatWorkspace({
   );
   const activeRouteModel = composerTools.Agent && selectedAgent ? selectedAgent : selectedModel;
   const webSearchAvailable = supportsWebSearch(data, activeRouteModel);
-  const enabledKnowledgeBases = data.knowledgeBases.filter((knowledge) => knowledge.enabled);
   // MCP servers this workspace can actually run. The workspace connector is a
   // real kill switch, so an admin turning MCP off empties this and disables
   // the composer switch rather than offering a control that cannot work.
@@ -1335,15 +1327,8 @@ export function ChatWorkspace({
   const selectedKnowledgeBase = selectedKnowledgeBaseId
     ? enabledKnowledgeBases.find((knowledge) => knowledge.id === selectedKnowledgeBaseId)
     : undefined;
+  const selectedToolIds = unsent.toolIds.filter((id) => availableMcpServers.some((tool) => tool.id === id));
   const selectedToolKey = selectedToolIds.join("|");
-  const availableMcpKey = useMemo(
-    () => JSON.stringify(availableMcpServers.map((tool) => tool.id)),
-    [availableMcpServers],
-  );
-  useEffect(() => {
-    const available = new Set<string>(JSON.parse(availableMcpKey));
-    setSelectedToolIds((current) => current.every((id) => available.has(id)) ? current : current.filter((id) => available.has(id)));
-  }, [availableMcpKey]);
 
   // Focus the composer when a new chat is started or a thread is opened.
   useEffect(() => {
@@ -1377,19 +1362,6 @@ export function ChatWorkspace({
     else bottomRef.current?.scrollIntoView?.({ block: "end", behavior: "smooth" });
   }, [activeThread?.id, messages.length, showConversation, isSending, pendingHandoff?.id]);
 
-  // Opening another chat, or starting a new one, returns a held request to
-  // the composer instead of leaving it attached to the wrong conversation.
-  const handoffFocusTokenRef = useRef(composerFocusToken);
-  useEffect(() => {
-    const newChatStarted = handoffFocusTokenRef.current !== composerFocusToken;
-    handoffFocusTokenRef.current = composerFocusToken;
-    const pending = pendingHandoffRef.current;
-    if (!pending || (pending.threadId === chat.activeId && !newChatStarted)) return;
-    setPendingHandoff(null);
-    restoreHandoffToComposer(pending);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.activeId, composerFocusToken]);
-
   useEffect(() => {
     if (!handoffNudged) return;
     const timer = window.setTimeout(() => setHandoffNudged(false), 900);
@@ -1421,50 +1393,12 @@ export function ChatWorkspace({
   }, [focusedCitationMessageId, messages]);
 
   useEffect(() => {
-    if (!composerTools.Agent) return;
-    if (selectedAgentId && agentProfiles.some((agent) => agent.id === selectedAgentId)) return;
-    setSelectedAgentId(agentProfiles[0]?.id ?? null);
-  }, [agentProfiles, composerTools.Agent, selectedAgentId]);
-
-  useEffect(() => {
-    if (!composerTools.Knowledge) return;
-    if (
-      selectedKnowledgeBaseId &&
-      enabledKnowledgeBases.some((knowledge) => knowledge.id === selectedKnowledgeBaseId)
-    ) {
-      return;
-    }
-    setSelectedKnowledgeBaseId(enabledKnowledgeBases[0]?.id ?? null);
-  }, [composerTools.Knowledge, enabledKnowledgeBases, selectedKnowledgeBaseId]);
-
-  useEffect(() => {
-    if (webSearchAvailable || !composerTools.Web) return;
-    setComposerTools((current) => ({ ...current, Web: false }));
-  }, [composerTools.Web, webSearchAvailable]);
-
-  // Opening a fresh chat re-arms the web search default, so turning it off
-  // only lasts for the chat where it was turned off.
-  useEffect(() => {
-    if (!activeThread || activeThread.messages.length > 0) return;
-    setComposerTools((current) => ({
-      ...current,
-      Web: webSearchSupportedForModel(
-        data,
-        chat.enabledModels.find((model) => model.id === chat.model),
-      ),
-    }));
-    // Deliberately narrow deps: only a new-chat signal should re-arm the
-    // default, not mid-chat model or data changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [composerFocusToken, activeThread?.id]);
-
-  useEffect(() => {
     if (!requestedAgentId) return;
     if (agentProfiles.some((agent) => agent.id === requestedAgentId)) {
-      setSelectedAgentId(requestedAgentId);
-      setComposerTools((current) => ({ ...current, Agent: true }));
+      composer.chooseAgent(requestedAgentId);
     }
     onRequestedAgentConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentProfiles, onRequestedAgentConsumed, requestedAgentId]);
 
   // Close transient composer menus on outside click / Escape.
@@ -1605,8 +1539,29 @@ export function ChatWorkspace({
     setCommandIndex((current) => Math.min(current, Math.max(commandItems.length - 1, 0)));
   }, [commandItems.length]);
 
+  // A picked prompt whose {{blanks}} are being filled in, and where in the
+  // message it goes. It belongs to the chat it was picked in.
+  const [promptToFill, setPromptToFill] = useState<{ slot: ComposerSlot; prompt: PromptTemplate; start: number | null; caret: number } | null>(null);
+
+  function focusMessage(caret?: number) {
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      textarea?.focus();
+      if (caret !== undefined) textarea?.setSelectionRange(caret, caret);
+    });
+  }
+
   function applyCommandItem(item: ComposerCommandItem) {
     let replacement = "";
+    const caret = textareaRef.current?.selectionStart ?? draft.length;
+    if (item.kind === "prompt" && promptBlanks(item.prompt.content).length > 0) {
+      const picked = { slot: composerSlot, prompt: item.prompt, start: commandToken?.start ?? null, caret };
+      setSendMenuOpen(false);
+      clearCommandToken();
+      // The list hands the keyboard back as it closes, so the dialog opens after.
+      requestAnimationFrame(() => setPromptToFill(picked));
+      return;
+    }
     if (item.kind === "knowledge-base" || item.kind === "knowledge-file") {
       void pullInKnowledge(item);
     } else if (item.kind === "prompt") {
@@ -1616,15 +1571,13 @@ export function ChatWorkspace({
     } else if (item.kind === "skill") {
       setAttachments((prev) => [...prev, describeFile(skillAttachmentFile(item.skill))]);
     } else if (item.kind === "automation") {
-      setPendingAutomations((current) =>
-        current.some((entry) => entry.id === item.automation.id) ? current : [...current, item.automation],
+      setAutomationIds((current) =>
+        current.includes(item.automation.id) ? current : [...current, item.automation.id],
       );
     } else {
-      setComposerTools((current) => ({ ...current, Agent: true }));
-      setSelectedAgentId(item.agent.id);
+      composer.chooseAgent(item.agent.id);
       replacement = `@${item.name} `;
     }
-    const caret = textareaRef.current?.selectionStart ?? draft.length;
     const applied = applyCommandText(draft, commandToken?.start ?? null, caret, replacement);
     if (item.kind !== "mcp-tool" && item.kind !== "automation") setSendMenuOpen(false);
     setDraft(applied.text);
@@ -1641,7 +1594,7 @@ export function ChatWorkspace({
   async function pullInKnowledge(item: Extract<ComposerCommandItem, { kind: "knowledge-base" | "knowledge-file" }>) {
     const documentId = item.kind === "knowledge-file" ? item.doc.id : undefined;
     const localId = `knowledge:${item.base.id}:${documentId ?? ""}`;
-    if (stagedAttachmentsRef.current.some((staged) => staged.localId === localId)) return;
+    if (composerSlot.value.attachments.some((staged) => staged.localId === localId)) return;
     setUploadError(null);
     setAttachments((prev) => [
       ...prev,
@@ -1658,7 +1611,7 @@ export function ChatWorkspace({
         knowledge_config_id: item.base.id,
         document_id: documentId,
       });
-      if (!stagedAttachmentsRef.current.some((staged) => staged.localId === localId)) {
+      if (!composerSlot.value.attachments.some((staged) => staged.localId === localId)) {
         if (saved.id) takeBackAttachment(saved.id);
         return;
       }
@@ -1701,17 +1654,68 @@ export function ChatWorkspace({
     storeAskPreference(data.me.id, enabled);
   }
 
+  /** Writing in an archived chat brings it back to the list, where the reply can be found. */
+  function restoreArchivedChat() {
+    if (activeThread?.archived) chat.restoreThread(activeThread.id);
+  }
+
+  function sendMessageNow({ quotes, text, attachments, runtime }: Omit<QueuedMessage, "id" | "toolIds">) {
+    composer.startChat();
+    restoreArchivedChat();
+    chat.sendMessage(messageWithQuotes(quotes, text), attachments, runtime);
+  }
+
+  /** Exchanges each tool approval the person gave for a signed token the
+   * server trusts; it ignores the plain ids. Tokens are short-lived, so a
+   * message that waits gets its own when it goes. */
+  async function withToolApprovals(message: QueuedMessage): Promise<QueuedMessage> {
+    const approved = message.runtime.approvedToolConfigIds ?? [];
+    const tokens = await Promise.all(approved.map((toolId) => approveMcpTool(data.me.id, toolId).catch(() => null)));
+    return { ...message, runtime: { ...message.runtime, approvalTokens: tokens.filter((token): token is string => Boolean(token)) } };
+  }
+
+  const messageQueue = useMessageQueue({
+    composer,
+    status: queueStatus(isSending, messages[messages.length - 1]),
+    prepare: withToolApprovals,
+    send: sendMessageNow,
+  });
+
+  /** Sends a message, or lets it wait for the reply that was being written when
+   * it was sent, even if that reply ended while its files were going up. */
+  async function sendInTurn(message: QueuedMessage) {
+    if (isSending || messageQueue.isWriting()) messageQueue.add(message);
+    else sendMessageNow(await withToolApprovals(message));
+  }
+
+  function changeQueuedMessage(message: QueuedMessage) {
+    messageQueue.remove(message.id);
+    changeComposer(composerSlot, (now) => ({
+      ...ahead({ ...message, attachments: message.attachments.map(describeUploadedAttachment) }, now),
+      toolIds: [...new Set([...message.toolIds, ...now.toolIds])],
+      fetchUrls: [...new Set([...(message.runtime.fetchUrls ?? []), ...now.fetchUrls])].slice(0, MAX_FETCH_URLS),
+    }));
+    textareaRef.current?.focus();
+  }
+
+  function removeQueuedMessage(message: QueuedMessage) {
+    messageQueue.remove(message.id);
+    message.attachments.forEach((file) => file.id && takeBackAttachment(file.id));
+    textareaRef.current?.focus();
+  }
+
   function answerQuestions(message: ChatMessage, response: ClarifyResponse) {
+    restoreArchivedChat();
     chat.answerQuestions(message.id, response);
   }
 
   /** "Always decide for me": no more questions, and this one is decided too. */
   function alwaysDecide(message: ChatMessage) {
     setAskPreference(false);
-    chat.answerQuestions(message.id, { kind: "decide" });
+    answerQuestions(message, { kind: "decide" });
   }
 
-  async function submitDraft(toolOverrides?: Partial<ComposerTools>, approvedToolConfigIds: string[] = []) {
+  async function submitDraft(approvedToolConfigIds: string[] = []) {
     const text = draft.trim();
     const queuedAutomations = pendingAutomations;
     // One request at a time: the held one needs an answer first.
@@ -1721,7 +1725,7 @@ export function ChatWorkspace({
     }
     if (
       (!text && attachments.length === 0 && queuedAutomations.length === 0) ||
-      isSending ||
+      (isSending && queuedAutomations.length > 0) ||
       isImproving ||
       isComposerExpanded ||
       isUploadingAttachments ||
@@ -1736,12 +1740,15 @@ export function ChatWorkspace({
     // here — it is never re-sent as a separate chat message. Attachments
     // cannot ride an automation run, so they stay staged in the composer.
     if (queuedAutomations.length > 0) {
-      setPendingAutomations([]);
+      setAutomationIds([]);
       clearCommandToken();
+      composer.startChat();
+      restoreArchivedChat();
       for (const automation of queuedAutomations) {
-        await chat.runAutomationNow(automation, text || undefined);
+        await chat.runAutomationNow(automation, text ? messageWithQuotes(quotes, text) : undefined);
       }
       setDraft((current) => current === draft ? "" : current);
+      setQuotes((current) => current.filter((quote) => !quotes.includes(quote)));
       setOriginalDraft(null);
       return;
     }
@@ -1749,7 +1756,6 @@ export function ChatWorkspace({
     // Agent mode, tools, and fetched links only work in chat, so those stay.
     const handoffOffer =
       onSendToDrafts &&
-      !toolOverrides &&
       approvedToolConfigIds.length === 0 &&
       !composerTools.Agent &&
       selectedToolIds.length === 0 &&
@@ -1762,8 +1768,8 @@ export function ChatWorkspace({
       setPendingHandoff({
         id: `handoff-${Date.now()}`,
         kind: handoffOffer,
-        threadId: chat.activeId,
         text,
+        quotes,
         attachments,
         composerTools,
         knowledgeBaseId: selectedKnowledgeBaseId,
@@ -1772,6 +1778,7 @@ export function ChatWorkspace({
         error: null,
       });
       setDraft("");
+      setQuotes([]);
       setOriginalDraft(null);
       setAttachments([]);
       clearCommandToken();
@@ -1781,15 +1788,11 @@ export function ChatWorkspace({
     }
     setUploadError(null);
     setToolApprovalNotice(null);
-    const nextComposerTools = toolOverrides ? { ...composerTools, ...toolOverrides } : composerTools;
-    if (toolOverrides) {
-      setComposerTools(nextComposerTools);
-    }
     setSendMenuOpen(false);
 
     const approvalRequest = pendingMcpApprovalFromState(
       data,
-      nextComposerTools,
+      composerTools,
       selectedAgentId,
       selectedKnowledgeBaseId,
       selectedToolIds,
@@ -1818,7 +1821,7 @@ export function ChatWorkspace({
       }
       const runtime = runtimeOptionsFromState(
         data,
-        nextComposerTools,
+        composerTools,
         uploadedAttachments,
         selectedAgentId,
         selectedKnowledgeBaseId,
@@ -1832,26 +1835,23 @@ export function ChatWorkspace({
       runtime.workSteps = true;
       const approvedRuntimeToolIds = (runtime.toolConfigIds ?? []).filter((toolId) => approvedToolIds.has(toolId));
       runtime.approvedToolConfigIds = approvedRuntimeToolIds;
-      // Exchange each user approval for a signed token the backend trusts; the
-      // plain id list above is ignored server-side.
-      runtime.approvalTokens = (
-        await Promise.all(approvedRuntimeToolIds.map((toolId) => approveMcpTool(data.me.id, toolId).catch(() => null)))
-      ).filter((token): token is string => Boolean(token));
-      chat.sendMessage(text, uploadedAttachments, runtime);
+      const message: QueuedMessage = {
+        id: nextAttachmentId(), text, quotes, attachments: uploadedAttachments, toolIds: selectedToolIds, runtime,
+      };
+      await sendInTurn(message);
       // Uploading can take long enough for the user to stage the next turn.
       // Clear only the snapshot sent here, never edits or files added meanwhile.
       const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.localId));
       const sentToolIds = new Set(selectedToolIds);
       const sentUrls = new Set(fetchUrls);
       setDraft((current) => current === draft ? "" : current);
+      setQuotes((current) => current.filter((quote) => !quotes.includes(quote)));
       setOriginalDraft(null);
       setAttachments((current) => current.filter((attachment) => !sentAttachmentIds.has(attachment.localId)));
       setSelectedToolIds((current) => current.filter((id) => !sentToolIds.has(id)));
       clearCommandToken();
       setFetchUrls((current) => current.filter((url) => !sentUrls.has(url)));
-      setLinkComposerOpen(false);
-      setLinkDraft((current) => current === linkDraft ? "" : current);
-      setLinkError(null);
+      setLink((current) => ({ open: false, text: current.text === linkDraft ? "" : current.text, error: null }));
     } catch (error) {
       const message = error instanceof Error ? error.message : "Could not upload the attachment.";
       setUploadError(message);
@@ -1888,29 +1888,21 @@ export function ChatWorkspace({
     return [...existingAttachments.map(toChatAttachment), ...newUploads];
   }
 
-  /** Puts a held request back in the composer, ahead of anything typed since. */
-  function restoreHandoffToComposer(pending: PendingDraftHandoff) {
-    setDraft((current) => (current.trim() ? `${pending.text}\n\n${current}` : pending.text));
-    setAttachments((current) => [...pending.attachments, ...current]);
-  }
-
   function editPendingHandoff() {
-    const pending = pendingHandoffRef.current;
-    if (!pending || pending.phase !== "choosing") return;
-    setPendingHandoff(null);
-    restoreHandoffToComposer(pending);
+    if (pendingHandoff?.phase !== "choosing") return;
+    returnHeldRequest(composerSlot);
     requestAnimationFrame(() => textareaRef.current?.focus());
   }
 
   /** "Continue in chat": send the held request exactly as it was sent. */
   async function continuePendingHandoffInChat() {
-    const pending = pendingHandoffRef.current;
-    if (!pending || pending.phase !== "choosing" || isSending) return;
+    const pending = composerSlot.value.held;
+    if (!pending || pending.phase !== "choosing") return;
     setPendingHandoff({ ...pending, phase: "chat", error: null });
     try {
       const uploaded = await uploadPendingAttachments(pending.attachments);
       // The user opened another chat while files uploaded; the request went back to the composer.
-      if (pendingHandoffRef.current?.id !== pending.id) return;
+      if (composerSlot.value.held?.id !== pending.id) return;
       const runtime = runtimeOptionsFromState(
         data,
         pending.composerTools,
@@ -1925,9 +1917,10 @@ export function ChatWorkspace({
       runtime.clarifyMode = clarifyMode;
       runtime.workSteps = true;
       setPendingHandoff(null);
-      chat.sendMessage(pending.text, uploaded, runtime);
+      const { text, quotes } = pending;
+      await sendInTurn({ id: nextAttachmentId(), text, quotes, attachments: uploaded, toolIds: [], runtime });
     } catch (error) {
-      if (pendingHandoffRef.current?.id !== pending.id) return;
+      if (composerSlot.value.held?.id !== pending.id) return;
       setPendingHandoff({ ...pending, phase: "choosing", error: readableError(error, "Could not upload the attachment.") });
     }
   }
@@ -1935,12 +1928,12 @@ export function ChatWorkspace({
   /** "Write in Drafts" / "Build in deck editor": hand the request, its files,
    * its settings, and the earlier conversation to Drafts, which starts it. */
   async function openPendingHandoffInDrafts() {
-    const pending = pendingHandoffRef.current;
+    const pending = composerSlot.value.held;
     if (!pending || pending.phase !== "choosing" || !onSendToDrafts) return;
     setPendingHandoff({ ...pending, phase: "drafts", error: null });
     try {
       const uploaded = await uploadPendingAttachments(pending.attachments);
-      if (pendingHandoffRef.current?.id !== pending.id) return;
+      if (composerSlot.value.held?.id !== pending.id) return;
       const knowledgeBase = pending.composerTools.Knowledge
         ? enabledKnowledgeBases.find((knowledge) => knowledge.id === pending.knowledgeBaseId) ?? enabledKnowledgeBases[0]
         : undefined;
@@ -1948,7 +1941,7 @@ export function ChatWorkspace({
       const request: DraftHandoffRequest = {
         id: pending.id,
         kind: pending.kind,
-        prompt: pending.text,
+        prompt: messageWithQuotes(pending.quotes, pending.text),
         webSearch: pending.composerTools.Web,
         modelId: chat.model || null,
         knowledgeIds: knowledgeBase ? [knowledgeBase.id] : [],
@@ -1962,7 +1955,7 @@ export function ChatWorkspace({
       setPendingHandoff(null);
       onSendToDrafts(request);
     } catch (error) {
-      if (pendingHandoffRef.current?.id !== pending.id) return;
+      if (composerSlot.value.held?.id !== pending.id) return;
       setPendingHandoff({ ...pending, phase: "choosing", error: readableError(error, "Could not upload the attachment.") });
     }
   }
@@ -1976,7 +1969,7 @@ export function ChatWorkspace({
    * only replaced on success — a failed call changes nothing. */
   async function improveDraftPrompt() {
     const text = draft.trim();
-    if (!text || isImproving || isSending) return;
+    if (!text || isImproving) return;
     if (!chat.model || chat.enabledModels.length === 0) return;
     setImproveError(null);
     setIsImproving(true);
@@ -1994,6 +1987,9 @@ export function ChatWorkspace({
           ? `Connected tools/MCP servers available to the send: ${toolNames.join(", ")}. The prompt may direct how to use them.`
           : null,
         composerTools.Web ? "Web search will run for the send; the prompt may say what to look up." : null,
+        quotes.length > 0
+          ? `The prompt asks about this passage of an earlier reply, which is sent with it:\n${quotes.map((quote) => quote.text).join("\n\n")}`
+          : null,
         attachments.length > 0
           ? `Files staged with the message: ${attachments.map((file) => file.name).join(", ")}.`
           : null,
@@ -2025,7 +2021,7 @@ export function ChatWorkspace({
       }
       setOriginalDraft((current) => current ?? draft);
       setDraft(improved);
-      textareaRef.current?.focus();
+      if (composer.isShown()) textareaRef.current?.focus();
     } catch (error) {
       setImproveError(
         error instanceof ChatRequestError && error.message
@@ -2038,7 +2034,7 @@ export function ChatWorkspace({
   }
 
   function restoreOriginalDraft() {
-    if (originalDraft === null || isImproving || isSending) return;
+    if (originalDraft === null || isImproving) return;
     setDraft(originalDraft);
     setOriginalDraft(null);
     setImproveError(null);
@@ -2050,25 +2046,37 @@ export function ChatWorkspace({
     const approvedToolIds = pendingToolApproval.toolIds;
     setPendingToolApproval(null);
     setToolApprovalNotice(null);
-    void submitDraft(undefined, approvedToolIds);
+    void submitDraft(approvedToolIds);
   }
 
   function denyPendingToolRun() {
     setPendingToolApproval(null);
-    setToolApprovalNotice("MCP tool run denied. No message was sent.");
+    setToolApprovalNotice("Not allowed. Your message was not sent.");
   }
 
+  function attachFiles(files: File[]) {
+    if (files.length) setAttachments((prev) => [...prev, ...files.map(describeFile)]);
+  }
+
+  const { dragging: isDraggingFiles, dropHandlers } = useFileDrop(({ files, hasFolder }) => {
+    attachFiles(files);
+    setUploadError(hasFolder ? "A folder cannot be attached. Open it and choose the files you need." : null);
+    textareaRef.current?.focus();
+  });
+
   function onFilesSelected(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.target.files ?? []);
-    if (files.length) {
-      setAttachments((prev) => [...prev, ...files.map(describeFile)]);
-    }
+    attachFiles(Array.from(event.target.files ?? []));
     // Reset so selecting the same file again still fires onChange.
     event.target.value = "";
   }
 
+  function askAbout(text: string) {
+    setQuotes((current) => (current.some((quote) => quote.text === text) ? current : [...current, { id: nextAttachmentId(), text }]));
+    textareaRef.current?.focus();
+  }
+
   function removeAttachment(id: string) {
-    const removed = stagedAttachmentsRef.current.find((item) => item.localId === id);
+    const removed = composerSlot.value.attachments.find((item) => item.localId === id);
     setAttachments((prev) => prev.filter((item) => item.localId !== id));
     setUploadError(null);
     if (removed?.id) takeBackAttachment(removed.id);
@@ -2084,7 +2092,7 @@ export function ChatWorkspace({
   /** A staged file opens like a sent one, which takes an uploaded copy. It stays
    * staged, and sending uses that copy instead of uploading again. */
   async function viewStagedAttachment(localId: string) {
-    const staged = stagedAttachmentsRef.current.find((item) => item.localId === localId);
+    const staged = composerSlot.value.attachments.find((item) => item.localId === localId);
     if (!staged || staged.uploadStatus === "uploading") return;
     if (staged.id) {
       openDocument({ kind: "attachment", attachmentId: staged.id, chunkId: null });
@@ -2097,12 +2105,12 @@ export function ChatWorkspace({
     marked({ uploadStatus: "uploading", uploadError: undefined });
     try {
       const [uploaded] = await uploadPendingAttachments([staged]);
-      if (!stagedAttachmentsRef.current.some((item) => item.localId === localId)) {
+      if (!composerSlot.value.attachments.some((item) => item.localId === localId)) {
         if (uploaded.id) takeBackAttachment(uploaded.id);
         return;
       }
       marked({ ...uploaded, file: undefined, uploadStatus: "ready" });
-      if (uploaded.id) openDocument({ kind: "attachment", attachmentId: uploaded.id, chunkId: null });
+      if (uploaded.id && composer.isShown()) openDocument({ kind: "attachment", attachmentId: uploaded.id, chunkId: null });
     } catch (error) {
       const message = readableError(error, "Could not upload the attachment.");
       setUploadError(message);
@@ -2119,14 +2127,15 @@ export function ChatWorkspace({
 
   function openLinkComposer() {
     setAttachMenuOpen(false);
-    setLinkComposerOpen(true);
-    setLinkError(null);
+    setLink((current) => ({ ...current, open: true, error: null }));
   }
 
   function closeLinkComposer() {
-    setLinkComposerOpen(false);
-    setLinkDraft("");
-    setLinkError(null);
+    setLink({ open: false, text: "", error: null });
+  }
+
+  function setLinkError(error: string | null) {
+    setLink((current) => ({ ...current, error }));
   }
 
   function addFetchUrl() {
@@ -2155,8 +2164,7 @@ export function ChatWorkspace({
       return;
     }
     setFetchUrls((current) => [...current, value]);
-    setLinkDraft("");
-    setLinkError(null);
+    setLink((current) => ({ ...current, text: "", error: null }));
   }
 
   function removeFetchUrl(url: string) {
@@ -2351,10 +2359,12 @@ export function ChatWorkspace({
     const stagedAttachments = (message.attachments ?? []).map(describeUploadedAttachment);
     if (!text && stagedAttachments.length === 0) return false;
     chat.newChat();
-    setDraft(text);
-    setAttachments(stagedAttachments);
-    setUploadError(null);
-    setSelectedToolIds([]);
+    // Ahead of anything already waiting there, so neither is lost.
+    changeComposer(composerSlotOfNewChat(data.me.id, chat.threads), (waiting) => ({
+      ...ahead({ text, quotes: [], attachments: stagedAttachments }, waiting),
+      uploadError: null,
+      toolIds: [],
+    }));
     clearCommandToken();
     setPendingToolApproval(null);
     requestAnimationFrame(() => {
@@ -2369,21 +2379,22 @@ export function ChatWorkspace({
     key: tool.id, label: tool.name, title: tool.name, icon: Plug,
   })), ...pendingAutomations.map((automation) => ({ key: automation.id, label: automation.name, title: `${automation.name} runs when you send`, icon: Play }))];
   const activeToolCount = activeToolSummaries.length;
-  const singleActiveTool = activeToolSummaries.length === 1 ? activeToolSummaries[0] : null;
-  const SingleActiveToolIcon = singleActiveTool?.icon;
+  // The agent is who answers, so it is named even when other tools are on.
+  const namedTool = activeToolCount === 1 ? activeToolSummaries[0] : activeToolSummaries.find((summary) => summary.key === "Agent");
+  const NamedToolIcon = namedTool?.icon;
   const activeToolsTitle = activeToolSummaries.map((summary) => summary.title).join(" · ");
   const sessionToolNames = [...new Set(activeToolSummaries.map((summary) => summary.label))];
   const canSend =
     chat.enabledModels.length > 0 &&
     (draft.trim().length > 0 || attachments.length > 0 || pendingAutomations.length > 0) &&
-    !isSending &&
+    !(isSending && pendingAutomations.length > 0) &&
     !isImproving &&
     !isComposerExpanded &&
     !isUploadingAttachments &&
     !attachments.some(isArrivingAttachment) &&
     !pendingHandoff;
   const canOpenSendOptions =
-    chat.enabledModels.length > 0 && !isSending && !isUploadingAttachments && !isComposerExpanded;
+    chat.enabledModels.length > 0 && !isUploadingAttachments && !isComposerExpanded;
   const hasDraftText = draft.trim().length > 0;
 
   /** Each tile reports what is switched on inside it, since its list is out of sight. */
@@ -2411,30 +2422,25 @@ export function ChatWorkspace({
     });
   }
 
-  function toggleComposerTool(tool: keyof ComposerTools) {
-    setComposerTools((current) => {
-      const next = { ...current, [tool]: !current[tool] };
-      if (tool === "Agent" && next.Agent && !selectedAgentId) {
-        setSelectedAgentId(agentProfiles[0]?.id ?? null);
-      }
-      return next;
-    });
+  /** Switching the agent on again brings back the one used last. */
+  function toggleAgent() {
+    const agent = agentProfiles.find((candidate) => candidate.id === unsent.agentId) ?? agentProfiles[0];
+    composer.chooseAgent(composerTools.Agent ? null : agent?.id ?? null);
+    if (!agent) composer.set.tools((current) => ({ ...current, Agent: !composerTools.Agent }));
   }
 
   function toggleKnowledgeTool() {
     const nextEnabled = !composerTools.Knowledge;
-    setComposerTools((current) => ({ ...current, Knowledge: nextEnabled }));
+    composer.set.tools((current) => ({ ...current, Knowledge: nextEnabled }));
     setKnowledgePickerOpen(nextEnabled);
-    if (nextEnabled && !selectedKnowledgeBaseId) {
-      setSelectedKnowledgeBaseId(enabledKnowledgeBases[0]?.id ?? null);
-    }
   }
 
   function clearComposerTools() {
-    setComposerTools({ Knowledge: false, Web: false, Agent: false });
+    composer.chooseAgent(null);
+    composer.set.tools({ Knowledge: false, Web: false, Agent: false });
     setKnowledgePickerOpen(false);
     setSelectedToolIds([]);
-    setPendingAutomations([]);
+    setAutomationIds([]);
   }
 
   const composerForm = (
@@ -2485,6 +2491,20 @@ export function ChatWorkspace({
         onChange={onFilesSelected}
       />
 
+      {quotes.length > 0 && (
+        <div className="attach-tray">
+          {quotes.map((quote) => (
+            <ComposerQuoteBlock
+              key={quote.id}
+              text={quote.text}
+              onRemove={() => {
+                setQuotes((current) => current.filter((item) => item.id !== quote.id));
+                textareaRef.current?.focus();
+              }}
+            />
+          ))}
+        </div>
+      )}
       {attachments.length > 0 && (
         <div className="attach-tray">
           {attachments.map((file) => (
@@ -2550,8 +2570,8 @@ export function ChatWorkspace({
                   fontSize: "var(--control-font-size)",
                 }}
                 onChange={(event) => {
-                  setLinkDraft(event.target.value);
-                  setLinkError(null);
+                  const text = event.target.value;
+                  setLink((current) => ({ ...current, text, error: null }));
                 }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
@@ -2600,39 +2620,12 @@ export function ChatWorkspace({
       )}
       {toolApprovalNotice && <p className="composer-approval-note">{toolApprovalNotice}</p>}
       {pendingToolApproval && (
-        <div className="composer-approval-request" role="status" aria-live="polite">
-          <div className="composer-approval-copy">
-            <ShieldCheck size={18} />
-            <span>
-              <strong>Approve MCP tool run?</strong>
-              <small>
-                {pendingToolApproval.toolNames.join(", ")} will run
-                {pendingToolApproval.agentName ? ` through ${pendingToolApproval.agentName}` : ""} before this message
-                is sent.
-              </small>
-            </span>
-          </div>
-          <div className="composer-approval-actions">
-            <button
-              type="button"
-              className="composer-approval-deny"
-              data-tooltip="Deny this MCP tool run and keep the message unsent"
-              onClick={denyPendingToolRun}
-            >
-              <X size={15} />
-              Deny
-            </button>
-            <button
-              type="button"
-              className="composer-approval-approve"
-              data-tooltip="Approve this MCP tool run and send the message now"
-              onClick={approvePendingToolRun}
-            >
-              <Check size={15} />
-              Approve
-            </button>
-          </div>
-        </div>
+        <ToolApprovalRequest
+          names={pendingToolApproval.toolNames}
+          agentName={pendingToolApproval.agentName}
+          onApprove={approvePendingToolRun}
+          onDeny={denyPendingToolRun}
+        />
       )}
 
       {commandMenuVisible && commandToken && (
@@ -2661,9 +2654,10 @@ export function ChatWorkspace({
         aria-autocomplete="list"
         aria-controls={commandMenuVisible ? commandListId : undefined}
         aria-activedescendant={commandMenuVisible && commandItems[commandIndex] ? `${commandListId}-${commandIndex}` : undefined}
-        placeholder={chat.enabledModels.length ? "Ask anything..." : "Connect a model provider to start chatting..."}
+        placeholder={composerPlaceholder({ hasModel: chat.enabledModels.length > 0, asksAboutPassage: quotes.length > 0, agentName: selectedAgent?.name })}
         readOnly={isImproving}
         value={draft}
+        onPaste={(event) => attachPastedFiles(event, attachFiles)}
         onChange={(event) => {
           setDraft(event.target.value);
           updateCommandToken(event.target);
@@ -2755,14 +2749,16 @@ export function ChatWorkspace({
           <div className="composer-context-tools">
           {activeToolSummaries.length > 0 && (
             <div
-              className={`composer-tools-status is-on ${singleActiveTool ? "is-single" : "is-multiple"}`}
-              aria-label={`${activeToolCount} tool${activeToolCount === 1 ? "" : "s"} on`}
+              className={`composer-tools-status is-on ${namedTool ? "is-single" : "is-multiple"}`}
+              role="group"
+              aria-label={`${activeToolCount} tool${activeToolCount === 1 ? "" : "s"} on. ${activeToolsTitle}`}
               data-tooltip={activeToolsTitle}
             >
-              {singleActiveTool && SingleActiveToolIcon ? (
+              {namedTool && NamedToolIcon ? (
                 <>
-                  <SingleActiveToolIcon size={16} />
-                  <span>{singleActiveTool.label}</span>
+                  <NamedToolIcon size={16} />
+                  <span>{namedTool.label}</span>
+                  {activeToolCount > 1 && <b>+{activeToolCount - 1}</b>}
                 </>
               ) : (
                 <>
@@ -2787,15 +2783,18 @@ export function ChatWorkspace({
         <div className="send-actions" ref={sendRef}>
           <div className={`composer-draft-actions${hasDraftText ? " has-text" : ""}`}>
             <DictationControl
+              // Words spoken for one chat are never written into another.
+              key={composerSlot.id}
+              keepWordsOnLeave
               userId={data.me.id}
-              disabled={isSending || isImproving}
+              disabled={isImproving}
               onError={setDictationError}
               onTranscript={(text) => {
                 setDraft((current) => {
                   if (!current.trim()) return text;
                   return `${current.replace(/\s+$/, "")} ${text}`;
                 });
-                textareaRef.current?.focus();
+                if (composer.isShown()) textareaRef.current?.focus();
               }}
             />
             {hasDraftText && (
@@ -2806,7 +2805,7 @@ export function ChatWorkspace({
                 style={isComposerExpanded ? { display: "none" } : undefined}
                 aria-label="Expand prompt editor"
                 data-tooltip="Open this draft in a larger editor for review"
-                disabled={isSending || isImproving}
+                disabled={isImproving}
                 onClick={() => setIsComposerExpanded(true)}
               >
                 <Maximize2 size={16} />
@@ -2818,7 +2817,7 @@ export function ChatWorkspace({
                 className="prompt-restore-button"
                 aria-label="Restore original prompt"
                 data-tooltip="Restore the draft from before the last AI improvement"
-                disabled={isSending || isImproving}
+                disabled={isImproving}
                 onClick={restoreOriginalDraft}
               >
                 <Undo2 size={16} />
@@ -2835,7 +2834,7 @@ export function ChatWorkspace({
                   ? "Improving your prompt..."
                   : "Rewrite your prompt with AI — clearer wording and more detail, grounded in any attached knowledge, tools, and files"
               }
-              disabled={!hasDraftText || isImproving || isSending || chat.enabledModels.length === 0}
+              disabled={!hasDraftText || isImproving || chat.enabledModels.length === 0}
               onClick={() => void improveDraftPrompt()}
             >
               <PromptImproveIcon />
@@ -2854,7 +2853,9 @@ export function ChatWorkspace({
                 ? "Collapse the prompt editor before sending"
                 : pendingHandoff
                   ? "Choose Drafts or chat for the request above first"
-                  : "Send your message to the selected model"
+                  : isSending
+                    ? "Send this when the reply above finishes"
+                    : "Send your message to the selected model"
             }
             disabled={!canSend}
           >
@@ -2904,23 +2905,24 @@ export function ChatWorkspace({
                     detail={webOptionDetail(webSearchAvailable)}
                     checked={composerTools.Web}
                     disabled={!webSearchAvailable}
-                    onToggle={() => toggleComposerTool("Web")}
+                    onToggle={() => composer.set.tools((current) => ({ ...current, Web: !composerTools.Web }))}
                   />
                   <ToolSwitch
-                    icon={Bot}
-                    label="Agent"
-                    detail={agentOptionDetail(composerTools.Agent ? selectedAgent?.name : undefined)}
+                    icon={hasAgents ? Bot : Wrench}
+                    label={hasAgents ? "Agent" : "Tools"}
+                    detail={hasAgents ? agentOptionDetail(composerTools.Agent ? selectedAgent?.name : undefined) : ownToolsOptionDetail(ownToolCount)}
                     checked={composerTools.Agent}
-                    onToggle={() => toggleComposerTool("Agent")}
+                    disabled={!hasAgents && ownToolCount === 0}
+                    onToggle={toggleAgent}
                   />
-                  {composerTools.Agent && (
+                  {composerTools.Agent && hasAgents && (
                     <div className="agent-profile-picker" role="group" aria-label="Agent profile">
                       <label>
                         Agent profile
                         <SelectControl
                           value={selectedAgentId ?? ""}
                           data-tooltip="Choose which agent profile handles your next reply"
-                          onChange={(event) => setSelectedAgentId(event.target.value || null)}
+                          onChange={(event) => composer.chooseAgent(event.target.value || null)}
                         >
                           {agentProfiles.map((agent) => (
                             <option key={agent.id} value={agent.id}>
@@ -2934,17 +2936,18 @@ export function ChatWorkspace({
                           ))}
                         </SelectControl>
                       </label>
-                      {selectedAgent ? (
+                      {selectedAgent && (
                         <small>
                           {modelKnowledgeIds(selectedAgent).length} knowledge ·{" "}
                           {agentKnowledgeDocumentCount(data, selectedAgent)} files · {modelToolIds(selectedAgent).length}{" "}
                           {modelToolIds(selectedAgent).length === 1 ? "tool" : "tools"}
                           {selectedAgent.agentic_companion === "hermes" ? " · Hermes" : ""}
                         </small>
-                      ) : (
-                        <small>Create an agent profile in Agents to enable this mode.</small>
                       )}
                     </div>
+                  )}
+                  {!hasAgents && lockedHermesAgents.length > 0 && (
+                    <p className="composer-option-note">{lockedAgentsNote(lockedHermesAgents.map((agent) => agent.name))}</p>
                   )}
                   <MatterOptionRow
                     detail={chatMatter.detail}
@@ -3002,7 +3005,7 @@ export function ChatWorkspace({
                           aria-pressed={toggleable || item.kind === "agent" || item.kind === "knowledge-base" ? selected : undefined}
                           onClick={() => {
                             if (selected && item.kind === "mcp-tool") setSelectedToolIds((ids) => ids.filter((id) => id !== item.tool.id));
-                            else if (selected && item.kind === "automation") setPendingAutomations((entries) => entries.filter((entry) => entry.id !== item.automation.id));
+                            else if (selected && item.kind === "automation") setAutomationIds((ids) => ids.filter((id) => id !== item.automation.id));
                             else applyCommandItem(item);
                           }}>
                           <ItemIcon size={18} />
@@ -3130,7 +3133,10 @@ export function ChatWorkspace({
   // finished reply is not drawn again on every streamed token or keystroke.
   const bubbleBranch = useEventCallback((targetMessage: ChatMessage) => chat.branchFromMessage(targetMessage.id));
   const bubbleRegenerate = useEventCallback((targetMessage: ChatMessage) => chat.regenerateResponse(targetMessage.id));
-  const bubbleStop = useEventCallback(() => void chat.stopResponse());
+  const bubbleStop = useEventCallback(() => {
+    messageQueue.hold();
+    chat.stopResponse();
+  });
   const bubbleAnswerQuestions = useEventCallback(answerQuestions);
   const bubbleAlwaysDecide = useEventCallback(alwaysDecide);
   const bubbleSelectVersion = useEventCallback((targetMessage: ChatMessage, versionIndex: number) =>
@@ -3151,6 +3157,7 @@ export function ChatWorkspace({
   const bubbleStartEdit = useEventCallback((targetMessage: ChatMessage) => setEditingPromptId(targetMessage.id));
   const bubbleCancelEdit = useEventCallback(() => setEditingPromptId(null));
   const bubbleSubmitEdit = useEventCallback((targetMessage: ChatMessage, text: string) => {
+    restoreArchivedChat();
     const sent = chat.editUserMessage(targetMessage.id, text);
     if (sent) setEditingPromptId(null);
     return sent;
@@ -3170,7 +3177,15 @@ export function ChatWorkspace({
       resetKey={activeThread?.id}
     >
     <div className={`chat-layout ${isInspectorOpen ? "inspector-expanded" : "inspector-collapsed"}`}>
-      <section className="chat-main">
+      <section className="chat-main" {...dropHandlers}>
+        {isDraggingFiles && (
+          <div className="chat-drop" role="status">
+            <span className="chat-drop-label">
+              <Upload size={20} aria-hidden="true" />
+              Drop files to attach them to your message
+            </span>
+          </div>
+        )}
         <header className="workspace-header">
           <div className="workspace-heading">
             {editingThreadTitle && activeThread ? (
@@ -3285,7 +3300,7 @@ export function ChatWorkspace({
           )}
 
           {showConversation && (
-            <div className="message-list">
+            <div className="message-list" ref={messageListRef}>
               {messages.map((message, index) => (
                 <MessageBubble
                   key={message.id}
@@ -3330,7 +3345,7 @@ export function ChatWorkspace({
                     message={{
                       id: pendingHandoff.id,
                       role: "user",
-                      content: pendingHandoff.text,
+                      content: messageWithQuotes(pendingHandoff.quotes, pendingHandoff.text),
                       createdAt: formatTimeLabel(pendingHandoff.createdAtIso),
                       createdAtIso: pendingHandoff.createdAtIso,
                       status: "ok",
@@ -3353,7 +3368,6 @@ export function ChatWorkspace({
                         : null
                     }
                     nudged={handoffNudged}
-                    chatDisabled={isSending}
                     onOpenDrafts={() => void openPendingHandoffInDrafts()}
                     onContinueInChat={() => void continuePendingHandoffInChat()}
                     onEdit={editPendingHandoff}
@@ -3373,6 +3387,23 @@ export function ChatWorkspace({
             </div>
           )}
 
+          <AskAboutSelection rootRef={messageListRef} onAsk={askAbout} />
+          {promptToFill?.slot === composerSlot && (
+            <PromptBlanksDialog
+              name={promptToFill.prompt.name}
+              content={promptToFill.prompt.content}
+              onUse={(text) => {
+                const applied = applyCommandText(draft, promptToFill.start, promptToFill.caret, `${text.trimEnd()} `);
+                setDraft(applied.text);
+                setPromptToFill(null);
+                focusMessage(applied.caret);
+              }}
+              onClose={() => {
+                setPromptToFill(null);
+                focusMessage();
+              }}
+            />
+          )}
           {isComposerExpanded &&
             createPortal(
               <div className="composer-expanded-backdrop" aria-hidden="true" />,
@@ -3380,11 +3411,37 @@ export function ChatWorkspace({
             )}
           {showConversation ? (
             <div className="composer-dock">
+              {activeThread?.archived && (
+                <div className="composer-notice" role="status">
+                  <Archive size={17} aria-hidden="true" />
+                  <span>This chat is archived. Sending a message brings it back to your list.</span>
+                  <button
+                    type="button"
+                    className="secondary-button compact"
+                    data-tooltip="Put this chat back in your list"
+                    onClick={() => {
+                      restoreArchivedChat();
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    Restore
+                  </button>
+                </div>
+              )}
+              <QueuedMessages
+                messages={unsent.queued}
+                status={messageQueue.status}
+                onSendNow={messageQueue.sendNow}
+                onChange={changeQueuedMessage}
+                onRemove={removeQueuedMessage}
+              />
+              <FolderUseLine thread={activeThread} knowledgeBases={data.knowledgeBases} />
               {composerForm}
               {disclaimer}
             </div>
           ) : (
             <>
+              <FolderUseLine thread={activeThread} knowledgeBases={data.knowledgeBases} />
               {composerForm}
               {!hasDraftText && !isImproving && (
                 <div className="chat-starters" role="group" aria-label="Start a conversation">
@@ -3545,19 +3602,17 @@ function DraftHandoffCard({
   carriesConversation,
   editFileName,
   nudged,
-  chatDisabled,
   onOpenDrafts,
   onContinueInChat,
   onEdit,
 }: {
-  handoff: PendingDraftHandoff;
+  handoff: HeldRequest;
   brandName: string;
   brandIconSources: readonly string[];
   carriesConversation: boolean;
   /** The file an edit opens, named so the person knows which one. */
   editFileName: string | null;
   nudged: boolean;
-  chatDisabled: boolean;
   onOpenDrafts: () => void;
   onContinueInChat: () => void;
   onEdit: () => void;
@@ -3619,7 +3674,7 @@ function DraftHandoffCard({
             <button
               type="button"
               className="draft-handoff-choice"
-              disabled={busy || chatDisabled}
+              disabled={busy}
               aria-busy={handoff.phase === "chat"}
               data-tooltip={copy.chatTooltip}
               onClick={onContinueInChat}
@@ -4318,6 +4373,10 @@ function MessageBubbleView({
   const responseVersions = responseVersionsForMessage(message);
   const activeVersionIndex = activeResponseVersionIndex(message);
   const hasResponseVersions = !isUser && responseVersions.length > 1;
+  // A stopped or failed reply can still be copied, asked again, or swapped for
+  // the good answer it replaced; the other actions are for finished answers.
+  const isFinishedReply = !isUser && displayMessage.status === "ok" && Boolean(displayMessage.content);
+  const isFailedReply = !isUser && displayMessage.status === "error";
   const [actionStatus, setActionStatus] = useState<string | null>(null);
   const {
     feedbackRating,
@@ -4559,7 +4618,7 @@ function MessageBubbleView({
         ) : displayMessage.content ? (
           <>
             {isUser ? (
-              <PlainText content={displayMessage.content} />
+              <SentText content={displayMessage.content} />
             ) : assistantContent.visibleContent ? (
               <div className="message-rendered-response" ref={responseContentRef}>
                 <CitationMarkerContext.Provider value={citationScope}>
@@ -4640,7 +4699,7 @@ function MessageBubbleView({
           </div>
         )}
 
-        {!isUser && displayMessage.status === "ok" && displayMessage.content && (
+        {(isFinishedReply || isFailedReply) && (
           <div className="message-actions">
             <div className="message-quick-actions">
               {hasResponseVersions && (
@@ -4679,7 +4738,8 @@ function MessageBubbleView({
               >
                 <Copy size={16} />
               </button>
-              {onBranchFromMessage && (
+              {isFinishedReply && <ReadAloudButton replyRef={responseContentRef} content={displayMessage.content} />}
+              {isFinishedReply && onBranchFromMessage && (
                 <button
                   className="message-icon-action branch-response-action"
                   type="button"
@@ -4695,13 +4755,13 @@ function MessageBubbleView({
                   className="message-icon-action regenerate-response-action"
                   type="button"
                   aria-label="Regenerate response"
-                  data-tooltip="Generate another version from the same prompt"
+                  data-tooltip={isFailedReply ? "Ask the same question again" : "Generate another version from the same prompt"}
                   onClick={regenerateResponse}
                 >
                   <RefreshCw size={16} />
                 </button>
               )}
-              {onRunCustomTool && (customTools?.length ?? 0) > 0 && (
+              {isFinishedReply && onRunCustomTool && (customTools?.length ?? 0) > 0 && (
                 <span className="message-custom-tool-actions" aria-label="Response actions">
                   {customTools!.map((tool) => (
                     <button
@@ -4717,7 +4777,7 @@ function MessageBubbleView({
                   ))}
                 </span>
               )}
-              {onSubmitFeedback && (
+              {isFinishedReply && onSubmitFeedback && (
                 <span className="message-feedback-actions" aria-label="Response feedback">
                   <button
                     className="message-icon-action"
@@ -4809,7 +4869,7 @@ function MessageBubbleView({
                 </div>
               </div>
             )}
-            {onTransferToDraft && (
+            {isFinishedReply && onTransferToDraft && (
               <TransferDraftMenu message={visibleMessage} request={transferRequest} onTransfer={onTransferToDraft} />
             )}
           </div>
@@ -4844,6 +4904,16 @@ function replyTraceState(
 function agentProfileOptions(data: BootstrapData): ModelConfig[] {
   const locked = hermesLocked(data);
   return visibleAgentProfiles(data).filter((agent) => !(locked && isHermesAgent(agent)));
+}
+
+/** The tools this user may actually run: turned on, shared with one of their
+ * groups (or theirs), and not behind a switched-off MCP connector. Sending
+ * anything else made the server refuse the whole message. */
+function usableToolConfigs(data: BootstrapData): ToolConfig[] {
+  const lockHermes = hermesLocked(data);
+  return data.tools.filter((tool) => toolUsableBy(data.me, tool)
+    && (!isMcpRuntimeTool(tool) || connectorEnabled(data.connectors, "mcp"))
+    && !(lockHermes && isHermesTool(tool)));
 }
 
 /** MCP connections this user can actually run, mirroring the server's skip
@@ -4903,12 +4973,33 @@ function composerToolSummaries(
   if (composerTools.Agent) {
     summaries.push({
       key: "Agent",
-      label: "Agent",
-      title: options.selectedAgentName ? `Agent: ${options.selectedAgentName}` : "Agent tools enabled",
-      icon: Bot,
+      label: options.selectedAgentName ?? "Tools",
+      title: options.selectedAgentName ? `Agent: ${options.selectedAgentName}` : "The assistant may use your tools",
+      icon: options.selectedAgentName ? Bot : Wrench,
     });
   }
   return summaries;
+}
+
+function composerPlaceholder(state: { hasModel: boolean; asksAboutPassage: boolean; agentName: string | undefined }) {
+  if (!state.hasModel) return "Connect a model provider to start chatting...";
+  if (state.asksAboutPassage) return "What would you like to know about this?";
+  return `Ask ${state.agentName ?? "anything"}...`;
+}
+
+/** What the person sent, with any passage they asked about shown as a quote. */
+function SentText({ content }: { content: string }) {
+  const { quotes, text } = splitMessageQuotes(content);
+  return (
+    <>
+      {quotes.map((quote, index) => (
+        <blockquote className="message-quote" key={index}>
+          {quote}
+        </blockquote>
+      ))}
+      {text && <PlainText content={text} />}
+    </>
+  );
 }
 
 function PlainText({ content }: { content: string }) {

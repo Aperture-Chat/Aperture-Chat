@@ -7,6 +7,7 @@ import logging
 import re
 import secrets as py_secrets
 from io import BytesIO
+from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
@@ -15,9 +16,12 @@ from fastapi.responses import RedirectResponse
 
 from app.core import oidc, workos
 from app.core.config import get_settings
+from app.core.last_active import is_due_for_renewal
+from app.core.sso_enforcement import password_refusal, ready_for_sign_in, refuses_passwords, sso_domains, sso_protocol
 from app.core.star_prompt import answer_star_prompt, check_star_prompt
 from app.core.policy import api_access_allowed
 from app.core.rate_limit import ProcessLocalTokenBucket
+from app.core.security import PASSWORD_HASH_ITERATIONS, PASSWORD_HASH_SCHEME, verify_password
 from app.core.sessions import (
     SessionClaims,
     sign_oidc_state,
@@ -77,7 +81,11 @@ from app.routes.dependencies import (
     AuthenticatedSession,
     current_signed_session,
     current_user,
+    optional_session_before_password_change,
     optional_signed_session,
+    password_change_required,
+    session_before_password_change,
+    user_before_password_change,
 )
 from app.core.tenancy import require_request_tenant
 
@@ -117,6 +125,24 @@ def _assert_login_attempts_available(email: str) -> None:
     )
 
 
+# One answer for every failed password sign-in, whether the account is missing,
+# not approved, not a password account, or the password is wrong.
+SIGN_IN_FAILED = (
+    "That email and password did not match. Check both and try again. "
+    "If you still cannot sign in, ask your administrator to set a new password for you."
+)
+# Checked when there is no stored password to check, so that a missing account
+# takes as long to refuse as a wrong password. The all-zero digest matches none.
+NO_ACCOUNT_PASSWORD_HASH = "$".join(
+    [
+        PASSWORD_HASH_SCHEME,
+        str(PASSWORD_HASH_ITERATIONS),
+        base64.urlsafe_b64encode(bytes(16)).decode("ascii"),
+        base64.urlsafe_b64encode(bytes(32)).decode("ascii"),
+    ]
+)
+
+
 def _record_login_failure(email: str) -> None:
     """Spend one of this account's attempts. Successful sign-ins spend none."""
     _LOGIN_FAILURE_BUCKETS.consume(
@@ -145,9 +171,9 @@ def auth_options(
             and store.password_sign_in_available(tenant.id)
         ),
         providers=[
-            _auth_provider_option(config)
+            _auth_provider_option(config, enforced=refuses_passwords(store, config))
             for config in store.sso_configs.values()
-            if config.tenant_id == tenant.id and _sso_config_ready_for_login(config)
+            if config.tenant_id == tenant.id and ready_for_sign_in(config)
         ],
         tenant_branding=tenant,
         supported_sso_protocols=list(LIVE_SSO_PROTOCOLS),
@@ -266,10 +292,7 @@ def login(
                 detail="Session is invalid or expired. Sign in again.",
             )
         if not credential_is_current:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid local credentials.",
-            )
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SIGN_IN_FAILED)
         return _complete_local_primary_auth(
             user=user,
             response=response,
@@ -280,7 +303,7 @@ def login(
 @router.get("/session", response_model=AuthLoginResponse)
 def current_session(
     response: Response,
-    authenticated: AuthenticatedSession = Depends(current_signed_session),
+    authenticated: AuthenticatedSession = Depends(session_before_password_change),
     store: SeedStore = Depends(get_store),
 ) -> AuthLoginResponse:
     """Resume a session from a signed session token and rotate it.
@@ -291,6 +314,7 @@ def current_session(
     """
     actor = authenticated.user
     _no_store(response)
+    _renew_last_active(actor, store)
     return AuthLoginResponse(
         user=actor,
         session=_issue_session(
@@ -301,14 +325,33 @@ def current_session(
             session_id=authenticated.claims.sid,
             presented_claims=authenticated.claims,
         ),
-        bootstrap=bootstrap_payload(actor, store),
-        must_change_password=store.password_is_temporary(actor.id),
+        bootstrap=_session_bootstrap(actor, store),
+        must_change_password=password_change_required(actor, store),
     )
+
+
+def _session_bootstrap(user: User, store: SeedStore) -> dict[str, Any]:
+    """The workspace, or only its frame while a temporary password is in force."""
+    payload = bootstrap_payload(user, store)
+    if not password_change_required(user, store):
+        return payload
+    return {key: [] if isinstance(value, list) else value for key, value in payload.items()}
+
+
+def _renew_last_active(user: User, store: SeedStore) -> None:
+    if not is_due_for_renewal(user, clock.now()):
+        return
+    try:
+        with store._store_lock:
+            user.last_active = clock.now_iso()
+            store.save_runtime_state()
+    except Exception:  # noqa: BLE001 - not worth refusing someone their session
+        logger.exception("The last-active time could not be saved")
 
 
 @router.post("/logout")
 def logout(
-    authenticated: AuthenticatedSession = Depends(current_signed_session),
+    authenticated: AuthenticatedSession = Depends(session_before_password_change),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, str]:
     """Revoke the presented signed session family before reporting success."""
@@ -620,7 +663,7 @@ def sso_authorize(
         },
         get_settings().secret_key,
     )
-    if _config_protocol(config) == "WORKOS":
+    if sso_protocol(config) == "WORKOS":
         url = _workos_authorization_url(config, state, code_challenge, login_hint)
     else:
         url = _oidc_authorization_url(config, state, nonce, code_challenge)
@@ -636,12 +679,12 @@ def _live_sso_config(config_id: str, tenant: Tenant, store: SeedStore) -> SsoCon
     config = store.sso_configs.get(config_id)
     if config is None or config.tenant_id != tenant.id:
         raise not_configured
-    if _config_protocol(config) not in LIVE_SSO_PROTOCOLS:
+    if sso_protocol(config) not in LIVE_SSO_PROTOCOLS:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
             detail="Only OIDC and WorkOS sign-in are supported for live login. SAML configurations are stored but cannot authenticate users yet.",
         )
-    if not _sso_config_ready_for_login(config):
+    if not ready_for_sign_in(config):
         raise not_configured
     return config
 
@@ -719,7 +762,7 @@ def sso_callback(
     if (
         config is None
         or config.tenant_id != state_tenant.id
-        or not _sso_config_ready_for_login(config)
+        or not ready_for_sign_in(config)
     ):
         return _sso_error_redirect(return_to, "The SSO configuration used to start this sign-in is no longer available.")
     client_secret = store.configuration_secret("sso", config.id)
@@ -748,7 +791,7 @@ def sso_callback(
             return_to,
             f"The identity provider reports {email} as unverified. Verify the email address at the provider and sign in again.",
         )
-    domains = _config_domains(config)
+    domains = sso_domains(config)
     if domains and email.rsplit("@", 1)[-1] not in domains:
         return _sso_error_redirect(
             return_to,
@@ -768,7 +811,7 @@ def sso_callback(
             or live_config.tenant_id != callback_tenant_id
             or live_config.issuer_url != callback_issuer_url
             or live_config.client_id != callback_client_id
-            or not _sso_config_ready_for_login(live_config)
+            or not ready_for_sign_in(live_config)
             or live_secret is None
             or not py_secrets.compare_digest(live_secret, client_secret)
         ):
@@ -776,7 +819,7 @@ def sso_callback(
                 return_to,
                 "The SSO configuration changed during sign-in. Start the sign-in again.",
             )
-        live_domains = _config_domains(live_config)
+        live_domains = sso_domains(live_config)
         if live_domains and email.rsplit("@", 1)[-1] not in live_domains:
             return _sso_error_redirect(
                 return_to,
@@ -814,8 +857,9 @@ def sso_callback(
             return response
 
         issued = _issue_session(user, "sso", live_config.id, store)
-        user.last_active = "Now"
+        user.last_active = clock.now_iso()
         user.auth_method = "sso"
+        live_config.sign_in_proven = True
         store.record_audit(
             user,
             "auth.login",
@@ -875,7 +919,7 @@ def _bootstrap_owner_locked(
         display_name=display_name,
         role=Role.PLATFORM_OWNER,
         active=True,
-        last_active="Now",
+        last_active=clock.now_iso(),
         auth_method="local",
     )
     store.users[user.id] = user
@@ -1026,8 +1070,8 @@ def answer_github_star_prompt(
 def update_password(
     payload: AuthPasswordUpdateRequest,
     response: Response,
-    actor: User = Depends(current_user),
-    authenticated: AuthenticatedSession | None = Depends(optional_signed_session),
+    actor: User = Depends(user_before_password_change),
+    authenticated: AuthenticatedSession | None = Depends(optional_session_before_password_change),
     store: SeedStore = Depends(get_store),
 ) -> dict[str, str | AuthSession]:
     _no_store(response)
@@ -1221,7 +1265,7 @@ def _complete_local_primary_auth(
         return _mfa_preauth_response(token, challenge)
 
     issued_session = _issue_session(user, "local", None, store)
-    user.last_active = "Now"
+    user.last_active = clock.now_iso()
     user.auth_method = "local"
     store.record_audit(
         user,
@@ -1233,8 +1277,8 @@ def _complete_local_primary_auth(
     return AuthLoginResponse(
         user=user,
         session=issued_session,
-        bootstrap=bootstrap_payload(user, store),
-        must_change_password=store.password_is_temporary(user.id),
+        bootstrap=_session_bootstrap(user, store),
+        must_change_password=password_change_required(user, store),
     )
 
 
@@ -1247,23 +1291,27 @@ def _login_local(
     if not get_settings().local_auth_enabled:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Local sign-in is disabled.")
     user = _find_user_by_email(email, store, tenant_id=tenant.id, include_platform_owner=True)
-    if user is None or not user.active or user.auth_method != "local":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unknown local account.")
-    credential_snapshot = store.password_credentials.get(user.id)
-    if not store.verify_password_credential(user.id, payload.password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid local credentials.")
-    enforced_config = _enforced_sso_config_for_domain(email, tenant.id, store)
-    if enforced_config is not None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="SSO is enforced for this email domain; local sign-in is disabled. Use the configured identity provider.",
-        )
-    if user.role == Role.TENANT_ADMIN and store.platform_settings.require_sso_for_admins:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Organization policy requires admin accounts to sign in through SSO.",
-        )
-    return user, credential_snapshot
+    stored_hash = store.password_credentials.get(user.id) if user is not None else None
+    matches = _password_matches(user, payload.password or "", store)
+    if user is None or not matches:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SIGN_IN_FAILED)
+    refusal = password_refusal(store, user)
+    if refusal is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal)
+    return user, stored_hash
+
+
+def _password_matches(user: User | None, password: str, store: SeedStore) -> bool:
+    """Checks one password in every case, so the time taken does not say
+    whether there is an account to sign in to."""
+    if user is not None and user.active and user.auth_method == "local":
+        matches = store.verify_password_credential(user.id, password)
+        if user.id in store.password_credentials:
+            return matches
+    else:
+        matches = False
+    verify_password(password, NO_ACCOUNT_PASSWORD_HASH)
+    return matches
 
 
 def _no_store(response: Response) -> None:
@@ -1386,8 +1434,11 @@ def _finalize_authenticated_login(
         mfa_assured=True,
         mfa_factor_generation=mfa_factor_generation,
     )
-    user.last_active = "Now"
+    user.last_active = clock.now_iso()
     user.auth_method = auth_method
+    sso_config = store.sso_configs.get(sso_config_id or "")
+    if sso_config is not None:
+        sso_config.sign_in_proven = True
     store.record_audit(
         user,
         "auth.login",
@@ -1404,27 +1455,9 @@ def _finalize_authenticated_login(
     return AuthLoginResponse(
         user=user,
         session=issued_session,
-        bootstrap=bootstrap_payload(user, store),
-        must_change_password=store.password_is_temporary(user.id),
+        bootstrap=_session_bootstrap(user, store),
+        must_change_password=password_change_required(user, store),
     )
-
-
-def _enforced_sso_config_for_domain(
-    email: str,
-    tenant_id: str,
-    store: SeedStore,
-) -> SsoConfig | None:
-    domain = email.rsplit("@", 1)[-1].lower()
-    for config in store.sso_configs.values():
-        if config.tenant_id != tenant_id:
-            continue
-        if not _sso_config_ready_for_login(config):
-            continue
-        if not bool(config.settings.get("enforced", False)):
-            continue
-        if domain in _config_domains(config):
-            return config
-    return None
 
 
 def _sso_config_admits(account: User, config: SsoConfig) -> bool:
@@ -1622,7 +1655,7 @@ def _redeem_authorization_code(
     Everything after this point is shared by every live protocol.
     """
     code_verifier = str(state_payload.get("pkce")) if state_payload.get("pkce") else None
-    if _config_protocol(config) == "WORKOS":
+    if sso_protocol(config) == "WORKOS":
         authentication = workos.authenticate_with_code(
             client_id=config.client_id,
             api_key=client_secret,
@@ -1672,54 +1705,21 @@ def _email_from_claims(claims: dict) -> str | None:
     return None
 
 
-def _config_protocol(config: SsoConfig) -> str:
-    configured = config.settings.get("protocol")
-    if configured:
-        return str(configured).upper()
-    provider = config.provider.lower()
-    if provider == "workos":
-        return "WORKOS"
-    return "SAML" if "saml" in provider else "OIDC"
-
-
-def _auth_provider_option(config: SsoConfig) -> AuthProviderOption:
+def _auth_provider_option(config: SsoConfig, *, enforced: bool) -> AuthProviderOption:
     mfa_methods = _mfa_methods(config)
     return AuthProviderOption(
         id=config.id,
         name=_config_display_name(config),
         provider=config.provider,
-        protocol=_config_protocol(config),
+        protocol=sso_protocol(config),
         tenant_id=config.tenant_id,
-        domains=_config_domains(config),
-        enforced=bool(config.enabled and config.settings.get("enforced", True)),
+        domains=sso_domains(config),
+        enforced=enforced,
         mfa_methods=mfa_methods,
         mfa_enforced=bool(config.settings.get("mfa_enforced", bool(mfa_methods))),
         mfa_notes=_string_setting(config, "mfa_notes"),
         start_url=f"/api/auth/sso/{config.id}/authorize",
     )
-
-
-def _sso_config_ready_for_login(config: SsoConfig) -> bool:
-    if not config.enabled or not _config_domains(config):
-        return False
-
-    # Only OIDC and WorkOS can complete a real, verified login today. SAML
-    # configurations are stored for future support but must not appear as
-    # working sign-in options.
-    protocol = _config_protocol(config)
-    if protocol == "WORKOS":
-        # WorkOS has one fixed API host, so a client ID and API key suffice.
-        return bool(config.client_id.strip() and config.secret_set)
-    if protocol != "OIDC":
-        return False
-    return bool(config.issuer_url.strip() and config.client_id.strip() and config.secret_set)
-
-
-def _config_domains(config: SsoConfig) -> list[str]:
-    raw_domains = config.settings.get("domains", [])
-    if not isinstance(raw_domains, list):
-        return []
-    return [str(domain).strip().lower() for domain in raw_domains if str(domain).strip()]
 
 
 def _default_role(config: SsoConfig, store: SeedStore) -> Role:

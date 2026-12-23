@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type SetStateAction } from "react";
 import {
   cancelChatRun,
   ChatRequestError,
@@ -11,7 +11,6 @@ import {
   newChatRunId,
   renameChatThread,
   runAutomation,
-  saveChatThread,
   sendChatStream,
   type ChatAssistantReply,
   type ChatRuntimeOptions,
@@ -26,8 +25,12 @@ import type {
   ChatThread,
   ModelConfig,
 } from "./types";
-import { laterReadMarker, readableMessageId } from "./chatReadState";
+import { readableMessageId } from "./chatReadState";
+import type { AutomationRunStep } from "./automationRuns";
+import { adoptUnsent, createSyncLedger, withUnsentRecord, type SyncLedger } from "./chatSync";
 import { writeMakingRoomFromDrafts } from "./draftServerSync";
+import { threadMatterId } from "./chatMatter";
+import { useChatSync, type ThreadLookup } from "./useChatSync";
 import { useThreadMatterSync } from "./useThreadMatterSync";
 import { parseStreamActivity, type ChatStreamActivity } from "./streamActivity";
 import {
@@ -50,38 +53,34 @@ import {
   type ClarifyResponse,
 } from "./clarify";
 import { replaceCodeFence, replaceDiagramFence, replaceMarkdownTable, type MarkdownTable } from "./markdown";
-import { preferredModel, usableModels } from "./modelAccess";
+import { preferredModel, usableModels, visibleAgentProfiles } from "./modelAccess";
+import {
+  SENT_TO_MODEL_KEY,
+  activeResponseVersionIndex,
+  hasResponseVersions,
+  messageWithActiveResponseVersion,
+  pendingRunId,
+  responseVersionsForMessage,
+  versionFromMessage,
+  withResponseVersions,
+  type ChatResponseVersion,
+} from "./responseVersions";
 import { formatTimeLabel, platformTimestamp, type PlatformTimestamp } from "./serverClock";
 
+export {
+  SENT_TO_MODEL_KEY,
+  activeResponseVersionIndex,
+  messageWithActiveResponseVersion,
+  pendingRunId,
+  responseVersionsForMessage,
+  type ChatResponseVersion,
+} from "./responseVersions";
+
 const STORAGE_PREFIX = "aperture-chats-v2";
+const NO_MESSAGES: ReadonlySet<string> = new Set();
 const DEFAULT_MODEL_PREFIX = "aperture-default-model";
 
-/** The metadata entry, on a reply or on one of its versions, naming the model
- * that reply was sent to. The server reads the same entry when a version is
- * rated, so the name must match app/core/reply_rating.py. */
-export const SENT_TO_MODEL_KEY = "sentToModelId";
-
-export type ChatResponseVersion = {
-  id: string;
-  label: string;
-  content: string;
-  status?: ChatMessage["status"];
-  citations?: ChatMessage["citations"];
-  attachments?: ChatMessage["attachments"];
-  usage?: ChatMessage["usage"];
-  memoryUsed?: ChatMessage["memoryUsed"];
-  memorySaved?: ChatMessage["memorySaved"];
-  createdAt?: string;
-  createdAtIso?: string | null;
-  executedAt?: string | null;
-  completedAt?: string | null;
-  durationMs?: number | null;
-  activityTrace?: ChatMessage["activityTrace"];
-  startedAtMs?: number;
-  metadata?: Record<string, unknown>;
-};
-
-function storageKey(persona: string) {
+export function chatsStorageKey(persona: string) {
   return `${STORAGE_PREFIX}-${persona}`;
 }
 
@@ -105,6 +104,17 @@ function deriveTitle(content: string) {
   if (!clean) return "New chat";
   const words = clean.split(" ").slice(0, 7).join(" ");
   return words.length > 48 ? `${words.slice(0, 45).trimEnd()}…` : words;
+}
+
+/** The name a chat starts with: its first words, or its first file. */
+function titleFromMessage(message: Pick<ChatMessage, "content" | "attachments">) {
+  return message.content ? deriveTitle(message.content) : message.attachments?.[0]?.name ?? "New chat";
+}
+
+/** Nobody has named the chat yet, and it is still about one message. */
+function isNamedAfterFirstMessage(thread: ChatThread) {
+  const asked = thread.messages.filter((message) => message.role === "user");
+  return asked.length === 1 && thread.title === titleFromMessage(asked[0]);
 }
 
 function wordCount(content: string) {
@@ -144,96 +154,6 @@ function runtimeFromMessage(message: ChatMessage | undefined): ChatRuntimeOption
   return value && typeof value === "object" ? (value as ChatRuntimeOptions) : undefined;
 }
 
-function versionFromMessage(message: ChatMessage, index: number): ChatResponseVersion {
-  return {
-    id: typeof message.metadata?.activeResponseVersionId === "string"
-      ? message.metadata.activeResponseVersionId
-      : message.id || `version-${index + 1}`,
-    label: `Version ${index + 1}`,
-    content: message.content,
-    status: message.status,
-    citations: message.citations ?? [],
-    attachments: message.attachments ?? [],
-    usage: message.usage ?? null,
-    memoryUsed: message.memoryUsed,
-    memorySaved: message.memorySaved,
-    createdAt: message.createdAt,
-    createdAtIso: message.createdAtIso ?? null,
-    executedAt: message.executedAt ?? null,
-    completedAt: message.completedAt ?? null,
-    durationMs: message.durationMs ?? null,
-    activityTrace: message.activityTrace ?? [],
-    metadata: message.metadata ?? {},
-  };
-}
-
-function isChatResponseVersion(value: unknown): value is ChatResponseVersion {
-  if (!value || typeof value !== "object") return false;
-  const version = value as ChatResponseVersion;
-  return typeof version.id === "string" && typeof version.label === "string" && typeof version.content === "string";
-}
-
-export function responseVersionsForMessage(message: ChatMessage): ChatResponseVersion[] {
-  if (message.role !== "assistant") return [];
-  const rawVersions = message.metadata?.responseVersions;
-  if (Array.isArray(rawVersions)) {
-    const versions = rawVersions.filter(isChatResponseVersion);
-    if (versions.length > 0) return versions;
-  }
-  return [versionFromMessage(message, 0)];
-}
-
-export function activeResponseVersionIndex(message: ChatMessage): number {
-  const versions = responseVersionsForMessage(message);
-  if (versions.length === 0) return 0;
-  const rawIndex = message.metadata?.activeResponseVersionIndex;
-  if (typeof rawIndex !== "number" || !Number.isInteger(rawIndex)) return 0;
-  return Math.min(Math.max(rawIndex, 0), versions.length - 1);
-}
-
-function withResponseVersions(message: ChatMessage, versions: ChatResponseVersion[], activeIndex: number): ChatMessage {
-  const boundedIndex = Math.min(Math.max(activeIndex, 0), Math.max(versions.length - 1, 0));
-  const active = versions[boundedIndex] ?? versionFromMessage(message, 0);
-  // The failure notice belongs to the active version: a failed attempt keeps
-  // its note when selected, and a successful sibling never inherits one.
-  const activeFailureNotice = active.metadata?.failureNotice;
-  return {
-    ...message,
-    content: active.content,
-    status: active.status ?? message.status,
-    citations: active.citations ?? [],
-    // Versions saved before attachments were captured have no attachments
-    // field; those keep the message's own attachments rather than clearing.
-    attachments: active.attachments ?? message.attachments,
-    usage: active.usage ?? null,
-    // Memory notes belong to the version whose run produced them: a version
-    // with none shows none, never the message's or an earlier version's.
-    memoryUsed: active.memoryUsed,
-    memorySaved: active.memorySaved,
-    createdAt: active.createdAt ?? message.createdAt,
-    createdAtIso: active.createdAtIso ?? message.createdAtIso,
-    executedAt: active.executedAt ?? message.executedAt,
-    completedAt: active.completedAt ?? message.completedAt,
-    durationMs: active.durationMs ?? message.durationMs,
-    activityTrace: active.activityTrace ?? [],
-    startedAtMs: active.startedAtMs ?? message.startedAtMs,
-    metadata: {
-      ...(message.metadata ?? {}),
-      ...(typeof activeFailureNotice === "string"
-        ? { failureNotice: activeFailureNotice }
-        : { failureNotice: undefined }),
-      responseVersions: versions,
-      activeResponseVersionIndex: boundedIndex,
-      activeResponseVersionId: active.id,
-    },
-  };
-}
-
-export function messageWithActiveResponseVersion(message: ChatMessage): ChatMessage {
-  if (message.role !== "assistant") return message;
-  return withResponseVersions(message, responseVersionsForMessage(message), activeResponseVersionIndex(message));
-}
-
 function regenerationQualityMessage(sourceMessage: ChatMessage): ChatWireMessage | null {
   const activeMessage = messageWithActiveResponseVersion(sourceMessage);
   const words = wordCount(activeMessage.content);
@@ -254,16 +174,28 @@ export function targetModelForRequest(
   threadModelId: string,
   fallbackModel: string,
   runtime?: ChatRuntimeOptions,
+  /** The agents this person can see. One they chose answers even though it is
+   * not itself a model they were given; the server decides what it may do. */
+  agents: ModelConfig[] = [],
 ) {
   const requestedModel = runtime?.modelOverride || threadModelId;
-  const availableRequestedModel = enabledModels.find((item) => item.id === requestedModel);
+  const availableRequestedModel =
+    enabledModels.find((item) => item.id === requestedModel) ??
+    agents.find((item) => item.id === runtime?.modelOverride);
   const availableThreadModel = enabledModels.find((item) => item.id === threadModelId);
   // Model selection is a user contract. Complexity affects the work trace and
   // continuation behavior, but must never silently substitute another model.
   return availableRequestedModel?.id ?? availableThreadModel?.id ?? fallbackModel;
 }
 
-function normalizeThread(thread: ChatThread): ChatThread {
+/** The model a chat keeps after a reply: an agent answers in a chat without
+ * becoming the model the person chose for it. */
+function keptModel(thread: ChatThread, targetModel: string, agents: ModelConfig[]): string {
+  return agents.some((agent) => agent.id === targetModel) && thread.model_id ? thread.model_id : targetModel;
+}
+
+/** A stored or server copy of a chat, in the form this app shows and saves. */
+export function normalizeThread(thread: ChatThread): ChatThread {
   return {
     ...thread,
     title: normalizeBranchTitle(thread.title),
@@ -274,22 +206,6 @@ function normalizeThread(thread: ChatThread): ChatThread {
 /* ------------------------------------------------------------------ */
 /* Replies generated by server runs                                    */
 /* ------------------------------------------------------------------ */
-
-/** The run generating a reply: the shown version's for a regenerated
- * message, else the message's own. */
-export function pendingRunId(message: ChatMessage): string | null {
-  return replyRunId(responseVersionsForMessage(message)[activeResponseVersionIndex(message)]);
-}
-
-function replyRunId(reply: { metadata?: Record<string, unknown> | null }): string | null {
-  const runId = reply.metadata?.runId;
-  return typeof runId === "string" && runId ? runId : null;
-}
-
-/** Whether a stored copy of the message has run `runId` finished, ok or not. */
-function finishedRun(message: ChatMessage, runId: string): boolean {
-  return responseVersionsForMessage(message).some((reply) => replyRunId(reply) === runId && reply.status !== "pending");
-}
 
 /** Records which run now generates the reply in flight, for the next reload. */
 function withPendingRunId(message: ChatMessage, runId: string): ChatMessage {
@@ -475,10 +391,11 @@ export function createDeferredWriter<T>(write: (snapshot: T) => void, intervalMs
   };
 }
 
-type StoredChats = { persona: string; threads: ChatThread[] };
+type StoredChats = { persona: string; threads: ChatThread[]; ledger: SyncLedger };
 
-function writeStoredChats({ persona, threads }: StoredChats) {
-  writeMakingRoomFromDrafts(storageKey(persona), JSON.stringify(threads), persona);
+function writeStoredChats({ persona, threads, ledger }: StoredChats) {
+  const stored = threads.map((thread) => withUnsentRecord(ledger.copyOf(thread.id), thread));
+  writeMakingRoomFromDrafts(chatsStorageKey(persona), JSON.stringify(stored), persona);
 }
 
 /** What a reply in flight and a response version have in common. */
@@ -486,11 +403,6 @@ type PendingReply = Omit<ChatResponseVersion, "id" | "label">;
 
 /** Applies a patch to the reply still being written: the newest response
  * version of a regenerated message, or the message itself. */
-function hasResponseVersions(message: ChatMessage): boolean {
-  const rawVersions = message.metadata?.responseVersions;
-  return Array.isArray(rawVersions) && rawVersions.length > 0;
-}
-
 function patchPendingReply(
   message: ChatMessage,
   patch: (reply: PendingReply) => Partial<PendingReply>,
@@ -606,7 +518,15 @@ function isThreadArray(value: unknown): value is ChatThread[] {
 
 function loadThreads(persona: string): ChatThread[] {
   try {
-    const raw = window.localStorage.getItem(storageKey(persona));
+    return parseStoredThreads(window.localStorage.getItem(chatsStorageKey(persona)), persona);
+  } catch {
+    // Unavailable storage starts from an empty history.
+    return [];
+  }
+}
+
+function parseStoredThreads(raw: string | null, persona: string): ChatThread[] {
+  try {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (isThreadArray(parsed) && parsed.length > 0) {
@@ -616,10 +536,17 @@ function loadThreads(persona: string): ChatThread[] {
       }
     }
   } catch {
-    // Corrupt or unavailable storage starts from an empty history.
+    // A corrupt list starts from an empty history.
   }
   // No demo seeding: Pinned/Recent start empty and only fill from real chats.
   return [];
+}
+
+/** What the server is known to have of the chats read back from storage. */
+function ledgerFrom(threads: ChatThread[]): SyncLedger {
+  const ledger = createSyncLedger();
+  threads.forEach(ledger.restore);
+  return ledger;
 }
 
 function loadDefaultModelId(persona: string, enabledModels: ModelConfig[]): string | null {
@@ -637,6 +564,23 @@ function loadDefaultModelId(persona: string, enabledModels: ModelConfig[]): stri
     // Default model preference is a convenience; fall back to the first usable model.
   }
   return null;
+}
+
+/** What asking for a reply again needs: the reply, and the question it
+ * answered. Null when there is no finished reply or no question to repeat. */
+function regenerationSource(thread: ChatThread, messageId: string) {
+  const sourceIndex = thread.messages.findIndex((message) => message.id === messageId);
+  if (sourceIndex < 0) return null;
+  const sourceMessage = thread.messages[sourceIndex];
+  const activeSourceMessage = messageWithActiveResponseVersion(sourceMessage);
+  if (activeSourceMessage.role !== "assistant" || activeSourceMessage.status === "pending") return null;
+  const priorUserIndex = thread.messages.slice(0, sourceIndex).map((message) => message.role).lastIndexOf("user");
+  if (priorUserIndex < 0) return null;
+  const priorUser = thread.messages[priorUserIndex];
+  const files = priorUser.attachments ?? [];
+  if (!priorUser.content.trim() && files.length === 0) return null;
+  const runtime = runtimeFromMessage(activeSourceMessage) ?? runtimeFromMessage(priorUser);
+  return { sourceIndex, sourceMessage, activeSourceMessage, priorUserIndex, priorUser, files, runtime };
 }
 
 /** A blank, unsent "New chat" placeholder (filtered out of the sidebar lists). */
@@ -708,62 +652,6 @@ function withBlankChat(
   }
   const blank = createBlankThread(data, fallbackModel);
   return { threads: [blank, ...threads], activeId: blank.id };
-}
-
-function mergeServerThreads(
-  localThreads: ChatThread[],
-  serverThreads: ChatThread[],
-  persona: string,
-): ChatThread[] {
-  const ownedServerThreads = serverThreads.filter(
-    (thread) => !thread.owner_user_id || thread.owner_user_id === persona,
-  );
-  const serverIds = new Set(ownedServerThreads.map((thread) => thread.id));
-  const localOnly = localThreads.filter(
-    (thread) =>
-      (!thread.owner_user_id || thread.owner_user_id === persona) &&
-      !serverIds.has(thread.id),
-  );
-  return [...ownedServerThreads, ...localOnly].map(normalizeThread);
-}
-
-/**
- * Accepts a server snapshot of a thread while keeping what only this browser
- * knows so far: an in-flight pending reply, and a read position that is
- * further along than the one the server returned.
- */
-export function preservePendingTraceState(current: ChatThread, saved: ChatThread): ChatThread {
-  const readPosition = laterReadMarker(
-    saved.messages.map((message) => message.id),
-    saved.last_read_message_id,
-    current.last_read_message_id,
-  );
-  // Every server copy enters through here: a reply the server finished
-  // arrives settled, never carrying the server's record into a later save.
-  const settled = { ...saved, messages: saved.messages.map(withServerSettledTrace) };
-  const base =
-    readPosition === (saved.last_read_message_id ?? null) ? settled : { ...settled, last_read_message_id: readPosition };
-  const pendingById = new Map(
-    current.messages
-      .filter((message) => messageWithActiveResponseVersion(message).status === "pending")
-      .map((message) => [message.id, message]),
-  );
-  if (pendingById.size === 0) return base;
-
-  return {
-    ...base,
-    messages: base.messages.map((message) => {
-      const pending = pendingById.get(message.id);
-      if (!pending) return message;
-      // A server copy that finished this reply's run (the server itself, or
-      // another tab) wins over a stale local pending bubble, so a finished
-      // answer is never reopened as in-flight. A copy finished by an older
-      // run never replaces a newer attempt still running here.
-      const runId = pendingRunId(pending);
-      const finished = runId ? finishedRun(message, runId) : messageWithActiveResponseVersion(message).status === "ok";
-      return finished ? message : pending;
-    }),
-  };
 }
 
 function wireHistoryForPendingResume(thread: ChatThread, pendingMessage: ChatMessage): ChatWireMessage[] {
@@ -980,7 +868,15 @@ export type ChatStore = {
   composerFocusToken: number;
   defaultModelId: string | null;
   selectThread: (id: string) => void;
-  newChat: () => void;
+  /** Makes sure a chat can be opened, fetching it when this browser has not
+   * loaded it. Which chat is open does not change. */
+  findThread: (id: string) => Promise<ThreadLookup>;
+  /** The chats as they are this moment, before the page draws them again. */
+  currentThreads: () => ChatThread[];
+  /** Drops every chat from this page. The person has signed out. */
+  forgetChats: () => void;
+  /** Opens a blank chat, filed in this folder when one is named. */
+  newChat: (folderId?: string) => void;
   setModel: (modelId: string) => void;
   setDefaultModel: (modelId: string) => void;
   togglePin: (chatId: string) => void;
@@ -1004,12 +900,17 @@ export type ChatStore = {
   /** Permanently removes a thread locally and on the server. */
   /** Rejects with the server's reason when it refuses; the chat then stays. */
   deleteThread: (chatId: string) => Promise<void>;
-  moveThreadToFolder: (chatId: string, folderId: string | null) => void;
+  /** Files a chat in a folder, or none. It comes back from the archive, unless
+   * `keepArchived` says only the folder itself changed. */
+  moveThreadToFolder: (chatId: string, folderId: string | null, options?: { keepArchived?: boolean }) => void;
   /**
    * Files a chat under a matter, or removes its tag with null. The choice
    * shows at once; a new chat is linked on the server after its first save.
    */
   setThreadMatter: (chatId: string, matterId: string | null) => Promise<void>;
+  /** Chooses the agent that answers in a chat, or none with null. It is kept
+   * with the chat (`thread.agent_id`), in every browser. */
+  setThreadAgent: (threadId: string, agentId: string | null) => void;
   branchFromMessage: (messageId: string) => ChatThread | null;
   regenerateResponse: (messageId: string) => boolean;
   /**
@@ -1056,11 +957,17 @@ export function useChatStore(
    * workspace (the bundled sample stands in until bootstrap loads). Replies
    * left running by an earlier page wait for it, so they never continue
    * with a sample model. */
-  options: { enabled?: boolean; ready?: boolean } = {},
+  options: {
+    enabled?: boolean;
+    ready?: boolean;
+    /** Told, in plain words, what happened to a chat that the person did not do here. */
+    onNotice?: (text: string) => void;
+  } = {},
 ): ChatStore {
   const enabled = options.enabled ?? true;
   const ready = options.ready ?? true;
   const enabledModels = useMemo(() => usableModels(data), [data]);
+  const agents = useMemo(() => visibleAgentProfiles(data), [data]);
 
   const [defaultModelId, setDefaultModelIdState] = useState<string | null>(() => loadDefaultModelId(persona, enabledModels));
   const preferredFallbackModel = preferredModel(enabledModels)?.id ?? "";
@@ -1075,14 +982,27 @@ export function useChatStore(
   }
 
   const [threads, setThreadsState] = useState<ChatThread[]>(initialState.current.threads);
+  // Always the newest list: it changes with the call that changes it, not with
+  // the next render, so async work never reads or saves an older copy.
+  const threadsRef = useRef(threads);
+  const ledgerRef = useRef<SyncLedger | null>(null);
+  ledgerRef.current ??= ledgerFrom(initialState.current.threads);
+  const applyThreads = useCallback((update: SetStateAction<ChatThread[]>) => {
+    threadsRef.current = typeof update === "function" ? update(threadsRef.current) : update;
+    setThreadsState(threadsRef.current);
+  }, []);
   // False once anything but a streaming reply's own updates changed the list
   // since it was last written to storage: such a change is written at once.
   const onlyStreamedTextChanged = useRef(true);
   const setThreads = useCallback((update: SetStateAction<ChatThread[]>) => {
     onlyStreamedTextChanged.current = false;
-    setThreadsState(update);
-  }, []);
+    applyThreads(update);
+  }, [applyThreads]);
   const [activeId, setActiveId] = useState<string>(initialState.current.activeId);
+  const activeIdRef = useRef(activeId);
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
   const [sendingThreadIds, setSendingThreadIds] = useState<string[]>([]);
   const [composerFocusToken, setComposerFocusToken] = useState(0);
   const [hydrated, setHydrated] = useState(false);
@@ -1118,10 +1038,70 @@ export function useChatStore(
     hydratedPersona.current = persona;
     resumedPendingIds.current = new Set();
     const next = withBlankChat(loadThreads(persona), data, fallbackModel);
+    ledgerRef.current = ledgerFrom(next.threads);
     setThreads(next.threads);
     setActiveId(next.activeId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, persona]);
+
+  const { syncThreadMatter, setThreadMatter, matterChangeCount } = useThreadMatterSync({
+    persona,
+    tenantSlug: matterTenantSlug(data),
+    threadsRef,
+    setThreads,
+    isUnsaved: isBlankNewChat,
+  });
+
+  /** The last open chat that went away, and what was opened in its place. */
+  const openedInstead = useRef({ goneId: "", placeId: "" });
+
+  /** Opens another chat once the open one is gone: the one named, or a blank one. */
+  const openInstead = useCallback((replacementId: string | null) => {
+    const { data: workspace, fallbackModel: modelId } = hydrationInputs.current;
+    const next = withBlankChat(threadsRef.current, workspace, modelId);
+    if (next.threads !== threadsRef.current) setThreads(next.threads);
+    const opened = replacementId ?? next.activeId;
+    openedInstead.current = { goneId: activeIdRef.current, placeId: opened };
+    activeIdRef.current = opened;
+    setActiveId(opened);
+  }, [setThreads]);
+
+  const notify = useRef(options.onNotice);
+  notify.current = options.onNotice;
+  const { persistThread, refreshThread, catchUp, applyList, sendWaiting } = useChatSync({
+    persona,
+    enabled,
+    ready,
+    threadsRef,
+    activeIdRef,
+    ledgerRef: ledgerRef as MutableRefObject<SyncLedger>,
+    setThreads,
+    normalize: normalizeThread,
+    isBlank: isBlankNewChat,
+    isSending: (threadId) => sendingThreadIdsRef.current.has(threadId),
+    matterChangeCount,
+    syncThreadMatter,
+    onOpenChatGone: openInstead,
+    onNotice: (text) => notify.current?.(text),
+    onSyncChanged: notifyChatSyncChanged,
+    newId: uid,
+  });
+
+  // Every tab of this browser writes the same stored list. What another tab
+  // could not send is kept here too, so whichever writes last keeps it.
+  useEffect(() => {
+    if (!enabled) return;
+    const onStored = (event: StorageEvent) => {
+      if (event.key !== chatsStorageKey(persona) || !event.newValue?.includes('"syncPending":true')) return;
+      const mine = threadsRef.current;
+      const adopted = adoptUnsent(mine, parseStoredThreads(event.newValue, persona));
+      if (adopted === mine) return;
+      adopted.filter((thread) => !mine.some((item) => item.id === thread.id)).forEach(ledgerRef.current!.restore);
+      setThreads(adopted);
+    };
+    window.addEventListener("storage", onStored);
+    return () => window.removeEventListener("storage", onStored);
+  }, [enabled, persona, setThreads]);
 
   // The newest workspace for the thread list request below, which runs once
   // per signed-in session rather than again whenever bootstrap data changes.
@@ -1134,33 +1114,17 @@ export function useChatStore(
     const requestId = hydrationRequest.current + 1;
     hydrationRequest.current = requestId;
 
+    const moment = ledgerRef.current!.moment();
     listChatThreads(persona)
       .then((serverThreads) => {
         if (!active || hydrationRequest.current !== requestId) return;
-        const current = threadsRef.current;
-        const serverIds = new Set(serverThreads.map((thread) => thread.id));
-        const merged = mergeServerThreads(current, serverThreads, persona).map((thread) => {
-          const local = current.find((item) => item.id === thread.id);
-          const reconciled = local ? preservePendingTraceState(local, thread) : thread;
-          // A thread the server returned is on the server; keep the flag only
-          // for local-only threads whose last save failed.
-          return serverIds.has(thread.id)
-            ? { ...reconciled, syncPending: false }
-            : { ...reconciled, syncPending: local?.syncPending ?? reconciled.syncPending };
-        });
-        const next = withBlankChat(merged, hydrationInputs.current.data, hydrationInputs.current.fallbackModel);
-        const activeThread = current.find((thread) => thread.id === activeIdRef.current);
+        const openChat = threadsRef.current.find((thread) => thread.id === activeIdRef.current);
+        applyList(serverThreads, moment);
+        const next = withBlankChat(threadsRef.current, hydrationInputs.current.data, hydrationInputs.current.fallbackModel);
         setThreads(next.threads);
-        // A read recorded here while offline (or while its save was in flight)
-        // is further along than the server's copy; send it on.
-        for (const server of serverThreads) {
-          const reconciled = merged.find((thread) => thread.id === server.id);
-          const position = reconciled?.last_read_message_id ?? null;
-          if (position && position !== (server.last_read_message_id ?? null)) {
-            void markChatThreadRead(persona, server.id, position).catch(() => undefined);
-          }
-        }
-        if (activeThread && isBlankNewChat(activeThread)) setActiveId(next.activeId);
+        if (openChat && isBlankNewChat(openChat)) setActiveId(next.activeId);
+        // Whatever an earlier page could not send goes now that the server answers.
+        void sendWaiting(false);
       })
       .catch(() => {
         // Offline mode keeps the localStorage-backed cache as the source of truth.
@@ -1171,7 +1135,7 @@ export function useChatStore(
     return () => {
       active = false;
     };
-  }, [enabled, persona, ready]);
+  }, [applyList, enabled, persona, ready, sendWaiting, setThreads]);
 
   // Persist on any change. A chat whose save has not reached the account
   // lives only here, so a full browser first lets draft copies the account
@@ -1186,8 +1150,9 @@ export function useChatStore(
     const writer = storageWriter.current!;
     const streamedTextOnly = onlyStreamedTextChanged.current;
     onlyStreamedTextChanged.current = true;
-    if (streamedTextOnly && sendingThreadIdsRef.current.size > 0) writer.later({ persona, threads });
-    else writer.now({ persona, threads });
+    const snapshot = { persona, threads, ledger: ledgerRef.current! };
+    if (streamedTextOnly && sendingThreadIdsRef.current.size > 0) writer.later(snapshot);
+    else writer.now(snapshot);
   }, [enabled, threads, persona]);
   useEffect(() => {
     if (sendingThreadIds.length === 0) storageWriter.current?.flush();
@@ -1211,103 +1176,62 @@ export function useChatStore(
     [threads, activeId],
   );
 
-  // Always-current snapshot so async handlers read fresh state synchronously.
-  const threadsRef = useRef(threads);
-  useEffect(() => {
-    threadsRef.current = threads;
-  }, [threads]);
-  const activeIdRef = useRef(activeId);
-  useEffect(() => {
-    activeIdRef.current = activeId;
-  }, [activeId]);
-
   const model =
     activeThread && enabledModels.some((item) => item.id === activeThread.model_id)
       ? activeThread.model_id
       : fallbackModel;
   const isSending = activeThread ? sendingThreadIds.includes(activeThread.id) : false;
 
-  const { syncThreadMatter, setThreadMatter, matterChangeCount } = useThreadMatterSync({
-    persona,
-    tenantSlug: matterTenantSlug(data),
-    threadsRef,
-    setThreads,
-    isUnsaved: isBlankNewChat,
-  });
-
   /**
-   * Applies an update to a reply in flight. Updates land in the ref at once
-   * as well as in state, so the completion (which reads the ref) settles the
-   * newest trace even when an event arrives in the same tick as the end of
-   * the stream. `fromStream` marks what the stream itself reports (its text,
+   * Applies an update to a reply in flight. `fromStream` marks what the stream itself reports (its text,
    * activity, and replayed trace), which reaches storage on the streaming
    * schedule rather than at once; a new run id is always written at once.
    */
   const updatePendingMessage = useCallback(
     (threadId: string, messageId: string, update: (message: ChatMessage) => ChatMessage, fromStream = false) => {
       const apply = (current: ChatThread[]) => mapThreadMessage(current, threadId, messageId, update);
-      threadsRef.current = apply(threadsRef.current);
-      if (fromStream) setThreadsState(apply);
+      if (fromStream) applyThreads(apply);
       else setThreads(apply);
     },
-    [setThreads],
+    [applyThreads, setThreads],
   );
 
-  const persistThread = useCallback(
-    (thread: ChatThread): Promise<ChatThread | null> => {
-      if (!enabled || isBlankNewChat(thread)) return Promise.resolve(null);
-      const matterChangesAtSend = matterChangeCount(thread.id);
-      return saveChatThread(persona, thread)
-        .then((saved) => {
-          // A save sent before the latest matter change carries the old link.
-          const matterChangedSince = matterChangeCount(saved.id) !== matterChangesAtSend;
-          // The reply may have been read after this save was sent; once the
-          // message is stored, the server can accept that read position.
-          const local = threadsRef.current.find((item) => item.id === saved.id);
-          const position = laterReadMarker(
-            saved.messages.map((message) => message.id),
-            saved.last_read_message_id,
-            local?.last_read_message_id,
-          );
-          if (position && position !== (saved.last_read_message_id ?? null)) {
-            void markChatThreadRead(persona, saved.id, position).catch(() => undefined);
-          }
-          setThreads((current) =>
-            current.map((item) =>
-              item.id === saved.id
-                ? {
-                    ...preservePendingTraceState(item, saved),
-                    syncPending: false,
-                    ...(matterChangedSince ? { matter_id: item.matter_id } : {}),
-                    // A matter chosen before this save is still this browser's to send.
-                    pendingMatterId: item.pendingMatterId,
-                    matterError: item.matterError,
-                  }
-                : item,
-            ),
-          );
-          notifyChatSyncChanged();
-          if (local?.pendingMatterId !== undefined) void syncThreadMatter(saved.id, true);
-          return saved;
-        })
-        .catch(() => {
-          // Local cache has already been updated. Flag the thread so the
-          // shell can show it as only-on-this-device until a retry succeeds.
-          setThreads((current) =>
-            current.map((item) => (item.id === thread.id ? { ...item, syncPending: true } : item)),
-          );
-          notifyChatSyncChanged();
-          return null;
-        });
+  /** The chat to add to, as it is now. One that was deleted elsewhere gives way
+   * to a new chat with the same model and agent. */
+  const upToDate = useCallback(
+    async (opened: ChatThread): Promise<ChatThread> => {
+      if ((await catchUp(opened.id)) !== "gone") {
+        return threadsRef.current.find((thread) => thread.id === opened.id) ?? opened;
+      }
+      const fresh = createBlankThread(data, opened.model_id);
+      return { ...fresh, group_id: opened.group_id, agent_id: opened.agent_id ?? null };
     },
-    [enabled, matterChangeCount, persona, syncThreadMatter],
+    [catchUp, data],
   );
 
-  /** Re-sends every thread whose last save failed; resolves when all settle. */
-  const retryUnsyncedThreads = useCallback(async () => {
-    const pending = threadsRef.current.filter((thread) => thread.syncPending && !isBlankNewChat(thread));
-    await Promise.all(pending.map((thread) => persistThread(thread)));
-  }, [persistThread]);
+  /** Opens the chat a send goes on in, unless the reader has moved on by then.
+   * Call it as the send begins, and what it returns once the chat is ready. */
+  const openerFor = useCallback((opened: ChatThread) => {
+    const isListed = threadsRef.current.some((thread) => thread.id === opened.id);
+    const placeId = isListed ? opened.id : activeIdRef.current;
+    return (chatId: string) => {
+      const { goneId, placeId: replacementId } = openedInstead.current;
+      const isThere = activeIdRef.current === (goneId === placeId ? replacementId : placeId);
+      if (isThere) setActiveId(chatId);
+    };
+  }, []);
+
+  /** A send that began in one chat goes on in another. */
+  const moveSending = useCallback((fromId: string, toId: string) => {
+    const control = activeSendControllers.current.get(fromId);
+    activeSendControllers.current.delete(fromId);
+    if (control) activeSendControllers.current.set(toId, control);
+    setThreadSending(fromId, false);
+    setThreadSending(toId, true);
+  }, [setThreadSending]);
+
+  /** Sends every chat that is still waiting; resolves when all settle. */
+  const retryUnsyncedThreads = useCallback(() => sendWaiting(true), [sendWaiting]);
 
   const saveThreadNow = useCallback(
     async (threadId: string) => {
@@ -1315,6 +1239,39 @@ export function useChatStore(
       return thread ? (await persistThread(thread)) !== null : false;
     },
     [persistThread],
+  );
+
+  /**
+   * Takes the name from a renaming's answer, and only the name: messages may
+   * have been added since it was asked for. `expected` is the name the chat
+   * must still have here, so a newer one the person chose is not undone.
+   */
+  const acceptTitle = useCallback((chatId: string, expected: string | null, saved: ChatThread) => {
+    ledgerRef.current!.amend(chatId, { title: saved.title, updatedAt: saved.updated_at });
+    setThreads((current) =>
+      current.map((thread) =>
+        thread.id === chatId && (expected === null || thread.title === expected)
+          ? { ...thread, title: saved.title, updated_at: saved.updated_at }
+          : thread,
+      ),
+    );
+  }, [setThreads]);
+
+  /** Lets the model name a chat after its first answer, once that is saved. */
+  const nameAfterFirstAnswer = useCallback(
+    (answered: ChatThread, saving: Promise<ChatThread | null>) => {
+      if (!isNamedAfterFirstMessage(answered)) return;
+      void saving.then(async (saved) => {
+        if (!saved) return;
+        try {
+          acceptTitle(saved.id, saved.title, await generateChatThreadTitle(persona, saved.id, { expectedTitle: saved.title }));
+        } catch {
+          // Naming is best-effort. The name made from the message stays, and
+          // the person can still rename the chat.
+        }
+      });
+    },
+    [acceptTitle, persona],
   );
 
   const continuePendingAssistant = useCallback(
@@ -1331,7 +1288,7 @@ export function useChatStore(
         }
       }
       const runtime = runtimeFromMessage(activePending) ?? runtimeFromMessage(priorUser);
-      const targetModel = targetModelForRequest(enabledModels, thread.model_id, fallbackModel, runtime);
+      const targetModel = targetModelForRequest(enabledModels, thread.model_id, fallbackModel, runtime, agents);
       if (!targetModel) return;
 
       const files = priorUser?.attachments ?? [];
@@ -1394,6 +1351,7 @@ export function useChatStore(
               ...(answered ? { clarifyMode: "answered" as const } : {}),
               surface: "chat",
               threadId: targetId,
+              folderId: thread.folder_id,
               clientStartedAt: activePending.executedAt ?? activePending.createdAtIso ?? undefined,
               attachmentIds: files.map((file) => file.id).filter((id): id is string => Boolean(id)),
               attachmentNames: files.map((file) => file.name),
@@ -1431,7 +1389,8 @@ export function useChatStore(
               return savedThread;
             }),
           );
-          persistThread(savedThread);
+          const persisted = persistThread(savedThread);
+          if (!reply.questions) nameAfterFirstAnswer(savedThread, persisted);
         } catch (error: unknown) {
           streamRenderer.cancel();
           streamPersist.cancel();
@@ -1484,7 +1443,7 @@ export function useChatStore(
         }
       })();
     },
-    [enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
+    [agents, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, setThreads, updatePendingMessage],
   );
 
   useEffect(() => {
@@ -1515,7 +1474,6 @@ export function useChatStore(
         messages: thread.messages.map((message) => (message.id === messageId ? answered : message)),
       };
       const apply = (threads: ChatThread[]) => threads.map((item) => (item.id === thread.id ? updated : item));
-      threadsRef.current = apply(threadsRef.current);
       setThreads(apply);
       resumedPendingIds.current.add(messageId);
       persistThread(updated);
@@ -1528,6 +1486,27 @@ export function useChatStore(
   const selectThread = useCallback((id: string) => {
     setActiveId(id);
   }, []);
+
+  const findThread = useCallback(
+    async (threadId: string): Promise<ThreadLookup> => {
+      const held = () => threadsRef.current.some((thread) => thread.id === threadId);
+      const lookup = held() ? "found" : await refreshThread(threadId);
+      return lookup === "found" && !held() ? "unreachable" : lookup;
+    },
+    [refreshThread],
+  );
+
+  const currentThreads = useCallback(() => threadsRef.current, []);
+
+  const forgetChats = useCallback(() => {
+    const { data: workspace, fallbackModel: modelId } = hydrationInputs.current;
+    const next = withBlankChat([], workspace, modelId);
+    // Whoever signs in next is read afresh, the same person too.
+    hydratedPersona.current = "";
+    ledgerRef.current = createSyncLedger();
+    setThreads(next.threads);
+    setActiveId(next.activeId);
+  }, [setThreads]);
 
   const setModel = useCallback(
     (modelId: string) => {
@@ -1555,6 +1534,14 @@ export function useChatStore(
     [enabledModels, persona, setModel],
   );
 
+  const setThreadAgent = useCallback((threadId: string, agentId: string | null) => {
+    const existing = threadsRef.current.find((thread) => thread.id === threadId);
+    if (!existing || (existing.agent_id ?? null) === agentId) return;
+    const updatedThread = { ...existing, agent_id: agentId };
+    setThreads((current) => current.map((thread) => (thread.id === threadId ? updatedThread : thread)));
+    persistThread(updatedThread);
+  }, [persistThread]);
+
   const togglePin = useCallback((chatId: string) => {
     const existing = threadsRef.current.find((thread) => thread.id === chatId);
     if (!existing) return;
@@ -1570,9 +1557,6 @@ export function useChatStore(
       const target = readableMessageId(existing);
       if (!target || existing.last_read_message_id === target) return;
       // Reading is not an edit: no save, so the chat keeps its place in the list.
-      threadsRef.current = threadsRef.current.map((thread) =>
-        thread.id === chatId ? { ...thread, last_read_message_id: target } : thread,
-      );
       setThreads((current) =>
         current.map((thread) => (thread.id === chatId ? { ...thread, last_read_message_id: target } : thread)),
       );
@@ -1598,13 +1582,7 @@ export function useChatStore(
 
       try {
         const saved = await renameChatThread(persona, chatId, title);
-        setThreads((current) =>
-          current.map((thread) =>
-            thread.id === chatId && thread.title === title
-              ? preservePendingTraceState(thread, saved)
-              : thread,
-          ),
-        );
+        acceptTitle(chatId, title, saved);
       } catch (error) {
         setThreads((current) =>
           current.map((thread) =>
@@ -1616,7 +1594,7 @@ export function useChatStore(
         throw error;
       }
     },
-    [enabled, persona],
+    [acceptTitle, enabled, persona],
   );
 
   const generateThreadTitle = useCallback(
@@ -1625,16 +1603,12 @@ export function useChatStore(
       // No optimistic update: the title is unknown until the provider answers,
       // so the current name stays honest until the server persists a new one.
       const saved = await generateChatThreadTitle(persona, chatId);
-      setThreads((current) =>
-        current.map((thread) =>
-          thread.id === chatId ? preservePendingTraceState(thread, saved) : thread,
-        ),
-      );
+      acceptTitle(chatId, null, saved);
     },
-    [enabled, persona],
+    [acceptTitle, enabled, persona],
   );
 
-  const newChat = useCallback(() => {
+  const newChat = useCallback((folderId?: string) => {
     setComposerFocusToken((token) => token + 1);
     const current = threadsRef.current;
     const currentModel = current.find((thread) => thread.id === activeId)?.model_id;
@@ -1642,14 +1616,12 @@ export function useChatStore(
     const lastModel = savedDefault ?? (enabledModels.some((item) => item.id === currentModel) ? currentModel ?? "" : fallbackModel);
     const existingEmpty = current.find((thread) => thread.messages.length === 0 && thread.title === "New chat");
     if (existingEmpty) {
-      if (lastModel && existingEmpty.model_id !== lastModel) {
-        const updatedEmpty = { ...existingEmpty, model_id: lastModel };
-        setThreads((prev) => prev.map((thread) => (thread.id === existingEmpty.id ? updatedEmpty : thread)));
-      }
+      const updatedEmpty = { ...existingEmpty, model_id: lastModel || existingEmpty.model_id, folder_id: folderId ?? null };
+      setThreads((prev) => prev.map((thread) => (thread.id === existingEmpty.id ? updatedEmpty : thread)));
       setActiveId(existingEmpty.id);
       return;
     }
-    const fresh = createBlankThread(data, lastModel);
+    const fresh = { ...createBlankThread(data, lastModel), folder_id: folderId ?? null };
     setThreads((prev) => [fresh, ...prev]);
     setActiveId(fresh.id);
   }, [activeId, data, defaultModelId, enabledModels, fallbackModel]);
@@ -1698,27 +1670,19 @@ export function useChatStore(
           if (!(error instanceof ChatRequestError && error.status === 404)) throw error;
         });
       }
+      ledgerRef.current!.forget(chatId);
       setThreads((current) => current.filter((thread) => thread.id !== chatId));
-
-      if (activeIdRef.current !== chatId) return;
-      const remaining = threadsRef.current.filter((thread) => thread.id !== chatId);
-      const existingEmpty = remaining.find((thread) => isBlankNewChat(thread));
-      if (existingEmpty) {
-        setActiveId(existingEmpty.id);
-        return;
-      }
-      const fresh = createBlankThread(data, fallbackModel);
-      setThreads((currentThreads) => [fresh, ...currentThreads]);
-      setActiveId(fresh.id);
+      if (activeIdRef.current === chatId) openInstead(null);
     },
-    [data, enabled, fallbackModel, persona],
+    [enabled, openInstead, persona, setThreads],
   );
 
   const moveThreadToFolder = useCallback(
-    (chatId: string, folderId: string | null) => {
+    (chatId: string, folderId: string | null, { keepArchived = false }: { keepArchived?: boolean } = {}) => {
       const existing = threadsRef.current.find((thread) => thread.id === chatId);
       if (!existing) return;
-      const updatedThread: ChatThread = { ...existing, archived: false, folder_id: folderId, updated_at: "Just now" };
+      const archived = keepArchived && existing.archived;
+      const updatedThread: ChatThread = { ...existing, archived, folder_id: folderId, updated_at: "Just now" };
       setThreads((current) => current.map((thread) => (thread.id === chatId ? updatedThread : thread)));
       persistThread(updatedThread);
     },
@@ -1733,27 +1697,11 @@ export function useChatStore(
       const messageIndex = sourceThread.messages.findIndex((message) => message.id === messageId);
       if (messageIndex < 0) return null;
       const sourceMessage = messageWithActiveResponseVersion(sourceThread.messages[messageIndex]);
-      let priorUserIndex = -1;
-      for (let index = messageIndex - 1; index >= 0; index -= 1) {
-        if (sourceThread.messages[index].role === "user") {
-          priorUserIndex = index;
-          break;
-        }
-      }
-      const branchContext =
-        priorUserIndex >= 0
-          ? [sourceThread.messages[priorUserIndex], sourceMessage]
-          : [sourceMessage];
-      const branchMessages = branchContext.map((message) => {
-        const createdAtIso = new Date().toISOString();
-        return {
-          ...message,
-          id: uid("msg"),
-          createdAt: formatTimeLabel(createdAtIso),
-          createdAtIso,
-          startedAtMs: undefined,
-        };
-      });
+      // Everything the reply was built on goes with it, files and sources
+      // included, under new ids: the copy is a chat of its own.
+      const branchMessages = sourceThread.messages
+        .slice(0, messageIndex + 1)
+        .map((message) => ({ ...message, id: uid("msg"), startedAtMs: undefined }));
       const branchTitleBase =
         sourceThread.title && sourceThread.title !== "New chat"
           ? stripBranchPrefix(sourceThread.title)
@@ -1769,8 +1717,11 @@ export function useChatStore(
         archived: false,
         folder_id: null,
         used_agent: sourceThread.used_agent,
+        agent_id: sourceThread.agent_id ?? null,
         updated_at: "Just now",
         messages: branchMessages,
+        // The matters API files it once it is saved, by the person's own access.
+        pendingMatterId: threadMatterId(sourceThread) ?? undefined,
       };
       setThreads((currentThreads) => [branchThread, ...currentThreads]);
       setActiveId(branchThread.id);
@@ -1784,38 +1735,28 @@ export function useChatStore(
   const regenerateResponse = useCallback(
     (messageId: string) => {
       if (!enabled) return false;
-      const sourceThread = threadsRef.current.find((thread) => thread.id === activeIdRef.current);
-      if (!sourceThread) return false;
-      const sourceIndex = sourceThread.messages.findIndex((message) => message.id === messageId);
-      const sourceMessage = sourceThread.messages[sourceIndex];
-      const activeSourceMessage = sourceMessage ? messageWithActiveResponseVersion(sourceMessage) : null;
-      if (!activeSourceMessage || activeSourceMessage.role !== "assistant" || activeSourceMessage.status === "pending") {
-        return false;
-      }
-      let priorUserIndex = -1;
-      for (let index = sourceIndex - 1; index >= 0; index -= 1) {
-        if (sourceThread.messages[index].role === "user") {
-          priorUserIndex = index;
-          break;
-        }
-      }
-      if (priorUserIndex < 0) return false;
-      const priorUser = sourceThread.messages[priorUserIndex];
-      const text = priorUser.content.trim();
-      const files = priorUser.attachments ?? [];
-      if (!text && files.length === 0) return false;
-
-      const targetId = sourceThread.id;
+      const openChat = threadsRef.current.find((thread) => thread.id === activeIdRef.current);
+      const asked = openChat ? regenerationSource(openChat, messageId) : null;
+      if (!openChat || !asked) return false;
+      const targetId = openChat.id;
       if (sendingThreadIdsRef.current.has(targetId)) return false;
-      const runtime = runtimeFromMessage(activeSourceMessage) ?? runtimeFromMessage(priorUser);
-      const targetModel = targetModelForRequest(enabledModels, sourceThread.model_id, fallbackModel, runtime);
+      const { runtime } = asked;
+      const targetModel = targetModelForRequest(enabledModels, openChat.model_id, fallbackModel, runtime, agents);
       if (!targetModel) return false;
 
       setThreadSending(targetId, true);
       void (async () => {
         const sendControl = { controller: new AbortController(), stopped: false };
         activeSendControllers.current.set(targetId, sendControl);
-        const started = await platformTimestamp(persona);
+        const [started, sourceThread] = await Promise.all([platformTimestamp(persona), upToDate(openChat)]);
+        const source = regenerationSource(sourceThread, messageId);
+        if (!source) {
+          // The reply was deleted elsewhere while it was being asked for again.
+          activeSendControllers.current.delete(targetId);
+          setThreadSending(targetId, false);
+          return;
+        }
+        const { sourceMessage, activeSourceMessage, sourceIndex, priorUser, priorUserIndex, files } = source;
         const storedRuntime = persistableRuntime(runtime);
         const runId = newChatRunId();
         const versions = responseVersionsForMessage(sourceMessage);
@@ -1851,14 +1792,13 @@ export function useChatStore(
         ].filter((message): message is ChatWireMessage => Boolean(message));
         const updated: ChatThread = {
           ...sourceThread,
-          model_id: targetModel,
+          model_id: keptModel(sourceThread, targetModel, agents),
           updated_at: started.label,
-          used_agent: sourceThread.used_agent || Boolean(runtime?.agentEnabled),
+          used_agent: sourceThread.used_agent || Boolean(runtime?.agentProfileId),
           messages: regeneratedMessages,
         };
 
         setThreads((current) => [updated, ...current.filter((thread) => thread.id !== targetId)]);
-        setActiveId(targetId);
         persistThread(updated);
 
         let streamedText = "";
@@ -1901,6 +1841,7 @@ export function useChatStore(
               attachmentIds: files.map((file) => file.id).filter((id): id is string => Boolean(id)),
               attachmentNames: files.map((file) => file.name),
               contextAttachmentIds: contextAttachmentIds(sourceThread.messages.slice(0, priorUserIndex)),
+              folderId: sourceThread.folder_id,
             },
           });
           streamRenderer.cancel();
@@ -1984,7 +1925,7 @@ export function useChatStore(
       })();
       return true;
     },
-    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
+    [acceptTitle, agents, data, enabled, enabledModels, fallbackModel, moveSending, persistThread, persona, setThreadSending, setThreads, upToDate, updatePendingMessage],
   );
 
   const selectResponseVersion = useCallback(
@@ -2064,23 +2005,36 @@ export function useChatStore(
     [replaceAssistantFence],
   );
 
+  /**
+   * Sends a message in `opened`, brought up to date first: messages added in
+   * another tab or browser are there before it, for the reader and the model.
+   * `replaced` are the messages it takes the place of, when it is an edit.
+   */
   const startChatSend = useCallback(
-    (thread: ChatThread, content: string, attachments?: ChatAttachment[], runtime?: ChatRuntimeOptions) => {
+    (
+      opened: ChatThread,
+      content: string,
+      attachments?: ChatAttachment[],
+      runtime?: ChatRuntimeOptions,
+      replaced: ReadonlySet<string> = NO_MESSAGES,
+    ) => {
       const text = content.trim();
       const files = attachments ?? [];
       if (!enabled || (!text && files.length === 0)) return false;
 
-      const targetId = thread.id;
-      if (sendingThreadIdsRef.current.has(targetId)) return false;
-      const targetModel = targetModelForRequest(enabledModels, thread.model_id, fallbackModel, runtime);
+      if (sendingThreadIdsRef.current.has(opened.id)) return false;
+      const targetModel = targetModelForRequest(enabledModels, opened.model_id, fallbackModel, runtime, agents);
       if (!targetModel) return false;
-      const shouldAutoNameThread = thread.messages.length === 0 && thread.title === "New chat";
 
-      setThreadSending(targetId, true);
+      setThreadSending(opened.id, true);
+      const openChat = openerFor(opened);
       void (async () => {
         const sendControl = { controller: new AbortController(), stopped: false };
-        activeSendControllers.current.set(targetId, sendControl);
-        const started = await platformTimestamp(persona);
+        activeSendControllers.current.set(opened.id, sendControl);
+        const [started, current] = await Promise.all([platformTimestamp(persona), upToDate(opened)]);
+        const thread = { ...current, messages: current.messages.filter((message) => !replaced.has(message.id)) };
+        const targetId = thread.id;
+        if (targetId !== opened.id) moveSending(opened.id, targetId);
         const storedRuntime = persistableRuntime(runtime);
         const userMessage: ChatMessage = {
           id: uid("msg"),
@@ -2117,22 +2071,18 @@ export function useChatStore(
         const nextMessages = [...thread.messages, userMessage, pendingMessage];
         const wireHistory = wireMessagesFrom(nextMessages);
 
-        const derivedTitle = text ? deriveTitle(text) : files[0]?.name ?? "New chat";
+        const derivedTitle = titleFromMessage(userMessage);
         const updated: ChatThread = {
           ...thread,
           title: thread.messages.length === 0 || thread.title === "New chat" ? derivedTitle : thread.title,
-          model_id: targetModel,
+          model_id: keptModel(thread, targetModel, agents),
           updated_at: started.label,
-          used_agent: Boolean(runtime?.agentEnabled),
+          used_agent: Boolean(runtime?.agentProfileId),
           messages: nextMessages,
         };
 
-        // The ref gets the new reply now, not after the next render, so a
-        // stream event that arrives first has a reply to land on.
-        const addThread = (threads: ChatThread[]) => [updated, ...threads.filter((item) => item.id !== targetId)];
-        threadsRef.current = addThread(threadsRef.current);
-        setThreads(addThread);
-        setActiveId(targetId);
+        setThreads((current) => [updated, ...current.filter((item) => item.id !== targetId)]);
+        openChat(targetId);
         persistThread(updated);
 
         let streamedText = "";
@@ -2193,6 +2143,7 @@ export function useChatStore(
               attachmentIds: files.map((file) => file.id).filter((id): id is string => Boolean(id)),
               attachmentNames: files.map((file) => file.name),
               contextAttachmentIds: contextAttachmentIds(thread.messages),
+              folderId: thread.folder_id,
             },
           });
           streamRenderer.cancel();
@@ -2224,26 +2175,7 @@ export function useChatStore(
             }),
           );
           const persisted = persistThread(savedThread);
-          if (shouldAutoNameThread) {
-            void persisted.then(async (persistedThread) => {
-              if (!persistedThread) return;
-              try {
-                const titled = await generateChatThreadTitle(persona, targetId, {
-                  expectedTitle: persistedThread.title,
-                });
-                setThreads((current) =>
-                  current.map((currentThread) =>
-                    currentThread.id === targetId && currentThread.title === persistedThread.title
-                      ? preservePendingTraceState(currentThread, titled)
-                      : currentThread,
-                  ),
-                );
-              } catch {
-                // Automatic naming is best-effort. The prompt-derived fallback
-                // stays visible, and the manual rename controls remain available.
-              }
-            });
-          }
+          if (!reply.questions) nameAfterFirstAnswer(savedThread, persisted);
         } catch (error: unknown) {
           streamRenderer.cancel();
           streamPersist.cancel();
@@ -2296,7 +2228,7 @@ export function useChatStore(
       })();
       return true;
     },
-    [data, enabled, enabledModels, fallbackModel, persistThread, persona, setThreadSending, updatePendingMessage],
+    [acceptTitle, agents, data, enabled, enabledModels, fallbackModel, moveSending, persistThread, persona, setThreadSending, setThreads, upToDate, updatePendingMessage],
   );
 
   /**
@@ -2330,14 +2262,11 @@ export function useChatStore(
       const text = content.trim();
       const files = sourceMessage.attachments ?? [];
       if (!text && files.length === 0) return false;
-      // Truncate at the edited message: drop it and everything after, then
-      // re-run the existing send path. startChatSend rebuilds the thread from
-      // this truncated history, so no stale later answer can survive.
-      const truncated: ChatThread = {
-        ...sourceThread,
-        messages: sourceThread.messages.slice(0, messageIndex),
-      };
-      return startChatSend(truncated, text, files, runtimeFromMessage(sourceMessage));
+      // The edit takes the place of the message and everything after it, so no
+      // stale later answer can survive. Only what this page showed is
+      // replaced: a message added elsewhere since then stays.
+      const replaced = new Set(sourceThread.messages.slice(messageIndex).map((message) => message.id));
+      return startChatSend(sourceThread, text, files, runtimeFromMessage(sourceMessage), replaced);
     },
     [enabled, startChatSend],
   );
@@ -2372,14 +2301,15 @@ export function useChatStore(
     async (automation: Automation, input?: string): Promise<void> => {
       if (!enabled) return;
       const current = threadsRef.current;
-      const existing = current.find((item) => item.id === activeId);
-      const thread: ChatThread = existing ?? createBlankThread(data, fallbackModel);
-      const targetId = thread.id;
-      if (sendingThreadIdsRef.current.has(targetId)) return;
+      const opened = current.find((item) => item.id === activeId) ?? createBlankThread(data, fallbackModel);
+      if (sendingThreadIdsRef.current.has(opened.id)) return;
 
       const chainInput = input?.trim() || "";
-      setThreadSending(targetId, true);
-      const started = await platformTimestamp(persona);
+      setThreadSending(opened.id, true);
+      const openChat = openerFor(opened);
+      const [started, thread] = await Promise.all([platformTimestamp(persona), upToDate(opened)]);
+      const targetId = thread.id;
+      if (targetId !== opened.id) moveSending(opened.id, targetId);
       const userMessage: ChatMessage = {
         id: uid("msg"),
         role: "user",
@@ -2416,10 +2346,15 @@ export function useChatStore(
         messages: [...thread.messages, userMessage, pendingMessage],
       };
       setThreads((prev) => [updated, ...prev.filter((item) => item.id !== targetId)]);
-      setActiveId(targetId);
+      openChat(targetId);
       persistThread(updated);
 
-      const finishWith = (content: string, status: ChatMessage["status"], completed: PlatformTimestamp) => {
+      const finishWith = (
+        content: string,
+        status: ChatMessage["status"],
+        completed: PlatformTimestamp,
+        citations: ChatMessage["citations"] = [],
+      ) => {
         const durationMs = timestampDurationMs(started, completed);
         let savedThread: ChatThread = updated;
         setThreads((currentThreads) =>
@@ -2434,6 +2369,7 @@ export function useChatStore(
                       ...message,
                       content,
                       status,
+                      citations,
                       createdAt: completed.label,
                       createdAtIso: completed.iso,
                       executedAt: started.iso,
@@ -2459,13 +2395,14 @@ export function useChatStore(
         const completed = await platformTimestamp(persona);
         // The final step's output IS the answer — earlier steps already fed
         // into it, so surfacing every intermediate draft would bury the reply.
+        const lastStep: AutomationRunStep | undefined = result.transcript[result.transcript.length - 1];
         const finalOutput =
           result.final_output?.trim() ||
-          result.transcript[result.transcript.length - 1]?.output ||
+          lastStep?.output ||
           "The automation finished without output.";
         const chainLabel = result.transcript.map((step) => step.model_name).join(" → ");
         // A cut-off answer must say so rather than reading as complete.
-        const cutOff = result.transcript[result.transcript.length - 1]?.truncated
+        const cutOff = lastStep?.truncated
           ? "\n\n_Answer stopped at the step's token limit — it may be incomplete._"
           : "";
         // Surface the schedule state so a manual run on a paused automation
@@ -2477,6 +2414,9 @@ export function useChatStore(
           } (${chainLabel})${scheduleNote}\n\n${finalOutput}${cutOff}`,
           "ok",
           completed,
+          // Source numbers start again at each step, so only the last step's
+          // sources are the ones this answer names.
+          lastStep?.citations,
         );
       } catch (error: unknown) {
         const completed = await platformTimestamp(persona);
@@ -2506,7 +2446,7 @@ export function useChatStore(
         setThreadSending(targetId, false);
       }
     },
-    [activeId, data, enabled, fallbackModel, persistThread, persona, setThreadSending],
+    [activeId, data, enabled, fallbackModel, moveSending, persistThread, persona, setThreadSending, setThreads, upToDate],
   );
 
   const unsyncedThreadCount = useMemo(
@@ -2528,6 +2468,9 @@ export function useChatStore(
     composerFocusToken,
     defaultModelId,
     selectThread,
+    findThread,
+    currentThreads,
+    forgetChats,
     newChat,
     setModel,
     setDefaultModel,
@@ -2540,6 +2483,7 @@ export function useChatStore(
     deleteThread,
     moveThreadToFolder,
     setThreadMatter,
+    setThreadAgent,
     branchFromMessage,
     regenerateResponse,
     answerQuestions,

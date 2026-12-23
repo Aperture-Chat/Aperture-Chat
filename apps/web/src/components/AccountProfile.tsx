@@ -196,7 +196,7 @@ function ProfileForm({
       <ProfileField id={`${formId}-name`} label="Display name" {...bind("displayName")} placeholder="Your display name" maxLength={120} />
       <ProfileField id={`${formId}-phone`} label="Phone number" {...bind("phone")} placeholder="+1 555 0100" maxLength={40} />
       <ProfileField id={`${formId}-firm`} label="Firm or organization" {...bind("firmName")} placeholder="Organization name" maxLength={160} />
-      <ProfileField id={`${formId}-website`} label="Website" type="url" {...bind("websiteUrl")} placeholder="https://example.com" maxLength={2048} />
+      <ProfileField id={`${formId}-website`} label="Website" type="url" {...bind("websiteUrl")} placeholder="example.com" maxLength={2048} />
       <ProfileField
         id={`${formId}-photo-url`}
         label="Profile photo URL"

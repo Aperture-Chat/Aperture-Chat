@@ -6,12 +6,16 @@
  * table Excel and Sheets put on the clipboard, falling back to TSV text.
  */
 
-import { type CellRange, cellKey, rangeContains } from "./address";
+import { type CellPoint, type CellRange, cellKey, rangeContains } from "./address";
+import type { WorkbookFollower } from "./followWorkbook";
 import { type BlockMove, adjustFormulaForBlockMove, shiftFormula } from "./formula/references";
 import { escapeHtml } from "./html";
+import { followCutCells } from "./moveObjects";
 import { type Scalar, isError } from "./formula/values";
-import { cellFromInput, getCell, updateSheet, writeCells } from "./sheetOps";
+import { formatCellValue } from "./numberFormat";
+import { cellFromInput, effectiveStyle, getCell, updateSheet, writeCells } from "./sheetOps";
 import { type CellStyle, type Sheet, type SheetCell, type Workbook, isHexColor } from "./sheetModel";
+import { NO_ROWS, type SkippedRows, rowsFrom, visibleRows } from "./visibleRows";
 
 export type ClipBlock = {
   rows: number;
@@ -21,15 +25,20 @@ export type ClipBlock = {
   values?: Scalar[][];
   /** Where the block was copied from, so formulas shift relative to it. */
   origin: { sheetId: string; range: CellRange } | null;
+  /** The sheet row each block row came from, when hidden rows were left out. */
+  originRows?: number[];
+  /** The text put on the system clipboard with this copy: pasting that text is pasting this block. */
+  text?: string;
   cut: boolean;
 };
 
 export type PasteMode = "all" | "values" | "formats" | "formulas" | "transpose";
 
-export function copyBlock(sheet: Sheet, range: CellRange, cut = false, valueOf?: (row: number, col: number) => Scalar): ClipBlock {
+export function copyBlock(sheet: Sheet, range: CellRange, cut = false, valueOf?: (row: number, col: number) => Scalar, skip: SkippedRows = NO_ROWS): ClipBlock {
   const cells: (SheetCell | null)[][] = [];
   const values: Scalar[][] = [];
-  for (let row = range.r1; row <= range.r2; row += 1) {
+  const originRows = visibleRows(range, skip);
+  for (const row of originRows) {
     const line: (SheetCell | null)[] = [];
     const valueLine: Scalar[] = [];
     for (let col = range.c1; col <= range.c2; col += 1) {
@@ -40,7 +49,37 @@ export function copyBlock(sheet: Sheet, range: CellRange, cut = false, valueOf?:
     cells.push(line);
     values.push(valueLine);
   }
-  return { rows: range.r2 - range.r1 + 1, cols: range.c2 - range.c1 + 1, cells, values, origin: { sheetId: sheet.id, range }, cut };
+  return { rows: originRows.length, cols: range.c2 - range.c1 + 1, cells, values, origin: { sheetId: sheet.id, range }, originRows, cut };
+}
+
+/** The block after a colleague changed the workbook: it still pastes what was
+ * copied, with formulas in step with the rows and columns they moved. Null
+ * when they put a column into the copied cells, which then no longer line up. */
+export function followedBlock(block: ClipBlock, follow: WorkbookFollower): ClipBlock | null {
+  if (!block.origin) return block;
+  const { sheetId, range: old } = block.origin;
+  const range = follow.range(sheetId, old);
+  if (!block.cut && range.c2 - range.c1 !== old.c2 - old.c1) return null;
+  return {
+    ...block,
+    origin: { sheetId, range },
+    originRows: block.originRows?.map((row) => follow.cell(sheetId, { row, col: old.c1 }).row),
+    cells: block.cells.map((line) => line.map((cell) => (cell?.f ? { ...cell, f: follow.formula(sheetId, cell.f) } : cell))),
+  };
+}
+
+/** The text and HTML of a copied block as its cells show, for the system clipboard. */
+export function clipContents(sheet: Sheet, block: ClipBlock): { text: string; html: string } {
+  const at = (r: number, c: number) => originPoint(block, r, c)!;
+  const styles = block.cells.map((line, r) => line.map((_, c) => effectiveStyle(sheet, at(r, c).row, at(r, c).col)));
+  const texts = block.cells.map((line, r) => line.map((_, c) => formatCellValue(block.values?.[r]?.[c] ?? null, styles[r][c]?.format).text));
+  return { text: blockToTsv(texts), html: blockToHtml(texts, styles) };
+}
+
+/** Whether clipboard text is what this block's copy put there, allowing for the line endings a browser or system may change. */
+export function isTextOf(block: ClipBlock, text: string): boolean {
+  const plain = (value: string) => value.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  return block.text !== undefined && plain(block.text) === plain(text);
 }
 
 /** TSV of the displayed text, the format every spreadsheet app pastes. */
@@ -212,8 +251,8 @@ function transposeBlock(block: ClipBlock): ClipBlock {
 }
 
 type CellUpdate = { row: number; col: number; cell: SheetCell | null };
-/** Where one block cell lands: the sheet cell, its place in the block, and its value at copy time. */
-type Landing = { row: number; col: number; r: number; c: number; computed: Scalar };
+/** Where one block cell lands, and its value at copy time. */
+type Landing = { row: number; col: number; computed: Scalar };
 
 /** A selection that is a whole multiple of the block repeats it; anything else pastes it once. */
 function tileCount(selected: number, size: number): number {
@@ -221,27 +260,30 @@ function tileCount(selected: number, size: number): number {
 }
 
 /** Pastes a block with its top-left at (row, col). A selection that is an
- * exact multiple of the block tiles it, as Excel does. Returns the range that
- * was written. */
+ * exact multiple of the block tiles it, as Excel does. Rows hidden by a filter
+ * are stepped over, so nothing out of sight is overwritten. Returns the range
+ * that was written. */
 export function pasteBlock(
   workbook: Workbook,
   sheetId: string,
   at: CellRange,
   block: ClipBlock,
   mode: PasteMode = "all",
+  skip: SkippedRows = NO_ROWS,
 ): { workbook: Workbook; range: CellRange } {
   const move = blockMove(workbook, sheetId, at, block, mode);
-  const source = move ? relocateMovedFormulas(block, move) : mode === "transpose" ? transposeBlock(block) : block;
+  const source = move ? movedCells(workbook, block.origin!, move) : mode === "transpose" ? transposeBlock(block) : block;
   // A move lands once, at the top-left of the selection; a copy tiles to fill it.
-  const tileRows = move ? 1 : tileCount(at.r2 - at.r1 + 1, source.rows);
+  const tileRows = move ? 1 : tileCount(visibleRows(at, skip).length, source.rows);
   const tileCols = move ? 1 : tileCount(at.c2 - at.c1 + 1, source.cols);
-  const range = { r1: at.r1, c1: at.c1, r2: at.r1 + source.rows * tileRows - 1, c2: at.c1 + source.cols * tileCols - 1 };
+  const rows = rowsFrom(at.r1, source.rows * tileRows, move ? NO_ROWS : skip);
+  const range = { r1: rows[0], c1: at.c1, r2: rows[rows.length - 1], c2: at.c1 + source.cols * tileCols - 1 };
   const moved = move ? moveOutOfOrigin(workbook, block.origin!, move) : workbook;
   const next = updateSheet(moved, sheetId, (sheet) => {
     const updates: CellUpdate[] = [];
     for (let tr = 0; tr < tileRows; tr += 1) {
       for (let tc = 0; tc < tileCols; tc += 1) {
-        tileUpdates(updates, sheet, source, { row: range.r1 + tr * source.rows, col: range.c1 + tc * source.cols }, mode, block.cut);
+        tileUpdates(updates, sheet, source, { rows: rows.slice(tr * source.rows, (tr + 1) * source.rows), col: range.c1 + tc * source.cols }, mode, block.cut);
       }
     }
     return writeCells(sheet, updates);
@@ -260,18 +302,19 @@ function blockMove(workbook: Workbook, sheetId: string, at: CellRange, block: Cl
   return { fromSheet: from.name, toSheet: to.name, source: origin.range, dRow: at.r1 - origin.range.r1, dCol: at.c1 - origin.range.c1 };
 }
 
-/** The moved cells' own formulas: references into the block follow it, and
- * references to other cells keep pointing where they did. */
-function relocateMovedFormulas(block: ClipBlock, move: BlockMove): ClipBlock {
+/** The cells to move, as they are now rather than when they were cut, so an
+ * edit made in between moves with them. References in their formulas into the
+ * block follow it, and references to other cells keep pointing where they did. */
+function movedCells(workbook: Workbook, origin: NonNullable<ClipBlock["origin"]>, move: BlockMove): ClipBlock {
+  const block = copyBlock(workbook.sheets.find((sheet) => sheet.id === origin.sheetId)!, origin.range, true);
   const cells = block.cells.map((row) => row.map((cell) => (cell?.f ? { ...cell, f: adjustFormulaForBlockMove(cell.f, move.fromSheet, move, move.toSheet) } : cell)));
   return { ...block, cells };
 }
 
-/** Clears the source, then re-points every formula in the workbook that
- * referenced the moved block. */
+/** Clears the source, then re-points everything in the workbook that
+ * referred to the moved block. */
 function moveOutOfOrigin(workbook: Workbook, origin: NonNullable<ClipBlock["origin"]>, move: BlockMove): Workbook {
-  const cleared = updateSheet(workbook, origin.sheetId, (sheet) => clearCells(sheet, origin.range));
-  return { ...cleared, sheets: cleared.sheets.map((sheet) => repointMovedFormulas(sheet, move)) };
+  return followCutCells(updateSheet(workbook, origin.sheetId, (sheet) => clearCells(sheet, origin.range)), move);
 }
 
 function clearCells(sheet: Sheet, range: CellRange): Sheet {
@@ -282,31 +325,23 @@ function clearCells(sheet: Sheet, range: CellRange): Sheet {
   return writeCells(sheet, updates);
 }
 
-function repointMovedFormulas(sheet: Sheet, move: BlockMove): Sheet {
-  const cells: Record<string, SheetCell> = {};
-  for (const [address, cell] of Object.entries(sheet.cells)) {
-    cells[address] = cell.f ? { ...cell, f: adjustFormulaForBlockMove(cell.f, sheet.name, move) } : cell;
-  }
-  return { ...sheet, cells };
-}
-
-/** Updates for one copy of the block with its top-left at `top`. */
-function tileUpdates(updates: CellUpdate[], sheet: Sheet, source: ClipBlock, top: { row: number; col: number }, mode: PasteMode, cut: boolean): void {
+/** Updates for one copy of the block, on the given rows from column `top.col`. */
+function tileUpdates(updates: CellUpdate[], sheet: Sheet, source: ClipBlock, top: { rows: number[]; col: number }, mode: PasteMode, cut: boolean): void {
   for (let r = 0; r < source.rows; r += 1) {
     for (let c = 0; c < source.cols; c += 1) {
-      const row = top.row + r;
+      const row = top.rows[r];
       const col = top.col + c;
       const computed = source.values?.[r]?.[c] ?? null;
-      updates.push({ row, col, cell: pastedCell(source.cells[r][c], sheet.cells[cellKey(row, col)], mode, cut, source.origin, { row, col, r, c, computed }) });
+      updates.push({ row, col, cell: pastedCell(source.cells[r][c], sheet.cells[cellKey(row, col)], mode, cut, originPoint(source, r, c), { row, col, computed }) });
     }
   }
 }
 
-function pastedCell(incoming: SheetCell | null, existing: SheetCell | undefined, mode: PasteMode, cut: boolean, origin: ClipBlock["origin"], at: Landing): SheetCell | null {
+function pastedCell(incoming: SheetCell | null, existing: SheetCell | undefined, mode: PasteMode, cut: boolean, from: CellPoint | null, at: Landing): SheetCell | null {
   if (mode === "formats") return withFormatOf(incoming, existing);
   const keepsTargetFormat = mode === "values" || mode === "formulas";
   if (!incoming) return keepsTargetFormat ? targetFormat(existing) : null;
-  return shiftedIntoPlace(pastedContent(incoming, existing, mode, at.computed), origin, cut, at);
+  return shiftedIntoPlace(pastedContent(incoming, existing, mode, at.computed), from, cut, at);
 }
 
 /** "Paste formats": the target keeps its contents and takes the copied style (or none). */
@@ -338,9 +373,15 @@ function formulaOrLiteral(incoming: SheetCell): SheetCell {
 }
 
 /** A copied (not cut) formula shifts by how far it moved from where it was copied. */
-function shiftedIntoPlace(next: SheetCell, origin: ClipBlock["origin"], cut: boolean, at: Landing): SheetCell {
-  if (!next.f || !origin || cut) return next;
-  return { ...next, f: shiftFormula(next.f, at.row - (origin.range.r1 + at.r), at.col - (origin.range.c1 + at.c)) };
+function shiftedIntoPlace(next: SheetCell, from: CellPoint | null, cut: boolean, at: Landing): SheetCell {
+  if (!next.f || !from || cut) return next;
+  return { ...next, f: shiftFormula(next.f, at.row - from.row, at.col - from.col) };
+}
+
+/** The sheet cell a block cell was copied from, or null for a block from outside. */
+function originPoint(source: ClipBlock, r: number, c: number): CellPoint | null {
+  const range = source.origin?.range;
+  return range ? { row: source.originRows?.[r] ?? range.r1 + r, col: range.c1 + c } : null;
 }
 
 /** True when (row, col) sits inside the block that was cut (for marching ants). */

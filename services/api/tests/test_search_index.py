@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
-from app.core.search_index import backfill_tenant, reconcile_store_collections
+from app.core.search_index import backfill_tenant, reconcile_store_collections, search_index_pass
+from app.db.orm import SearchIndexEntryRow
 from app.main import app
 from app.models.schemas import Automation, ChatMessage, ChatThread, ModelConfig
 from app.repositories.deps import get_store
@@ -192,3 +194,50 @@ def test_backfill_is_idempotent_reconciles_store_collections_and_owner_endpoints
     assert next(item for item in rebuilt.json()["tenants"] if item["tenant_id"] == TENANT)["backfill_revision"] == second.backfill_revision + 1
     assert client.post("/api/platform/search-index/rebuild", params={"tenant_id": "nope"}, headers=headers("user-owner")).status_code == 404
     assert "platform.search_index_rebuilt" in [e.action for e in store.audit_events_newest_first(limit=5)]
+
+
+def test_index_matches_words_from_their_start_whatever_their_accents_and_puts_titles_first() -> None:
+    repo = get_store().search_index_repository
+    start = datetime.now(UTC)
+    repo.upsert_many(
+        [
+            SearchIndexEntry(TENANT, "chat", "old-title", "Lease (Peña)", "", start, owner_user_id="user-jane"),
+            SearchIndexEntry(TENANT, "chat", "inside", "Lunch", "please release", start, owner_user_id="user-jane"),
+            *[
+                SearchIndexEntry(
+                    TENANT, "chat", f"mention-{index}", f"Note {index}", "the lease",
+                    start + timedelta(minutes=index + 1), owner_user_id="user-jane",
+                )
+                for index in range(30)
+            ],
+        ]
+    )
+
+    found = [c.resource_id for c in repo.query(tenant_id=TENANT, text="lease", kinds=["chat"], limit=25)]
+    assert found[0] == "old-title"
+    assert len(found) == 25
+    assert "inside" not in found
+    for query in ("pena", "PEÑA"):
+        assert [c.resource_id for c in repo.query(tenant_id=TENANT, text=query, kinds=["chat"])] == ["old-title"]
+    assert repo.query(tenant_id=TENANT, text="?!", kinds=["chat"]) == []
+
+
+def test_rows_from_an_older_version_still_match_and_are_rebuilt_by_the_next_pass() -> None:
+    store = get_store()
+    repo = store.search_index_repository
+    store.application_state_repository.upsert_chat_thread(
+        _thread("thread-jane", "user-jane", "Résumé review", "osprey")
+    )
+    backfill_tenant(store, TENANT)
+
+    def make_old(session: Session) -> None:
+        row = session.get(SearchIndexEntryRow, "chat:thread-jane")
+        row.index_version = 1
+        row.search_text = "résumé review osprey"
+
+    repo._run_write(make_old)
+    assert repo.query(tenant_id=TENANT, text="résumé", kinds=["chat"])
+    assert not repo.query(tenant_id=TENANT, text="resume", kinds=["chat"])
+
+    search_index_pass(store)
+    assert repo.query(tenant_id=TENANT, text="resume", kinds=["chat"])

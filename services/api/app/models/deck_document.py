@@ -22,11 +22,12 @@ DECK_SCHEMA_VERSION = "aperture-deck-v1"
 DECK_SANITIZER_VERSION = "deck-json-v1"
 MAX_DECK_CONTENT_BYTES = 8_000_000
 MAX_DECK_SLIDES = 100
-MAX_DECK_BULLETS_PER_SLIDE = 8
-MAX_RUN_TEXT_CHARS = 2000
-MAX_NOTES_CHARS = 4000
-MAX_TITLE_CHARS = 300
-MAX_CAPTION_CHARS = 500
+# Ceilings on what one person can put on a slide, far above any real slide.
+# Words over one are refused by name, never cut. Pinned to the web app's by
+# tests/fixtures/deck-v1/limits.json.
+MAX_DECK_LIST_ITEMS = 500
+MAX_DECK_TEXT_CHARS = 20_000
+MAX_DECK_TITLE_CHARS = 300
 MAX_IMAGE_ALT_CHARS = 500
 MAX_MERMAID_CHARS = 8000
 MAX_SLIDE_BACKGROUND_CHARS = 900_000
@@ -198,12 +199,52 @@ def _is_record(value: object) -> bool:
     return isinstance(value, dict)
 
 
+# What each part of a slide is called on screen, and whether it is plural.
+_PART_NAMES = {
+    "title": ("the title", False),
+    "subtitle": ("the subtitle", False),
+    "bullets": ("the list", False),
+    "left": ("the left column", False),
+    "right": ("the right column", False),
+    "quote": ("the quote", False),
+    "attribution": ("the quote's source", False),
+    "caption": ("the caption", False),
+    "body": ("the text", False),
+    "notes": ("the speaker notes", True),
+    "image": ("the picture's description", False),
+    "mermaidSource": ("the chart", False),
+    "setAside": ("the words kept from its earlier layout", True),
+    "added.text": ("a text box you added", False),
+    "added.bullets": ("a list you added", False),
+    "added.image": ("the description of a picture you added", False),
+}
+_SLIDE_PART = re.compile(r"slides\[(\d+)\]\.(added)?(?:\[\d+\]\.)?(\w+)")
+
+
+def _on_slide(label: str, one: str, many: str) -> str:
+    """Where a person finds what a label points at, and its verb: "On slide 4,
+    the title is"."""
+    found = _SLIDE_PART.match(label)
+    if found is None:
+        return f"The deck's title {one}" if label == "title" else f"{label} {one}"
+    index, added, part = found.groups()
+    name, plural = _PART_NAMES.get(f"{added}.{part}" if added else part, (part, False))
+    return f"On slide {int(index) + 1}, {name} {many if plural else one}"
+
+
+def _refuse_too_long(size: int, max_chars: int, label: str) -> None:
+    if size > max_chars:
+        _fail(
+            f"{_on_slide(label, 'is', 'are')} too long to save (the limit is {max_chars:,} characters). "
+            "Shorten it, or move some of it to another slide."
+        )
+
+
 def _clean_text(value: object, max_chars: int, label: str) -> str:
     if not isinstance(value, str):
         _fail(f"{label} must be a string")
     assert isinstance(value, str)
-    if len(value) > max_chars:
-        _fail(f"{label} exceeds {max_chars} characters")
+    _refuse_too_long(len(value), max_chars, label)
     return value.replace("\x00", "")
 
 
@@ -211,7 +252,7 @@ def _parse_run(value: object, label: str) -> dict[str, Any]:
     if not _is_record(value):
         _fail(f"{label} must be an object")
     assert isinstance(value, dict)
-    run: dict[str, Any] = {"text": _clean_text(value.get("text"), MAX_RUN_TEXT_CHARS, f"{label}.text")}
+    run: dict[str, Any] = {"text": _clean_text(value.get("text"), MAX_DECK_TEXT_CHARS, f"{label}.text")}
     for flag in ("bold", "italic", "underline", "strike"):
         flag_value = value.get(flag)
         if flag_value is True:
@@ -242,19 +283,22 @@ def _parse_run(value: object, label: str) -> dict[str, Any]:
     return run
 
 
-def _parse_rich_text(value: object, max_chars: int, label: str) -> list[dict[str, Any]]:
+def _runs_length(runs: list[dict[str, Any]]) -> int:
+    return sum(len(run["text"]) for run in runs)
+
+
+def _parse_rich_text(value: object, label: str) -> list[dict[str, Any]]:
     if value is None:
         return []
     if isinstance(value, str):
-        text = _clean_text(value, max_chars, label)
+        text = _clean_text(value, MAX_DECK_TEXT_CHARS, label)
         return [{"text": text}] if text else []
     if not isinstance(value, list):
         _fail(f"{label} must be text or a list of text runs")
     assert isinstance(value, list)
     runs = [_parse_run(run, f"{label}[{index}]") for index, run in enumerate(value)]
     runs = [run for run in runs if run["text"]]
-    if sum(len(run["text"]) for run in runs) > max_chars:
-        _fail(f"{label} exceeds {max_chars} characters")
+    _refuse_too_long(_runs_length(runs), MAX_DECK_TEXT_CHARS, label)
     return runs
 
 
@@ -262,9 +306,13 @@ def _parse_bullets(value: object, label: str) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         _fail(f"{label} must be an array")
     assert isinstance(value, list)
-    items = value[:MAX_DECK_BULLETS_PER_SLIDE]
+    if len(value) > MAX_DECK_LIST_ITEMS:
+        _fail(
+            f"{_on_slide(label, 'has', 'have')} more than {MAX_DECK_LIST_ITEMS} lines. "
+            "Move some of them to another slide."
+        )
     bullets: list[dict[str, Any]] = []
-    for index, item in enumerate(items):
+    for index, item in enumerate(value):
         if not _is_record(item):
             _fail(f"{label}[{index}] must be an object")
         assert isinstance(item, dict)
@@ -276,6 +324,7 @@ def _parse_bullets(value: object, label: str) -> list[dict[str, Any]]:
             _fail(f"{label}[{index}].runs must be an array")
         assert isinstance(runs_raw, list)
         runs = [_parse_run(run, f"{label}[{index}].runs[{run_index}]") for run_index, run in enumerate(runs_raw)]
+        _refuse_too_long(_runs_length(runs), MAX_DECK_TEXT_CHARS, label)
         bullets.append({"runs": runs, "level": int(level)})
     return bullets
 
@@ -413,16 +462,16 @@ def _parse_slide(value: object, index: int, used_ids: set[str]) -> dict[str, Any
     used_ids.add(slide_id)
     slide: dict[str, Any] = {
         "id": slide_id,
-        "notes": _clean_text(value.get("notes", ""), MAX_NOTES_CHARS, f"{label}.notes"),
+        "notes": _clean_text(value.get("notes", ""), MAX_DECK_TEXT_CHARS, f"{label}.notes"),
         "layout": layout,
     }
 
     def title() -> list[dict[str, Any]]:
-        return _parse_rich_text(value.get("title"), MAX_TITLE_CHARS, f"{label}.title")
+        return _parse_rich_text(value.get("title"), f"{label}.title")
 
     if layout in {"title", "section", "big-number"}:
         slide["title"] = title()
-        slide["subtitle"] = _parse_rich_text(value.get("subtitle"), MAX_TITLE_CHARS, f"{label}.subtitle")
+        slide["subtitle"] = _parse_rich_text(value.get("subtitle"), f"{label}.subtitle")
     elif layout == "title-bullets":
         slide["title"] = title()
         slide["bullets"] = _parse_bullets(value.get("bullets"), f"{label}.bullets")
@@ -437,11 +486,11 @@ def _parse_slide(value: object, index: int, used_ids: set[str]) -> dict[str, Any
     elif layout == "image-caption":
         slide["title"] = title()
         slide["image"] = _parse_image_ref(value.get("image"), f"{label}.image")
-        slide["caption"] = _parse_rich_text(value.get("caption"), MAX_CAPTION_CHARS, f"{label}.caption")
+        slide["caption"] = _parse_rich_text(value.get("caption"), f"{label}.caption")
     elif layout == "quote":
-        slide["quote"] = _parse_rich_text(value.get("quote"), MAX_RUN_TEXT_CHARS, f"{label}.quote")
+        slide["quote"] = _parse_rich_text(value.get("quote"), f"{label}.quote")
         slide["attribution"] = _parse_rich_text(
-            value.get("attribution"), MAX_TITLE_CHARS, f"{label}.attribution"
+            value.get("attribution"), f"{label}.attribution"
         )
     elif layout == "chart":
         slide["title"] = title()
@@ -450,7 +499,7 @@ def _parse_slide(value: object, index: int, used_ids: set[str]) -> dict[str, Any
         )
     elif layout in {"closing", "statement"}:
         slide["title"] = title()
-        slide["body"] = _parse_rich_text(value.get("body"), MAX_RUN_TEXT_CHARS, f"{label}.body")
+        slide["body"] = _parse_rich_text(value.get("body"), f"{label}.body")
 
     text_color = value.get("textColor")
     if text_color is not None:
@@ -481,7 +530,30 @@ def _parse_slide(value: object, index: int, used_ids: set[str]) -> dict[str, Any
     added = _parse_added(value.get("added"), f"{label}.added")
     if added:
         slide["added"] = added
+    set_aside = _parse_set_aside(value.get("setAside"), f"{label}.setAside")
+    if set_aside:
+        slide["setAside"] = set_aside
     return slide
+
+
+def _parse_set_aside(value: object, label: str) -> dict[str, Any] | None:
+    """Words and a picture the slide's layout has no box for, kept so that the
+    layout they came from can have them back. None when it holds nothing.
+    Mirrors ``parseSetAside`` in the client."""
+    if not _is_record(value):
+        return None
+    assert isinstance(value, dict)
+    layout = value.get("layout")
+    if not isinstance(layout, str) or layout not in DECK_LAYOUTS:
+        return None
+    held: dict[str, Any] = {
+        side: _parse_bullets(value[side], f"{label}.{side}") for side in ("left", "right") if value.get(side)
+    }
+    if value.get("image") is not None:
+        image = _parse_image_ref(value["image"], f"{label}.image")
+        if image["src"]:
+            held["image"] = image
+    return {"layout": layout, **held} if held else None
 
 
 def _parse_box(geometry: object) -> dict[str, int] | None:
@@ -519,7 +591,7 @@ def _parse_added(value: object, label: str) -> list[dict[str, Any]]:
         assert isinstance(entry, dict)
         at = f"{label}[{index}]"
         if frame["id"].startswith("text-"):
-            frame["text"] = _parse_rich_text(entry.get("text"), MAX_RUN_TEXT_CHARS, f"{at}.text")
+            frame["text"] = _parse_rich_text(entry.get("text"), f"{at}.text")
         elif frame["id"].startswith("list-"):
             frame["bullets"] = _parse_bullets(entry.get("bullets", []), f"{at}.bullets")
         else:
@@ -555,7 +627,7 @@ def _parse_deck(candidate: object) -> dict[str, Any]:
     assert isinstance(candidate, dict)
     if candidate.get("schema") != DECK_SCHEMA_VERSION:
         _fail(f'Deck schema must be "{DECK_SCHEMA_VERSION}".')
-    title = _clean_text(candidate.get("title", ""), MAX_TITLE_CHARS, "title")
+    title = _clean_text(candidate.get("title", ""), MAX_DECK_TITLE_CHARS, "title")
     theme = _parse_theme(candidate.get("theme", DEFAULT_THEME))
     slides_raw = candidate.get("slides")
     if not isinstance(slides_raw, list):

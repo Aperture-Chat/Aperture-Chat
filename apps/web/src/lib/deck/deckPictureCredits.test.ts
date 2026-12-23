@@ -88,20 +88,20 @@ describe("a photo's credit in the slide's notes", () => {
   });
 
   test("a credit that would not fit the notes means the photo is not placed", () => {
-    const full = pictureSlide("n".repeat(3990));
+    const full = pictureSlide("n".repeat(19_990));
     expect(withCommonsPhoto(full, "image", JPEG, LIGHTHOUSE)).toBeNull();
 
     const line = `Photo credit (Slide picture): ${LIGHTHOUSE.credit} · ${LIGHTHOUSE.sourceUrl}`;
-    const exact = pictureSlide("n".repeat(4000 - line.length - 2));
-    expect(withCommonsPhoto(exact, "image", JPEG, LIGHTHOUSE)!.notes).toHaveLength(4000);
+    const exact = pictureSlide("n".repeat(20_000 - line.length - 2));
+    expect(withCommonsPhoto(exact, "image", JPEG, LIGHTHOUSE)!.notes).toHaveLength(20_000);
     expect(withCommonsPhoto(pictureSlide(`${exact.notes}n`), "image", JPEG, LIGHTHOUSE)).toBeNull();
   });
 
   test("replacing a photo counts the room its old credit gives back", () => {
     const line = `Photo credit (Slide picture): ${LIGHTHOUSE.credit} · ${LIGHTHOUSE.sourceUrl}`;
-    const credited = withCommonsPhoto(pictureSlide("n".repeat(4000 - line.length - 2)), "image", JPEG, LIGHTHOUSE)!;
+    const credited = withCommonsPhoto(pictureSlide("n".repeat(20_000 - line.length - 2)), "image", JPEG, LIGHTHOUSE)!;
 
-    expect(withCommonsPhoto(credited, "image", OTHER_JPEG, LIGHTHOUSE)!.notes).toHaveLength(4000);
+    expect(withCommonsPhoto(credited, "image", OTHER_JPEG, LIGHTHOUSE)!.notes).toHaveLength(20_000);
   });
 
   test("two picture blocks on one slide each keep their own line", () => {

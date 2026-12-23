@@ -1,5 +1,5 @@
 import { SelectControl } from "./SelectControl";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
   AlertTriangle,
   ArrowDown,
@@ -26,18 +26,27 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import type { Automation, AutomationRunRecord, AutomationRunResult, BootstrapData, ModelConfig } from "../lib/types";
+import type { Automation, AutomationRunResult, BootstrapData, ModelConfig } from "../lib/types";
 import {
   createAutomation,
   deleteAutomation,
   hermesLocked,
   isHermesAgent,
+  listAutomations,
   previewAutomationSchedule,
   runAutomation,
   updateAutomation,
   type AutomationSavePayload,
 } from "../lib/api";
+import { automationState, needsAttention, plainFailure, runDelivery, type AutomationRun, type AutomationRunStep } from "../lib/automationRuns";
+import type { DocumentRequest } from "../lib/citationTargets";
 import { approvedWorkspaceModels, isAgentProfile, visibleAgentProfiles } from "../lib/modelAccess";
+import { MONTH_DAYS, monthlyCron, parseMonthlyCron } from "../lib/monthlySchedule";
+import { useOpenedCard } from "../lib/useOpenedCard";
+import "../automation-schedule.css";
+import "../opened-card.css";
+import { CitationMarkerContext } from "./CitationMarker";
+import { useKnowledgeDocumentViewer } from "./KnowledgeDocumentViewerHost";
 import { Markdown } from "./Markdown";
 import { StableLabel, Toggle } from "./Primitives";
 import { OverflowMenu } from "./AgentWorkspaceConsole";
@@ -47,9 +56,11 @@ type StepDraft = { model_id: string; instruction: string };
 type FormState = {
   name: string;
   surface: "chat" | "draft";
-  trigger_type: "once" | "daily" | "weekly" | "cron";
+  /** "monthly" is a choice in this editor only: it is saved as a cron expression. */
+  trigger_type: Automation["trigger_type"] | "monthly";
   run_at: string;
   weekly_day: string;
+  month_day: string;
   time_of_day: string;
   cron_expression: string;
   timezone: string;
@@ -165,8 +176,9 @@ const RECIPES: Recipe[] = [
     icon: ChartNoAxesCombined,
     form: {
       name: "Month-end variance commentary",
-      trigger_type: "cron",
-      cron_expression: "0 8 3 * *",
+      trigger_type: "monthly",
+      month_day: "3",
+      time_of_day: "08:00",
       surface: "draft",
       prompt: "Entity or department: [name]. Period: last month, compared with budget and with the same month last year.",
     },
@@ -226,6 +238,13 @@ function clockLabel(time: string | null | undefined): string {
   return `${twelve}:${minute} ${suffix}`;
 }
 
+/** "2027-05-01" as "May 1, 2027". */
+function dayLabel(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return date;
+  return new Intl.DateTimeFormat(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }).format(day);
+}
+
 function zoneLabel(zone: string | null | undefined): string {
   if (!zone || zone === "UTC") return "UTC";
   return zone.replace(/_/g, " ");
@@ -262,7 +281,7 @@ export function scheduleSummary(automation: Pick<Automation, "trigger_type" | "t
   if (automation.trigger_type === "once") {
     if (!automation.run_at) return "Once · time not set";
     const [date, time] = oneTimeWallClock(automation.run_at, automation.timezone).split("T");
-    return `Once on ${date}${time ? ` at ${clockLabel(time.slice(0, 5))}` : ""} · ${zone}`;
+    return `Once on ${dayLabel(date)}${time ? ` at ${clockLabel(time.slice(0, 5))}` : ""} · ${zone}`;
   }
   if (!automation.cron_expression) return "Custom schedule · expression not set";
   const described = describeCron(automation.cron_expression);
@@ -298,8 +317,14 @@ export function describeCron(expression: string): string | null {
     }
     return null;
   }
-  if (/^\d{1,2}$/.test(dayOfMonth) && dayOfWeek === "*") return `Monthly on day ${dayOfMonth} at ${at}`;
-  return null;
+  return dayOfWeek === "*" ? describeMonthly(dayOfMonth, at) : null;
+}
+
+function describeMonthly(day: string, at: string): string | null {
+  if (day === "l") return `Monthly on the last day at ${at}`;
+  if (!/^\d{1,2}$/.test(day)) return null;
+  const everyMonthHasIt = Number(day) <= 28;
+  return `Monthly on day ${day} at ${at}${everyMonthHasIt ? "" : ", only in months that have one"}`;
 }
 
 function formatInstant(iso: string, timeZone?: string | null): string {
@@ -338,6 +363,7 @@ function emptyForm(defaultModelId: string): FormState {
     trigger_type: "weekly",
     run_at: "",
     weekly_day: "monday",
+    month_day: "1",
     time_of_day: "09:00",
     cron_expression: "",
     timezone: browserTimeZone(),
@@ -347,7 +373,22 @@ function emptyForm(defaultModelId: string): FormState {
   };
 }
 
-function scheduleFields(form: FormState) {
+/** What is still missing before this schedule can be checked or saved. */
+function missingFromSchedule(form: FormState): string | null {
+  if (form.trigger_type === "once" && !form.run_at) return "Choose a date and time for the one-time run.";
+  if (form.trigger_type === "monthly" && !form.time_of_day) return "Choose a time of day.";
+  return null;
+}
+
+/** The schedule in the shapes the scheduler knows: monthly is a cron expression. */
+function asStored(form: FormState): Omit<FormState, "trigger_type"> & Pick<Automation, "trigger_type"> {
+  const { trigger_type, month_day, time_of_day } = form;
+  if (trigger_type !== "monthly") return { ...form, trigger_type };
+  return { ...form, trigger_type: "cron", cron_expression: monthlyCron({ day: month_day, time: time_of_day }) };
+}
+
+function scheduleFields(chosen: FormState) {
+  const form = asStored(chosen);
   return {
     trigger_type: form.trigger_type,
     run_at: form.trigger_type === "once" ? form.run_at || null : null,
@@ -374,15 +415,7 @@ function formFromAutomation(automation: Automation, fallbackModelId: string): Fo
   return {
     name: automation.name,
     surface: automation.surface,
-    trigger_type: automation.trigger_type,
-    // Preserve seconds and the exact offset until the date or zone is edited.
-    run_at: automation.run_at ?? "",
-    weekly_day: automation.weekly_day ?? "monday",
-    time_of_day: automation.time_of_day ?? "09:00",
-    cron_expression: automation.cron_expression ?? "",
-    // A record saved before time zones existed runs in UTC; keep it there
-    // until someone deliberately picks another zone.
-    timezone: automation.timezone ?? "UTC",
+    ...scheduleOf(automation),
     prompt: automation.prompt,
     steps:
       automation.steps.length > 0
@@ -392,12 +425,43 @@ function formFromAutomation(automation: Automation, fallbackModelId: string): Fo
   };
 }
 
-function automationState(automation: Automation): { label: string; tone: "ok" | "warn" | "danger" | "muted" } {
-  const status = automation.last_run_status ?? "";
-  if (!automation.enabled && /paused after/.test(status)) return { label: "Paused after failures", tone: "danger" };
-  if (status.startsWith("failed")) return { label: automation.enabled ? "Last run failed" : "Paused · last run failed", tone: "warn" };
-  if (!automation.enabled) return { label: "Paused", tone: "muted" };
-  return { label: "Active", tone: "ok" };
+function scheduleOf(automation: Automation) {
+  const schedule = {
+    trigger_type: automation.trigger_type,
+    // Preserve seconds and the exact offset until the date or zone is edited.
+    run_at: automation.run_at ?? "",
+    weekly_day: automation.weekly_day ?? "monday",
+    month_day: "1",
+    time_of_day: automation.time_of_day ?? "09:00",
+    cron_expression: automation.cron_expression ?? "",
+    // A record saved before time zones existed runs in UTC; keep it there
+    // until someone deliberately picks another zone.
+    timezone: automation.timezone ?? "UTC",
+  };
+  const monthly = schedule.trigger_type === "cron" ? parseMonthlyCron(schedule.cron_expression) : null;
+  if (!monthly) return schedule;
+  return { ...schedule, trigger_type: "monthly" as const, month_day: monthly.day, time_of_day: monthly.time };
+}
+
+type Notice = { tone: "success" | "warning" | "danger"; message: string };
+
+/** The message sits above the list, and the button that caused it may be far
+ * below, so anything but good news is brought into view. */
+function NoticeBanner({ notice, onDismiss }: { notice: Notice; onDismiss: () => void }) {
+  const banner = useRef<HTMLDivElement>(null);
+  const succeeded = notice.tone === "success";
+  useEffect(() => {
+    if (!succeeded) banner.current?.scrollIntoView?.({ block: "center" });
+  }, [notice, succeeded]);
+  return (
+    <div ref={banner} className={`ws-notice is-${notice.tone}`} role="status">
+      {succeeded ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+      <span>{notice.message}</span>
+      <button className="icon-button" type="button" aria-label="Dismiss notification" onClick={onDismiss}>
+        <X size={14} />
+      </button>
+    </div>
+  );
 }
 
 export function AutomationsConsole({
@@ -407,6 +471,7 @@ export function AutomationsConsole({
   sectionTabs,
   onOpenThread,
   onOpenDraft,
+  openAutomationId,
 }: {
   data: BootstrapData;
   actorUserId: string;
@@ -414,6 +479,8 @@ export function AutomationsConsole({
   sectionTabs?: ReactNode;
   onOpenThread?: (threadId: string) => void;
   onOpenDraft?: (draftId: string) => void;
+  /** The automation a link names: its card is brought into view and picked out. */
+  openAutomationId?: string;
 }) {
   const stepOptions = useMemo(() => automationStepOptions(data), [data]);
   const defaultModelId = stepOptions.find((option) => !option.agent)?.id ?? stepOptions[0]?.id ?? "";
@@ -423,12 +490,32 @@ export function AutomationsConsole({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(() => emptyForm(defaultModelId));
   const [pending, setPending] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "success" | "warning" | "danger"; message: string } | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [runResults, setRunResults] = useState<Record<string, AutomationRunResult>>({});
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [preview, setPreview] = useState<{ state: "idle" | "loading" | "ready" | "error"; error?: string | null; runs?: string[] }>({ state: "idle" });
+
+  const { openDocument, documentViewerLayer } = useKnowledgeDocumentViewer(actorUserId);
+
+  // Scheduled runs happen while the app is open, so read them again on arrival.
+  // A change made here in the meantime is newer than the answer on its way.
+  const changedHere = useRef(false);
+  useEffect(() => {
+    let left = false;
+    listAutomations(actorUserId)
+      .then((latest) => {
+        if (left || changedHere.current || !Array.isArray(latest)) return;
+        onDataChange((current) => ({ ...current, automations: latest }));
+      })
+      .catch(() => undefined); // The list loaded with the app stays.
+    return () => {
+      left = true;
+    };
+    // Once per visit: onDataChange is a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actorUserId]);
 
   const noModels = stepOptions.length === 0;
   const zones = useMemo(() => timeZoneOptions(form.timezone), [form.timezone]);
@@ -436,6 +523,11 @@ export function AutomationsConsole({
   // Live schedule preview from the scheduler's own math (debounced).
   useEffect(() => {
     if (!showForm) return;
+    const missing = missingFromSchedule(form);
+    if (missing) {
+      setPreview({ state: "error", error: missing, runs: [] });
+      return;
+    }
     const schedule = scheduleFields(form);
     let cancelled = false;
     setPreview((current) => ({ ...current, state: "loading" }));
@@ -457,9 +549,10 @@ export function AutomationsConsole({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [actorUserId, form.cron_expression, form.run_at, form.time_of_day, form.timezone, form.trigger_type, form.weekly_day, showForm]);
+  }, [actorUserId, form.cron_expression, form.month_day, form.run_at, form.time_of_day, form.timezone, form.trigger_type, form.weekly_day, showForm]);
 
   function patchAutomations(updater: (list: Automation[]) => Automation[]) {
+    changedHere.current = true;
     onDataChange((current) => ({ ...current, automations: updater(current.automations ?? []) }));
   }
 
@@ -531,8 +624,9 @@ export function AutomationsConsole({
       setNotice({ tone: "warning", message: "Every step needs a model or agent." });
       return;
     }
-    if (form.trigger_type === "once" && !form.run_at) {
-      setNotice({ tone: "warning", message: "Choose a date and time for the one-time run." });
+    const missing = missingFromSchedule(form);
+    if (missing) {
+      setNotice({ tone: "warning", message: missing });
       return;
     }
     setPending("save");
@@ -607,10 +701,12 @@ export function AutomationsConsole({
       const where = result.draft_id ? "a new draft" : result.thread_id ? "a new chat" : null;
       setNotice({
         tone: "success",
-        message: `“${automation.name}” ran ${result.transcript.length} step(s)${where ? ` and saved the result to ${where}` : ""}.`,
+        message: `“${automation.name}” ran${where ? ` and saved the result to ${where}` : ""}.`,
       });
     } catch (error) {
-      setNotice({ tone: "danger", message: `Run failed: ${errorText(error)}` });
+      // The failed run is recorded on the server; show it on the card as well.
+      await listAutomations(actorUserId).then((latest) => patchAutomations(() => latest), () => undefined);
+      setNotice({ tone: "danger", message: `Run failed: ${plainFailure(errorText(error))}` });
     } finally {
       setPending(null);
     }
@@ -619,29 +715,26 @@ export function AutomationsConsole({
   const counts = {
     active: automations.filter((item) => item.enabled).length,
     paused: automations.filter((item) => !item.enabled).length,
-    attention: automations.filter((item) => ["warn", "danger"].includes(automationState(item).tone)).length,
+    attention: automations.filter(needsAttention).length,
   };
   useEffect(() => {
     if (filter !== "all" && counts[filter] === 0) setFilter("all");
   }, [counts, filter]);
+  const linked = useOpenedCard(openAutomationId, automations.some((item) => item.id === openAutomationId), () => {
+    closeForm();
+    setQuery("");
+    setFilter("all");
+  });
   const normalizedQuery = query.trim().toLowerCase();
   const visible = automations.filter((item) => {
     if (filter === "active" && !item.enabled) return false;
     if (filter === "paused" && item.enabled) return false;
-    if (filter === "attention" && !["warn", "danger"].includes(automationState(item).tone)) return false;
+    if (filter === "attention" && !needsAttention(item)) return false;
     if (!normalizedQuery) return true;
     return `${item.name} ${item.prompt}`.toLowerCase().includes(normalizedQuery);
   });
 
-  const noticeBanner = notice && (
-    <div className={`ws-notice is-${notice.tone}`} role="status">
-      {notice.tone === "success" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-      <span>{notice.message}</span>
-      <button className="icon-button" type="button" aria-label="Dismiss notification" onClick={() => setNotice(null)}>
-        <X size={14} />
-      </button>
-    </div>
-  );
+  const noticeBanner = notice && <NoticeBanner notice={notice} onDismiss={() => setNotice(null)} />;
 
   return (
     <div className="console-page automations-page">
@@ -657,6 +750,13 @@ export function AutomationsConsole({
       </header>
 
       {noticeBanner}
+
+      {linked.missing && (
+        <div className="ws-notice is-warning" role="status">
+          <AlertTriangle size={16} />
+          <span>That automation is not available. It may have been deleted, or it belongs to someone else.</span>
+        </div>
+      )}
 
       {noModels && (
         <div className="ws-notice is-warning">
@@ -762,6 +862,8 @@ export function AutomationsConsole({
                 <AutomationCard
                   key={automation.id}
                   automation={automation}
+                  cardRef={linked.cardRef(automation.id)}
+                  highlighted={linked.highlightedId === automation.id}
                   data={data}
                   result={runResults[automation.id]}
                   pending={pending}
@@ -772,6 +874,7 @@ export function AutomationsConsole({
                   onEdit={() => openEdit(automation)}
                   onDuplicate={() => openDuplicate(automation)}
                   onDelete={() => void handleDelete(automation)}
+                  onOpenDocument={openDocument}
                   onOpenThread={onOpenThread}
                   onOpenDraft={onOpenDraft}
                 />
@@ -780,12 +883,15 @@ export function AutomationsConsole({
           )}
         </>
       )}
+      {documentViewerLayer}
     </div>
   );
 }
 
 function AutomationCard({
   automation,
+  cardRef,
+  highlighted,
   data,
   result,
   pending,
@@ -796,10 +902,14 @@ function AutomationCard({
   onEdit,
   onDuplicate,
   onDelete,
+  onOpenDocument,
   onOpenThread,
   onOpenDraft,
 }: {
   automation: Automation;
+  /** Set on the card a link opened, so it can take focus. */
+  cardRef?: RefObject<HTMLElement | null>;
+  highlighted: boolean;
   data: BootstrapData;
   result?: AutomationRunResult;
   pending: string | null;
@@ -810,18 +920,24 @@ function AutomationCard({
   onEdit: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
+  onOpenDocument: (request: DocumentRequest) => void;
   onOpenThread?: (threadId: string) => void;
   onOpenDraft?: (draftId: string) => void;
 }) {
   const state = automationState(automation);
-  const history = automation.run_history ?? [];
+  const history: AutomationRun[] = automation.run_history ?? [];
   const lastRun = history[0];
   const running = pending === `run-${automation.id}`;
-  const lastError = lastRun?.status === "failed" ? lastRun.detail : automation.last_run_status?.startsWith("failed")
-    ? automation.last_run_status.replace(/^failed:\s*/, "")
-    : null;
+  const resultOf = (record: AutomationRun | undefined) => (
+    <RunResult delivery={runDelivery(record, automation, data)} onOpenThread={onOpenThread} onOpenDraft={onOpenDraft} />
+  );
   return (
-    <article className={`ws-card automation-card-2 ${state.tone === "warn" || state.tone === "danger" ? "is-attention" : ""} ${!automation.enabled ? "is-muted" : ""}`} aria-label={automation.name}>
+    <article
+      ref={cardRef}
+      tabIndex={cardRef && -1}
+      className={`ws-card automation-card-2 ${state.tone === "warn" || state.tone === "danger" ? "is-attention" : ""} ${!automation.enabled ? "is-muted" : ""} ${highlighted ? "is-opened" : ""}`}
+      aria-label={automation.name}
+    >
       <div className="ws-card-head">
         <span className="ws-card-icon" aria-hidden="true">
           {automation.surface === "draft" ? <FileText size={18} /> : <MessageSquare size={18} />}
@@ -885,15 +1001,16 @@ function AutomationCard({
               {relativeTime(lastRun?.at ?? automation.last_run_at ?? "")}
               {lastRun ? ` · ${triggerLabel(lastRun.trigger)}` : ""}
             </span>
-            <ResultLink record={lastRun} onOpenThread={onOpenThread} onOpenDraft={onOpenDraft} />
+            {resultOf(lastRun)}
           </div>
         )}
-        {lastError && <p className="automation-error">{lastError}</p>}
+        {state.problem && <p className="automation-error">{state.problem}</p>}
+        {state.advice && <p className="chain-editor-note">{state.advice}</p>}
         {result && (
           <details className="automation-disclosure" open>
             <summary><ChevronRight size={14} /> Output from this run</summary>
             <div className="automation-output">
-              {result.transcript.map((entry) => (
+              {result.transcript.map((entry: AutomationRunStep) => (
                 <div className="automation-output-step" key={entry.step}>
                   <strong>
                     Step {entry.step} · {entry.model_name}
@@ -904,7 +1021,9 @@ function AutomationCard({
                   {/* Rendered like the chat it is delivered to, so tables,
                       diagrams, and formatting read the same here. */}
                   <div className="automation-output-body">
-                    <Markdown content={entry.output} deferDiagrams />
+                    <CitationMarkerContext.Provider value={{ citations: entry.citations ?? [], onOpen: onOpenDocument }}>
+                      <Markdown content={entry.output} deferDiagrams />
+                    </CitationMarkerContext.Provider>
                   </div>
                 </div>
               ))}
@@ -924,9 +1043,9 @@ function AutomationCard({
                     </span>{" "}
                     · {triggerLabel(record.trigger)}
                     {record.duration_ms != null ? ` · ${formatDuration(record.duration_ms)}` : ""}
-                    {record.detail ? ` · ${record.detail}` : ""}
+                    {record.detail ? ` · ${plainFailure(record.detail)}` : ""}
                   </span>
-                  <ResultLink record={record} onOpenThread={onOpenThread} onOpenDraft={onOpenDraft} />
+                  {resultOf(record)}
                 </li>
               ))}
             </ul>
@@ -979,25 +1098,26 @@ function AutomationCard({
   );
 }
 
-function ResultLink({
-  record,
+function RunResult({
+  delivery,
   onOpenThread,
   onOpenDraft,
 }: {
-  record?: AutomationRunRecord;
+  delivery: ReturnType<typeof runDelivery>;
   onOpenThread?: (threadId: string) => void;
   onOpenDraft?: (draftId: string) => void;
 }) {
-  if (record?.thread_id && onOpenThread) {
-    const threadId = record.thread_id;
+  if (delivery && "words" in delivery) return <span className="automation-run-owner">{delivery.words}</span>;
+  if (delivery?.threadId && onOpenThread) {
+    const { threadId } = delivery;
     return (
       <button type="button" className="link-button" onClick={() => onOpenThread(threadId)}>
         <MessageSquare size={13} /> Open chat
       </button>
     );
   }
-  if (record?.draft_id && onOpenDraft) {
-    const draftId = record.draft_id;
+  if (delivery?.draftId && onOpenDraft) {
+    const { draftId } = delivery;
     return (
       <button type="button" className="link-button" onClick={() => onOpenDraft(draftId)}>
         <FileText size={13} /> Open draft
@@ -1166,11 +1286,12 @@ function AutomationEditor({
           <p>Times are in the time zone you choose, including daylight-saving changes.</p>
         </header>
         <div className="automation-editor-fields">
-          <div className="ws-segmented" role="group" aria-label="How often">
+          <div className="ws-segmented automation-frequency" role="group" aria-label="How often">
             {(
               [
                 ["daily", "Daily"],
                 ["weekly", "Weekly"],
+                ["monthly", "Monthly"],
                 ["once", "Once"],
                 ["cron", "Custom"],
               ] as Array<[FormState["trigger_type"], string]>
@@ -1202,7 +1323,24 @@ function AutomationEditor({
             </div>
           )}
           <div className="automation-field-row">
-            {(form.trigger_type === "weekly" || form.trigger_type === "daily") && (
+            {form.trigger_type === "monthly" && (
+              <label className="automation-field">
+                Day of the month
+                <SelectControl
+                  aria-label="Day of the month"
+                  value={form.month_day}
+                  onChange={(event) => {
+                    const month_day = event.target.value;
+                    setForm((c) => ({ ...c, month_day }));
+                  }}
+                >
+                  {MONTH_DAYS.map((day) => (
+                    <option key={day.value} value={day.value}>{day.label}</option>
+                  ))}
+                </SelectControl>
+              </label>
+            )}
+            {["daily", "weekly", "monthly"].includes(form.trigger_type) && (
               <label className="automation-field">
                 Time
                 <input
@@ -1255,6 +1393,11 @@ function AutomationEditor({
               </SelectControl>
             </label>
           </div>
+          {form.trigger_type === "monthly" && (
+            <p className="chain-editor-note">
+              Not every month has a 29th, 30th, or 31st. Choose “Last day of the month” to run at the end of each one.
+            </p>
+          )}
           {form.trigger_type === "cron" && (
             <p className="chain-editor-note">
               Five fields: minute, hour, day of month, month, day of week. “30 7 * * 1-5” is 7:30 AM on weekdays.
@@ -1329,17 +1472,24 @@ function SchedulePreview({
       </div>
     );
   }
+  if (preview.state === "ready" && !preview.runs?.length) {
+    return (
+      <div className="schedule-preview is-error" role="status">
+        <span>
+          <AlertTriangle size={13} /> This time has already passed. Choose a later one, or keep the automation paused.
+        </span>
+      </div>
+    );
+  }
   if (preview.state === "ready") {
     return (
       <div className="schedule-preview" role="status">
-        <span><Globe2 size={13} /> {preview.runs?.length ? "Next runs" : "No upcoming runs — this time has passed."}</span>
-        {preview.runs && preview.runs.length > 0 && (
-          <ol>
-            {preview.runs.map((run) => (
-              <li key={run}>{formatInstant(run, timeZone)}</li>
-            ))}
-          </ol>
-        )}
+        <span><Globe2 size={13} /> Next runs</span>
+        <ol>
+          {preview.runs?.map((run) => (
+            <li key={run}>{formatInstant(run, timeZone)}</li>
+          ))}
+        </ol>
       </div>
     );
   }

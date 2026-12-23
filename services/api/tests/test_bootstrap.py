@@ -32,7 +32,7 @@ def test_bootstrap_agent_visibility_keeps_admins_over_user_scopes() -> None:
         upstream_model_id="openai/gpt-4o-mini",
         platform_enabled=False,
         is_custom=True,
-        created_by="Casey Doe",
+        created_by="user-casey",
         visibility="private",
         meta_prompt="Keep this workspace private to the creator.",
     )
@@ -45,7 +45,7 @@ def test_bootstrap_agent_visibility_keeps_admins_over_user_scopes() -> None:
         upstream_model_id="openai/gpt-4o-mini",
         platform_enabled=False,
         is_custom=True,
-        created_by="Alex Morgan",
+        created_by="user-admin",
         visibility="tenant",
         meta_prompt="Available tenant-wide.",
     )
@@ -58,7 +58,7 @@ def test_bootstrap_agent_visibility_keeps_admins_over_user_scopes() -> None:
         upstream_model_id="openai/gpt-4o-mini",
         platform_enabled=False,
         is_custom=True,
-        created_by="Alex Morgan",
+        created_by="user-admin",
         visibility="group",
         group_ids=["group-finance"],
         meta_prompt="Use finance group sources.",

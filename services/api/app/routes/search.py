@@ -13,8 +13,7 @@ conversations and matches titles and message text.
 
 from __future__ import annotations
 
-import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -30,11 +29,19 @@ from app.core.policy import (
     knowledge_access_allowed,
     model_access_allowed,
 )
+from app.core.review_access import readable_review_documents
 from app.core.review_store import ReviewStore
 from app.core.search_index import draft_plain_text
+from app.core.text_relevance import excerpt, names_everything, needles, relevance
 from app.models.matters import MAX_DRAFT_LIST_LIMIT, DraftSnapshot
-from app.models.review import ReviewMatrix
-from app.models.schemas import Automation, ChatThread, ModelConfig, User
+from app.models.schemas import (
+    Automation,
+    ChatThread,
+    KnowledgeChunk,
+    KnowledgeConfig,
+    ModelConfig,
+    User,
+)
 from app.repositories.deps import get_store
 from app.repositories.matters import (
     MatterAccessDenied,
@@ -64,11 +71,18 @@ SearchKind = Literal[
     "matter",
     "draft",
 ]
-_TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9]+")
-# Knowledge hits are filtered for a literal term match after retrieval, so the
-# candidate pool is wider than the page of results the caller asked for.
-_KNOWLEDGE_CANDIDATE_FACTOR = 8
-_KNOWLEDGE_CANDIDATE_CAP = 200
+_SECTION_TITLES: dict[SearchKind, str] = {
+    "chat": "Previous chats",
+    "knowledge": "Documents & knowledge",
+    "review": "Reviews",
+    "agent": "Agents",
+    "automation": "Automations",
+    "matter": "Matters",
+    "draft": "Drafts",
+}
+# Knowledge hits are filtered for a literal word match and shown once per
+# document, so far more passages are asked for than documents are listed.
+_KNOWLEDGE_CANDIDATES = 200
 
 
 class GlobalSearchHit(BaseModel):
@@ -102,8 +116,7 @@ def _parse_kinds(raw: str | None) -> set[str] | None:
     if raw is None:
         return None
     kinds = {part.strip() for part in raw.split(",") if part.strip()}
-    allowed = {"chat", "knowledge", "review", "agent", "automation", "matter", "draft"}
-    unknown = kinds - allowed
+    unknown = kinds - _SECTION_TITLES.keys()
     if unknown:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -143,80 +156,61 @@ def global_search(
             detail="Search query must not be blank.",
         )
     wanted = _parse_kinds(kinds)
-
-    def include(kind: str) -> bool:
-        return wanted is None or kind in wanted
-
     use_index = _index_ready(store, matter_scope.tenant_id)
-    index_state: IndexState = (
-        "ready" if use_index else "backfilling" if get_settings().search_index_enabled else "disabled"
-    )
-
+    # What is asked for, in the order it is listed.
+    searches: dict[SearchKind, Callable[[], list[GlobalSearchHit]]] = {
+        "chat": lambda: _search_chats(store, actor, matter_scope.tenant_id, query, limit, use_index),
+        "knowledge": lambda: _search_knowledge(store, actor, query, limit),
+        "review": lambda: _search_review_matrices(review_store, store, actor, query, limit),
+        "agent": lambda: _search_agent_profiles(store, actor, query, limit),
+        "automation": lambda: _search_automations(store, actor, query, limit),
+        "matter": lambda: _search_matters(matter_repository, matter_scope, query, limit),
+        "draft": lambda: _search_saved_drafts(store, matter_repository, matter_scope, query, limit, use_index),
+    }
     try:
-        matter_results = (
-            _search_matters(matter_repository, matter_scope, query, limit) if include("matter") else []
-        )
-        if not include("draft"):
-            draft_results: list[GlobalSearchHit] = []
-        elif use_index:
-            draft_results = _search_drafts_indexed(store, matter_repository, matter_scope, query, limit)
-        else:
-            draft_results = _search_drafts(matter_repository, matter_scope, query, limit)
+        sections = [
+            GlobalSearchSection(
+                kind=kind,
+                title=_SECTION_TITLES[kind],
+                results=search() if wanted is None or kind in wanted else [],
+            )
+            for kind, search in searches.items()
+        ]
     except MatterRepositoryError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Matter and draft search is temporarily unavailable.",
         ) from exc
+    # Previous chats lead, unless something else is called what was typed.
+    sections.sort(key=lambda section: not any(names_everything(hit.title, query) for hit in section.results))
+    return GlobalSearchResponse(query=query, sections=sections, index_state=_index_state(use_index))
 
-    if not include("chat"):
-        chat_results: list[GlobalSearchHit] = []
-    elif use_index:
-        chat_results = _search_threads_indexed(store, actor, matter_scope.tenant_id, query, limit)
-    else:
-        chat_results = _search_threads(store.chat_threads_for(actor), query, limit)
 
-    sections = [
-        GlobalSearchSection(
-            kind="chat",
-            title="Previous chats",
-            results=chat_results,
-        ),
-        GlobalSearchSection(
-            kind="knowledge",
-            title="Documents & knowledge",
-            results=_search_knowledge(store, actor, query, limit) if include("knowledge") else [],
-        ),
-        GlobalSearchSection(
-            kind="review",
-            title="Review Grids",
-            results=(
-                _search_review_matrices(review_store, store, actor, query, limit)
-                if include("review")
-                else []
-            ),
-        ),
-        GlobalSearchSection(
-            kind="agent",
-            title="Agents",
-            results=_search_agent_profiles(store, actor, query, limit) if include("agent") else [],
-        ),
-        GlobalSearchSection(
-            kind="automation",
-            title="Automations",
-            results=_search_automations(store, actor, query, limit) if include("automation") else [],
-        ),
-        GlobalSearchSection(
-            kind="matter",
-            title="Matters",
-            results=matter_results,
-        ),
-        GlobalSearchSection(
-            kind="draft",
-            title="Drafts",
-            results=draft_results,
-        ),
-    ]
-    return GlobalSearchResponse(query=query, sections=sections, index_state=index_state)
+def _index_state(use_index: bool) -> IndexState:
+    if use_index:
+        return "ready"
+    return "backfilling" if get_settings().search_index_enabled else "disabled"
+
+
+def _search_chats(
+    store: SeedStore, actor: User, tenant_id: str, query: str, limit: int, use_index: bool
+) -> list[GlobalSearchHit]:
+    if use_index:
+        return _search_threads_indexed(store, actor, tenant_id, query, limit)
+    return _search_threads(store.chat_threads_for(actor), query, limit)
+
+
+def _search_saved_drafts(
+    store: SeedStore,
+    repository: MatterDraftRepository,
+    scope: MatterActorScope,
+    query: str,
+    limit: int,
+    use_index: bool,
+) -> list[GlobalSearchHit]:
+    if use_index:
+        return _search_drafts_indexed(store, repository, scope, query, limit)
+    return _search_drafts(repository, scope, query, limit)
 
 
 def _index_candidates(
@@ -305,30 +299,31 @@ def _search_drafts_indexed(
 
 
 def _search_threads(threads: Iterable[ChatThread], query: str, limit: int) -> list[GlobalSearchHit]:
-    results: list[GlobalSearchHit] = []
+    if not needles(query):
+        return []
+    found: list[tuple[float, ChatThread, str]] = []
     for thread in threads:
-        message_text = "\n".join(message.content for message in thread.messages)
-        searchable = f"{thread.title}\n{message_text}"
-        score = _lexical_score(searchable, query)
-        if score <= 0:
-            continue
-        snippet = _matching_snippet(message_text, query) or thread.title
-        results.append(
-            GlobalSearchHit(
-                id=thread.id,
-                kind="chat",
-                title=thread.title,
-                snippet=snippet,
-                score=score,
-                navigation={"view": "chat", "thread_id": thread.id},
-                metadata={
-                    "model_id": thread.model_id,
-                    "updated_at": thread.updated_at,
-                    "archived": thread.archived,
-                },
-            )
+        text = "\n".join(message.content for message in thread.messages)
+        score = relevance(thread.title, text, query)
+        if score > 0:
+            found.append((score, thread, text))
+    found.sort(key=lambda item: (-item[0], item[1].title.casefold(), item[1].id))
+    return [
+        GlobalSearchHit(
+            id=thread.id,
+            kind="chat",
+            title=thread.title,
+            snippet=excerpt(text, query) or thread.title,
+            score=score,
+            navigation={"view": "chat", "thread_id": thread.id},
+            metadata={
+                "model_id": thread.model_id,
+                "updated_at": thread.updated_at,
+                "archived": thread.archived,
+            },
         )
-    return _rank(results, limit)
+        for score, thread, text in found[:limit]
+    ]
 
 
 def _search_matters(
@@ -345,7 +340,7 @@ def _search_matters(
         actor_user_id=scope.actor.id,
         limit=MAX_DRAFT_LIST_LIMIT,
     ):
-        score = _lexical_score(matter.name, query)
+        score = relevance(matter.name, "", query)
         if score <= 0:
             continue
         results.append(
@@ -353,7 +348,7 @@ def _search_matters(
                 id=matter.id,
                 kind="matter",
                 title=matter.name,
-                snippet=_matching_snippet(matter.name, query),
+                snippet=excerpt(matter.name, query),
                 score=score,
                 navigation={"view": "matters", "matter_id": matter.id},
                 metadata={
@@ -400,11 +395,9 @@ def _draft_hits(
         ):
             continue
         plain_content = _draft_plain_text(snapshot)
-        searchable = f"{document.title}\n{plain_content}"
-        score = _lexical_score(searchable, query)
+        score = relevance(document.title, plain_content, query)
         if score <= 0:
             continue
-        content_score = _lexical_score(plain_content, query)
         navigation = {"view": "drafts", "draft_id": document.id, "kind": document.kind}
         if document.matter_id is not None:
             navigation["matter_id"] = document.matter_id
@@ -414,7 +407,9 @@ def _draft_hits(
                 kind="draft",
                 title=document.title,
                 snippet=(
-                    _matching_snippet(plain_content, query) if content_score > 0 else document.title
+                    excerpt(plain_content, query)
+                    if relevance("", plain_content, query) > 0
+                    else document.title
                 ),
                 score=score,
                 navigation=navigation,
@@ -457,16 +452,18 @@ def _search_review_matrices(
 ) -> list[GlobalSearchHit]:
     results: list[GlobalSearchHit] = []
     for matrix in review_store.list_matrices(owner_user_id=actor.id):
-        if not _review_matrix_visible(matrix, store, actor):
+        if not readable_review_documents(
+            actor,
+            store,
+            tenant_id=matrix.tenant_id,
+            config_ids=matrix.knowledge_config_ids,
+            document_ids=matrix.document_ids,
+        ):
             continue
-        searchable = "\n".join(
-            [
-                matrix.name,
-                *(column.label for column in matrix.columns),
-                *(column.question for column in matrix.columns),
-            ]
+        questions = " · ".join(
+            [*(column.label for column in matrix.columns), *(column.question for column in matrix.columns)]
         )
-        score = _lexical_score(searchable, query)
+        score = relevance(matrix.name, questions, query)
         if score <= 0:
             continue
         results.append(
@@ -474,7 +471,7 @@ def _search_review_matrices(
                 id=matrix.id,
                 kind="review",
                 title=matrix.name,
-                snippet=_matching_snippet(searchable, query),
+                snippet=excerpt(questions, query),
                 score=score,
                 navigation={"view": "review", "matrix_id": matrix.id},
                 metadata={
@@ -489,109 +486,92 @@ def _search_review_matrices(
     return _rank(results, limit)
 
 
-def _review_matrix_visible(
-    matrix: ReviewMatrix,
-    store: SeedStore,
-    actor: User,
-) -> bool:
-    if not is_platform_owner(actor) and actor.tenant_id != matrix.tenant_id:
-        return False
-    if not group_permission_allowed(actor, store.groups, "knowledge_access"):
-        return False
-
-    configs = []
-    for config_id in matrix.knowledge_config_ids:
-        config = store.knowledge_configs.get(config_id)
-        if config is None or config.tenant_id != matrix.tenant_id:
-            return False
-        if not knowledge_access_allowed(actor, config):
-            return False
-        configs.append(config)
-
-    documents = {
-        document.id: document
-        for config in configs
-        for document in store.knowledge_documents_for(config.id)
-        if document.id in matrix.document_ids
-    }
-    if set(documents) != set(matrix.document_ids):
-        return False
-    for document in documents.values():
-        if document.tenant_id != matrix.tenant_id:
-            return False
-        if (
-            not is_platform_owner(actor)
-            and not is_tenant_admin(actor)
-            and document.acl_group_ids
-            and not set(actor.group_ids).intersection(document.acl_group_ids)
-        ):
-            return False
-    return True
-
-
 def _search_knowledge(
     store: SeedStore,
     actor: User,
     query: str,
     limit: int,
 ) -> list[GlobalSearchHit]:
-    if not group_permission_allowed(actor, store.groups, "knowledge_access"):
+    if not needles(query) or not group_permission_allowed(actor, store.groups, "knowledge_access"):
         return []
-    config_ids = sorted(
-        config.id
-        for config in store.knowledge_configs.values()
-        if knowledge_access_allowed(actor, config)
-    )
-    if not config_ids:
+    configs = [config for config in store.knowledge_configs.values() if knowledge_access_allowed(actor, config)]
+    if not configs:
         return []
+    bases = [_knowledge_base_hit(config, query) for config in configs if names_everything(config.name, query)]
+    names = {config.id: config.name for config in configs}
+    return [*_rank(bases, limit), *_search_documents(store, actor, names, query)][:limit]
 
-    results: list[GlobalSearchHit] = []
-    seen_chunk_ids: set[str] = set()
+
+def _knowledge_base_hit(config: KnowledgeConfig, query: str) -> GlobalSearchHit:
+    return GlobalSearchHit(
+        id=config.id,
+        kind="knowledge",
+        title=config.name,
+        snippet="Knowledge base",
+        score=relevance(config.name, "", query),
+        navigation={"view": "library", "knowledge_config_id": config.id},
+        metadata={"knowledge_config_id": config.id, "source_type": config.source_type},
+    )
+
+
+def _search_documents(
+    store: SeedStore,
+    actor: User,
+    base_names: dict[str, str],
+    query: str,
+) -> list[GlobalSearchHit]:
+    """Each document once, at its best passage. Documents named for what was
+    typed come first, then the order retrieval gave."""
+
+    hits: dict[str, GlobalSearchHit] = {}
     # Dense retrieval always returns nearest neighbours, and its similarity
     # score does not separate relevant from irrelevant: a nonsense query scores
     # higher than a real one against the same corpus. Grounding a chat answer
     # still wants those neighbours, but a search box must not pad every query
     # with unrelated documents, so a hit has to contain something the user
-    # typed. Because that test is applied after retrieval, ask for a wider
-    # candidate pool than we intend to show -- otherwise a real match sitting
-    # just outside the top-k is filtered away and the section looks empty.
-    candidate_limit = min(limit * _KNOWLEDGE_CANDIDATE_FACTOR, _KNOWLEDGE_CANDIDATE_CAP)
-    for chunk in store.retrieve_knowledge(actor, config_ids, query, limit=candidate_limit):
+    # typed. Because that test is applied after retrieval, and because one
+    # document can hold many of the best passages, ask for the widest pool.
+    chunks = store.retrieve_knowledge(actor, sorted(base_names), query, limit=_KNOWLEDGE_CANDIDATES)
+    for chunk in sorted(chunks, key=lambda item: -item.score):
         # SeedStore intentionally retains a 0.1 deterministic fallback for chat
         # grounding. Global search must not present that as a real match.
-        if chunk.score <= 0.1 or chunk.id in seen_chunk_ids:
+        if chunk.score <= 0.1 or chunk.document_id in hits:
             continue
-        if not _lexical_score(f"{chunk.source_name}\n{chunk.text}", query):
+        if relevance(chunk.source_name, chunk.text, query) <= 0:
             continue
-        seen_chunk_ids.add(chunk.id)
-        navigation = {
-            "view": "library",
-            "knowledge_config_id": chunk.knowledge_config_id,
-            "document_id": chunk.document_id,
-        }
+        hits[chunk.document_id] = _document_hit(chunk, base_names[chunk.knowledge_config_id], query)
+    return sorted(hits.values(), key=lambda hit: not names_everything(hit.title, query))
+
+
+def _document_hit(chunk: KnowledgeChunk, base_name: str, query: str) -> GlobalSearchHit:
+    navigation = {
+        "view": "library",
+        "knowledge_config_id": chunk.knowledge_config_id,
+        "document_id": chunk.document_id,
+    }
+    # When the name is what matched, no passage in it is the one looked for.
+    by_name = names_everything(chunk.source_name, query) and not names_everything(chunk.text, query)
+    if not by_name:
+        navigation["chunk_id"] = chunk.id
         if chunk.page_start is not None:
             navigation["page"] = str(chunk.page_start)
-        metadata: dict[str, object] = {
+    return GlobalSearchHit(
+        id=chunk.id,
+        kind="knowledge",
+        title=chunk.source_name,
+        snippet=f"In {base_name}" if by_name else excerpt(chunk.text, query),
+        score=chunk.score,
+        navigation=navigation,
+        metadata={
             "knowledge_config_id": chunk.knowledge_config_id,
             "document_id": chunk.document_id,
             "source_uri": chunk.source_uri,
             "source_type": chunk.source_type,
             "page_start": chunk.page_start,
             "page_end": chunk.page_end,
-            "locator": chunk.locator,
-        }
-        results.append(
-            GlobalSearchHit(
-                id=chunk.id,
-                kind="knowledge",
-                title=chunk.source_name,
-                snippet=_clip(chunk.text),
-                score=chunk.score,
-                navigation=navigation,
-                metadata=metadata,
-            )
-        )
-    return _rank(results, limit)
+            "locator": None if by_name else chunk.locator,
+        },
+    )
 
 
 def _search_agent_profiles(
@@ -606,10 +586,7 @@ def _search_agent_profiles(
             actor, model, groups=store.groups
         ):
             continue
-        searchable = "\n".join(
-            value for value in (model.name, model.notes, model.meta_prompt) if value
-        )
-        score = _lexical_score(searchable, query)
+        score = relevance(model.name, f"{model.notes or ''}\n{model.meta_prompt or ''}", query)
         if score <= 0:
             continue
         results.append(_agent_hit(model, score))
@@ -639,10 +616,8 @@ def _search_automations(
 ) -> list[GlobalSearchHit]:
     results: list[GlobalSearchHit] = []
     for automation in _visible_automations(store, actor):
-        searchable = "\n".join(
-            [automation.name, automation.prompt, *(step.instruction for step in automation.steps)]
-        )
-        score = _lexical_score(searchable, query)
+        instructions = "\n".join([automation.prompt, *(step.instruction for step in automation.steps)])
+        score = relevance(automation.name, instructions, query)
         if score <= 0:
             continue
         results.append(_automation_hit(automation, score))
@@ -681,32 +656,6 @@ def _automation_hit(automation: Automation, score: float) -> GlobalSearchHit:
 def _rank(results: list[GlobalSearchHit], limit: int) -> list[GlobalSearchHit]:
     results.sort(key=lambda item: (-item.score, item.title.casefold(), item.id))
     return results[:limit]
-
-
-def _lexical_score(value: str, query: str) -> float:
-    searchable = value.casefold()
-    normalized_query = query.casefold()
-    terms = {term.casefold() for term in _TOKEN_PATTERN.findall(query)}
-    score = float(sum(searchable.count(term) for term in terms))
-    if normalized_query in searchable:
-        score += 4.0
-    return score
-
-
-def _matching_snippet(value: str, query: str) -> str:
-    if not value:
-        return ""
-    folded = value.casefold()
-    index = folded.find(query.casefold())
-    if index < 0:
-        terms = [term.casefold() for term in _TOKEN_PATTERN.findall(query)]
-        indexes = [folded.find(term) for term in terms if folded.find(term) >= 0]
-        index = min(indexes, default=0)
-    start = max(0, index - 90)
-    end = min(len(value), index + 210)
-    prefix = "..." if start else ""
-    suffix = "..." if end < len(value) else ""
-    return f"{prefix}{' '.join(value[start:end].split())}{suffix}"
 
 
 def _clip(value: str, limit: int = 300) -> str:

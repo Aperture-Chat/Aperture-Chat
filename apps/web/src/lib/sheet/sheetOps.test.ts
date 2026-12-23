@@ -6,7 +6,7 @@ import { computeWorkbook } from "./recalc";
 import { parseWorkbook, type Workbook } from "./sheetModel";
 import {
   applyStyle,
-  autoSumFormula,
+  autoSumRange,
   cellInputText,
   deleteRows,
   deleteSheet,
@@ -114,8 +114,8 @@ describe("data tools", () => {
 
   it("builds an AutoSum over the numbers above", () => {
     const numbers = new Set(["0,1", "1,1", "2,1"]);
-    expect(autoSumFormula(3, 1, (r, c) => numbers.has(`${r},${c}`))).toBe("SUM(B1:B3)");
-    expect(autoSumFormula(0, 0, () => false)).toBeNull();
+    expect(autoSumRange(3, 1, (r, c) => numbers.has(`${r},${c}`))).toEqual({ r1: 0, c1: 1, r2: 2, c2: 1 });
+    expect(autoSumRange(0, 0, () => false)).toBeNull();
   });
 
   it("merging keeps only the top-left value", () => {

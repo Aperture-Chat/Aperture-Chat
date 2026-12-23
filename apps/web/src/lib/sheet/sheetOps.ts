@@ -34,6 +34,7 @@ import {
   shiftRangeForDelete,
   shiftRangeForInsert,
 } from "./formula/references";
+import { atFifteenDigits } from "./formula/numbers";
 import { compareScalars, type Scalar } from "./formula/values";
 import { parseCellInput } from "./numberFormat";
 import {
@@ -50,6 +51,7 @@ import {
   sheetNameProblem,
   uniqueSheetName,
 } from "./sheetModel";
+import { NO_ROWS, type SkippedRows, visibleBands, visibleRows } from "./visibleRows";
 
 /* ------------------------------------------------------------------ basics */
 
@@ -134,12 +136,16 @@ export function setCellInput(workbook: Workbook, sheetId: string, row: number, c
   return updateSheet(workbook, sheetId, (sheet) => writeCells(sheet, [{ row, col, cell: cellFromInput(getCell(sheet, row, col), input) }]));
 }
 
+function forEachVisibleCell(range: CellRange, skip: SkippedRows, visit: (row: number, col: number) => void): void {
+  for (const band of visibleBands(range, skip)) forEachCellInRange(band, visit);
+}
+
 /** Writes the same input into every cell of a range (Ctrl+Enter); relative
  * references shift per cell like a fill. */
-export function setRangeInput(workbook: Workbook, sheetId: string, range: CellRange, input: string): Workbook {
+export function setRangeInput(workbook: Workbook, sheetId: string, range: CellRange, input: string, skip: SkippedRows = NO_ROWS): Workbook {
   return updateSheet(workbook, sheetId, (sheet) => {
     const updates: { row: number; col: number; cell: SheetCell | null }[] = [];
-    forEachCellInRange(range, (row, col) => {
+    forEachVisibleCell(range, skip, (row, col) => {
       const cell = cellFromInput(getCell(sheet, row, col), input);
       if (cell?.f) cell.f = shiftFormula(cell.f, row - range.r1, col - range.c1);
       updates.push({ row, col, cell });
@@ -152,12 +158,12 @@ export function setRangeInput(workbook: Workbook, sheetId: string, range: CellRa
 
 export type ClearMode = "all" | "contents" | "formats" | "notes";
 
-export function clearRange(workbook: Workbook, sheetId: string, range: CellRange, mode: ClearMode = "contents"): Workbook {
+export function clearRange(workbook: Workbook, sheetId: string, range: CellRange, mode: ClearMode = "contents", skip: SkippedRows = NO_ROWS): Workbook {
   return updateSheet(workbook, sheetId, (sheet) => {
     const updates: CellUpdate[] = [];
     for (const [address, cell] of Object.entries(sheet.cells)) {
       const point = parseCellKey(address)!;
-      if (rangeContains(range, point.row, point.col)) updates.push({ row: point.row, col: point.col, cell: clearedCell(cell, mode) });
+      if (rangeContains(range, point.row, point.col) && !skip.has(point.row)) updates.push({ row: point.row, col: point.col, cell: clearedCell(cell, mode) });
     }
     const next = writeCells(sheet, updates);
     if (mode !== "all") return next;
@@ -201,7 +207,7 @@ function isWholeRows(range: CellRange): boolean {
 
 /** Applies a style patch to a range. Whole columns and whole rows store the
  * style on the column/row (as Excel does) as well as on existing cells. */
-export function applyStyle(workbook: Workbook, sheetId: string, range: CellRange, patch: StylePatch): Workbook {
+export function applyStyle(workbook: Workbook, sheetId: string, range: CellRange, patch: StylePatch, skip: SkippedRows = NO_ROWS): Workbook {
   return updateSheet(workbook, sheetId, (sheet) => {
     const updates: CellUpdate[] = [];
     const touch = (row: number, col: number) => {
@@ -209,7 +215,7 @@ export function applyStyle(workbook: Workbook, sheetId: string, range: CellRange
       updates.push({ row, col, cell: { ...cell, s: patchStyle(cell.s, patch) } });
     };
     const whole = isWholeColumns(range) || isWholeRows(range);
-    if (!whole) forEachCellInRange(range, touch);
+    if (!whole) forEachVisibleCell(range, skip, touch);
     else {
       for (const address of Object.keys(sheet.cells)) {
         const point = parseCellKey(address)!;
@@ -312,13 +318,15 @@ const BORDER_RULES = new Map<BorderPreset, BorderRule>([
   ["right", sideBorder("right")],
 ]);
 
-export function applyBorders(workbook: Workbook, sheetId: string, range: CellRange, preset: BorderPreset, color?: string): Workbook {
+export function applyBorders(workbook: Workbook, sheetId: string, range: CellRange, preset: BorderPreset, color?: string, skip: SkippedRows = NO_ROWS): Workbook {
   return updateSheet(workbook, sheetId, (sheet) => {
     const updates: CellUpdate[] = [];
-    forEachCellInRange(range, (row, col) => {
+    const rows = visibleRows(range, skip);
+    const shown = { ...range, r1: rows[0], r2: rows[rows.length - 1] };
+    forEachVisibleCell(range, skip, (row, col) => {
       const cell = getCell(sheet, row, col) ?? {};
       const border = { ...(cell.s?.border ?? {}) };
-      BORDER_RULES.get(preset)?.(border, cellEdges(range, row, col), borderLines(color));
+      BORDER_RULES.get(preset)?.(border, cellEdges(shown, row, col), borderLines(color));
       const hasBorder = Object.keys(border).length > 0;
       updates.push({ row, col, cell: { ...cell, s: patchStyle(cell.s, { border: hasBorder ? border : null }) } });
     });
@@ -478,7 +486,21 @@ function reanchored<T extends { ref: string }>(items: T[] | undefined, change: R
 
 function reanchoredFilter(filter: NonNullable<Sheet["filter"]>, change: RangeChange): Sheet["filter"] {
   const ref = adjustLocalRangeText(filter.ref, change);
-  return ref ? { ...filter, ref } : undefined;
+  if (!ref) return undefined;
+  const movedColumn = (letter: string) => movedColumnLetter(letter, change);
+  const criteria = Object.fromEntries(Object.entries(filter.criteria).flatMap(([letter, item]) => {
+    const next = movedColumn(letter);
+    return next ? [[next, item]] : [];
+  }));
+  const sortedBy = filter.sort && movedColumn(filter.sort.col);
+  return { ref, criteria, ...(sortedBy ? { sort: { ...filter.sort!, col: sortedBy } } : {}) };
+}
+
+/** A column's letter after the change; null when the column was deleted. */
+function movedColumnLetter(letter: string, change: RangeChange): string | null {
+  const col = columnIndex(letter);
+  const next = change({ r1: 0, c1: col, r2: MAX_SHEET_ROWS - 1, c2: col });
+  return next ? columnLabel(next.c1) : null;
 }
 
 /** Charts follow their source; their anchor moves only on the edited sheet (and stays if it was deleted). */
@@ -577,10 +599,7 @@ function editedSheet(sheet: Sheet, local: boolean, edit: StructureChange): Sheet
   let next: Sheet = { ...sheet, cells: editedCells(sheet, local, edit) };
   if (local) moveDimensions(next, sheet, edit);
   next = adjustSheetObjects(next, edit.target, edit.change, local);
-  if (next.conditional) {
-    next.conditional = next.conditional.map((rule) => (rule.type === "formula" ? { ...rule, formula: edit.adjust(rule.formula, sheet.name) } : rule));
-  }
-  return next;
+  return { ...next, ...mappedRules(next, (formula) => edit.adjust(formula, sheet.name)) };
 }
 
 function editedCells(sheet: Sheet, local: boolean, edit: StructureChange): Record<string, SheetCell> {
@@ -616,6 +635,11 @@ export function deleteRows(workbook: Workbook, sheetId: string, at: number, coun
   return structureEdit(workbook, sheetId, "rows", at, count, "delete");
 }
 
+/** Deletes the rows of a range that are on screen and keeps the skipped ones, from the bottom up so the rest keep their numbers. */
+export function deleteVisibleRows(workbook: Workbook, sheetId: string, range: CellRange, skip: SkippedRows): Workbook {
+  return visibleBands(range, skip).reduceRight((next, band) => deleteRows(next, sheetId, band.r1, band.r2 - band.r1 + 1), workbook);
+}
+
 export function insertCols(workbook: Workbook, sheetId: string, at: number, count = 1): Workbook {
   return structureEdit(workbook, sheetId, "cols", at, count, "insert");
 }
@@ -625,6 +649,38 @@ export function deleteCols(workbook: Workbook, sheetId: string, at: number, coun
 }
 
 /* ------------------------------------------------------------------ sheets */
+
+type FormulaChange = (formula: string) => string;
+
+/** Rewrites every formula in the workbook: in cells (named by address) and in rules (address null). */
+export function mapFormulas(workbook: Workbook, change: (formula: string, sheet: Sheet, address: string | null) => string): Workbook {
+  return {
+    ...workbook,
+    sheets: workbook.sheets.map((sheet) => {
+      const cells: Record<string, SheetCell> = {};
+      for (const [address, cell] of Object.entries(sheet.cells)) cells[address] = cell.f ? { ...cell, f: change(cell.f, sheet, address) } : cell;
+      return { ...sheet, cells, ...mappedRules(sheet, (formula) => change(formula, sheet, null)) };
+    }),
+  };
+}
+
+/** A sheet's conditional formats and entry rules with their formulas rewritten:
+ * a formula rule's own, and any "=..." it compares with. */
+export function mappedRules(sheet: Sheet, change: FormulaChange): Pick<Sheet, "conditional" | "validations"> {
+  const operands = <T extends object>(rule: T): T => {
+    const { value, value2 } = rule as { value?: string; value2?: string };
+    if (!value?.startsWith("=") && !value2?.startsWith("=")) return rule;
+    return { ...rule, value: mappedOperand(value, change), ...(value2 === undefined ? {} : { value2: mappedOperand(value2, change) }) };
+  };
+  return {
+    ...(sheet.conditional ? { conditional: sheet.conditional.map((rule) => (rule.type === "formula" ? { ...rule, formula: change(rule.formula) } : operands(rule))) } : {}),
+    ...(sheet.validations ? { validations: sheet.validations.map(operands) } : {}),
+  };
+}
+
+function mappedOperand(text: string | undefined, change: FormulaChange): string | undefined {
+  return text?.startsWith("=") ? `=${change(text.slice(1))}` : text;
+}
 
 export function addSheet(workbook: Workbook, name?: string, afterId?: string): { workbook: Workbook; sheetId: string } {
   if (workbook.sheets.length >= MAX_SHEETS) return { workbook, sheetId: workbook.sheets.at(-1)!.id };
@@ -664,8 +720,8 @@ export function renameSheet(workbook: Workbook, sheetId: string, rawName: string
   if (error) return { workbook, error };
   const oldName = sheet.name;
   const renameRange = (text: string) => renamedRange(text, oldName, name);
-  const sheets = workbook.sheets.map((item) => {
-    const next: Sheet = { ...item, cells: renamedCells(item.cells, oldName, name), ...(item.id === sheetId ? { name } : {}) };
+  const sheets = mapFormulas(workbook, (formula) => renameSheetInFormula(formula, oldName, name)).sheets.map((item) => {
+    const next: Sheet = item.id === sheetId ? { ...item, name } : { ...item };
     renameObjectSources(next, item, renameRange);
     return next;
   });
@@ -683,12 +739,6 @@ function renameProblem(workbook: Workbook, sheetId: string, name: string): strin
 function renamedRange(text: string, oldName: string, name: string): string {
   const split = splitSheetQualifiedRef(text);
   return split.sheet && split.sheet.toLowerCase() === oldName.toLowerCase() ? `${quoteSheetName(name)}!${split.ref}` : text;
-}
-
-function renamedCells(cells: Record<string, SheetCell>, oldName: string, name: string): Record<string, SheetCell> {
-  const next: Record<string, SheetCell> = {};
-  for (const [address, cell] of Object.entries(cells)) next[address] = cell.f ? { ...cell, f: renameSheetInFormula(cell.f, oldName, name) } : cell;
-  return next;
 }
 
 function renameObjectSources(next: Sheet, item: Sheet, renameRange: (text: string) => string): void {
@@ -715,7 +765,7 @@ function refersToSheet(text: string, name: string): boolean {
 function withoutSheetRefs(sheet: Sheet, name: string): Sheet {
   const cells: Record<string, SheetCell> = {};
   for (const [address, cell] of Object.entries(sheet.cells)) cells[address] = cell.f ? { ...cell, f: invalidateSheetInFormula(cell.f, name) } : cell;
-  const next: Sheet = { ...sheet, cells };
+  const next: Sheet = { ...sheet, cells, ...mappedRules(sheet, (formula) => invalidateSheetInFormula(formula, name)) };
   if (sheet.charts) next.charts = sheet.charts.filter((chart) => !refersToSheet(chart.source, name));
   if (sheet.pivots) next.pivots = sheet.pivots.filter((pivot) => !refersToSheet(pivot.source, name));
   return next;
@@ -812,6 +862,11 @@ function movedRowUpdates(sheet: Sheet, fromRows: (number | undefined)[], first: 
   return updates;
 }
 
+/** Puts the rows of a range in a new order, as a sort does: `order[i]` is the row that moves `i` rows into the range. */
+export function reorderRows(workbook: Workbook, sheetId: string, range: CellRange, order: number[]): Workbook {
+  return updateSheet(workbook, sheetId, (sheet) => writeCells(sheet, movedRowUpdates(sheet, order, range.r1, range)));
+}
+
 function rowMovedCell(sheet: Sheet, fromRow: number, toRow: number, col: number): SheetCell | null {
   const cell = getCell(sheet, fromRow, col);
   if (!cell) return null;
@@ -857,7 +912,7 @@ function distinctRows(first: number, last: number, cols: number[], valueOf: (row
   for (let row = first; row <= last; row += 1) {
     const key = cols.map((col) => {
       const value = valueOf(row, col);
-      return typeof value === "string" ? value.toLowerCase() : String(value);
+      return typeof value === "string" ? value.toLowerCase() : String(typeof value === "number" ? atFifteenDigits(value) : value);
     }).join("\u0000");
     if (seen.has(key)) continue;
     seen.add(key);
@@ -883,13 +938,13 @@ export function splitTextToColumns(workbook: Workbook, sheetId: string, range: C
   });
 }
 
-/** AutoSum: a SUM of the contiguous numbers above (or else left of) a cell. */
-export function autoSumFormula(row: number, col: number, isNumber: (row: number, col: number) => boolean): string | null {
+/** What AutoSum adds up for one cell: the unbroken numbers above it, or else to its left. */
+export function autoSumRange(row: number, col: number, isNumber: (row: number, col: number) => boolean): CellRange | null {
   let top = row - 1;
   while (top >= 0 && isNumber(top, col)) top -= 1;
-  if (top < row - 1) return `SUM(${cellKey(top + 1, col)}:${cellKey(row - 1, col)})`;
+  if (top < row - 1) return { r1: top + 1, c1: col, r2: row - 1, c2: col };
   let left = col - 1;
   while (left >= 0 && isNumber(row, left)) left -= 1;
-  if (left < col - 1) return `SUM(${cellKey(row, left + 1)}:${cellKey(row, col - 1)})`;
+  if (left < col - 1) return { r1: row, c1: left + 1, r2: row, c2: col - 1 };
   return null;
 }

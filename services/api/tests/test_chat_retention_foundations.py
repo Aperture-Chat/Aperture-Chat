@@ -320,6 +320,8 @@ def test_purge_user_removes_tags_and_hold_membership(tmp_path: Path) -> None:
         ),
         ["thread-1"],
     )
+    # Only a released hold lets its chats go with the account.
+    repository.release_retention_hold("hold-1", released_at=NOW, released_by="user-retention")
 
     repository.purge_a5_user("user-retention", TENANT, 1_000)
     assert repository.list_chat_thread_tags(tenant_id=TENANT) == []

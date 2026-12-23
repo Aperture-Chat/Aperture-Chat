@@ -4,6 +4,7 @@ import { App } from "./App";
 import { preloadAllViewChunks } from "./lib/viewChunks";
 import { PlatformConsole } from "./components/PlatformConsole";
 import { sampleData } from "./data/sampleData";
+import { clearComposerDrafts } from "./lib/composerDrafts";
 import { forgetServerClock } from "./lib/serverClock";
 
 // Pages that load on first visit are loaded up front, so each test draws
@@ -41,6 +42,8 @@ beforeEach(() => {
   // Each test's fetch mock is its own platform clock.
   forgetServerClock();
   window.localStorage.clear();
+  // Unsent messages outlive the page; each test starts with none.
+  clearComposerDrafts("user-admin");
   window.localStorage.setItem(SESSION_STORAGE_KEY, "user-admin");
   chatRequests = [];
   uploadRequests = [];
@@ -567,7 +570,7 @@ test("the work trace grows from what the API reports and the reply itself, then 
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("/api/chat/complete")) return sse.response;
-      if (url.includes("/api/chat/threads/") && init?.method === "PUT") savedThreads.push(JSON.parse(String(init.body)));
+      if (/\/api\/chat\/threads\/[^/]+$/.test(url) && init?.method === "PUT") savedThreads.push(JSON.parse(String(init.body)));
       return new Response("unavailable", { status: 500 });
     }),
   );
@@ -1320,7 +1323,7 @@ test("session summary tools row reflects the chat's active tools", async () => {
     }),
   );
   fireEvent.keyDown(document, { key: "Escape" });
-  expect(within(toolsRow()).getByText("Web search, Agent")).toBeInTheDocument();
+  expect(within(toolsRow()).getByText("Web search, Client Update Agent")).toBeInTheDocument();
   expect(within(toolsRow()).getByText("2 on")).toBeInTheDocument();
 
   fireEvent.click(within(composer).getByRole("button", { name: "Turn off active tools" }));
@@ -2077,7 +2080,7 @@ test("use in chat from Agents sends the selected agent profile runtime", async (
   });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-  const approvalPanel = (await screen.findByText("Approve MCP tool run?")).closest(
+  const approvalPanel = (await screen.findByText(/^Allow .+ for this message\?$/)).closest(
     ".composer-approval-request",
   ) as HTMLElement;
   expect(within(approvalPanel).getByText(/Hermes Agent MCP/)).toBeInTheDocument();
@@ -2120,13 +2123,13 @@ test("denying approval-required MCP tools prevents the chat API call", async () 
   });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
 
-  const approvalPanel = (await screen.findByText("Approve MCP tool run?")).closest(
+  const approvalPanel = (await screen.findByText(/^Allow .+ for this message\?$/)).closest(
     ".composer-approval-request",
   ) as HTMLElement;
   expect(chatRequests).toHaveLength(0);
   fireEvent.click(within(approvalPanel).getByRole("button", { name: "Deny" }));
 
-  expect(screen.getByText("MCP tool run denied. No message was sent.")).toBeInTheDocument();
+  expect(screen.getByText("Not allowed. Your message was not sent.")).toBeInTheDocument();
   expect(chatRequests).toHaveLength(0);
 });
 
@@ -2159,7 +2162,7 @@ test("composer runtime toggles are sent to the chat API", async () => {
   });
   fireEvent.keyDown(textarea, { key: "Enter" });
 
-  const approvalPanel = (await screen.findByText("Approve MCP tool run?")).closest(
+  const approvalPanel = (await screen.findByText(/^Allow .+ for this message\?$/)).closest(
     ".composer-approval-request",
   ) as HTMLElement;
   expect(chatRequests).toHaveLength(0);
@@ -2531,52 +2534,48 @@ rows:
 
 test("backend chat threads hydrate into Recent and persist pin and model selection", async () => {
   const savedThreads: Array<Record<string, unknown>> = [];
+  const serverThread = {
+    id: "thread-server-matter",
+    tenant_id: "tenant-example",
+    owner_user_id: "user-admin",
+    title: "Server backed matter",
+    model_id: "gpt-4o-mini",
+    group_id: "group-litigation",
+    pinned: false,
+    used_agent: false,
+    updated_at: "11:00 AM",
+    messages: [
+      {
+        id: "msg-1",
+        role: "user",
+        content: "Summarize the matter",
+        createdAt: "10:59 AM",
+        status: "ok",
+      },
+      {
+        id: "msg-2",
+        role: "assistant",
+        content: "Server reply",
+        createdAt: "11:00 AM",
+        status: "ok",
+      },
+    ],
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       if (url.includes("/api/chat/threads") && (!init?.method || init.method === "GET")) {
         return new Response(
-          JSON.stringify([
-            {
-              id: "thread-server-matter",
-              tenant_id: "tenant-example",
-              owner_user_id: "user-admin",
-              title: "Server backed matter",
-              model_id: "gpt-4o-mini",
-              group_id: "group-litigation",
-              pinned: false,
-              used_agent: false,
-              updated_at: "11:00 AM",
-              messages: [
-                {
-                  id: "msg-1",
-                  role: "user",
-                  content: "Summarize the matter",
-                  createdAt: "10:59 AM",
-                  status: "ok",
-                },
-                {
-                  id: "msg-2",
-                  role: "assistant",
-                  content: "Server reply",
-                  createdAt: "11:00 AM",
-                  status: "ok",
-                },
-              ],
-            },
-          ]),
+          JSON.stringify([serverThread]),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       }
-      if (url.includes("/api/chat/threads") && init?.method === "PUT") {
+      if (url.includes("/api/chat/threads") && init?.method === "PATCH") {
         const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : {};
         savedThreads.push(body);
-        const id = url.split("/").pop() ?? "thread-server-matter";
-        return new Response(JSON.stringify({ id, owner_user_id: "user-admin", ...body }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
+        const saved = { ...serverThread, ...body };
+        return new Response(JSON.stringify(saved), { status: 200, headers: { "Content-Type": "application/json" } });
       }
       return new Response("unavailable", { status: 500 });
     }),
@@ -3359,7 +3358,7 @@ test("MCP picked through commands and resources has one summary and one request 
   fireEvent.click(within(panel).getByRole("button", { name: "Close send options" }));
   fireEvent.change(textarea, { target: { value: "Find the project notes." } });
   fireEvent.keyDown(textarea, { key: "Enter" });
-  const approval = (await screen.findByText("Approve MCP tool run?")).closest(".composer-approval-request") as HTMLElement;
+  const approval = (await screen.findByText(/^Allow .+ for this message\?$/)).closest(".composer-approval-request") as HTMLElement;
   fireEvent.click(within(approval).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(chatRequests).toHaveLength(1));
   expect(chatRequests[0].tool_config_ids).toEqual(["tool-hermes-agent-mcp"]);
@@ -3708,7 +3707,7 @@ test("a stated length gets no Drafts offer in Agent mode", async () => {
   sendFromComposer("Please write an 8-page overview of our parental leave options");
 
   // Agent mode goes on to its own step (the tool approval), never to the offer.
-  expect(await screen.findByText("Approve MCP tool run?")).toBeInTheDocument();
+  expect(await screen.findByText(/^Allow .+ for this message\?$/)).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Write this in Drafts?" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Write in Drafts" })).not.toBeInTheDocument();
 });
@@ -4287,9 +4286,9 @@ test("typing a file's name also shows the base it lives in, and no others", asyn
 
   const file = await screen.findByRole("option", { name: new RegExp(HASH_FILE) });
   expect(file).toHaveTextContent("In Litigation Playbook");
-  const options = screen.getAllByRole("option").map((option) => option.textContent ?? "");
-  expect(options[0]).toContain("Litigation Playbook");
-  expect(options).toHaveLength(2);
+  const options = screen.getAllByRole("option");
+  expect(options).toEqual([file, screen.getByRole("option", { name: /^Litigation Playbook/ })]);
+  expect(file).toHaveAttribute("aria-selected", "true");
 });
 
 test("a pick that leaves text touches nothing after it", async () => {

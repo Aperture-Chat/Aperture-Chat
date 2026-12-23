@@ -3,7 +3,7 @@
  *   node scripts/guide-pdfs/generate.cjs
  *
  * Needs playwright-core resolvable (NODE_PATH works) and a Playwright Chromium
- * in the local ms-playwright cache. Table-of-contents page numbers need a
+ * in the local ms-playwright cache, or Google Chrome. Table-of-contents page numbers need a
  * python with pypdf — set GUIDE_PDF_PYTHON to point at one, or plain
  * `python3` is tried. Missing PDF extraction or TOC markers aborts publication.
  *
@@ -52,9 +52,12 @@ function findCachedChromium() {
 async function launchBrowser() {
   try {
     return await chromium.launch();
-  } catch (error) {
+  } catch {
     const cached = findCachedChromium();
-    if (!cached) throw error;
+    if (!cached) {
+      console.log("No Playwright Chromium here; using the installed Google Chrome");
+      return chromium.launch({ channel: "chrome" });
+    }
     console.log(`playwright-core's pinned build is absent; using cached ${cached}`);
     return chromium.launch({ executablePath: cached });
   }

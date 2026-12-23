@@ -1,0 +1,72 @@
+/* The Users list: search, two-step state, and each person's "more" menu. */
+.people-search input {
+  flex: 1 1 190px;
+  width: 190px;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+
+.two-step-status {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ws-overflow-menu button small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Room for the fifth key, and for "Two-step not set up" on two lines. */
+.user-management-table .user-table-actions-col {
+  width: 218px;
+}
+
+.user-management-table .user-table-auth-col {
+  width: 78px;
+}
+
+/* The list clips what runs past it. An open menu has to run past it. */
+.user-table-scroll:has(.person-menu [role="menu"]),
+.user-table-scroll .user-management-table tbody > tr:has(.person-menu [role="menu"]) {
+  overflow: visible;
+}
+
+/* On a card the menu key sits at the right edge, so its menu, which hangs from
+   that edge, stays on the card at any width. */
+@container console-table (max-width: 880px) {
+  .person-menu {
+    margin-left: auto;
+  }
+}
+
+/* On the narrowest phones three columns split words, so "last active" takes a
+   line of its own. */
+@container console-table (max-width: 300px) {
+  .user-table-scroll .user-management-table td[data-label="Auth"] {
+    grid-column: span 4;
+  }
+
+  .user-table-scroll .user-management-table td[data-label="Last Active"] {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Faded, the reason an item is off would be the hardest thing to read. */
+.person-menu .ws-overflow-menu button:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .person-menu .ws-overflow-menu button {
+    min-height: 44px;
+  }
+}

@@ -10,7 +10,7 @@
 
 import {
   DECK_SCHEMA_VERSION,
-  MAX_DECK_BULLETS_PER_SLIDE,
+  DECK_BULLETS_PER_SLIDE,
   MAX_SLIDE_BACKGROUND_CHARS,
   MAX_DECK_SLIDES,
   blankSlideDeck,
@@ -113,19 +113,84 @@ function withoutTrailingSpace(text: string): string {
   return text.slice(0, end);
 }
 
+/** Tags that start a line of their own. */
+const LINE_BLOCK = /^(?:DIV|P|LI|UL|OL|DL|DT|DD|H[1-6]|BLOCKQUOTE|PRE|SECTION|ARTICLE|HEADER|FOOTER|ASIDE|MAIN|NAV|TABLE|TBODY|THEAD|TFOOT|TR|FIGURE|FIGCAPTION|ADDRESS|HR)$/;
+
+/** Whether a <br> only holds its block open (`<div>First<br></div>`, or the
+ * empty `<div><br></div>` Enter makes) and so starts no line of its own. */
+function isFillerBreak(br: Element, root: Element): boolean {
+  let node: Node = br;
+  for (;;) {
+    if (somethingFollows(node)) return false;
+    const parent = node.parentElement;
+    if (!parent || parent === root) return false;
+    if (LINE_BLOCK.test(parent.tagName)) return true;
+    node = parent;
+  }
+}
+
+/** Whether words or another line break come after a node, beside it. */
+function somethingFollows(node: Node): boolean {
+  for (let next = node.nextSibling; next; next = next.nextSibling) {
+    if (next.textContent?.trim() || (next instanceof Element && (next.tagName === "BR" || next.querySelector("br")))) return true;
+  }
+  return false;
+}
+
+/** Collects runs line by line. A line break is a run of its own without
+ * formatting, however the page made it (Enter's block, a pasted paragraph, a
+ * <br>), so a text box drawn from the runs reads back as the same runs. */
+class RunLines {
+  readonly runs: DeckTextRun[] = [];
+  /** The current line holds something, so a block after it starts a new one. */
+  private open = false;
+  private breakDue = false;
+
+  add(run: DeckTextRun) {
+    // Space between blocks is how the page is written, not a word.
+    if (!run.text.trim() && (this.breakDue || !this.open)) return;
+    this.startLine();
+    this.runs.push(run);
+  }
+
+  lineBreak() {
+    this.startLine();
+    this.runs.push({ text: "\n" });
+    this.open = false;
+  }
+
+  /** Reads a block's content, on lines of its own. */
+  block(read: () => void) {
+    this.blockEdge();
+    read();
+    this.blockEdge();
+  }
+
+  private blockEdge() {
+    if (this.open) this.breakDue = true;
+  }
+
+  /** Puts what comes next on a line that is open. */
+  startLine() {
+    if (this.breakDue) this.runs.push({ text: "\n" });
+    this.breakDue = false;
+    this.open = true;
+  }
+}
+
 export function textRunsFromElement(element: Element): DeckTextRun[] {
-  const runs: DeckTextRun[] = [];
+  const lines = new RunLines();
+  const { runs } = lines;
   const walk = (node: Node, format: Omit<DeckTextRun, "text">) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      const text = (node.textContent ?? "").replace(/\s+/g, " ");
-      if (text.trim()) runs.push({ ...format, text });
+      lines.add({ ...format, text: (node.textContent ?? "").replace(/\s+/g, " ") });
       return;
     }
     if (!(node instanceof Element)) return;
     const tag = node.tagName;
     if (tag === "BR") {
-      // Authored line break inside a rich region.
-      runs.push({ ...format, text: "\n" });
+      if (isFillerBreak(node, element)) lines.startLine();
+      else lines.lineBreak();
       return;
     }
     const next = { ...format };
@@ -166,9 +231,13 @@ export function textRunsFromElement(element: Element): DeckTextRun[] {
         .trim();
       if (family && /^[a-z0-9][a-z0-9 \-]{0,58}$/i.test(family)) next.font = family;
     }
-    node.childNodes.forEach((child) => walk(child, next));
+    const read = () => node.childNodes.forEach((child) => walk(child, next));
+    if (node !== element && LINE_BLOCK.test(tag)) lines.block(read);
+    else read();
   };
   walk(element, {});
+  // A box emptied by hand keeps a <br> and holds nothing.
+  if (!runs.some((run) => run.text.trim())) return [];
   // Merge identical-format neighbors so the deck stays compact.
   const merged: DeckTextRun[] = [];
   for (const run of runs) {
@@ -366,13 +435,13 @@ class DeckSlides {
       if (pending.title.trim()) this.slides.push({ ...createDeckSlide("section", conversionSlideId()), title: deckRichText(pending.title) } as DeckSlide);
       return;
     }
-    for (let start = 0; start < pending.bullets.length; start += MAX_DECK_BULLETS_PER_SLIDE) {
+    for (let start = 0; start < pending.bullets.length; start += DECK_BULLETS_PER_SLIDE) {
       this.slides.push({
         id: conversionSlideId(),
         notes: "",
         layout: "title-bullets",
         title: deckRichText(start === 0 ? pending.title : `${pending.title} (cont.)`),
-        bullets: pending.bullets.slice(start, start + MAX_DECK_BULLETS_PER_SLIDE),
+        bullets: pending.bullets.slice(start, start + DECK_BULLETS_PER_SLIDE),
       });
     }
   }

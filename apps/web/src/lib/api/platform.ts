@@ -1,3 +1,4 @@
+import { recordQuery, type RecordPage } from "../exportRows";
 import { apiBase, apiRequest, authHeaders, pathId, readApiError, type ApiMutationOptions } from "./http";
 import { mapModelConfigRecordToDisplay } from "./bootstrap";
 import type {
@@ -386,24 +387,21 @@ export function deletePlatformProvider(
 
 export function listPlatformAuditEvents(
   userId: string,
-  options: ApiMutationOptions & { limit?: number } = {},
+  options: ApiMutationOptions & Partial<RecordPage> = {},
 ): Promise<AuditEvent[]> {
-  const query = options.limit ? `?limit=${options.limit}` : "";
-  return apiRequest<AuditEvent[]>(userId, `/api/platform/audit-events${query}`, {
+  return apiRequest<AuditEvent[]>(userId, `/api/platform/audit-events${recordQuery(options)}`, {
     signal: options.signal,
   });
 }
 
 export function listPlatformPromptActivity(
   userId: string,
-  options: ApiMutationOptions & { targetUserId?: string; threadId?: string; limit?: number } = {},
+  options: ApiMutationOptions & { targetUserId?: string; threadId?: string } & Partial<RecordPage> = {},
 ): Promise<UserPromptRecord[]> {
   const params = new URLSearchParams();
   if (options.targetUserId) params.set("user_id", options.targetUserId);
   if (options.threadId) params.set("thread_id", options.threadId);
-  if (options.limit) params.set("limit", String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : "";
-  return apiRequest<UserPromptRecord[]>(userId, `/api/platform/prompt-activity${query}`, {
+  return apiRequest<UserPromptRecord[]>(userId, `/api/platform/prompt-activity${recordQuery(options, params)}`, {
     signal: options.signal,
   });
 }
@@ -462,13 +460,11 @@ export function getPlatformUsageSummary(
 
 export function listPlatformUsageRecords(
   userId: string,
-  options: ApiMutationOptions & { targetUserIds?: string[]; limit?: number } = {},
+  options: ApiMutationOptions & { targetUserIds?: string[] } & Partial<RecordPage> = {},
 ): Promise<UsageRecord[]> {
   const params = new URLSearchParams();
   for (const targetUserId of options.targetUserIds ?? []) params.append("user_id", targetUserId);
-  if (options.limit) params.set("limit", String(options.limit));
-  const query = params.toString() ? `?${params.toString()}` : "";
-  return apiRequest<UsageRecord[]>(userId, `/api/platform/usage-records${query}`, {
+  return apiRequest<UsageRecord[]>(userId, `/api/platform/usage-records${recordQuery(options, params)}`, {
     signal: options.signal,
   });
 }
@@ -515,10 +511,9 @@ export function deletePlatformAlertRule(
 
 export function listPlatformAlertNotifications(
   userId: string,
-  options: ApiMutationOptions & { limit?: number } = {},
+  options: ApiMutationOptions & Partial<RecordPage> = {},
 ): Promise<AlertNotification[]> {
-  const query = options.limit ? `?limit=${options.limit}` : "";
-  return apiRequest<AlertNotification[]>(userId, `/api/platform/alert-notifications${query}`, {
+  return apiRequest<AlertNotification[]>(userId, `/api/platform/alert-notifications${recordQuery(options)}`, {
     signal: options.signal,
   });
 }

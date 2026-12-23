@@ -86,11 +86,32 @@ describe("followDraftEvents", () => {
     expect(connection).toEqual([true]);
   });
 
-  it("treats a refused reconnect as lost access", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
-    const events: DraftLiveEvent[] = [];
-    await followDraftEvents("ana", "draft-1", "client-ana-1", { onEvent: (event) => events.push(event) });
-    expect(events).toEqual([{ event: "access", data: { state: "revoked" } }]);
+  it("reports a 404 reconnect as deleted, a 403 as revoked, and notifies session trouble on 401", async () => {
+    const { onSessionTrouble } = await import("./http");
+    const troubles: string[] = [];
+    const stop = onSessionTrouble((trouble) => troubles.push(trouble));
+    try {
+      const fetchMock = vi.fn()
+        .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+        .mockResolvedValueOnce(new Response("{}", { status: 403 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Session ended." }), { status: 401 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const deletedEvents: DraftLiveEvent[] = [];
+      await followDraftEvents("ana", "draft-1", "client-ana-1", { onEvent: (event) => deletedEvents.push(event) });
+      expect(deletedEvents).toEqual([{ event: "access", data: { state: "deleted" } }]);
+
+      const revokedEvents: DraftLiveEvent[] = [];
+      await followDraftEvents("ana", "draft-1", "client-ana-1", { onEvent: (event) => revokedEvents.push(event) });
+      expect(revokedEvents).toEqual([{ event: "access", data: { state: "revoked" } }]);
+
+      const expiredEvents: DraftLiveEvent[] = [];
+      await followDraftEvents("ana", "draft-1", "client-ana-1", { onEvent: (event) => expiredEvents.push(event) });
+      expect(expiredEvents).toEqual([]);
+      expect(troubles).toEqual(["signed-out"]);
+    } finally {
+      stop();
+    }
   });
 
   it("reconnects after a dropped connection and stops when aborted", async () => {

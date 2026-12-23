@@ -1,8 +1,9 @@
 import { Bug, Image, Paperclip, X } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import type { IssueReportRecord } from "../lib/types";
+import { useModalFocus } from "../lib/useModalFocus";
 
 export function IssueReportPreview({
   item,
@@ -16,6 +17,8 @@ export function IssueReportPreview({
   onClose: () => void;
 }) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalFocus(dialogRef, true, onClose);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
   const [screenshotFailed, setScreenshotFailed] = useState(false);
 
@@ -45,6 +48,8 @@ export function IssueReportPreview({
   return createPortal(
     <div className="modal-backdrop prompt-output-backdrop" role="presentation" onClick={onClose}>
       <section
+        ref={dialogRef}
+        tabIndex={-1}
         className="modal issue-report-preview-modal"
         role="dialog"
         aria-modal="true"
@@ -58,7 +63,6 @@ export function IssueReportPreview({
             <p>{item.subject}</p>
           </div>
           <button
-            autoFocus
             className="icon-button"
             type="button"
             aria-label="Close issue report preview"

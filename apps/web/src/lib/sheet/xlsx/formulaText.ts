@@ -38,7 +38,7 @@ function leavesTableOut(token: Token): boolean {
 
 /** Whether the formula calls a function the engine cannot evaluate. Excel
  * still computes it on open, and many such functions return arrays. */
-function callsUnknownFunction(node: FormulaNode): boolean {
+export function callsUnknownFunction(node: FormulaNode): boolean {
   switch (node.type) {
     case "call":
       return !SHEET_FUNCTIONS[node.name] || node.args.some(callsUnknownFunction);

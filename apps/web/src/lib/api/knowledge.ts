@@ -11,6 +11,7 @@ import {
   type ApiMutationOptions,
 } from "./http";
 import type {
+  ChatCitation,
   KnowledgeChunkLocation,
   KnowledgeDocument,
   KnowledgeDocumentNotice,
@@ -187,6 +188,37 @@ export type KnowledgeLimits = {
 
 export function getKnowledgeLimits(userId: string, options: ApiMutationOptions = {}): Promise<KnowledgeLimits> {
   return apiRequest<KnowledgeLimits>(userId, "/api/knowledge/limits", { signal: options.signal });
+}
+
+type KnowledgeSearchHit = {
+  id: string;
+  knowledge_config_id: string;
+  document_id: string;
+  source_name: string;
+  source_type: string;
+  source_uri: string;
+  text: string;
+  page_start?: number | null;
+  page_end?: number | null;
+  locator?: string | null;
+};
+
+/** The passages one knowledge base answers a question with, best first. Each is
+ * shaped like the citation it would become, so it names its place and opens the
+ * same way. Four is what an assistant is given in chat. */
+export async function searchKnowledge(
+  userId: string,
+  configId: string,
+  question: string,
+  options: ApiMutationOptions = {},
+): Promise<ChatCitation[]> {
+  const { hits } = await apiRequest<{ hits: KnowledgeSearchHit[] }>(userId, "/api/knowledge/search", {
+    method: "POST",
+    body: { query: question, knowledge_config_ids: [configId], limit: 4 },
+    signal: options.signal,
+  });
+  // No reply picked out a sentence, so the whole passage is what to mark.
+  return hits.map(({ text, ...hit }) => ({ ...hit, chunk_id: hit.id, snippet: text, passage: text }));
 }
 
 /** Semantic-index coverage; pending chunks are still being embedded. */

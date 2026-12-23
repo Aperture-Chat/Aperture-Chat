@@ -81,9 +81,28 @@ describe("knowledgeCommandItems", () => {
     });
   });
 
-  it("keeps a file's base in view while its name is typed", () => {
+  it("puts the file whose name is typed ahead of the base that holds it", () => {
     const items = knowledgeCommandItems([HARBOR, POLICY], docs, "lease");
-    expect(items.map((item) => item.name)).toEqual([HARBOR.name, LEASE.name]);
+    expect(items.map((item) => item.name)).toEqual([LEASE.name, HARBOR.name]);
+  });
+
+  it.each([
+    ["only the base is named", "harbor crest", HARBOR.name],
+    ["both names start with the words typed", "harbor", NOTES.name],
+    ["the base's name starts with them and the file's only contains them", "pol", POLICY.name],
+    ["the file's name starts with them and the base's only contains them", "matter", "Matter policy.pdf"],
+    ["the base is called exactly that", "nda", "NDA"],
+    ["the file is called exactly that, leaving out its ending", "lease", LEASE.name],
+  ])("decides which comes first when %s", (_case, query, first) => {
+    const bases = [HARBOR, POLICY, base("kb-nda", "NDA"), base("kb-forms", "Lease forms")];
+    const files = [doc("doc-matter", "Matter policy.pdf"), doc("doc-nda", "Ndaka agreement.pdf")];
+    const items = knowledgeCommandItems(bases, { "kb-harbor": docs["kb-harbor"], "kb-policy": files }, query);
+    expect(items[0].name).toBe(first);
+  });
+
+  it("never splits the files from each other, so the arrow keys move down the list as shown", () => {
+    const kinds = knowledgeCommandItems([HARBOR, POLICY], docs, "har").map((item) => item.kind);
+    expect(kinds).toEqual(["knowledge-file", "knowledge-base"]);
   });
 
   it("copes with a base whose files have not loaded", () => {

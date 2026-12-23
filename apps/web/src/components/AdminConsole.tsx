@@ -37,14 +37,31 @@ import {
   Trash2,
   Upload,
   Users,
+  UserX,
   Wrench,
   X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminSection } from "../lib/appRoute";
 import { ModelAccessRequestsPanel } from "./ModelAccessRequestsPanel";
 import { UserModelAccessTrace } from "./UserModelAccessTrace";
+import {
+  deactivatePeopleQuestion,
+  deletePersonQuestion,
+  removeGroupsQuestion,
+  resetTwoStepQuestion,
+  sharedOnlyWith,
+  signOutEverywhereQuestion,
+} from "./accountQuestions";
+import { useConfirmDialog } from "./ConfirmDialog";
+import { consoleExports } from "./consoleExports";
+import { matchesPerson, NobodyMatches, PeopleSearch, PersonMenu, TwoStepStatus, type PersonActions } from "./PeopleControls";
+import { TwoStepPolicyPanel, type TwoStepPolicy } from "./TwoStepPolicyPanel";
+import { withoutKnowledgeGroups } from "../lib/knowledgeGroups";
+import { describeLastActive } from "../lib/lastActive";
+import type { ApprovedAccessRequest, ModelAccessPatch } from "../lib/api/admin";
+import type { RecordPage } from "../lib/exportRows";
 
 import { LazyChunkBoundary, lazyWithReload } from "../lib/lazyChunk";
 import { useOpenedSections } from "../lib/useOpenedSections";
@@ -133,6 +150,7 @@ import type {
   UsageSummary,
   UserPromptRecord,
 } from "../lib/types";
+import { flaggedIn } from "../lib/securityAlerts";
 import type { SsoTestResult, TenantUsageBudgetSnapshot } from "../lib/api";
 import {
   deleteAdminUsageAllocation,
@@ -339,7 +357,7 @@ type AdminMutationOptions<T> = {
   reconcile?: (result: T) => void;
   localMessage: string;
   syncMessage: string;
-  successMessage: string;
+  successMessage: string | ((result: T | void) => string);
   failureMessage: string;
 };
 
@@ -351,11 +369,17 @@ const ACTION_TONE_LABELS: Record<ActionTone, string> = {
 };
 
 export type AdminConsoleApi = {
-  listAuditEvents?: (actorUserId: string, context: AdminMutationContext) => Promise<AuditEvent[] | void>;
+  listAuditEvents?: (
+    actorUserId: string,
+    context: AdminMutationContext,
+    page?: RecordPage,
+  ) => Promise<AuditEvent[] | void>;
   listPromptActivity?: (
     actorUserId: string,
     targetUserId: string | undefined,
     context: AdminMutationContext,
+    /** An export asks for more than the page a screen shows; so below. */
+    page?: RecordPage,
   ) => Promise<UserPromptRecord[] | void> | UserPromptRecord[] | void;
   /** Loads every saved exchange of one chat thread so the audit preview can
    * show the full conversation, not just the clicked record. */
@@ -389,6 +413,7 @@ export type AdminConsoleApi = {
     actorUserId: string,
     targetUserIds: string[] | undefined,
     context: AdminMutationContext,
+    page?: RecordPage,
   ) => Promise<UsageRecord[] | void> | UsageRecord[] | void;
   listAlertRules?: (actorUserId: string, context: AdminMutationContext) => Promise<AlertRule[] | void>;
   createAlertRule?: (
@@ -406,6 +431,7 @@ export type AdminConsoleApi = {
   listAlertNotifications?: (
     actorUserId: string,
     context: AdminMutationContext,
+    page?: RecordPage,
   ) => Promise<AlertNotification[] | void>;
   setAlertNotificationArchived?: (
     actorUserId: string,
@@ -423,7 +449,7 @@ export type AdminConsoleApi = {
     userId: string,
     role: "USER" | "TEMP_USER" | "TENANT_ADMIN",
     context: AdminMutationContext,
-  ) => Promise<User | void>;
+  ) => Promise<ApprovedAccessRequest | void>;
   declineAccessRequest?: (actorUserId: string, userId: string, context: AdminMutationContext) => Promise<void>;
   updateUser?: (actorUserId: string, userId: string, patch: AdminUserUpdateInput, context: AdminMutationContext) => Promise<User | void>;
   deactivateUser?: (actorUserId: string, userId: string, context: AdminMutationContext) => Promise<User | void>;
@@ -446,18 +472,35 @@ export type AdminConsoleApi = {
     patch: AdminGroupUpdateInput,
     context: AdminMutationContext,
   ) => Promise<Group | void>;
-  deleteGroup?: (actorUserId: string, groupId: string, context: AdminMutationContext) => Promise<void>;
+  /** Resolves to the names of what was turned off because only this group had it. */
+  deleteGroup?: (actorUserId: string, groupId: string, context: AdminMutationContext) => Promise<string[] | void>;
   setOwnGroupMembership?: (
     actorUserId: string,
     groupId: string,
     member: boolean,
     context: AdminMutationContext,
   ) => Promise<User | void>;
-  deleteGroups?: (actorUserId: string, groupIds: string[], context: AdminMutationContext) => Promise<string[] | void>;
+  deleteGroups?: (
+    actorUserId: string,
+    groupIds: string[],
+    context: AdminMutationContext,
+  ) => Promise<{ deletedGroupIds: string[]; turnedOff: string[] } | void>;
+  /** The people of this workspace with how each one signs in. */
+  listUsers?: (actorUserId: string, context: AdminMutationContext) => Promise<User[]>;
+  resetUserTwoStep?: (actorUserId: string, userId: string, context: AdminMutationContext) => Promise<void>;
+  signOutUser?: (actorUserId: string, userId: string, context: AdminMutationContext) => Promise<void>;
+  getTwoStepPolicy?: (actorUserId: string, context: AdminMutationContext) => Promise<TwoStepPolicy>;
+  setTwoStepPolicy?: (
+    actorUserId: string,
+    required: boolean,
+    /** The version of the setting the change is based on; a newer one refuses it. */
+    generation: number,
+    context: AdminMutationContext,
+  ) => Promise<TwoStepPolicy>;
   updateModelAccess?: (
     actorUserId: string,
     modelId: string,
-    patch: { group_ids: string[] },
+    patch: ModelAccessPatch,
     context: AdminMutationContext & { model: ModelConfig },
   ) => Promise<ModelConfig | void>;
   listModelAccess?: (actorUserId: string, context: AdminMutationContext) => Promise<ModelConfig[] | void>;
@@ -566,6 +609,7 @@ export type AdminConsoleApi = {
   listChatFeedback?: (
     actorUserId: string,
     context: AdminMutationContext,
+    page?: RecordPage,
   ) => Promise<ChatFeedbackRecord[] | void>;
   listIssueReports?: (
     actorUserId: string,
@@ -616,6 +660,8 @@ export function AdminConsole({
   dataRef.current = data;
   const [selectedGroupId, setSelectedGroupId] = useState(defaultGroupFor(data)?.id ?? data.groups[0]?.id ?? "");
   const [userGroupFilter, setUserGroupFilter] = useState("all");
+  const [userSearch, setUserSearch] = useState("");
+  const [twoStepByUser, setTwoStepByUser] = useState<ReadonlyMap<string, boolean | null | undefined>>(new Map());
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [selectedGroupIdsForRemoval, setSelectedGroupIdsForRemoval] = useState<string[]>([]);
   const [showInvite, setShowInvite] = useState(false);
@@ -636,8 +682,9 @@ export function AdminConsole({
   const [ssoTestResults, setSsoTestResults] = useState<Record<string, SsoTestResult>>({});
   const [showSsoCreate, setShowSsoCreate] = useState(false);
   const [showDocumentation, setShowDocumentation] = useState(false);
-  const [passwordTarget, setPasswordTarget] = useState<User | null>(null);
+  const [passwordTarget, setPasswordTarget] = useState<{ user: User; reason?: string } | null>(null);
   const [approvedAccessUser, setApprovedAccessUser] = useState<User | null>(null);
+  const { ask, confirmDialog } = useConfirmDialog();
   const [filterModelId, setFilterModelId] = useState<string | null>(null);
   const [toolBuilder, setToolBuilder] = useState<{ open: boolean; tool: ToolConfig | null }>({
     open: false,
@@ -701,6 +748,16 @@ export function AdminConsole({
     () => ({ actor: data.me, tenantId: data.currentTenant.id, tenantSlug: previewTenantSlug }),
     [data.currentTenant.id, data.me, previewTenantSlug],
   );
+  // An owner who has not picked a workspace has no setting to change.
+  const twoStepPolicyApi = useMemo(() => {
+    const { getTwoStepPolicy, setTwoStepPolicy } = adminApi ?? {};
+    if (!getTwoStepPolicy || !setTwoStepPolicy || data.noTenantInScope) return null;
+    return {
+      load: () => getTwoStepPolicy(mutationContext.actor.id, mutationContext),
+      save: (required: boolean, generation: number) =>
+        setTwoStepPolicy(mutationContext.actor.id, required, generation, mutationContext),
+    };
+  }, [adminApi, data.noTenantInScope, mutationContext]);
   const filterDialogApi = useMemo<ModelFilterDialogApi | null>(() => {
     const api = adminApi;
     if (
@@ -849,10 +906,11 @@ export function AdminConsole({
     const tenantUsers = data.visibleUsers.filter(
       (user) => user.role !== "PLATFORM_OWNER" && user.access_request_status !== "pending",
     );
-    return userGroupFilter === "all"
-      ? tenantUsers
-      : tenantUsers.filter((user) => user.group_ids.includes(userGroupFilter));
-  }, [data.visibleUsers, userGroupFilter]);
+    return tenantUsers.filter(
+      (user) =>
+        (userGroupFilter === "all" || user.group_ids.includes(userGroupFilter)) && matchesPerson(user, userSearch),
+    );
+  }, [data.visibleUsers, userGroupFilter, userSearch]);
   const adminTabs = useMemo(
     () => [
       "Users",
@@ -988,15 +1046,16 @@ export function AdminConsole({
     for (const event of auditTrailRows) namespaces.add(event.action.split(".")[0]);
     return [...namespaces].sort();
   }, [auditTrailRows]);
+  const matchesTrailFilters = useCallback(
+    (event: AuditEvent) =>
+      (auditSeverityFilter === "all" || auditEventSeverity(event) === auditSeverityFilter) &&
+      (auditNamespaceFilter === "all" || event.action.split(".")[0] === auditNamespaceFilter) &&
+      matchesAuditSearch(event, auditSearchQuery),
+    [auditNamespaceFilter, auditSearchQuery, auditSeverityFilter],
+  );
   const visibleAuditTrailRows = useMemo(
-    () =>
-      auditTrailRows.filter(
-        (event) =>
-          (auditSeverityFilter === "all" || auditEventSeverity(event) === auditSeverityFilter) &&
-          (auditNamespaceFilter === "all" || event.action.split(".")[0] === auditNamespaceFilter) &&
-          matchesAuditSearch(event, auditSearchQuery),
-      ),
-    [auditNamespaceFilter, auditSearchQuery, auditSeverityFilter, auditTrailRows],
+    () => auditTrailRows.filter(matchesTrailFilters),
+    [auditTrailRows, matchesTrailFilters],
   );
   const alertsApi = useMemo<AlertsConsoleApi | undefined>(() => {
     const api = adminApi;
@@ -1015,7 +1074,7 @@ export function AdminConsole({
       updateRule: (ruleId: string, patch: AlertRuleUpdateRequest) =>
         api.updateAlertRule!(data.me.id, ruleId, patch, mutationContext),
       deleteRule: (ruleId: string) => api.deleteAlertRule!(data.me.id, ruleId, mutationContext),
-      listNotifications: () => api.listAlertNotifications!(data.me.id, mutationContext),
+      listNotifications: (page) => api.listAlertNotifications!(data.me.id, mutationContext, page),
       setNotificationArchived: api.setAlertNotificationArchived
         ? (notificationId: string, archived: boolean) =>
             api.setAlertNotificationArchived!(data.me.id, notificationId, archived, mutationContext)
@@ -1044,6 +1103,29 @@ export function AdminConsole({
     const maxCount = Math.max(...rows.map((row) => row.message_count), 1);
     return rows.slice(0, 8).map((row) => ({ ...row, share: Math.round((row.message_count / maxCount) * 100) }));
   }, [usageSummary]);
+  const exports = consoleExports({
+    lists: {
+      auditEvents: adminApi?.listAuditEvents && ((page) => adminApi.listAuditEvents!(data.me.id, mutationContext, page)),
+      promptActivity:
+        adminApi?.listPromptActivity &&
+        ((userId, page) => adminApi.listPromptActivity!(data.me.id, userId, mutationContext, page)),
+      usageRecords:
+        adminApi?.listUsageRecords &&
+        ((page) => adminApi.listUsageRecords!(data.me.id, selectedUsageUserIds, mutationContext, page)),
+      chatFeedback:
+        adminApi?.listChatFeedback && ((page) => adminApi.listChatFeedback!(data.me.id, mutationContext, page)),
+    },
+    scopes: { trail: trailScope, runtime: runtimeScope, prompts: promptScope, usage: usageScope, feedback: feedbackScope },
+    showsEvent: (event) => event.actor_role !== "PLATFORM_OWNER",
+    showsPerson: (userId) => adminVisibleUserIds.has(userId),
+    matchesTrail: matchesTrailFilters,
+    toRuntimeRows: (events) =>
+      runtimeRecordsFromAudit(events, {
+        threadTitles: runtimeThreadTitles,
+        modelName,
+        formatTime: formatAdminAuditTimestamp,
+      }),
+  });
   const promptActivityExportLabel = promptScopeUser
     ? `${promptScopeUser.display_name} prompt activity`
     : promptScope.userIds.length > 1
@@ -1094,6 +1176,22 @@ export function AdminConsole({
       active = false;
     };
   }, [adminApi?.listChatFeedback, analyticsOpened, auditTrailRefreshToken, data.me, feedbackRefreshTick, mutationContext]);
+
+  useEffect(() => {
+    const listUsers = adminApi?.listUsers;
+    if (!listUsers || activeSection !== "users") return;
+    let active = true;
+    listUsers(data.me.id, mutationContext)
+      .then((users) => {
+        if (active) setTwoStepByUser(new Map(users.map((user) => [user.id, user.two_step_verification])));
+      })
+      .catch(() => {
+        // The list of people is already on screen; it only says less about each.
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeSection, adminApi?.listUsers, data.me, mutationContext]);
 
   useEffect(() => {
     const listIssueReports = adminApi?.listIssueReports;
@@ -1358,7 +1456,10 @@ export function AdminConsole({
     try {
       const result = await helper();
       if (result) reconcile?.(result);
-      setActionStatus({ tone: "success", message: successMessage });
+      setActionStatus({
+        tone: "success",
+        message: typeof successMessage === "function" ? successMessage(result) : successMessage,
+      });
     } catch (error) {
       revert();
       setActionStatus({
@@ -1479,6 +1580,9 @@ export function AdminConsole({
             : `${approved.display_name} was approved as ${ROLE_LABELS[role]}.`,
       });
       setApprovedAccessUser(approved);
+      if (passwordResetAllowed(approved) && adminApi?.resetUserPassword && approved.temporary_password_needed !== false) {
+        setPasswordTarget({ user: approved, reason: signInNeededReason(approved, data.ssoConfigs) });
+      }
     } catch (error) {
       setActionStatus({ tone: "danger", message: `Access was not approved. ${errorMessage(error)}` });
     } finally {
@@ -1530,17 +1634,56 @@ export function AdminConsole({
         user.id === target.id ? { ...user, auth_method: "local" } : user,
       ),
     }));
+    setApprovedAccessUser((current) => (current?.id === target.id ? null : current));
     setActionStatus({
       tone: "success",
       message: `${target.display_name}'s ${temporary ? "temporary " : ""}password was set through the admin API.`,
     });
   }
 
-  async function deactivateSelected() {
-    const targetUsers = data.visibleUsers.filter(
+  function withSignInState(user: User): User {
+    return { ...user, two_step_verification: twoStepByUser.get(user.id) };
+  }
+
+  /** What this administrator may do about how a person signs in. */
+  function personActions(user: User): PersonActions {
+    const resetTwoStep = adminApi?.resetUserTwoStep;
+    const signOut = adminApi?.signOutUser;
+    return {
+      onSignOut:
+        signOut && user.active && user.id !== data.me.id && canModifyUser(data.me, user)
+          ? () => ask(signOutEverywhereQuestion(user, () => signOutEverywhere(user, signOut)))
+          : undefined,
+      onResetTwoStep:
+        resetTwoStep && passwordResetAllowed(user)
+          ? () => ask(resetTwoStepQuestion(user, () => resetTwoStepFor(user, resetTwoStep)))
+          : undefined,
+    };
+  }
+
+  async function signOutEverywhere(user: User, signOut: NonNullable<AdminConsoleApi["signOutUser"]>) {
+    await signOut(data.me.id, user.id, mutationContext);
+    setActionStatus({ tone: "success", message: `${user.display_name} is signed out everywhere.` });
+  }
+
+  async function resetTwoStepFor(user: User, reset: NonNullable<AdminConsoleApi["resetUserTwoStep"]>) {
+    await reset(data.me.id, user.id, mutationContext);
+    setTwoStepByUser((current) => new Map(current).set(user.id, false));
+    setActionStatus({
+      tone: "success",
+      message: `Two-step verification was reset for ${user.display_name}. They can sign in again without a code.`,
+    });
+  }
+
+  function askDeactivateSelected() {
+    // Only people on screen: a search or group filter must not hide who this changes.
+    const targetUsers = displayedUsers.filter(
       (user) => selectedUserIds.includes(user.id) && user.active && canModifyUser(data.me, user),
     );
-    if (targetUsers.length === 0) return;
+    if (targetUsers.length) ask(deactivatePeopleQuestion(targetUsers, () => deactivateUsers(targetUsers)));
+  }
+
+  async function deactivateUsers(targetUsers: User[]) {
     const deactivateUser = adminApi?.deactivateUser;
 
     if (!deactivateUser) {
@@ -1590,11 +1733,13 @@ export function AdminConsole({
     }
   }
 
-  async function updateUser(user: User, patch: AdminUserUpdateInput) {
+  /** Resolves to the reason when the change was refused. */
+  async function updateUser(user: User, patch: AdminUserUpdateInput): Promise<string | undefined> {
     const updateUserRecord = adminApi?.updateUser;
     if (!updateUserRecord) {
-      setActionStatus({ tone: "danger", message: "User was not updated because the admin user API is not connected." });
-      return;
+      const reason = "User was not updated because the admin user API is not connected.";
+      setActionStatus({ tone: "danger", message: reason });
+      return reason;
     }
     setPendingAction(`user-${user.id}`);
     setActionStatus({ tone: "info", message: "Syncing user update through the admin API..." });
@@ -1607,17 +1752,25 @@ export function AdminConsole({
         tone: "danger",
         message: `${user.display_name} was not updated. ${errorMessage(error)}`,
       });
+      return errorMessage(error);
     } finally {
       setPendingAction(null);
     }
   }
 
+  async function deactivateUser(user: User) {
+    const refusal = await updateUser(user, { active: false });
+    if (refusal) throw new Error(refusal);
+  }
+
+  function askDeleteUser(user: User) {
+    const canDeactivate = user.active && adminApi?.updateUser !== undefined;
+    ask(deletePersonQuestion(user, () => deleteUserAccount(user), canDeactivate ? () => deactivateUser(user) : undefined));
+  }
+
   async function deleteUserAccount(user: User) {
     const deleteUser = adminApi?.deleteUser;
-    if (!deleteUser) {
-      setActionStatus({ tone: "danger", message: "User was not deleted because the admin user API is not connected." });
-      return;
-    }
+    if (!deleteUser) throw new Error("User was not deleted because the admin user API is not connected.");
     setPendingAction(`user-${user.id}`);
     setActionStatus({ tone: "info", message: `Deleting ${user.display_name} through the admin API...` });
     try {
@@ -1634,6 +1787,7 @@ export function AdminConsole({
         tone: "danger",
         message: `${user.display_name} was not deleted. ${errorMessage(error)}`,
       });
+      throw error;
     } finally {
       setPendingAction(null);
     }
@@ -1682,7 +1836,7 @@ export function AdminConsole({
     }
   }
 
-  async function removeGroup(groupId: string) {
+  function askRemoveGroup(groupId: string) {
     const group = data.groups.find((item) => item.id === groupId);
     if (group?.default_group) {
       setActionStatus({
@@ -1696,37 +1850,48 @@ export function AdminConsole({
       setActionStatus({ tone: "danger", message: "Group was not removed because the admin group API is not connected." });
       return;
     }
+    ask(removeGroupsQuestion(data, [group], () => removeGroup(group, deleteGroup)));
+  }
+
+  async function removeGroup(group: Group, deleteGroup: NonNullable<AdminConsoleApi["deleteGroup"]>) {
     setPendingAction(`delete-group-${group.id}`);
     setActionStatus({ tone: "info", message: `Removing ${group.name} through the admin API...` });
     try {
-      await deleteGroup(data.me.id, group.id, mutationContext);
+      const turnedOff = await deleteGroup(data.me.id, group.id, mutationContext);
       removeGroupsFromState([group.id]);
-      setActionStatus({ tone: "success", message: `${group.name} was removed from platform groups.` });
+      setActionStatus({ tone: "success", message: `${group.name} was removed.${turnedOffNote(turnedOff)}` });
     } catch (error) {
       setActionStatus({ tone: "danger", message: `${group.name} was not removed. ${errorMessage(error)}` });
+      throw error;
     } finally {
       setPendingAction(null);
     }
   }
 
-  async function removeSelectedGroups() {
-    const groupIds = selectedGroupIdsForRemoval.filter((groupId) =>
-      data.groups.some((group) => group.id === groupId && !group.default_group),
-    );
-    if (!groupIds.length) return;
+  function askRemoveSelectedGroups() {
+    const groups = data.groups.filter((group) => selectedGroupIdsForRemoval.includes(group.id) && !group.default_group);
+    if (!groups.length) return;
     const deleteGroups = adminApi?.deleteGroups;
     if (!deleteGroups) {
       setActionStatus({ tone: "danger", message: "Selected groups were not removed because the admin group API is not connected." });
       return;
     }
+    ask(removeGroupsQuestion(data, groups, () => removeSelectedGroups(groups.map((group) => group.id), deleteGroups)));
+  }
+
+  async function removeSelectedGroups(groupIds: string[], deleteGroups: NonNullable<AdminConsoleApi["deleteGroups"]>) {
     setPendingAction("delete-groups");
     setActionStatus({ tone: "info", message: `Removing ${groupIds.length} selected groups through the admin API...` });
     try {
-      const deletedGroupIds = await deleteGroups(data.me.id, groupIds, mutationContext);
-      removeGroupsFromState(deletedGroupIds?.length ? deletedGroupIds : groupIds);
-      setActionStatus({ tone: "success", message: `Removed ${groupIds.length} platform group${groupIds.length === 1 ? "" : "s"}.` });
+      const result = await deleteGroups(data.me.id, groupIds, mutationContext);
+      removeGroupsFromState(result?.deletedGroupIds.length ? result.deletedGroupIds : groupIds);
+      setActionStatus({
+        tone: "success",
+        message: `Removed ${groupIds.length} group${groupIds.length === 1 ? "" : "s"}.${turnedOffNote(result?.turnedOff)}`,
+      });
     } catch (error) {
       setActionStatus({ tone: "danger", message: `Selected groups were not removed. ${errorMessage(error)}` });
+      throw error;
     } finally {
       setPendingAction(null);
     }
@@ -1938,10 +2103,14 @@ export function AdminConsole({
   function updateModelGroups(
     model: ModelConfig,
     nextGroupIds: string[],
-    messages: { sync: string; success: string; failure: string },
+    messages: { sync: string; success: AdminMutationOptions<ModelConfig>["successMessage"]; failure: string },
+    turningOn = false,
   ) {
     const updateModelAccess = adminApi?.updateModelAccess;
-    const groupIds = Array.from(new Set(nextGroupIds)).filter((groupId) => data.groups.some((group) => group.id === groupId));
+    // A model can serve other workspaces too. Their groups come back with it and
+    // would make a model that is off here look as if it were on.
+    const ownGroupIds = (ids: string[]) => [...new Set(ids)].filter((id) => data.groups.some((group) => group.id === id));
+    const groupIds = ownGroupIds(nextGroupIds);
 
     void runAdminMutation<ModelConfig>({
       pendingKey: `model-access-${model.id}`,
@@ -1953,7 +2122,11 @@ export function AdminConsole({
           ),
         })),
       helper: updateModelAccess
-        ? () => updateModelAccess(data.me.id, model.id, { group_ids: groupIds }, { ...mutationContext, model })
+        ? async () => {
+            const patch = turningOn ? { group_ids: groupIds, restore_previous_groups: true } : { group_ids: groupIds };
+            const updated = await updateModelAccess(data.me.id, model.id, patch, { ...mutationContext, model });
+            return updated && { ...updated, group_ids: ownGroupIds(updated.group_ids) };
+          }
         : undefined,
       reconcile: (remoteModel) =>
         onDataChange((current) => ({
@@ -1976,11 +2149,19 @@ export function AdminConsole({
       return;
     }
     const groupIds = next ? [defaultGroup?.id ?? data.groups[0]?.id].filter((groupId): groupId is string => Boolean(groupId)) : [];
-    updateModelGroups(model, groupIds, {
-      sync: `Syncing ${model.name} user access...`,
-      success: `${model.name} user access synced with the admin API.`,
-      failure: `${model.name} user access could not sync.`,
-    });
+    updateModelGroups(
+      model,
+      groupIds,
+      {
+        sync: `Turning ${model.name} ${next ? "on" : "off"}...`,
+        success: (saved) =>
+          next
+            ? `${model.name} is on for ${(saved?.group_ids ?? groupIds).map((id) => groupName(data, id)).join(", ")}.`
+            : `${model.name} is off. Turning it on again gives it back to the same groups.`,
+        failure: `${model.name} could not be turned ${next ? "on" : "off"}.`,
+      },
+      next,
+    );
   }
 
   function setModelGroupGrant(model: ModelConfig, groupId: string, next: boolean) {
@@ -2043,12 +2224,25 @@ export function AdminConsole({
     setActionStatus({ tone: "success", message: `${display.name} saved and available to models and chat.` });
   }
 
+  function askDeleteCustomTool(tool: ToolConfig) {
+    ask({
+      kicker: "Permanent deletion",
+      title: `Delete ${tool.name}?`,
+      children: (
+        <p>
+          The response action and its script are erased for the whole workspace. This cannot be undone. To keep it for
+          later, cancel and switch it off.
+        </p>
+      ),
+      confirmLabel: "Delete response action",
+      busyLabel: "Deleting...",
+      onConfirm: () => deleteCustomTool(tool),
+    });
+  }
+
   async function deleteCustomTool(tool: ToolConfig) {
     const deleteTool = adminApi?.deleteToolConfig;
-    if (!deleteTool) {
-      setActionStatus({ tone: "danger", message: "Tool deletion is not connected to the admin API." });
-      return;
-    }
+    if (!deleteTool) throw new Error("Tool deletion is not connected to the admin API.");
     setPendingAction(`tool-delete-${tool.id}`);
     try {
       await deleteTool(data.me.id, tool.id, mutationContext);
@@ -2056,6 +2250,7 @@ export function AdminConsole({
       setActionStatus({ tone: "success", message: `${tool.name} deleted.` });
     } catch (error) {
       setActionStatus({ tone: "danger", message: `${tool.name} could not be deleted. ${errorMessage(error)}` });
+      throw error;
     } finally {
       setPendingAction(null);
     }
@@ -2192,9 +2387,28 @@ export function AdminConsole({
     });
   }
 
+  function askRemoveSsoConfiguration(config: SsoConfig) {
+    ask({
+      kicker: "Permanent deletion",
+      title: `Remove ${config.name}?`,
+      children: (
+        <>
+          <p>
+            People who sign in with {config.name} cannot sign in until it is set up again or you give them a password.
+            Its saved settings and secret are erased.
+          </p>
+          <p>Their accounts and chats stay.</p>
+        </>
+      ),
+      confirmLabel: "Remove sign-in",
+      busyLabel: "Removing...",
+      onConfirm: () => removeSsoConfiguration(config),
+    });
+  }
+
   function removeSsoConfiguration(config: SsoConfig) {
     const deleteSsoConfig = adminApi?.deleteSsoConfig;
-    void runAdminMutation<void>({
+    return runAdminMutation<void>({
       pendingKey: `sso-delete-${config.id}`,
       optimistic: () =>
         onDataChange((current) => ({
@@ -2415,12 +2629,14 @@ export function AdminConsole({
           </Suspense>
         </LazyChunkBoundary>
       )}
+      {confirmDialog}
       {passwordTarget && (
         <PasswordResetDialog
-          userName={passwordTarget.display_name}
-          userEmail={passwordTarget.email}
+          userName={passwordTarget.user.display_name}
+          userEmail={passwordTarget.user.email}
+          reason={passwordTarget.reason}
           onClose={() => setPasswordTarget(null)}
-          onSubmit={(password, temporary) => resetPassword(passwordTarget, password, temporary)}
+          onSubmit={(password, temporary) => resetPassword(passwordTarget.user, password, temporary)}
         />
       )}
       {filterDialogModel && filterDialogApi && (
@@ -2492,8 +2708,9 @@ export function AdminConsole({
             }
             actions={
               <>
+                <PeopleSearch value={userSearch} onChange={setUserSearch} />
                 <label className="compact-select-field">
-                  <Search size={14} />
+                  <Filter size={14} />
                   <SelectControl
                     aria-label="Filter users by group"
                     value={userGroupFilter}
@@ -2522,10 +2739,10 @@ export function AdminConsole({
                   className="secondary-button"
                   type="button"
                   data-tooltip="Deactivate the selected users so they can no longer sign in"
-                  onClick={() => void deactivateSelected()}
-                  disabled={selectedUserIds.length === 0 || pendingAction === "deactivate-users"}
+                  onClick={askDeactivateSelected}
+                  disabled={!displayedUsers.some((user) => selectedUserIds.includes(user.id)) || pendingAction === "deactivate-users"}
                 >
-                  <Trash2 size={16} /> Deactivate
+                  <UserX size={16} /> Deactivate
                 </button>
               </>
             }
@@ -2539,7 +2756,7 @@ export function AdminConsole({
                 </div>
                 <div className="access-handoff-actions">
                   {passwordResetAllowed(approvedAccessUser) && adminApi?.resetUserPassword && (
-                    <button className="primary-button compact" type="button" onClick={() => setPasswordTarget(approvedAccessUser)}>
+                    <button className="primary-button compact" type="button" onClick={() => setPasswordTarget({ user: approvedAccessUser })}>
                       <KeyRound size={15} /> Set temporary password
                     </button>
                   )}
@@ -2676,6 +2893,9 @@ export function AdminConsole({
               </div>
             )}
 
+            {userSearch.trim() && displayedUsers.length === 0 && (
+              <NobodyMatches search={userSearch} onClear={() => setUserSearch("")} />
+            )}
             <div className="console-table-fit">
             <div className="table-scroll user-table-scroll">
               <table className="data-table user-table user-management-table">
@@ -2774,13 +2994,16 @@ export function AdminConsole({
                             )}
                           </span>
                         </td>
-                        <td data-label="Auth">{user.auth_method ?? "sso"}</td>
+                        <td data-label="Auth">
+                          {user.auth_method ?? "sso"}
+                          <TwoStepStatus user={withSignInState(user)} />
+                        </td>
                         <td data-label="Status">
                           <span className="status-enabled">
                             <span className={`dot ${accessStatus.dotClass}`} /> {accessStatus.label}
                           </span>
                         </td>
-                        <td data-label="Last Active">{user.last_active}</td>
+                        <td data-label="Last Active">{describeLastActive(user.last_active)}</td>
                         <td data-label="Actions">
                           <span className="user-row-actions">
                             <button
@@ -2807,7 +3030,7 @@ export function AdminConsole({
                                       : "Administrator password resets are managed outside this console"
                               }
                               disabled={!passwordResetAllowed(user) || !adminApi?.resetUserPassword}
-                              onClick={() => setPasswordTarget(user)}
+                              onClick={() => setPasswordTarget({ user })}
                             >
                               <KeyRound size={14} />
                               Password
@@ -2822,7 +3045,11 @@ export function AdminConsole({
                                   : `Reactivate ${user.display_name} so they can sign in again`
                               }
                               disabled={!editable || pendingAction === `user-${user.id}`}
-                              onClick={() => void updateUser(user, { active: !user.active })}
+                              onClick={() =>
+                                user.active
+                                  ? ask(deactivatePeopleQuestion([user], () => deactivateUser(user)))
+                                  : void updateUser(user, { active: true })
+                              }
                             >
                               {user.active ? <Ban size={14} /> : <CheckCircle2 size={14} />}
                               {user.active ? "Deactivate" : "Activate"}
@@ -2845,10 +3072,11 @@ export function AdminConsole({
                                 !adminApi?.deleteUser ||
                                 pendingAction === `user-${user.id}`
                               }
-                              onClick={() => void deleteUserAccount(user)}
+                              onClick={() => askDeleteUser(user)}
                             >
                               <Trash2 size={14} />
                             </button>
+                            <PersonMenu user={withSignInState(user)} {...personActions(user)} />
                           </span>
                         </td>
                       </tr>
@@ -2877,8 +3105,8 @@ export function AdminConsole({
               onBulkUserTextChange={setBulkUserText}
               onCreate={() => void addGroup()}
               onImportUsers={(group) => void importUsersToGroup(group)}
-              onDelete={(groupId) => void removeGroup(groupId)}
-              onDeleteSelected={() => void removeSelectedGroups()}
+              onDelete={askRemoveGroup}
+              onDeleteSelected={askRemoveSelectedGroups}
               onToggleRemoval={toggleGroupSelectionForRemoval}
               onPermissionChange={toggleGroupPermission}
               onUserMembershipChange={(user, group, next) => void setUserGroupMembership(user, group, next)}
@@ -3078,12 +3306,14 @@ export function AdminConsole({
                                     ? `Create at least one tenant group before enabling ${model.name} for users`
                                     : enabledForUsers
                                       ? `Hide ${model.name} from all users in this tenant`
-                                      : `Make ${model.name} available to the default group first`
+                                      : `Turn ${model.name} on for the groups that had it before, or for the default group`
                                 }
                                 onChange={(next) => toggleModelUserAccess(model, next)}
                               />
                               <em className={enabledForUsers ? "" : "restricted"}>
-                                {enabledForUsers
+                                {pendingModelAccess
+                                  ? "Saving..."
+                                  : enabledForUsers
                                   ? `Visible to ${model.group_ids.length} group${model.group_ids.length === 1 ? "" : "s"}`
                                   : hasModelAccessGroups
                                     ? "Hidden from users"
@@ -3249,7 +3479,7 @@ export function AdminConsole({
                             aria-label={`Delete ${tool.name}`}
                             data-tooltip={`Delete the response action ${tool.name} for the whole workspace`}
                             disabled={pendingAction === `tool-delete-${tool.id}`}
-                            onClick={() => void deleteCustomTool(tool)}
+                            onClick={() => askDeleteCustomTool(tool)}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -3351,7 +3581,7 @@ export function AdminConsole({
                     testResult={ssoTestResults[config.id]}
                     onToggleEnforce={(next) => toggleSsoEnforcement(config, next)}
                     onSaveMappings={(mappings) => saveSsoGroupMappings(config, mappings)}
-                    onDelete={() => removeSsoConfiguration(config)}
+                    onDelete={() => askRemoveSsoConfiguration(config)}
                     onTest={() => void runSsoConnectionTest(config)}
                   />
                 ))}
@@ -3377,6 +3607,7 @@ export function AdminConsole({
                     .filter(Boolean)
                     .join("-")}
                   items={filteredRuntimeAuditRows}
+                  loadRows={exports.runtime}
                   getTimestamp={(item) => item.executedAt}
                   columns={RUNTIME_ANALYTICS_EXPORT_COLUMNS}
                 />
@@ -3457,6 +3688,7 @@ export function AdminConsole({
                   label="admin chat feedback analytics"
                   filenameBase="aperture-admin-chat-feedback"
                   items={filteredChatFeedback}
+                  loadRows={exports.feedback}
                   getTimestamp={(item) => item.created_at}
                   columns={CHAT_FEEDBACK_EXPORT_COLUMNS}
                 />
@@ -3796,7 +4028,8 @@ export function AdminConsole({
                   <DataExportControl
                     label="usage records"
                     filenameBase="aperture-admin-usage-records"
-                    items={usageRecords}
+                    items={usageRecordsInScope}
+                    loadRows={exports.usage}
                     getTimestamp={(item) => item.created_at}
                     columns={USAGE_RECORD_EXPORT_COLUMNS}
                   />
@@ -4017,6 +4250,14 @@ export function AdminConsole({
               pendingAction={pendingAction}
               onDefaultPermissionChange={toggleDefaultGroupPolicyPermission}
             />
+            {twoStepPolicyApi && (
+              <TwoStepPolicyPanel
+                workspaceName={data.currentTenant.name}
+                includesYou={data.me.tenant_id === data.currentTenant.id}
+                ask={ask}
+                {...twoStepPolicyApi}
+              />
+            )}
             <PersonalDataProtectionPanel actorUserId={data.me.id} />
             {memoryTabVisible ? (
               <MemoryAdminPanel
@@ -4161,6 +4402,7 @@ export function AdminConsole({
                     label={promptActivityExportLabel}
                     filenameBase={promptActivityFilename}
                     items={auditPromptActivityRows}
+                    loadRows={exports.prompts}
                     getTimestamp={(item) => item.created_at_iso || item.created_at}
                     columns={PROMPT_ACTIVITY_EXPORT_COLUMNS}
                   />
@@ -4314,7 +4556,7 @@ export function AdminConsole({
                         <span>
                           <strong>{alert.rule_label}</strong>
                           <small>
-                            {alert.user_name || alert.user_id} · {alert.model_id || "unknown model"} ·{" "}
+                            {alert.user_name || alert.user_id} · {flaggedIn(alert)} ·{" "}
                             {formatSecurityAlertTimestamp(alert.created_at)}
                           </small>
                           <p>{alert.snippet || "No snippet available."}</p>
@@ -4349,6 +4591,7 @@ export function AdminConsole({
                     label="admin audit trail"
                     filenameBase="aperture-admin-audit-trail"
                     items={visibleAuditTrailRows}
+                    loadRows={exports.trail}
                     getTimestamp={(item) => item.created_at}
                     columns={AUDIT_TRAIL_EXPORT_COLUMNS}
                   />
@@ -5031,6 +5274,16 @@ function groupUsersHint(actor: User, canJoin: boolean) {
   return `Toggle membership for users visible in this tenant. Only your service team can add administrators to a group. ${self}`;
 }
 
+/** Approval opens the door but hands over no key, and nobody is told by email. */
+function signInNeededReason(approved: ApprovedAccessRequest, ssoConfigs: SsoConfig[]): string {
+  // A server that says so has already looked at the organization's own sign-in.
+  const sso =
+    !approved.temporary_password_needed &&
+    ssoConfigs.find((config) => config.status === "ready" || config.status === "enforced");
+  const base = `${approved.display_name} is approved, but cannot sign in until you give them a password. No email has been sent.`;
+  return sso ? `${base} If they will sign in with ${sso.name}, close this instead.` : base;
+}
+
 function canModifyUser(actor: User, target: User) {
   if (actor.role === "PLATFORM_OWNER") return true;
   if (actor.role !== "TENANT_ADMIN") return false;
@@ -5117,7 +5370,7 @@ function adminAuditSummaryCards(
           emptyText: "No unacknowledged DLP or misuse alerts are active for admin-visible users.",
           items: activePromptAlerts.map((alert) => ({
             label: alert.rule_label,
-            detail: `${alert.user_name || alert.user_id} · ${alert.model_id || "unknown model"} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
+            detail: `${alert.user_name || alert.user_id} · ${flaggedIn(alert)} · ${alert.severity} ${alert.category} · ${alert.surface} · ${formatSecurityAlertTimestamp(alert.created_at)}${alert.snippet ? ` · ${alert.snippet}` : ""}`,
           })),
         },
       ],
@@ -5153,7 +5406,7 @@ function adminAuditSummaryCards(
           emptyText: "No active tenant admin accounts were found.",
           items: adminUsers.map((user) => ({
             label: user.display_name || user.email,
-            detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active ${user.last_active}`,
+            detail: `${user.email} · ${user.auth_method || "authentication method not recorded"} · last active: ${describeLastActive(user.last_active)}`,
           })),
         },
       ],
@@ -5171,7 +5424,7 @@ function adminAuditSummaryCards(
           emptyText: "No active non-owner users are visible to this administrator.",
           items: regularUsers.map((user) => ({
             label: user.display_name || user.email,
-            detail: `${user.email} · ${formatAdminAuditRole(user.role)} · ${user.group_ids.length} group${user.group_ids.length === 1 ? "" : "s"} · last active ${user.last_active}`,
+            detail: `${user.email} · ${formatAdminAuditRole(user.role)} · ${user.group_ids.length} group${user.group_ids.length === 1 ? "" : "s"} · last active: ${describeLastActive(user.last_active)}`,
           })),
         },
       ],
@@ -5233,7 +5486,7 @@ function adminAuditSummaryCards(
           emptyText: "Every active user belongs to at least one group.",
           items: unassignedUserRecords.map((user) => ({
             label: user.display_name || user.email,
-            detail: `${user.email} · ${formatAdminAuditRole(user.role)} · last active ${user.last_active}`,
+            detail: `${user.email} · ${formatAdminAuditRole(user.role)} · last active: ${describeLastActive(user.last_active)}`,
           })),
         },
       ],
@@ -5584,12 +5837,29 @@ function removeGroupsFromBootstrap(data: BootstrapData, groupIds: Set<string>): 
       ...model,
       group_ids: model.group_ids.filter((groupId) => !groupIds.has(groupId)),
     })),
-    knowledgeBases: data.knowledgeBases.map((knowledgeBase) =>
-      groupIds.has(knowledgeBase.owner_group_id)
-        ? { ...knowledgeBase, owner_group_id: "", acl: "Only creator" }
-        : knowledgeBase,
-    ),
+    knowledgeBases: data.knowledgeBases.map((base) => withoutKnowledgeGroups(base, groupIds, data.groups)),
+    promptTemplates: data.promptTemplates.map((item) => withoutSharedGroups(item, "group_ids", groupIds)),
+    skillFiles: data.skillFiles.map((item) => withoutSharedGroups(item, "group_ids", groupIds)),
+    tools: data.tools.map((item) => withoutSharedGroups(item, "allowed_group_ids", groupIds)),
   };
+}
+
+/* What only the removed groups could use is turned off, as the server does:
+ * with no group left it would otherwise be open to the whole workspace. */
+function withoutSharedGroups<K extends string, T extends { enabled: boolean; only_me?: boolean } & Record<K, string[]>>(
+  item: T,
+  key: K,
+  groupIds: Set<string>,
+): T {
+  return {
+    ...item,
+    [key]: item[key].filter((groupId) => !groupIds.has(groupId)),
+    ...(sharedOnlyWith(item[key], groupIds) ? { enabled: false, only_me: true } : {}),
+  };
+}
+
+function turnedOffNote(names: string[] | void): string {
+  return names?.length ? ` These were turned off: ${names.join(", ")}.` : "";
 }
 
 function removeGroupsFromUser(user: User, groupIds: Set<string>): User {
@@ -6378,6 +6648,7 @@ function SsoConfigCard({
             className="secondary-button compact"
             type="button"
             disabled={pendingAction === `sso-delete-${config.id}`}
+            aria-label={`Remove ${config.name}`}
             data-tooltip={`Delete the ${config.name} configuration for this tenant`}
             onClick={onDelete}
           >

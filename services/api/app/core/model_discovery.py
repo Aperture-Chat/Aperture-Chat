@@ -40,6 +40,11 @@ class ModelDiscoveryError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
 
+    @property
+    def temporary(self) -> bool:
+        """The provider could not answer now; it did not refuse this setup."""
+        return self.status_code >= 500
+
 
 def discover_provider_models(
     provider: Provider,
@@ -47,6 +52,21 @@ def discover_provider_models(
     *,
     transport: httpx.BaseTransport | None = None,
     timeout: float = DEFAULT_DISCOVERY_TIMEOUT_SECONDS,
+) -> tuple[list[DiscoveredModel], str]:
+    """The provider's models and where the list came from. An empty list is an
+    error: taken as an answer it would remove every model people are using."""
+    models, source = _discover_models(provider, secret_value, transport=transport, timeout=timeout)
+    if not models:
+        raise ModelDiscoveryError(f"{provider.name} returned an empty model list, so nothing was changed.")
+    return models, source
+
+
+def _discover_models(
+    provider: Provider,
+    secret_value: str | None,
+    *,
+    transport: httpx.BaseTransport | None,
+    timeout: float,
 ) -> tuple[list[DiscoveredModel], str]:
     kind = provider.kind.strip().lower()
     if kind == "openrouter":

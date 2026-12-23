@@ -202,6 +202,11 @@ export function deckRegionLayout(
         } else {
           lineWidth += wordWidth;
         }
+        if (word.endsWith("\n")) {
+          // A line break inside a bullet.
+          lines += 1;
+          lineWidth = 0;
+        }
       }
     }
     height += lines * lineHeight;

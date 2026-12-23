@@ -308,3 +308,123 @@ def test_search_limit_is_applied_per_section_and_order_is_deterministic() -> Non
     chats = _section(response.json(), "chat")
     assert len(chats) == 2
     assert [item["title"] for item in chats] == ["Quartz result 0", "Quartz result 1"]
+
+
+def _knowledge(name: str, documents: dict[str, list[str]], *, groups: list[str]) -> KnowledgeConfig:
+    store = get_store()
+    config = KnowledgeConfig(
+        id=f"knowledge-{name.lower().replace(' ', '-')}",
+        tenant_id="tenant-example",
+        name=name,
+        source_type="upload",
+        enabled=True,
+        owner_user_id="user-jane",
+        acl_group_ids=groups,
+        settings={},
+    )
+    store.knowledge_configs[config.id] = config
+    records, chunks = [], []
+    for file_name, passages in documents.items():
+        document = KnowledgeDocument(
+            id=f"document-{file_name}",
+            knowledge_config_id=config.id,
+            tenant_id="tenant-example",
+            name=file_name,
+            source_uri=f"upload://{file_name}",
+            source_type="upload",
+            acl_group_ids=groups,
+            updated_at="2026-07-19T12:00:00+00:00",
+        )
+        records.append(document)
+        chunks += [
+            KnowledgeChunk(
+                id=f"chunk-{file_name}-{index}",
+                knowledge_config_id=config.id,
+                document_id=document.id,
+                tenant_id="tenant-example",
+                source_name=file_name,
+                source_uri=document.source_uri,
+                source_type="upload",
+                text=text,
+                page_start=index + 1,
+                page_end=index + 1,
+                acl_group_ids=groups,
+                updated_at=document.updated_at,
+            )
+            for index, text in enumerate(passages)
+        ]
+    store.sync_knowledge_config(config.id, records, chunks=chunks, provider_status="live")
+    return config
+
+
+def _search(query: str, user_id: str = "user-jane", **params: object) -> dict[str, object]:
+    response = client.get("/api/search", params={"q": query, **params}, headers=headers(user_id))
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_a_chat_about_the_thing_comes_before_one_that_happens_to_contain_the_letters() -> None:
+    _save_thread("user-jane", "thread-lunch", "Birthday lunch", "please release the cake, please")
+    _save_thread("user-jane", "thread-lease", "Harborview lease renewal", "The term ends in May.")
+
+    assert [item["id"] for item in _section(_search("lease"), "chat")] == ["thread-lease"]
+
+
+def test_a_document_is_listed_once_at_its_best_page() -> None:
+    _knowledge(
+        "Property files",
+        {
+            "Marlowe lease.pdf": [
+                "The lease is made between two parties.",
+                "Heliotrope lease clause: the lease renews. The lease renews.",
+                "The lease ends.",
+            ],
+            "Diary.txt": ["A note about the heliotrope garden."],
+        },
+        groups=["group-litigation"],
+    )
+
+    found = _section(_search("heliotrope lease"), "knowledge")
+    assert [item["title"] for item in found if "Marlowe" in item["title"]] == ["Marlowe lease.pdf"]
+    assert found[0]["title"] == "Marlowe lease.pdf"
+    assert found[0]["navigation"]["page"] == "2"
+    assert "Heliotrope lease clause" in found[0]["snippet"]
+
+
+def test_a_knowledge_base_is_found_by_its_name_only_by_those_who_may_open_it() -> None:
+    config = _knowledge("Heliotrope closing binders", {}, groups=["group-litigation"])
+    get_store().users["user-casey"].group_ids = ["group-finance"]
+
+    found = _section(_search("closing heliotrope"), "knowledge")
+    assert [(item["id"], item["title"]) for item in found] == [(config.id, "Heliotrope closing binders")]
+    assert found[0]["navigation"] == {"view": "library", "knowledge_config_id": config.id}
+    assert _section(_search("closing heliotrope", "user-casey"), "knowledge") == []
+
+
+def test_the_section_holding_the_exact_name_leads() -> None:
+    _save_thread("user-jane", "thread-mention", "Tuesday", "We looked at the heliotrope tables.")
+    _knowledge("Heliotrope tables", {}, groups=["group-litigation"])
+
+    kinds = [section["kind"] for section in _search("heliotrope tables")["sections"] if section["results"]]
+    assert kinds == ["knowledge", "chat"]
+    # With nothing named so, previous chats still lead.
+    kinds = [section["kind"] for section in _search("looked heliotrope")["sections"] if section["results"]]
+    assert kinds[0] == "chat"
+
+
+def test_a_file_found_by_its_name_alone_opens_at_the_start() -> None:
+    config = _knowledge(
+        "Property files",
+        {"Marlowe tenancy.pdf": ["Rent is due monthly.", "Rent, rent, and more about the tenancy."]},
+        groups=["group-litigation"],
+    )
+
+    found = _section(_search("marlowe tenancy"), "knowledge")[0]
+    assert found["title"] == "Marlowe tenancy.pdf"
+    assert found["snippet"] == "In Property files"
+    assert found["navigation"] == {
+        "view": "library", "knowledge_config_id": config.id, "document_id": "document-Marlowe tenancy.pdf",
+    }
+    assert found["metadata"]["locator"] is None
+    # Words that are in the text still open where they are.
+    assert _section(_search("marlowe rent monthly"), "knowledge")[0]["navigation"]["page"] == "1"
