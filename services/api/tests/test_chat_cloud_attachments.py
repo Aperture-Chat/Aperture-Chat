@@ -452,7 +452,7 @@ def test_imanage_chat_never_falls_back_to_a_shared_manual_token() -> None:
         headers=headers(),
     )
     assert response.status_code == 409
-    assert "requires delegated per-user OAuth" in response.json()["detail"]
+    assert "requires individual sign-in" in response.json()["detail"]
 
 
 @pytest.mark.parametrize("user_id", ["user-admin", "user-jane"])
@@ -535,7 +535,7 @@ def test_a_source_never_set_up_in_the_workspace_still_reads_as_not_configured(us
 
     for response in _box_routes(user_id):
         assert response.status_code == 409
-        assert response.json()["detail"] == "Box connector credentials are not configured for this workspace."
+        assert response.json()["detail"] == "Box isn't connected for this workspace yet. Ask an administrator to set it up."
 
 
 def test_hidden_and_closed_sources_are_refused_before_the_workspace_switch_is_read() -> None:

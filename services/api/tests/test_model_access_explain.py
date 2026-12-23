@@ -438,7 +438,7 @@ def test_access_trace_states_service_wide_availability_without_naming_a_role() -
     assert disabled_gate.detail == "Switched off across the whole service."
     # What the person who cannot use the model is told stays as it was.
     assert decision.reason_code == "platform_enabled"
-    assert decision.reason == "Disabled by the platform owner for the whole organization."
+    assert decision.reason == "Turned off across your organization. Contact your administrator if you need access."
 
 
 @pytest.mark.parametrize(
@@ -449,7 +449,7 @@ def test_access_trace_states_service_wide_availability_without_naming_a_role() -
             "This model is switched off across the whole service. "
             "Your service team has to make it available before this request can be approved.",
         ),
-        ("user-owner", "The model is disabled by the platform owner; enable it before approving."),
+        ("user-owner", "This model is turned off across the platform. Enable it first before approving this request."),
     ],
 )
 def test_approving_a_request_for_a_model_switched_off_service_wide_names_who_can_fix_it(

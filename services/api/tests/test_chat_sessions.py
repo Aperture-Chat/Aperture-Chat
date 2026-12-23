@@ -519,7 +519,7 @@ def test_ai_title_generation_requires_completed_reply_and_owner_scope(
         headers=headers("user-jane"),
     )
     assert unfinished.status_code == 422
-    assert unfinished.json()["detail"] == "AI naming needs at least one completed reply in this chat."
+    assert unfinished.json()["detail"] == "Wait for at least one reply before generating a chat name."
     assert get_store().chat_threads["thread-jane-ai-title-pending"].title == "New chat"
 
     missing = client.post(
@@ -557,7 +557,7 @@ def test_chat_threads_are_owner_scoped() -> None:
         headers=headers("user-casey"),
     )
     assert overwrite_response.status_code == 403
-    assert overwrite_response.json()["detail"] == "Chat thread is out of scope."
+    assert overwrite_response.json()["detail"] == "You don't have permission to change this chat."
 
 
 def test_platform_owner_archives_and_folders_remain_personal() -> None:
@@ -638,7 +638,7 @@ def test_platform_owner_archives_and_folders_remain_personal() -> None:
         headers=headers("user-owner"),
     )
     assert blocked_restore.status_code == 403
-    assert blocked_restore.json()["detail"] == "Chat thread is out of scope."
+    assert blocked_restore.json()["detail"] == "You don't have permission to change this chat."
 
     blocked_delete = client.delete(
         "/api/chat/threads/thread-owner-two", headers=headers("user-owner")
@@ -707,7 +707,7 @@ def test_chat_thread_delete_is_owner_scoped() -> None:
         "/api/chat/threads/thread-jane-keep", headers=headers("user-casey")
     )
     assert delete_response.status_code == 403
-    assert delete_response.json()["detail"] == "Chat thread is out of scope."
+    assert delete_response.json()["detail"] == "You don't have permission to change this chat."
 
     list_response = client.get("/api/chat/threads", headers=headers("user-jane"))
     assert list_response.json()[0]["id"] == "thread-jane-keep"
@@ -727,7 +727,7 @@ def test_chat_thread_save_validates_model_and_group_access() -> None:
         headers=headers("user-casey"),
     )
     assert group_response.status_code == 403
-    assert group_response.json()["detail"] == "Chat thread group is out of scope."
+    assert group_response.json()["detail"] == "You aren't a member of the selected group."
 
     model_response = client.put(
         "/api/chat/threads/thread-bad-model",
@@ -740,7 +740,7 @@ def test_chat_thread_save_validates_model_and_group_access() -> None:
         headers=headers("user-casey"),
     )
     assert model_response.status_code == 403
-    assert "Model access is restricted" in model_response.json()["detail"]
+    assert "You don't have access to this model" in model_response.json()["detail"]
 
 
 def _save_jane_chat(**changes: object):
@@ -801,14 +801,14 @@ def test_moving_a_chat_onto_a_forbidden_model_or_group_is_still_refused() -> Non
 
     retired = _save_jane_chat(model_id="gpt-4o")
     assert retired.status_code == 403
-    assert "Model access is restricted" in retired.json()["detail"]
+    assert "You don't have access to this model" in retired.json()["detail"]
 
     unknown = _save_jane_chat(model_id="no-such-model")
     assert unknown.status_code == 404
 
     outside = _save_jane_chat(group_id="group-hr")
     assert outside.status_code == 403
-    assert outside.json()["detail"] == "Chat thread group is out of scope."
+    assert outside.json()["detail"] == "You aren't a member of the selected group."
 
     assert _jane_chat()["model_id"] == "gpt-4.1"
     assert _jane_chat()["group_id"] == "group-litigation"
@@ -824,7 +824,7 @@ def test_an_unchanged_model_gives_no_way_into_someone_elses_chat() -> None:
         headers=headers("user-casey"),
     )
     assert other.status_code == 403
-    assert other.json()["detail"] == "Chat thread is out of scope."
+    assert other.json()["detail"] == "You don't have permission to change this chat."
     assert _jane_chat()["title"] == "An older chat"
 
 
@@ -868,7 +868,7 @@ def test_chat_folder_crud_is_owner_scoped_and_delete_unfiles_threads() -> None:
         headers=headers("user-casey"),
     )
     assert blocked_delete.status_code == 403
-    assert blocked_delete.json()["detail"] == "Chat folder is out of scope."
+    assert blocked_delete.json()["detail"] == "You don't have permission to change this folder."
 
     deleted = client.delete(
         "/api/chat/folders/folder-jane-matter",
@@ -972,7 +972,7 @@ def test_ai_title_generation_never_names_a_chat_with_a_provider_filters_stand_in
     )
 
     assert response.status_code == 503
-    assert "content filter" in response.json()["detail"]
+    assert "safety filter blocked the suggested name" in response.json()["detail"]
     assert get_store().chat_threads[thread_id].title == "Summarize the three steps"
     assert not [
         event

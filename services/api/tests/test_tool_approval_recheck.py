@@ -190,7 +190,7 @@ def test_a_user_who_lost_access_cannot_approve_the_tool(mcp: FakeMcp) -> None:
     response = approve()
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "Tool access is restricted by tenant, group, or tool policy."
+    assert response.json()["detail"] == "You don't have access to this tool."
     granted = [
         event
         for event in get_store().audit_events

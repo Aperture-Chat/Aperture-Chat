@@ -201,7 +201,7 @@ def test_feedback_preview_strips_markdown_decoration() -> None:
 
 # --- a rating belongs to one reply version in one chat ----------------------
 
-NOT_HELD = "This chat does not hold that reply on the server yet. Wait a moment, then rate it again."
+NOT_HELD = "This reply is still saving. Wait a moment and try rating it again."
 RATED_ELSEWHERE = "A rating for that reply already exists under a different chat."
 CHAT_MODEL = "gpt-4.1"
 FIRST_TEXT = "The first answer says the notice period is thirty days."

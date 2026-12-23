@@ -289,7 +289,7 @@ def login(
         if store.users.get(user.id) is not user or not user.active:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session is invalid or expired. Sign in again.",
+                detail="Your session has expired. Please sign in again.",
             )
         if not credential_is_current:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=SIGN_IN_FAILED)
@@ -367,7 +367,7 @@ def logout(
         logger.exception("Session logout revocation failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Session revocation is temporarily unavailable.",
+            detail="Couldn't sign you out right now. Please try again in a moment.",
         ) from exc
     store.record_audit(
         actor,
@@ -403,7 +403,7 @@ def mfa_preauth_status(
         logger.error("MFA challenge status lookup failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA verification is temporarily unavailable.",
+            detail="Two-step verification is temporarily unavailable. Please try again shortly.",
         ) from exc
     pending = _mfa_preauth_response(payload.challenge_token, challenge)
     return AuthMfaPreauthStatusResponse(
@@ -438,7 +438,7 @@ def mfa_status(
         logger.error("MFA status lookup failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA status is temporarily unavailable.",
+            detail="Couldn't check your two-step verification status right now. Please try again shortly.",
         ) from exc
     return AuthMfaStatus(
         enabled=factor is not None,
@@ -480,17 +480,17 @@ def _begin_mfa_enrollment(
             logger.error("MFA enrollment posture lookup failed")
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="MFA enrollment is temporarily unavailable.",
+                detail="Two-step verification setup is temporarily unavailable. Please try again shortly.",
             ) from exc
         if factor is not None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="MFA is already enabled. Disable it before enrolling a replacement factor.",
+                detail="Two-step verification is already turned on. Turn it off first before setting up a new authenticator.",
             )
         if store.password_is_temporary(actor.id):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Change the temporary password before enrolling MFA.",
+                detail="Change your temporary password before setting up two-step verification.",
             )
         if actor.auth_method == "local":
             if not store.verify_password_credential(actor.id, payload.current_password):
@@ -501,7 +501,7 @@ def _begin_mfa_enrollment(
         else:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Voluntary SSO enrollment requires a fresh identity-provider sign-in flow, which is not yet available.",
+                detail="Setting up two-step verification for Organization SSO accounts isn't available from Account settings yet.",
             )
     elif actor is not None:
         raise HTTPException(
@@ -538,7 +538,7 @@ def _begin_mfa_enrollment(
         logger.error("MFA enrollment creation failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA enrollment is temporarily unavailable.",
+            detail="Two-step verification setup is temporarily unavailable. Please try again shortly.",
         ) from exc
 
 
@@ -562,7 +562,7 @@ def regenerate_mfa_recovery_codes(
 ) -> AuthMfaRecoveryCodesResponse:
     _no_store(response)
     if not authenticated.claims.mfa:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="An MFA-assured session is required.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign in with two-step verification before changing this security setting.")
     try:
         codes = store.apply_mfa_sensitive_action(
             authenticated.user,
@@ -578,7 +578,7 @@ def regenerate_mfa_recovery_codes(
         logger.error("MFA recovery-code regeneration failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA recovery codes are temporarily unavailable.",
+            detail="Couldn't generate new recovery codes right now. Please try again shortly.",
         ) from exc
     store.record_audit(
         authenticated.user,
@@ -599,7 +599,7 @@ def disable_mfa(
 ) -> dict[str, str]:
     _no_store(response)
     if not authenticated.claims.mfa:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="An MFA-assured session is required.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Sign in with two-step verification before changing this security setting.")
     try:
         store.apply_mfa_sensitive_action(
             authenticated.user,
@@ -615,7 +615,7 @@ def disable_mfa(
         logger.error("MFA disable failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA settings are temporarily unavailable.",
+            detail="Couldn't update your two-step verification settings right now. Please try again shortly.",
         ) from exc
     store.record_audit(
         authenticated.user,
@@ -674,7 +674,7 @@ def _live_sso_config(config_id: str, tenant: Tenant, store: SeedStore) -> SsoCon
     """The tenant's configuration, provided it can complete a real sign-in."""
     not_configured = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="This SSO provider is not fully configured. An administrator must save the issuer URL, client ID, and client secret first.",
+        detail="Organization SSO isn't fully set up yet. Ask your administrator to finish configuring it.",
     )
     config = store.sso_configs.get(config_id)
     if config is None or config.tenant_id != tenant.id:
@@ -682,7 +682,7 @@ def _live_sso_config(config_id: str, tenant: Tenant, store: SeedStore) -> SsoCon
     if sso_protocol(config) not in LIVE_SSO_PROTOCOLS:
         raise HTTPException(
             status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="Only OIDC and WorkOS sign-in are supported for live login. SAML configurations are stored but cannot authenticate users yet.",
+            detail="This SSO provider uses SAML, which isn't supported for sign-in yet. Ask your administrator to configure an OIDC or WorkOS connection.",
         )
     if not ready_for_sign_in(config):
         raise not_configured
@@ -754,7 +754,7 @@ def sso_callback(
 
     if error:
         detail = error_description or error
-        return _sso_error_redirect(return_to, f"The identity provider returned an error: {detail}")
+        return _sso_error_redirect(return_to, f"Your organization's sign-in provider returned an error: {detail}")
     if not code or state_payload is None or state_tenant is None:
         return _sso_error_redirect(return_to, "The sign-in link is invalid or has expired. Start the sign-in again.")
 
@@ -764,10 +764,10 @@ def sso_callback(
         or config.tenant_id != state_tenant.id
         or not ready_for_sign_in(config)
     ):
-        return _sso_error_redirect(return_to, "The SSO configuration used to start this sign-in is no longer available.")
+        return _sso_error_redirect(return_to, "Your organization's SSO setup is no longer available. Try signing in again or contact your administrator.")
     client_secret = store.configuration_secret("sso", config.id)
     if not client_secret:
-        return _sso_error_redirect(return_to, "The SSO client secret is missing. An administrator must re-save it.")
+        return _sso_error_redirect(return_to, "Organization SSO needs attention from your administrator (its client secret is missing).")
     callback_config_id = config.id
     callback_tenant_id = config.tenant_id
     callback_issuer_url = config.issuer_url
@@ -782,20 +782,20 @@ def sso_callback(
     if not email:
         return _sso_error_redirect(
             return_to,
-            "The identity provider did not return an email claim. Grant the 'email' scope to this application.",
+            "Your organization's sign-in provider didn't share your email address. Ask your administrator to enable the email scope.",
         )
     # Only an explicit false is rejected: many providers (including Entra)
     # simply omit the claim for accounts they fully manage.
     if claims.get("email_verified") is False:
         return _sso_error_redirect(
             return_to,
-            f"The identity provider reports {email} as unverified. Verify the email address at the provider and sign in again.",
+            f"Your sign-in provider shows {email} as unverified. Verify your email address there, then try signing in again.",
         )
     domains = sso_domains(config)
     if domains and email.rsplit("@", 1)[-1] not in domains:
         return _sso_error_redirect(
             return_to,
-            f"{email} is outside the domains allowed for this SSO provider.",
+            f"{email} isn't in an email domain allowed for this workspace's SSO.",
         )
 
     display_name = str(claims.get("name") or "").strip() or None
@@ -817,13 +817,13 @@ def sso_callback(
         ):
             return _sso_error_redirect(
                 return_to,
-                "The SSO configuration changed during sign-in. Start the sign-in again.",
+                "Your organization's sign-in settings changed while you were signing in. Please try again.",
             )
         live_domains = sso_domains(live_config)
         if live_domains and email.rsplit("@", 1)[-1] not in live_domains:
             return _sso_error_redirect(
                 return_to,
-                f"{email} is outside the domains allowed for this SSO provider.",
+                f"{email} isn't in an email domain allowed for this workspace's SSO.",
             )
         try:
             user = _login_sso(email, display_name, claims, live_config, store)
@@ -845,7 +845,7 @@ def sso_callback(
                 )
             except Exception:  # noqa: BLE001 - never bypass MFA on durable-state failure
                 logger.error("OIDC MFA decision failed after primary authentication")
-                return _sso_error_redirect(return_to, "Authentication is temporarily unavailable.")
+                return _sso_error_redirect(return_to, "Sign-in is temporarily unavailable. Please try again shortly.")
         if pending is not None:
             challenge_token, _challenge = pending
             store.save_runtime_state()
@@ -876,7 +876,7 @@ def sso_callback(
         if token is None:  # AuthSession keeps token optional for non-login payloads.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Session issuance is temporarily unavailable.",
+                detail="Couldn't finish signing you in right now. Please try again shortly.",
             )
         response = RedirectResponse(
             url=f"{return_to}/#sso_session={quote(token)}",
@@ -948,7 +948,7 @@ def update_profile(
     if user is None or not user.active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Unknown or inactive user.",
+            detail="Your account is no longer active. Sign in again or contact your administrator.",
         )
 
     display_name = _optional_trim(payload.display_name)
@@ -976,7 +976,7 @@ def update_profile(
         if len(website_url) > 2048:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Website URL is too long.")
         if website_url and re.fullmatch(r"https?://\S+", website_url, flags=re.IGNORECASE) is None:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Website must use an http(s) URL.")
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a valid website address starting with https:// or http://.")
         user.website_url = website_url or None
     if phone is not None:
         if len(phone) > 40:
@@ -986,7 +986,7 @@ def update_profile(
         if avatar_url and not _looks_like_profile_image_reference(avatar_url):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Profile photo must be an http(s), relative, or data:image URL.",
+                detail="Choose a supported image file or enter a valid image web address.",
             )
         if avatar_url:
             _assert_profile_image_size(avatar_url)
@@ -1082,7 +1082,7 @@ def update_password(
         if authenticated is not None and store.user_for_session_claims(authenticated.claims) is not actor:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Session is invalid or expired. Sign in again.",
+                detail="Your session has expired. Please sign in again.",
             )
         result: dict[str, str | AuthSession] = _update_password_locked(payload, actor, store)
         if authenticated is not None:
@@ -1119,7 +1119,7 @@ def _update_password_locked(
     if user.auth_method != "local" or user.id not in store.password_credentials:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Password changes are only available for local password accounts.",
+            detail="Your account signs in through Organization SSO, so change your password through your organization's sign-in provider.",
         )
     if not store.verify_password_credential(user.id, payload.current_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
@@ -1141,7 +1141,7 @@ def _update_password_locked(
         logger.exception("Password-change session revocation failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Password change is temporarily unavailable.",
+            detail="Couldn't update your password right now. Please try again shortly.",
         ) from exc
     store.set_password_credential(user.id, payload.new_password)
     store.record_audit(user, "auth.password_updated", user.id, {"auth_method": user.auth_method})
@@ -1172,9 +1172,9 @@ def create_api_key(
 ) -> UserApiKeyCreateResponse:
     if not api_access_allowed(actor, store.groups, store.platform_settings):
         detail = (
-            "Personal API access is unavailable under the current service policy."
+            "Personal API keys aren't enabled for this workspace."
             if not store.platform_settings.downstream_api_enabled
-            else "An administrator must enable API access for one of your platform groups first."
+            else "Ask an administrator to enable API access for one of your groups first."
         )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1250,7 +1250,7 @@ def _complete_local_primary_auth(
     except SessionUserStateError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session is invalid or expired. Sign in again.",
+            detail="Your session has expired. Please sign in again.",
         ) from exc
     except Exception as exc:  # noqa: BLE001 - primary auth must fail closed on SQL state
         logger.error("MFA decision failed after primary authentication")
@@ -1289,7 +1289,7 @@ def _login_local(
     store: SeedStore,
 ) -> tuple[User, str | None]:
     if not get_settings().local_auth_enabled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Local sign-in is disabled.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Email and password sign-in is turned off for this workspace. Use Organization SSO instead.")
     user = _find_user_by_email(email, store, tenant_id=tenant.id, include_platform_owner=True)
     stored_hash = store.password_credentials.get(user.id) if user is not None else None
     matches = _password_matches(user, payload.password or "", store)
@@ -1359,7 +1359,7 @@ def _verify_primary_mfa_and_finalize(
         logger.error("MFA verification failed because durable state is unavailable")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA verification is temporarily unavailable.",
+            detail="Two-step verification is temporarily unavailable. Please try again shortly.",
         ) from exc
     return _finalize_authenticated_login(
         user,
@@ -1396,7 +1396,7 @@ def _confirm_totp_enrollment_and_finalize(
         logger.error("MFA enrollment confirmation failed")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="MFA enrollment is temporarily unavailable.",
+            detail="Two-step verification setup is temporarily unavailable. Please try again shortly.",
         ) from exc
     store.record_audit(
         user,
@@ -1486,9 +1486,9 @@ def _login_sso(
     existing = _find_user_by_email(email, store)
     if existing is not None:
         if not existing.active:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is inactive.")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your account has been deactivated. Contact your administrator for help.")
         if not _sso_config_admits(existing, config):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="SSO tenant does not match this account.")
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account belongs to a different workspace. Check that you're signing in at the right workspace address.")
         if subject:
             # Bind the account to the provider's stable subject. A different
             # subject presenting the same email means the address was reissued
@@ -1503,8 +1503,8 @@ def _login_sso(
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=(
-                        "This email now belongs to a different identity at the provider. "
-                        "An administrator must reset the account before SSO sign-in can continue."
+                        "Your sign-in provider linked this email to a different account ID. "
+                        "Ask an administrator to reset your account before signing in again."
                     ),
                 )
             if existing.entra_object_id != subject:
@@ -1512,7 +1512,7 @@ def _login_sso(
         return existing
 
     if not bool(config.settings.get("jit_provisioning", False)):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="JIT provisioning is disabled for this SSO provider.")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Automatic account creation is turned off for this workspace. Ask an administrator to create your account first.")
 
     role = _default_role(config, store)
     group_ids = _default_group_ids(config, [], store)
@@ -1565,13 +1565,13 @@ def _issue_session(
     except SessionUserStateError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Session is invalid or expired. Sign in again.",
+            detail="Your session has expired. Please sign in again.",
         ) from exc
     except Exception as exc:  # noqa: BLE001 - never issue across an unknown cutoff
         logger.exception("Session watermark lookup failed during issuance")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Session issuance is temporarily unavailable.",
+            detail="Couldn't finish signing you in right now. Please try again shortly.",
         ) from exc
     return AuthSession(
         user_id=user.id,
@@ -1936,14 +1936,14 @@ def _assert_profile_image_size(value: str) -> None:
         if match is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded profile photos must be base64-encoded image data.",
+                detail="This image couldn't be read. Try uploading a PNG, JPEG, or WebP photo.",
             )
         try:
             decoded = base64.b64decode(match.group(1), validate=True)
         except (binascii.Error, ValueError) as exc:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Uploaded profile photo data is invalid.",
+                detail="This profile photo file appears to be damaged. Try choosing a different image.",
             ) from exc
         if len(decoded) > PROFILE_IMAGE_MAX_BYTES:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Profile photo must be 5 MB or smaller.")

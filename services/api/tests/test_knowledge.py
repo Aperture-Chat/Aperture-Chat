@@ -52,7 +52,7 @@ def test_knowledge_document_listing_enforces_source_acl() -> None:
     assert response.status_code == 403
     assert (
         response.json()["detail"]
-        == "Knowledge access is restricted by tenant, group, or source ACL policy."
+        == "You don't have access to this knowledge base."
     )
 
 
@@ -201,7 +201,7 @@ def test_sync_respects_catalog_switch_and_keeps_index(monkeypatch, base_id, cata
     payload = response.json()
     assert calls == []
     assert payload["provider_status"] == "cached"
-    assert "disabled" in payload["provider_message"]
+    assert "turned off" in payload["provider_message"]
     assert [doc["id"] for doc in payload["documents"]] == before
 
 
@@ -211,7 +211,7 @@ def test_sync_ignores_a_stale_link_to_another_workspace() -> None:
         update={"tenant_id": "tenant-second"}
     )
     assert knowledge_route._provider_sync_documents(base, store) == (
-        None, None, "cached", "Box connector configuration is missing."
+        None, None, "cached", "No Box connection is linked to this knowledge base."
     )
 
 
@@ -392,7 +392,7 @@ def test_box_sync_falls_back_without_folder_id_and_does_not_call_adapter(monkeyp
     assert response.status_code == 200
     payload = response.json()
     assert payload["provider_status"] == "cached"
-    assert payload["provider_message"] == "Box folder_id is not configured for this knowledge base."
+    assert payload["provider_message"] == "Box folder ID isn't configured for this knowledge base."
     assert [document["id"] for document in payload["documents"]] == [
         "doc-box-complaint-outline",
         "doc-box-discovery-plan",
@@ -427,7 +427,7 @@ def test_box_sync_falls_back_when_adapter_errors_and_secret_stays_redacted(monke
     assert payload["provider_status"] == "error"
     assert payload["status"] == "error"
     assert (
-        payload["provider_message"] == "Box sync failed (timeout); using cached indexed inventory."
+        payload["provider_message"] == "Box sync failed (timeout). Previously indexed files are still available."
     )
     assert payload["config"]["settings"]["status"] == "error"
     assert payload["documents"][0]["id"] == "doc-box-complaint-outline"
@@ -498,7 +498,7 @@ def test_microsoft_graph_sync_uses_live_adapter_when_access_token_configured(mon
     assert captured_tokens == ["graph-live-token"]
     assert payload["provider_status"] == "live"
     assert payload["provider_message"] == (
-        "Microsoft Graph returned 1 file records from graph-root; indexed 1 text chunks from 1 files."
+        "Synced 1 file from Microsoft Graph (graph-root): indexed 1 passage from 1 file."
     )
     assert payload["documents"][0]["name"] == "Live Graph pleading.txt"
     assert payload["documents"][0]["source_type"] == "microsoft-graph"
@@ -552,7 +552,7 @@ def test_google_drive_sync_uses_live_adapter_when_access_token_configured(monkey
     payload = response.json()
     assert payload["provider_status"] == "live"
     assert payload["provider_message"] == (
-        "Google Drive returned 1 file records from folder-123; indexed 1 text chunks from 1 files."
+        "Synced 1 file from Google Drive (folder-123): indexed 1 passage from 1 file."
     )
     assert payload["documents"][0]["source_type"] == "google-drive"
     assert (
@@ -664,7 +664,7 @@ def test_imanage_sync_uses_live_adapter_when_access_token_configured(monkeypatch
     assert captured_args == [("imanage-live-token", "https://imanage.example.test")]
     assert payload["provider_status"] == "live"
     assert payload["provider_message"] == (
-        "iManage returned 1 file records from WS-1042; indexed 1 text chunks from 1 files."
+        "Synced 1 file from iManage (WS-1042): indexed 1 passage from 1 file."
     )
     assert payload["documents"][0]["source_type"] == "imanage"
     assert (

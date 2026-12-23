@@ -174,7 +174,7 @@ def api_source_oauth_authorize_url(
     if not authorization_url or not client_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This API source is missing its OAuth authorization URL or client ID.",
+            detail="This API source is missing its sign-in URL or client ID. Update its settings and try again.",
         )
     require_web_address(authorization_url, "This API source's OAuth authorization URL")
     state = sign_oidc_state(
@@ -319,9 +319,9 @@ def _index_authorized_api_sources(config: KnowledgeConfig, actor: User, store: S
     )
     if failed:
         return (
-            "Access granted, but fetching the API failed: "
+            "Access granted, but we couldn't fetch data from the API: "
             + "; ".join(failed)
-            + " Fix the source settings and use Sync in Aperture to try again."
+            + ". Check the source settings and click Sync in Aperture to try again."
         )
     return f"Access granted and {', '.join(indexed)} indexed."
 
@@ -367,7 +367,7 @@ def search(
         agent_profile = store.models.get(payload.agent_profile_id)
         if agent_profile is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Unknown agent profile."
+                status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found."
             )
         assert_agent_profile_access(actor, agent_profile, groups=store.groups)
         config_ids.extend(agent_profile.knowledge_config_ids)
@@ -846,7 +846,7 @@ def _parsed_folder_path(path: str) -> str:
     except FolderPathError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"This file could not be added from its folder: {exc}",
+            detail=f"Couldn't add this file from its folder: {exc}",
         ) from exc
 
 
@@ -1124,10 +1124,10 @@ def document_original(
     )
 
 
-_UNKNOWN_CONFIGURATION = "Unknown knowledge configuration."
-_UNKNOWN_DOCUMENT = "Unknown knowledge document."
-_UNKNOWN_CHUNK = "Unknown knowledge passage."
-_NO_STORED_FILE = "No stored file for this document."
+_UNKNOWN_CONFIGURATION = "Knowledge base not found."
+_UNKNOWN_DOCUMENT = "Document not found."
+_UNKNOWN_CHUNK = "Passage not found."
+_NO_STORED_FILE = "The original file isn't available for this document."
 
 
 def readable_base(config_id: str, actor: User, store: SeedStore) -> KnowledgeConfig:
@@ -1303,7 +1303,7 @@ def _wall_group_choice(
     if unknown:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unknown group: {', '.join(unknown)}.",
+            detail="One or more selected groups weren't found. Refresh and try again.",
         )
     return group_ids
 
@@ -1341,7 +1341,7 @@ def add_web_source(
     url = payload.url.strip()
     if not url:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Web source URL is required."
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Enter a web address to add."
         )
     manual_text = (payload.text or "").strip()
     held = _web_documents_at(store, config, url)
@@ -1488,13 +1488,13 @@ def add_api_source(
     base_url = payload.base_url.strip()
     if not base_url:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="API URL is required."
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Enter an API web address."
         )
     auth_type = (payload.auth_type or "none").strip().lower()
     if auth_type not in _API_AUTH_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Authentication must be none, api-key, bearer-token, or oauth-client.",
+            detail="Choose a supported sign-in method (None, API key, Bearer token, or OAuth).",
         )
     method = (payload.method or "GET").strip().upper()
     if method not in {"GET", "POST"}:
@@ -1547,7 +1547,7 @@ def add_api_source(
         if not client_id or not authorization_url or not token_url:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="OAuth needs a client ID, authorization URL, and token URL.",
+                detail="OAuth sign-in requires a client ID, authorization URL, and token URL.",
             )
         # A sign-in still stored belongs to a provider that was removed from
         # this base. It is forgotten, so it is never sent to this one.
@@ -1664,8 +1664,7 @@ def _begin_knowledge_media_usage(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Usage accounting already owns this request; no new provider "
-                "execution is authorized."
+"This request is already being processed. Wait a moment before trying again."
             ),
         ) from exc
     except UsageBudgetError as exc:
@@ -1786,8 +1785,8 @@ async def _validated_upload_size(file: UploadFile, filename: str) -> int:
         file,
         settings.knowledge_upload_max_bytes,
         detail=(
-            f"'{filename}' exceeds the {settings.knowledge_upload_max_mb} MB "
-            "knowledge upload limit."
+            f"'{filename}' is too large. Knowledge base uploads can be up to "
+            f"{settings.knowledge_upload_max_mb} MB."
         ),
     )
 
@@ -2151,7 +2150,7 @@ def _refresh_outcome(
     if failures:
         headline = (
             f"Refreshed {refreshed} of {total} linked sources. "
-            "Could not refresh " + "; ".join(failures) + ". Their previous content is kept."
+            "Couldn't refresh " + "; ".join(failures) + ". Previous content was kept."
         )
         status_value = provider_status = "error"
     else:
@@ -2251,7 +2250,7 @@ def _fetch_linked_api_source(
         if not secret:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="The stored credential for this API source is missing; add the source again.",
+                detail="The saved key for this API source is missing. Remove and re-add the source to reconnect it.",
             )
         if auth_type == "bearer-token":
             credential_header = ("Authorization", f"Bearer {secret}")
@@ -2266,7 +2265,7 @@ def _fetch_linked_api_source(
         if token_payload is None:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="Sign in with the provider before this API source can be fetched.",
+                detail="Sign in to this service before syncing its data.",
             )
         credential_header = ("Authorization", f"Bearer {token_payload['access_token']}")
 
@@ -2425,7 +2424,7 @@ def _get_operable_config(config_id: str, actor: User, store: SeedStore) -> Knowl
     if actor.tenant_id != config.tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Knowledge access is restricted by tenant, group, or source ACL policy.",
+            detail="You don't have access to this knowledge base.",
         )
     if is_tenant_admin(actor):
         return config
@@ -2455,7 +2454,7 @@ def _provider_sync_documents(
         store, config.source_type
     ):
         label = provider_label(config.source_type)
-        return None, None, "cached", f"{label} connector is disabled by the platform owner."
+        return None, None, "cached", f"{label} is turned off across this service."
     if config.source_type == "box":
         return _sync_box_documents(config, store, new_reader)
     if config.source_type == "microsoft-graph":
@@ -2464,7 +2463,7 @@ def _provider_sync_documents(
         return _sync_google_drive_documents(config, store, new_reader)
     if config.source_type == "imanage":
         return _sync_imanage_documents(config, store, new_reader)
-    return None, None, "cached", "No live adapter is configured for this source type yet."
+    return None, None, "cached", "Live sync isn't available for this source type yet."
 
 
 class _ReaderLog:
@@ -2504,7 +2503,7 @@ def _sync_box_documents(
         return None, None, "cached", _connector_config_message(config, store, "box", "Box")
     folder_id = _box_folder_id(connector_config)
     if folder_id is None:
-        return None, None, "cached", "Box folder_id is not configured for this knowledge base."
+        return None, None, "cached", "Box folder ID isn't configured for this knowledge base."
     access_token, token_message = _connector_access_token(connector_config, store)
     if access_token is None:
         return None, None, "cached", token_message
@@ -2513,7 +2512,7 @@ def _sync_box_documents(
         client = get_box_client(access_token)
         items = client.list_folder_items(folder_id=folder_id)
     except BoxError as exc:
-        return None, None, "error", f"Box sync failed ({exc}); using cached indexed inventory."
+        return None, None, "error", f"Box sync failed ({exc}). Previously indexed files are still available."
 
     documents: list[KnowledgeDocument] = []
     chunks: list[KnowledgeChunk] = []
@@ -2569,7 +2568,7 @@ def _sync_microsoft_graph_documents(
             None,
             None,
             "cached",
-            "Microsoft Graph drive_item_id is not configured for this knowledge base.",
+            "Microsoft Graph folder or drive item ID isn't configured for this knowledge base.",
         )
     access_token, token_message = _connector_access_token(connector_config, store)
     if access_token is None:
@@ -2585,7 +2584,7 @@ def _sync_microsoft_graph_documents(
             None,
             None,
             "error",
-            f"Microsoft Graph sync failed ({exc}); using cached indexed inventory.",
+            f"Microsoft Graph sync failed ({exc}). Previously indexed files are still available.",
         )
 
     download_kwargs: dict[str, object] = {"drive_id": drive_id}
@@ -2635,7 +2634,7 @@ def _sync_google_drive_documents(
             None,
             None,
             "cached",
-            "Google Drive folder_id is not configured for this knowledge base.",
+            "Google Drive folder ID isn't configured for this knowledge base.",
         )
     access_token, token_message = _connector_access_token(connector_config, store)
     if access_token is None:
@@ -2649,7 +2648,7 @@ def _sync_google_drive_documents(
             None,
             None,
             "error",
-            f"Google Drive sync failed ({exc}); using cached indexed inventory.",
+            f"Google Drive sync failed ({exc}). Previously indexed files are still available.",
         )
 
     documents, chunks, downloaded, metadata_only = _cloud_documents_and_chunks(
@@ -2681,11 +2680,11 @@ def _sync_imanage_documents(
             None,
             None,
             "cached",
-            "iManage workspace_id is not configured for this knowledge base.",
+            "iManage workspace ID isn't configured for this knowledge base.",
         )
     base_url = _source_root_id(connector_config, "base_url")
     if base_url is None:
-        return None, None, "cached", "iManage base_url is not configured for this knowledge base."
+        return None, None, "cached", "iManage server URL isn't configured for this knowledge base."
     access_token, token_message = _connector_access_token(connector_config, store)
     if access_token is None:
         return None, None, "cached", token_message
@@ -2699,7 +2698,7 @@ def _sync_imanage_documents(
             library_id=_source_root_id(connector_config, "library_id"),
         )
     except CloudSourceError as exc:
-        return None, None, "error", f"iManage sync failed ({exc}); using cached indexed inventory."
+        return None, None, "error", f"iManage sync failed ({exc}). Previously indexed files are still available."
 
     documents, chunks, downloaded, metadata_only = _cloud_documents_and_chunks(
         config, items, client, new_reader=new_reader, retain=_original_retainer(config, store)
@@ -2743,15 +2742,15 @@ def _connector_config_message(
 ) -> str:
     connector_config = _linked_connector(config, store)
     if connector_config is None:
-        return f"{provider_name} connector configuration is missing."
+        return f"No {provider_name} connection is linked to this knowledge base."
     if connector_config.connector_id != expected_connector_id:
         return (
-            f"{provider_name} connector configuration is linked to '{connector_config.connector_id}' "
-            f"instead of '{expected_connector_id}'."
+            f"This knowledge base is linked to '{connector_config.connector_id}' "
+            f"instead of {provider_name}."
         )
     if not connector_config.enabled:
-        return f"{provider_name} connector configuration is disabled."
-    return f"{provider_name} connector configuration is missing."
+        return f"The {provider_name} connection is turned off."
+    return f"No {provider_name} connection is linked to this knowledge base."
 
 
 def _box_folder_id(connector_config: ConnectorConfig) -> str | None:
@@ -2827,14 +2826,18 @@ def _cloud_sync_result(
     metadata_only: int,
 ) -> tuple[list[KnowledgeDocument], list[KnowledgeChunk], str, str]:
     chunk_count = len(chunks)
+    doc_word = "file" if len(documents) == 1 else "files"
+    passage_word = "passage" if chunk_count == 1 else "passages"
+    downloaded_word = "file" if downloaded == 1 else "files"
+    metadata_word = "file" if metadata_only == 1 else "files"
     return (
         documents,
         chunks,
         "live",
         (
-            f"{provider_name} returned {len(documents)} file records from {source_label}; "
-            f"indexed {chunk_count} text chunks from {downloaded} files"
-            f"{f' and kept {metadata_only} metadata-only records' if metadata_only else ''}."
+            f"Synced {len(documents)} {doc_word} from {provider_name} ({source_label}): "
+            f"indexed {chunk_count:,} {passage_word} from {downloaded} {downloaded_word}"
+            f"{f', with {metadata_only} {metadata_word} searchable by name only' if metadata_only else ''}."
         ),
     )
 
@@ -3192,7 +3195,7 @@ def _read_web_source(
         )
         saved = result.inventory_note() if live_lookup else ""
         message = " ".join(
-            part for part in (f"Fetched {url} and indexed {len(fetched.text)} extracted characters.", saved) if part
+            part for part in (f"Fetched {url} and indexed {len(fetched.text):,} characters.", saved) if part
         )
         note = ""
     else:
@@ -3347,7 +3350,7 @@ def _exchange_api_source_oauth_code(
     except EgressBlocked as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"OAuth token endpoint is not permitted: {exc}",
+            detail=f"That sign-in token URL isn't allowed: {exc}",
         ) from exc
     payload = {
         "grant_type": "authorization_code",
@@ -3378,13 +3381,13 @@ def _exchange_api_source_oauth_code(
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="OAuth token endpoint did not return JSON.",
+            detail="The sign-in service returned an unexpected response (not JSON).",
         ) from exc
     access_token = token_payload.get("access_token")
     if not isinstance(access_token, str) or not access_token.strip():
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="OAuth token endpoint did not return an access token.",
+            detail="The sign-in service didn't return an access token.",
         )
     return token_payload
 

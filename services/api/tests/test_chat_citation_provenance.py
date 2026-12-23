@@ -1878,7 +1878,7 @@ def test_a_withheld_reply_lists_nothing_and_returns_no_blocked_text(
     reply, citations = _spoken(mode)
 
     assert "BLUEHERON" not in reply
-    assert "Response withheld" in reply
+    assert "response was withheld" in reply
     assert citations == []
 
 

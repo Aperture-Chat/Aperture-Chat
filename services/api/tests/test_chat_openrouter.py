@@ -1223,7 +1223,7 @@ def test_draft_revision_fails_closed_when_provider_repeatedly_drops_assets(monke
 
     assert response.status_code == 502
     assert request_count == 3
-    assert "original document was left unchanged" in response.json()["detail"].lower()
+    assert "original draft was left unchanged" in response.json()["detail"].lower()
 
 
 def test_draft_revision_correction_pass_restores_dropped_assets(monkeypatch) -> None:
@@ -1444,7 +1444,7 @@ def test_mla_whole_document_transform_fails_closed_when_provider_returns_a_summa
 
     assert response.status_code == 502
     assert len(requests) == 3
-    assert "original document was left unchanged" in response.json()["detail"].lower()
+    assert "original draft was left unchanged" in response.json()["detail"].lower()
     correction_prompt = str(requests[1]["messages"][-1]["content"])
     assert "retained only" in correction_prompt
     assert "complete current document" in correction_prompt.lower()
@@ -1598,7 +1598,7 @@ The flight supports later Artemis missions that will send astronauts to the luna
 
     assert response.status_code == 502
     assert len(requests) == 3
-    assert "original document was left unchanged" in response.json()["detail"].lower()
+    assert "original draft was left unchanged" in response.json()["detail"].lower()
     correction_prompt = str(requests[1]["messages"][-1]["content"])
     assert "omitted" in correction_prompt
     assert "not advice, commentary, html, or a new document" in correction_prompt.lower()
@@ -2391,7 +2391,7 @@ def test_uploaded_attachment_ids_are_owner_scoped() -> None:
         headers=headers("user-casey"),
     )
     assert response.status_code == 404
-    assert "Unknown or inaccessible attachment" in response.json()["detail"]
+    assert "One of your attached files is no longer available" in response.json()["detail"]
 
 
 def test_runtime_context_rejects_unavailable_knowledge_and_unapproved_tool_use() -> None:
@@ -2416,7 +2416,7 @@ def test_runtime_context_rejects_unavailable_knowledge_and_unapproved_tool_use()
         headers=headers("user-casey"),
     )
     assert forbidden_knowledge.status_code == 403
-    assert "Knowledge access is restricted" in forbidden_knowledge.json()["detail"]
+    assert "You don't have access to this knowledge base" in forbidden_knowledge.json()["detail"]
 
     missing_agent_workflow = client.post(
         "/api/chat/complete",
@@ -2429,7 +2429,7 @@ def test_runtime_context_rejects_unavailable_knowledge_and_unapproved_tool_use()
         headers=headers("user-admin"),
     )
     assert missing_agent_workflow.status_code == 403
-    assert "requires an agent approval workflow" in missing_agent_workflow.json()["detail"]
+    assert "requires Agent mode to be turned on" in missing_agent_workflow.json()["detail"]
 
 
 def test_unconfigured_provider_returns_503_with_route_status() -> None:
@@ -2441,7 +2441,7 @@ def test_unconfigured_provider_returns_503_with_route_status() -> None:
 
     assert response.status_code == 503
     detail = response.json()["detail"]
-    assert "Azure OpenAI is not configured for live completions" in detail
+    assert "Azure OpenAI isn't ready yet" in detail
     assert "Provider is disabled or not connected." in detail
 
     # Audit was still recorded, and never carries the real key.
@@ -2502,7 +2502,7 @@ def test_unconfigured_provider_streaming_returns_503_before_streaming() -> None:
     )
 
     assert response.status_code == 503
-    assert "Azure OpenAI is not configured for live completions" in response.json()["detail"]
+    assert "Azure OpenAI isn't ready yet" in response.json()["detail"]
 
 
 def test_upstream_network_error_returns_503(monkeypatch) -> None:
@@ -2521,7 +2521,7 @@ def test_upstream_network_error_returns_503(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert "Azure OpenAI did not return a completion" in response.json()["detail"]
+    assert "Azure OpenAI couldn't generate a response" in response.json()["detail"]
 
 
 def test_upstream_http_error_returns_503(monkeypatch) -> None:
@@ -2540,7 +2540,7 @@ def test_upstream_http_error_returns_503(monkeypatch) -> None:
     )
 
     assert response.status_code == 503
-    assert "Azure OpenAI did not return a completion" in response.json()["detail"]
+    assert "Azure OpenAI couldn't generate a response" in response.json()["detail"]
 
 
 def test_upstream_auth_error_marks_provider_key_invalid(monkeypatch) -> None:
@@ -2563,8 +2563,8 @@ def test_upstream_auth_error_marks_provider_key_invalid(monkeypatch) -> None:
 
     assert response.status_code == 503
     detail = response.json()["detail"]
-    assert "OpenRouter rejected its provider key with HTTP 401" in detail
-    assert "model service connection needs attention" in detail
+    assert "OpenRouter rejected its API key (error 401)" in detail
+    assert "Contact your administrator to reconnect this model service" in detail
     assert "platform owner" not in detail.lower()
     store = get_store()
     assert store.providers["provider-openrouter"].connected is False
@@ -2991,8 +2991,8 @@ def test_a_draft_the_provider_filtered_fails_instead_of_becoming_the_document(
 
     assert response.status_code == 502
     detail = response.json()["detail"]
-    assert "Azure's content filter withheld the model's reply" in detail
-    assert "OpenRouter sent the request to Azure" in detail
+    assert "Azure's safety filter withheld the reply" in detail
+    assert "routed via OpenRouter" in detail
     assert "cannot assist" not in detail
     # The same request is asked again a set number of times, and no validator
     # revisions are spent on a filtered upstream.

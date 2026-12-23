@@ -238,7 +238,7 @@ def test_failed_recrawl_keeps_the_previous_site_content(monkeypatch: pytest.Monk
 
     body = synced.json()
     assert body["status"] == "error"
-    assert "Could not refresh Registry" in body["provider_message"]
+    assert "Couldn't refresh Registry" in body["provider_message"]
     assert [chunk.text for chunk in chunks_for(document["id"])] == before
 
 

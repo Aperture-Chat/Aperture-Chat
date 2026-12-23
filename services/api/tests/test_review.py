@@ -626,7 +626,7 @@ def test_review_lazy_admission_blocks_queued_cells_after_first_crosses_budget() 
     assert gateway.calls == 1
     assert cells["deadline"].status == "complete"
     assert cells["exposure"].status == "failed"
-    assert "daily token budget" in str(cells["exposure"].error).lower()
+    assert "daily usage limit" in str(cells["exposure"].error).lower()
     assert review_store.get_matrix(matrix.id).status == "complete"
     records = [record for record in seed_store.usage_records if record.surface == "review"]
     assert len(records) == 1
@@ -670,7 +670,7 @@ def test_review_permit_close_failure_never_delivers_a_complete_cell() -> None:
     cell = review_store.cells_for_matrix(matrix.id)[0]
     assert cell.status == "failed"
     assert cell.answer is None
-    assert "usage accounting is unavailable" in str(cell.error).lower()
+    assert "usage tracking is temporarily unavailable" in str(cell.error).lower()
     assert len(seed_store.usage_records) == 1
     assert seed_store.usage_records[0].total_tokens == 10
     with seed_store.application_state_repository.engine.connect() as connection:

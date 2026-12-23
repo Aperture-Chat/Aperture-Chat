@@ -298,4 +298,4 @@ def test_an_api_knowledge_source_missing_its_address_keeps_its_own_message() -> 
     response = client.get(KNOWLEDGE, headers=headers())
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "This API source is missing its OAuth authorization URL or client ID."
+    assert response.json()["detail"] == "This API source is missing its sign-in URL or client ID. Update its settings and try again."

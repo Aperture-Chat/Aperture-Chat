@@ -117,7 +117,7 @@ def create_memory(
     if memory is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="That memory kind is disabled by your organization's policy.",
+            detail="Saving that type of memory is turned off by your organization's policy.",
         )
     store.user_memories[memory.id] = memory
     for retired in enforce_caps(store.memories_for_user(actor), state.policy):
@@ -184,7 +184,7 @@ def update_memory(
 ) -> UserMemory:
     memory = store.memory_for_user(actor, memory_id)
     if memory is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown memory.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found.")
     record = store.user_memories[memory_id]
 
     if payload.content is not None:
@@ -222,6 +222,6 @@ def delete_memory(
 ) -> None:
     memory = store.memory_for_user(actor, memory_id)
     if memory is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown memory.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Memory not found.")
     store.deactivate_user_memory(memory_id)
     store.record_audit(actor, "memory.deleted", memory_id, _audit_metadata(memory))

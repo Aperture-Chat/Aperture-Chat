@@ -641,7 +641,7 @@ async def upload_attachment(
     content = await read_upload_within_limit(
         file,
         MAX_CHAT_ATTACHMENT_BYTES,
-        detail="Attachment exceeds the 25 MB chat upload limit.",
+        detail="This file is too large. Chat attachments can be up to 25 MB.",
     )
     tenant = _upload_tenant_id(actor, tenant_id)
     mime_type = file.content_type or mimetypes.guess_type(filename)[0] or "application/octet-stream"
@@ -845,7 +845,7 @@ def cloud_attachment_authorize_url(
     if url is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=error or f"{label} does not support per-user connections.",
+            detail=error or f"Individual account sign-in isn't available for {label}.",
         )
     return {"url": url, "label": label}
 
@@ -879,7 +879,7 @@ def import_cloud_attachments(
     if missing:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"{source.label} did not return the selected file '{missing[0]}'.",
+            detail=f"Couldn't find the selected file in {source.label}. Refresh the file list and try again.",
         )
 
     saved_attachments: list[ChatAttachment] = []
@@ -1094,7 +1094,7 @@ def _revise_own_thread(
         return before[0], saved or before[0]
     if store.application_state_repository.chat_thread_was_deleted(thread_id):
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="This chat was deleted. Start a new chat.")
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat thread not found.")
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found.")
 
 
 @router.patch("/api/chat/threads/{thread_id}")
@@ -1186,7 +1186,7 @@ def mark_thread_read(
     if marked is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat thread not found.",
+            detail="Chat not found.",
         )
     return marked
 
@@ -1329,7 +1329,7 @@ def generate_thread_title(
     if existing is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat thread not found.",
+            detail="Chat not found.",
         )
     _assert_thread_write_scope(existing, actor)
     if expected_title is not None and existing.title != expected_title:
@@ -1341,7 +1341,7 @@ def generate_thread_title(
     if context is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="AI naming needs at least one completed reply in this chat.",
+            detail="Wait for at least one reply before generating a chat name.",
         )
     privacy = privacy_policy_for(store, existing.tenant_id)
     if privacy.enabled and privacy.conceal_from_model:
@@ -1370,8 +1370,7 @@ def generate_thread_title(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Usage accounting already owns this request; no new provider "
-                "execution is authorized."
+                "This request is already being processed. Wait a moment before trying again."
             ),
         ) from exc
     except UsageBudgetError as exc:
@@ -1399,13 +1398,13 @@ def generate_thread_title(
             # refusal is not a name, so the chat keeps the one it has.
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"{route.provider_name}'s content filter withheld the chat name; the chat keeps its name.",
+                detail=f"{route.provider_name}'s safety filter blocked the suggested name, so the current chat name was kept.",
             )
         title = _clean_ai_title(raw_title)
         if not title:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"{route.provider_name} did not return a usable chat name.",
+                detail=f"Couldn't generate a chat name from {route.provider_name}. Try again or rename the chat manually.",
             )
 
         def rename(current: ChatThread) -> dict[str, Any] | None:
@@ -1440,7 +1439,7 @@ def generate_thread_title(
         _fail_usage_request(usage_context)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Usage accounting could not safely close this request.",
+            detail="Couldn't finish recording usage for this request. Please try again.",
         ) from exc
     except ModelGatewayAuthError as exc:
         close_error = _fail_usage_request(usage_context)
@@ -1465,7 +1464,7 @@ def generate_thread_title(
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{route.provider_name} did not return a completion: {exc}",
+            detail=f"{route.provider_name} couldn't generate a response: {exc}",
         ) from exc
     except HTTPException:
         close_error = _fail_usage_request(usage_context)
@@ -1487,7 +1486,7 @@ def delete_thread(
 ) -> dict[str, str]:
     existing = store.chat_threads.get(thread_id)
     if existing is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat thread not found.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Chat not found.")
     _assert_thread_write_scope(existing, actor)
     if store.delete_chat_thread(thread_id, deleted_by_user_id=actor.id) is None:
         raise HTTPException(status_code=409, detail="This chat is protected by a legal hold or changed during deletion. Refresh before trying again.")
@@ -1541,7 +1540,7 @@ def _rated_reply_context(
     if rated is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="This chat does not hold that reply on the server yet. Wait a moment, then rate it again.",
+            detail="This reply is still saving. Wait a moment and try rating it again.",
         )
     # The version's own stored text and model; the message itself mirrors
     # whichever version is on screen, and the request's model is ignored.
@@ -1606,7 +1605,7 @@ def submit_chat_feedback(
     if tenant_id is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No organization exists to record feedback in.",
+            detail="Couldn't save feedback because no organization is linked to your account.",
         )
     privacy = privacy_policy_for(store, tenant_id)
     rated_text, thread_title, model_id = _rated_reply_context(store, actor, thread, payload, tenant_id)
@@ -1891,7 +1890,7 @@ def _run_streaming_response(
     except ChatRunConflict as exc:
         _abandon_usage_request(usage_context)
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="This reply id is already in use."
+            status_code=status.HTTP_409_CONFLICT, detail="This reply is already in progress."
         ) from exc
     if not started:
         # Another request started this run a moment earlier; this one only follows.
@@ -2126,7 +2125,7 @@ def _resolve_model(store: SeedStore, model_id: str) -> ModelConfig:
     if model is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unknown model '{model_id}'.",
+            detail="The selected model isn't available. Choose another model and try again.",
         )
     return model
 
@@ -2222,7 +2221,7 @@ def _begin_chat_usage_request(
     if len(resource_tenant_ids) > 1:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Selected chat resources do not belong to one tenant.",
+            detail="All selected files, knowledge bases, and models must belong to the same workspace.",
         )
     resource_tenant_id = next(iter(resource_tenant_ids), None)
     try:
@@ -2239,8 +2238,7 @@ def _begin_chat_usage_request(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Usage accounting already owns this request; no new provider "
-                "execution is authorized."
+                "This request is already being processed. Wait a moment before trying again."
             ),
         ) from exc
     except UsageBudgetError as exc:
@@ -2343,8 +2341,7 @@ def _begin_transcription_usage_request(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Usage accounting already owns this request; no new provider "
-                "execution is authorized."
+                "This request is already being processed. Wait a moment before trying again."
             ),
         ) from exc
     except UsageBudgetError as exc:
@@ -2522,7 +2519,7 @@ def _enabled_cloud_connector_config(
     if backend_id is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Cloud attachments do not support connector '{connector_id}'.",
+            detail="That cloud storage service isn't supported for chat attachments.",
         )
     label = CONNECTOR_LABELS.get(source_id, backend_id)
     if connector_hidden_for_tenant(store, backend_id, tenant_id):
@@ -2555,8 +2552,8 @@ def _cloud_attachment_source(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "iManage chat access requires delegated per-user OAuth. Ask an administrator "
-                "to select 'Each user signs in' or configure an OAuth-capable service app."
+                "Attaching files from iManage requires individual sign-in. Ask an administrator "
+                "to turn on 'Each user signs in' for iManage."
             ),
         )
     per_user = oauth_provider is not None
@@ -2611,8 +2608,8 @@ def _cloud_attachment_source(
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
                         detail=(
-                            "SharePoint needs a site ID (site_id) or drive ID (drive_id) on the "
-                            "Microsoft Graph connector; ask an admin to set one."
+                            "SharePoint isn't fully set up yet. Ask an administrator to add a "
+                            "site ID or drive ID in the Microsoft Graph connection settings."
                         ),
                     )
             client = get_microsoft_graph_client(token.access_token)
@@ -2648,12 +2645,12 @@ def _cloud_attachment_source(
             if workspace_id is None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="iManage workspace_id is not configured for this workspace.",
+                    detail="iManage isn't fully set up yet. Ask an administrator to add an iManage workspace ID.",
                 )
             if base_url is None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
-                    detail="iManage base_url is not configured for this workspace.",
+                    detail="iManage isn't fully set up yet. Ask an administrator to add the iManage server address.",
                 )
             client = get_imanage_client(token.access_token, base_url)
             items = client.list_documents(
@@ -2675,12 +2672,12 @@ def _cloud_attachment_source(
     except (BoxError, CloudSourceError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"{label} could not list files: {exc}",
+            detail=f"Couldn't load files from {label}: {exc}",
         ) from exc
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail=f"Cloud attachments do not support connector '{connector_id}'.",
+        detail="That cloud storage service isn't supported for chat attachments.",
     )
 
 
@@ -2705,7 +2702,7 @@ def _cloud_connector_config(
         detail=(
             f"This workspace has switched {label} off."
             if records
-            else f"{label} connector credentials are not configured for this workspace."
+            else f"{label} isn't connected for this workspace yet. Ask an administrator to set it up."
         ),
     )
 
@@ -2770,12 +2767,12 @@ def _download_cloud_attachment(source: CloudAttachmentSource, item: CloudSourceI
     except (BoxError, CloudSourceError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"{source.label} could not attach '{item.name}': {exc}",
+            detail=f"Couldn't attach '{item.name}' from {source.label}: {exc}",
         ) from exc
     except AttributeError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"{source.label} connector cannot download '{item.name}'.",
+            detail=f"Downloading '{item.name}' isn't supported for {source.label}.",
         ) from exc
     return b""
 
@@ -2809,7 +2806,7 @@ def _assert_thread_write_scope(existing: ChatSession | None, actor: User) -> Non
         actor.role != Role.PLATFORM_OWNER and existing.tenant_id != actor.tenant_id
     ):
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Chat thread is out of scope."
+            status_code=status.HTTP_403_FORBIDDEN, detail="You don't have permission to change this chat."
         )
 
 
@@ -2821,7 +2818,7 @@ def _assert_folder_write_scope(existing: ChatFolder | None, actor: User) -> None
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Chat folder is out of scope.",
+            detail="You don't have permission to change this folder.",
         )
 
 
@@ -2857,7 +2854,7 @@ def _assert_folder_knowledge(
         if config is None or not knowledge_access_allowed(actor, config):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="A knowledge base you picked is no longer available. Take it out and save again.",
+                detail="One of the selected knowledge bases is no longer available. Remove it and save again.",
             )
 
 
@@ -2869,7 +2866,7 @@ def _assert_folder_parent(
     parents = {folder.id: folder.parent_id for folder in folders if folder.tenant_id == tenant_id}
     if parent_id is not None and parent_id != folder_id and parent_id not in parents:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="The folder to put this one in was not found."
+            status_code=status.HTTP_404_NOT_FOUND, detail="The selected parent folder wasn't found."
         )
     above, seen = parent_id, set[str]()
     while above is not None and above not in seen:
@@ -2886,7 +2883,7 @@ def _assert_thread_group_scope(group_id: str, actor: User) -> None:
         return
     if group_id not in actor.group_ids:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Chat thread group is out of scope."
+            status_code=status.HTTP_403_FORBIDDEN, detail="You aren't a member of the selected group."
         )
 
 
@@ -3323,7 +3320,7 @@ def _generate_completion(
         _fail_usage_request(usage_context)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Usage accounting could not safely close this request.",
+            detail="Couldn't finish recording usage for this request. Please try again.",
         ) from exc
     except ModelGatewayAuthError as exc:
         close_error = _fail_usage_request(usage_context)
@@ -3351,7 +3348,7 @@ def _generate_completion(
         )
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{route.provider_name} did not return a completion: {exc}",
+            detail=f"{route.provider_name} couldn't generate a response: {exc}",
         ) from exc
     except HTTPException:
         close_error = _fail_usage_request(usage_context)
@@ -3409,7 +3406,7 @@ def _says_nothing(response: ChatCompletionResponse) -> bool:
 
 
 def _unconfigured_route_detail(route: ModelGatewayRoute) -> str:
-    return f"{route.provider_name} is not configured for live completions: {route.status_message}"
+    return f"{route.provider_name} isn't ready yet: {route.status_message}"
 
 
 def _handle_gateway_auth_failure(
@@ -3420,8 +3417,8 @@ def _handle_gateway_auth_failure(
 ) -> str:
     provider = store.providers.get(route.provider_id)
     message = (
-        f"{route.provider_name} rejected its provider key with HTTP {exc.status_code}. "
-        "The model service connection needs attention. Contact your support administrator before using this model."
+        f"{route.provider_name} rejected its API key (error {exc.status_code}). "
+        "Contact your administrator to reconnect this model service before trying again."
     )
     if provider is not None and route.credential_tenant_id is None:
         provider.connected = False
@@ -3621,8 +3618,8 @@ def _enforce_input_content_filters(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
-                f"Message blocked by content filter '{first.filter_name}': "
-                f"{first.label} detected. Remove the flagged content and try again."
+                f"Your message was blocked by your organization's content filter ('{first.filter_name}' — {first.label}). "
+                "Remove the flagged content and try again."
             ),
         )
     if redactions:
@@ -3787,14 +3784,14 @@ def _screen_runtime_context(
     screen(
         folder_notes(runtime_context),
         source="folder",
-        refusal="The notes of this chat's folder were blocked by content filter '{filter}': "
-        "{label} detected. Change them in the folder's settings and try again.",
+        refusal="This folder's instructions were blocked by your organization's content filter ('{filter}' — {label}). "
+        "Update them in the folder's settings and try again.",
     )
     screen(
         _attachment_texts(runtime_context),
         source="attachment",
-        refusal="Attachment blocked by content filter '{filter}': "
-        "{label} detected. Remove the flagged content and try again.",
+        refusal="Your attachment was blocked by your organization's content filter ('{filter}' — {label}). "
+        "Remove the flagged content and try again.",
     )
 
 
@@ -3893,8 +3890,7 @@ def _filtered_output_text(
         )
         first = evaluation.blocked[0]
         return (
-            f"[Response withheld by content filter '{first.filter_name}': "
-            f"{first.label} detected in the model output.]"
+            f"[This response was withheld by your organization's content filter ('{first.filter_name}' — {first.label}).]"
         )
     if evaluation.redactions:
         _record_content_filter_matches(
@@ -4096,7 +4092,7 @@ def _generate_image_completion(
             raise _usage_budget_http_exception(close_error) from exc
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{route.provider_name} did not return an image: {exc}",
+            detail=f"{route.provider_name} couldn't generate an image: {exc}",
         ) from exc
     except GeneratedImageError as exc:
         close_error = _fail_usage_request(usage_context)
@@ -4193,7 +4189,7 @@ def generated_image(
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Generated image link is invalid or expired.",
+            detail="This image link has expired. Refresh the chat to reload the image.",
         )
     resolved = generated_image_file(image_name)
     if resolved is None:
@@ -4225,18 +4221,18 @@ async def transcribe_dictation(
     content = await read_upload_within_limit(
         file,
         MAX_DICTATION_AUDIO_BYTES,
-        detail="Dictation audio exceeds the 15 MB limit.",
+        detail="That recording is too long (over 15 MB). Try recording a shorter message.",
     )
     mime = (file.content_type or "").split(";")[0].strip().lower()
     audio_format = DICTATION_AUDIO_FORMATS.get(mime)
     if audio_format is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported dictation audio type '{mime or 'unknown'}'. Send WAV or MP3 audio.",
+            detail="That audio format isn't supported for dictation. Please use WAV or MP3 audio.",
         )
     if not content:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Dictation audio was empty."
+            status_code=status.HTTP_400_BAD_REQUEST, detail="No audio was captured. Check your microphone and try again."
         )
     # Model lookup, the provider call, usage accounting, and the audit are all
     # blocking; run them off the event loop, in the same order.
@@ -4326,13 +4322,10 @@ def _dictation_failure_detail(
     if isinstance(failure.error, ModelGatewayAuthError):
         return _handle_gateway_auth_failure(store, actor, failure.route, failure.error)
     if failure.error.status_code == 429:
-        source = (
-            "every speech model it tried is rate-limited by its provider"
-            if failure.attempts > 1
-            else f"{failure.route.provider_name} is rate-limiting {failure.model.name}"
-        )
-        return f"Dictation is busy right now: {source}. Try the microphone again in a moment."
-    return f"{failure.route.provider_name} could not transcribe the dictation: {failure.error}"
+        if failure.attempts > 1:
+            return "Dictation is busy right now because every speech service we tried is handling too many requests. Please try again in a moment."
+        return f"Dictation is busy right now because {failure.route.provider_name} is handling too many requests. Please try again in a moment."
+    return f"Couldn't transcribe your recording ({failure.route.provider_name}): {failure.error}"
 
 
 # Replies that have a work trace to flag a failed search in. Everywhere else
@@ -4399,8 +4392,8 @@ def _web_search_unavailable(failure: Mapping[str, str]) -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail=(
-            f"Web search ({failure['engine']}) is unavailable: it {failure['reason']}. "
-            "Turn off Web for this reply to continue without it."
+            f"Web search is unavailable right now ({failure['engine']} {failure['reason']}). "
+            "Turn off Web to continue without web results."
         ),
         # The same request would fail the same way, and the message says
         # what to do instead, so the page shows it without retrying.
@@ -4971,7 +4964,7 @@ def _openai_stream_events(
             send_done = False
             yield f"data: {json.dumps({'error': {'message': failure.detail, 'type': failure.code}})}\n\n"
         else:
-            detail = f"{route.provider_name} did not return a completion: {exc}"
+            detail = f"{route.provider_name} couldn't generate a response: {exc}"
             yield f"data: {json.dumps({'error': {'message': detail, 'type': 'upstream_error'}})}\n\n"
     except Exception:
         _fail_usage_request(usage_context)
@@ -5347,7 +5340,7 @@ def _stream_events(
         accounting_failed = True
         yield _sse_data(
             {
-                "error": "Usage accounting could not safely close this request.",
+                "error": "Couldn't finish recording usage for this request. Please try again.",
                 "code": "usage_accounting_unavailable",
                 "retryable": False,
             }
@@ -5438,7 +5431,7 @@ def _stream_events(
                 # streamed partial as context; deterministic failures surface as-is.
                 yield _sse_data(
                     {
-                        "error": f"{route.provider_name} did not return a completion: {exc}",
+                        "error": f"{route.provider_name} couldn't generate a response: {exc}",
                         "retryable": bool(exc.retryable),
                     }
                 )
@@ -6196,9 +6189,8 @@ class ThinkingBudgetExhausted(ModelGatewayError):
 
     def __init__(self, model_name: str, budget: int) -> None:
         super().__init__(
-            f"{model_name} spent its whole {budget:,}-token output budget thinking "
-            "and wrote no reply. Ask for a smaller piece of the work, or choose "
-            "another model."
+            f"{model_name} used its entire {budget:,}-token response limit on thinking and didn't produce a reply. "
+            "Try asking a narrower question, lowering the reasoning level, or choosing another model."
         )
 
     @property
@@ -6369,17 +6361,16 @@ def _validate_and_revise_completion_if_needed(
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=(
-                "The drafting agent could not complete the requested document transformation "
-                "at the required scope without replacing or removing protected document content. "
-                "The original document was left unchanged."
+                "Couldn't complete that edit without losing parts of your existing document, "
+                "so your original draft was left unchanged. Try asking for a smaller or more specific change."
             ),
         )
     if _draft_inline_edit_quality_issues(request, combined):
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=(
-                "The drafting agent returned instructions instead of replacement text. "
-                "The highlighted passage was left unchanged."
+                "The model returned editing advice instead of replacement text, "
+                "so your highlighted passage was left unchanged. Try rephrasing your instruction."
             ),
         )
     return combined
@@ -6957,12 +6948,12 @@ def _provider_filter_detail(route: ModelGatewayRoute, served_by: object) -> str:
     source = served_by.strip() if isinstance(served_by, str) and served_by.strip() else None
     if source and source != route.provider_name:
         reason = (
-            f"{source}'s content filter withheld the model's reply "
-            f"({route.provider_name} sent the request to {source})."
+            f"{source}'s safety filter withheld the reply "
+            f"(routed via {route.provider_name})."
         )
     else:
-        reason = f"{source or route.provider_name}'s content filter withheld the model's reply."
-    return f"{reason} Choose a different model or try again."
+        reason = f"{source or route.provider_name}'s safety filter withheld the reply."
+    return f"{reason} Try rephrasing your message, choosing another model, or trying again."
 
 
 def _needs_continuation(response: ChatCompletionResponse) -> bool:
@@ -7102,7 +7093,7 @@ def _resolve_runtime_context(
         if tool.approval_required and not request.agent_enabled:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Tool '{tool.id}' requires an agent approval workflow.",
+                detail=f"'{tool.name}' requires Agent mode to be turned on before it can run.",
             )
     approved_tool_ids = _verified_approved_tool_ids(actor, request.approval_tokens)
     # Companion tools are attached by the server, not requested by the client,
@@ -7206,7 +7197,7 @@ def _resolve_runtime_context(
     fetched_urls = _fetch_chat_urls(request.fetch_urls)
     if any(tool.tool_type == "mcp" for tool in tool_configs):
         _require_workspace_connector(
-            store, "mcp", actor.tenant_id, "MCP servers are turned off for this workspace."
+            store, "mcp", actor.tenant_id, "Connected tools (MCP) are turned off for this workspace."
         )
     mcp_servers = _runtime_mcp_servers(store, actor, tool_configs, request.agent_enabled)
     mcp_tool_results = _runtime_mcp_tool_results(
@@ -7600,7 +7591,7 @@ def _resolve_agent_profile(
         if profile is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unknown agent profile '{request.agent_profile_id}'.",
+                detail="The selected agent isn't available anymore.",
             )
         assert_agent_profile_access(actor, profile, groups=store.groups)
         return profile
@@ -7639,7 +7630,7 @@ def _resolve_prompt_templates(
         if template is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unknown prompt template '{template_id}'.",
+                detail="One of the selected prompt templates isn't available anymore.",
             )
         _assert_prompt_template_access(actor, template)
         templates.append(template)
@@ -7652,7 +7643,7 @@ def _resolve_skill_files(store: SeedStore, actor: User, skill_ids: list[str]) ->
         skill = store.skill_files.get(skill_id)
         if skill is None:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown skill file '{skill_id}'."
+                status_code=status.HTTP_404_NOT_FOUND, detail="One of the selected skill files isn't available anymore."
             )
         _assert_skill_file_access(actor, skill)
         skills.append(skill)
@@ -7668,7 +7659,7 @@ def _assert_prompt_template_access(actor: User, template: PromptTemplate) -> Non
         return
     if template.tenant_id != actor.tenant_id:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Prompt template is outside your tenant."
+            status_code=status.HTTP_403_FORBIDDEN, detail="This prompt template belongs to another organization."
         )
     if not library_item_shared_with(actor, template):
         raise HTTPException(
@@ -7683,7 +7674,7 @@ def _assert_skill_file_access(actor: User, skill: SkillFile) -> None:
         return
     if skill.tenant_id != actor.tenant_id:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Skill file is outside your tenant."
+            status_code=status.HTTP_403_FORBIDDEN, detail="This skill file belongs to another organization."
         )
     if not library_item_shared_with(actor, skill):
         raise HTTPException(
@@ -8193,7 +8184,7 @@ def _fetch_chat_urls(urls: list[str]) -> list[dict[str, object]]:
         if not requested_url:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Ad-hoc URL entries must not be blank.",
+                detail="Enter a web address to fetch.",
             )
         if requested_url in seen_urls:
             continue
@@ -8434,8 +8425,8 @@ def _normalize_draft_inline_edit_response(
             raise HTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=(
-                    "The drafting agent did not return usable replacement text. "
-                    "The highlighted passage was left unchanged."
+                    "Couldn't generate replacement text for that selection, "
+                    "so your highlighted passage was left unchanged. Try again or rephrase your instruction."
                 ),
             )
         choice.message["content"] = normalized
@@ -9050,7 +9041,7 @@ def _resolve_chat_attachments(
         if attachment is None or not _may_read(store, actor, attachment):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unknown or inaccessible attachment '{attachment_id}'.",
+                detail="One of your attached files is no longer available. Remove it and try again.",
             )
         attachments.append(attachment)
     return attachments
@@ -9436,7 +9427,7 @@ def _resolve_knowledge_config(store: SeedStore, actor: User, config_id: str) -> 
     if config is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Unknown knowledge configuration '{config_id}'.",
+            detail="One of the selected knowledge bases is no longer available. Remove it and try again.",
         )
     assert_group_permission(actor, store.groups, "knowledge_access", "Knowledge access")
     assert_knowledge_access(actor, config)

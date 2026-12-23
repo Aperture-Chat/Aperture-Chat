@@ -229,8 +229,8 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             status_code=int(HTTPStatus.TOO_MANY_REQUESTS),
             code="temporary_access_exhausted",
             detail=(
-                "Your 30,000-token temporary access grant has been used. "
-                "Ask a workspace administrator to convert your account for continued access."
+                "You've used your 30,000-token temporary access allowance. "
+                "Ask an administrator to upgrade your account to keep using Aperture Chat."
             ),
             # The grant never renews, so waiting and asking again cannot help.
             headers=dict(NOT_RETRYABLE),
@@ -247,12 +247,12 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             "week": "weekly",
             "month": "monthly",
         }[error.budget_period]
-        measure_label = "provider-reported spend" if error.budget_unit == "usd" else "token budget"
+        measure_label = "spending limit" if error.budget_unit == "usd" else "usage limit"
         if error.accounting_overflowed:
             code = "usage_accounting_overflowed"
             detail = (
-                f"The {period_label} {measure_label} reached its safe numeric limit. "
-                f"Requests are blocked until the next UTC {error.budget_period}."
+                f"The {period_label} {measure_label} has reached its maximum. "
+                f"It resets at the start of the next {error.budget_period} (UTC)."
             )
         else:
             code = (
@@ -263,18 +263,18 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             scope = getattr(error, "scope", "tenant")
             if scope == "user":
                 detail = (
-                    f"Your {period_label} token budget has been reached. "
-                    f"Requests are blocked until the next UTC {error.budget_period}."
+                    f"You've reached your {period_label} usage limit. "
+                    f"It resets at the start of the next {error.budget_period} (UTC)."
                 )
             elif scope == "group":
                 detail = (
-                    f"Your group's {period_label} token budget has been reached. "
-                    f"Requests are blocked until the next UTC {error.budget_period}."
+                    f"Your group has reached its {period_label} usage limit. "
+                    f"It resets at the start of the next {error.budget_period} (UTC)."
                 )
             else:
                 detail = (
-                    f"The workspace {period_label} {measure_label} has been reached. "
-                    f"Requests are blocked until the next UTC {error.budget_period}."
+                    f"Your workspace has reached its {period_label} {measure_label}. "
+                    f"It resets at the start of the next {error.budget_period} (UTC)."
                 )
         return UsageBudgetHttpFailure(
             status_code=int(HTTPStatus.TOO_MANY_REQUESTS),
@@ -296,8 +296,8 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             status_code=int(HTTPStatus.SERVICE_UNAVAILABLE),
             code="usage_metering_invalid",
             detail=(
-                "Provider usage could not be recorded exactly. "
-                "The request failed closed without estimating tokens."
+                "Couldn't verify usage with the model provider, so this request was stopped to stay within your limit. "
+                "Please try again."
             ),
         )
     if isinstance(error, UsagePermitConflict):
@@ -305,15 +305,15 @@ def map_usage_budget_error(error: UsageBudgetError) -> UsageBudgetHttpFailure:
             status_code=int(HTTPStatus.SERVICE_UNAVAILABLE),
             code="usage_accounting_conflict",
             detail=(
-                "Usage accounting could not safely verify this request. "
-                "No new provider execution is authorized."
+                "Couldn't verify your usage allowance for this request. "
+                "Please try again in a moment."
             ),
         )
     if isinstance(error, UsageBudgetUnavailable):
         return UsageBudgetHttpFailure(
             status_code=int(HTTPStatus.SERVICE_UNAVAILABLE),
             code="usage_accounting_unavailable",
-            detail="Tenant usage accounting is unavailable, so the request failed closed.",
+            detail="Usage tracking is temporarily unavailable, so requests are paused right now. Please try again shortly.",
         )
     raise TypeError(f"Unsupported usage-budget error type: {type(error).__name__}")
 

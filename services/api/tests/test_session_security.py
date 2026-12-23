@@ -896,7 +896,7 @@ def test_logout_and_rotation_repository_failures_report_generic_503(
     )
     assert failed_logout.status_code == 503
     assert failed_logout.json() == {
-        "detail": "Session revocation is temporarily unavailable."
+        "detail": "Couldn't sign you out right now. Please try again in a moment."
     }
     assert "private" not in failed_logout.text
     assert client.get(
@@ -921,7 +921,7 @@ def test_logout_and_rotation_repository_failures_report_generic_503(
     )
     assert failed_rotation.status_code == 503
     assert failed_rotation.json() == {
-        "detail": "Session issuance is temporarily unavailable."
+        "detail": "Couldn't finish signing you in right now. Please try again shortly."
     }
     assert "private" not in failed_rotation.text
 
@@ -947,7 +947,7 @@ def test_rotation_losing_revocation_race_returns_generic_401(
     )
     assert response.status_code == 401
     assert response.json() == {
-        "detail": "Session is invalid or expired. Sign in again."
+        "detail": "Your session has expired. Please sign in again."
     }
     assert "internal race" not in response.text
 

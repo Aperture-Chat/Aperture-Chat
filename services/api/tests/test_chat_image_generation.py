@@ -637,7 +637,7 @@ def test_dictation_rejects_unsupported_audio_type() -> None:
         headers=headers(),
     )
     assert response.status_code == 400
-    assert "Unsupported dictation audio type" in response.json()["detail"]
+    assert "That audio format isn't supported for dictation" in response.json()["detail"]
 
 
 def test_only_a_model_that_reports_pictures_and_no_text_is_asked_as_picture_only() -> None:

@@ -145,9 +145,9 @@ def _visible_model_or_404(store: SeedStore, actor: User, model_id: str) -> Model
     model = store.models.get(model_id.strip())
     if model is None or not _in_tenant_scope(model, actor.tenant_id) and not is_platform_owner(actor):
         # Do not confirm the existence of another organization's model.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown model.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This model isn't available.")
     if not model.platform_enabled and not is_platform_owner(actor):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown model.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This model isn't available.")
     return model
 
 
@@ -155,7 +155,7 @@ def _require_tenant_member(actor: User) -> str:
     if actor.tenant_id is None or not actor.tenant_id.strip():
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="A tenant-scoped account is required for model access requests.",
+            detail="Your account must belong to a workspace to request model access.",
         )
     return actor.tenant_id
 
@@ -215,7 +215,7 @@ def _admin_view(
 
 def _repository_errors(exc: Exception) -> HTTPException:
     if isinstance(exc, ModelAccessRequestNotFound):
-        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown access request.")
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Access request not found.")
     if isinstance(exc, ModelAccessRequestConflict):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, ModelAccessRequestUnavailable):
@@ -348,7 +348,7 @@ def withdraw_model_access_request(
     tenant_id = _require_tenant_member(actor)
     existing = repository.get(request_id, tenant_id=tenant_id)
     if existing is None or existing.user_id != actor.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown access request.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Access request not found.")
     try:
         withdrawn = repository.resolve(
             request_id, tenant_id=tenant_id, status="withdrawn", resolved_by_user_id=actor.id
@@ -383,7 +383,7 @@ def list_model_access_requests(
 
 
 # A platform owner can switch the model back on; a tenant administrator has to ask.
-_SERVICE_WIDE_OFF_FOR_OWNER = "The model is disabled by the platform owner; enable it before approving."
+_SERVICE_WIDE_OFF_FOR_OWNER = "This model is turned off across the platform. Enable it first before approving this request."
 _SERVICE_WIDE_OFF_FOR_ADMIN = (
     "This model is switched off across the whole service. "
     "Your service team has to make it available before this request can be approved."
@@ -405,11 +405,11 @@ def approve_model_access_request(
     requester = store.users.get(request.user_id)
     model = store.models.get(request.model_id)
     if requester is None or model is None or not can_view_user(actor, requester):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown access request.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Access request not found.")
     if not payload.group_id:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Approving requires the group that should carry the model.",
+            detail="Choose a group to grant this model to.",
         )
     if not model.platform_enabled:
         raise HTTPException(
@@ -422,10 +422,10 @@ def approve_model_access_request(
     if group.tenant_id != request.tenant_id or requester.tenant_id != request.tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Tenant admins can only assign groups from their tenant.",
+            detail="You can only assign groups from your own organization.",
         )
     if requester.role in {Role.PLATFORM_OWNER}:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Owners need no grant.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Platform owners already have access to all enabled models.")
 
     model_group_ids_before = list(model.group_ids)
     if group_id not in model.group_ids:
@@ -540,9 +540,9 @@ def trace_user_model_access(
     target = store.users.get(user_id)
     if target is None or not can_view_user(actor, target):
         # Tenant admins never learn whether an owner id exists.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
     if is_tenant_admin(actor) and target.tenant_id != actor.tenant_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown user.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
     entries = [
         UserModelAccessTraceEntry(
             model=_catalog_model(model),
@@ -577,9 +577,9 @@ def _pending_request_for_admin(
     except ModelAccessRequestUnavailable as exc:
         raise _repository_errors(exc) from exc
     if candidate is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown access request.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Access request not found.")
     if not is_platform_owner(actor) and candidate.tenant_id != actor.tenant_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown access request.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Access request not found.")
     if candidate.status != "pending":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="This request has already been resolved."

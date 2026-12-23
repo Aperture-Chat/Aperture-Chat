@@ -338,7 +338,7 @@ def test_callback_rejects_email_outside_allowed_domains(monkeypatch: pytest.Monk
 
     response = _run_callback(monkeypatch, id_token, state)
     assert "sso_error=" in _fragment(response)
-    assert "outside%20the%20domains" in _fragment(response)
+    assert "isn%27t%20in%20an%20email%20domain%20allowed" in _fragment(response)
 
 
 def test_callback_rejects_tampered_state(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -366,7 +366,7 @@ def test_authorize_requires_fully_configured_provider() -> None:
 
     response = client.get("/api/auth/sso/sso-entra-example/authorize")
     assert response.status_code == 404
-    assert "not fully configured" in response.json()["detail"]
+    assert "isn't fully set up" in response.json()["detail"]
 
     missing = client.get("/api/auth/sso/never-existed/authorize")
     assert missing.status_code == 404
@@ -392,8 +392,8 @@ def test_saml_authorize_returns_explicit_not_implemented() -> None:
 
     assert response.status_code == 501
     assert response.json()["detail"] == (
-        "Only OIDC and WorkOS sign-in are supported for live login. "
-        "SAML configurations are stored but cannot authenticate users yet."
+        "This SSO provider uses SAML, which isn't supported for sign-in yet. "
+        "Ask your administrator to configure an OIDC or WorkOS connection."
     )
 
 
@@ -691,7 +691,7 @@ def test_callback_rejects_subject_mismatch_for_bound_sso_account(
     callback = _run_callback(monkeypatch, id_token, state)
     fragment = _fragment(callback)
     assert fragment.startswith("sso_error=")
-    assert "different identity" in unquote(fragment)
+    assert "different account ID" in unquote(fragment)
     # No session was issued and the binding is unchanged.
     assert get_store().users["user-jane"].entra_object_id == "entra-user-001"
 
@@ -742,7 +742,7 @@ def test_platform_owner_is_refused_by_sso_config_an_owner_did_not_author(
     fragment = _fragment(_owner_callback(monkeypatch))
 
     assert fragment.startswith("sso_error=")
-    assert "tenant does not match" in unquote(fragment)
+    assert "belongs to a different workspace" in unquote(fragment)
     assert get_store().users["user-owner"].entra_object_id is None
 
 
@@ -757,7 +757,7 @@ def test_owner_authored_sso_config_still_refuses_a_user_from_another_workspace(
     fragment = _fragment(_run_callback(monkeypatch, id_token, state))
 
     assert fragment.startswith("sso_error=")
-    assert "tenant does not match" in unquote(fragment)
+    assert "belongs to a different workspace" in unquote(fragment)
 
 
 def test_sso_group_claim_mapping_syncs_managed_groups(monkeypatch: pytest.MonkeyPatch) -> None:

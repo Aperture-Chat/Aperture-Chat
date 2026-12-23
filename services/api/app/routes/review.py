@@ -73,8 +73,7 @@ def _usage_budget_http_exception(
         return HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
-                "Usage accounting could not safely verify this request. "
-                "No new provider execution is authorized."
+                "Couldn't verify your usage allowance for this review run. Please try again in a moment."
             ),
         )
     failure = map_usage_budget_error(error)
@@ -199,7 +198,7 @@ def update_matrix(
     if added_configs and _shared_tenant(actor, store, added_configs) != current.tenant_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Every review knowledge configuration must belong to one tenant.",
+            detail="All knowledge bases in a review must belong to the same workspace.",
         )
     _assert_documents(
         actor,
@@ -307,7 +306,7 @@ def rerun_cell(
     _assert_model(actor, store, matrix.model_id, matrix.tenant_id)
     cell = review_store.get_cell(matrix.id, cell_id)
     if cell is None or cell.document_id not in documents:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown review cell.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review cell not found.")
     try:
         return runner.rerun_cell(matrix.id, cell_id, actor)
     except ReviewLimitExceeded as exc:
@@ -403,7 +402,7 @@ def _get_owned_matrix(
     if actor.role != Role.PLATFORM_OWNER and actor.tenant_id != matrix.tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Review matrix tenant is out of scope.",
+            detail="You don't have access to this review.",
         )
     return matrix
 
@@ -423,7 +422,7 @@ def _readable_documents(
     if not documents:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="None of the documents in this review are available to you any more.",
+            detail="None of the documents in this review are available to you anymore.",
         )
     return documents
 
@@ -470,14 +469,14 @@ def _shared_tenant(actor: User, store: SeedStore, config_ids: list[str]) -> str:
         if config is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unknown knowledge configuration '{config_id}'.",
+                detail="One of the selected knowledge bases is no longer available.",
             )
         assert_knowledge_access(actor, config)
         tenant_ids.add(config.tenant_id)
     if len(tenant_ids) != 1:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Every review knowledge configuration must belong to one tenant.",
+            detail="All knowledge bases in a review must belong to the same workspace.",
         )
     return tenant_ids.pop()
 
@@ -497,19 +496,19 @@ def _assert_documents(
             # A walled document answers like a missing one.
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unknown or inaccessible review document '{document_id}'.",
+                detail="One of the selected documents is no longer available.",
             )
 
 
 def _assert_model(actor: User, store: SeedStore, model_id: str, tenant_id: str) -> None:
     model = store.models.get(model_id)
     if model is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown review model.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="The selected model isn't available anymore. Choose another model.")
     assert_model_access(actor, model, groups=store.groups)
     if model.tenant_id is not None and model.tenant_id != tenant_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Review model tenant is out of scope for the selected knowledge.",
+            detail="The selected model doesn't belong to the same workspace as these documents.",
         )
 
 
